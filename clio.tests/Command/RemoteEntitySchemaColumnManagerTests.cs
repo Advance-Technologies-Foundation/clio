@@ -1274,6 +1274,59 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_captionCultureResolver.DidNotReceiveWithAnyArgs().ResolveEffectiveCulture(default!, default);
 	}
 
+	[TestCase("Базовий об'єкт", false, "Vehicle")]
+	[TestCase("Транспорт", false, "Транспорт")]
+	[TestCase("Базовий об'єкт", true, "Базовий об'єкт")]
+	[Description("A package-layer schema read skips a profile-culture title the site copied from the parent, unless the layer replaces its parent.")]
+	public void GetSchemaProperties_ShouldSkipTitleCopiedFromParent_WhenPackageLayerIsNotTranslated(
+		string ukrainianTitle, bool extendParent, string expectedTitle) {
+		// Arrange
+		Guid parentUId = Guid.Parse("1bab9dcf-17d5-49f8-9536-8e0064f1dce0");
+		SetupProfileCulture("uk-UA");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)]);
+		_loadedSchema.Caption = [
+			new Clio.Command.EntitySchemaDesigner.LocalizableStringDto { CultureName = "en-US", Value = "Vehicle" },
+			new Clio.Command.EntitySchemaDesigner.LocalizableStringDto { CultureName = "uk-UA", Value = ukrainianTitle }
+		];
+		_loadedSchema.ExtendParent = extendParent;
+		_loadedSchema.ParentSchema = new EntityDesignSchemaDto { UId = parentUId, Name = "BaseEntity" };
+		SetupLoadedSchema();
+		_runtimeEntitySchemaReader.GetTitlesByUId(parentUId, 10000).Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaTitles(
+			new Dictionary<string, string> { ["en-US"] = "Base object", ["uk-UA"] = "Базовий об'єкт" },
+			new Dictionary<string, string>()));
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseProfileCulture = true, RuntimeReadTimeoutMilliseconds = 10000
+		});
+
+		// Assert
+		result.Title.Should().Be(expectedTitle,
+			because: "a title equal to the parent's belongs to the parent, unless the layer is the parent object itself");
+	}
+
+	[Test]
+	[Description("A package-layer schema read keeps its titles when the parent's titles cannot be read.")]
+	public void GetSchemaProperties_ShouldKeepTitle_WhenParentTitlesCannotBeRead() {
+		// Arrange
+		Guid parentUId = Guid.Parse("1bab9dcf-17d5-49f8-9536-8e0064f1dce0");
+		SetupProfileCulture("uk-UA");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)]);
+		_loadedSchema.Caption = CreateTranslations("Vehicle");
+		_loadedSchema.ParentSchema = new EntityDesignSchemaDto { UId = parentUId, Name = "BaseEntity" };
+		SetupLoadedSchema();
+		_runtimeEntitySchemaReader.GetTitlesByUId(parentUId, Arg.Any<int>())
+			.Returns(_ => throw new InvalidOperationException("site unavailable"));
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseProfileCulture = true
+		});
+
+		// Assert
+		result.Title.Should().Be("Vehicle uk-UA", because: "the parent read only refines the title");
+	}
+
 	private void SetupProfileCulture(string cultureName) =>
 		_captionCultureResolver.ResolveEffectiveCulture(Arg.Any<EnvironmentOptions>(), Arg.Any<string?>())
 			.Returns(cultureName);

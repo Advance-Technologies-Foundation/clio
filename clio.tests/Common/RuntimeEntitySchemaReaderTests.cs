@@ -530,7 +530,7 @@ public sealed class RuntimeEntitySchemaReaderTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("An object with an English title only keeps that title for a Ukrainian user, although the site stores the parent's Ukrainian title under it (QA comment on ENG-110362).")]
+	[Description("An object with an English title only keeps that title for a Ukrainian user, although the site stores the parent's Ukrainian title under it.")]
 	public void GetByName_ShouldSkipTitleCopiedFromParent_WhenObjectIsNotTranslated() {
 		// Arrange
 		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт");
@@ -603,6 +603,24 @@ public sealed class RuntimeEntitySchemaReaderTests {
 		// Assert
 		result.Name.Should().Be("UsrQa110362", because: "the parent read only refines the titles");
 		result.Caption.Should().Be("Базовий об'єкт", because: "without the parent nothing proves the title was copied");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Reads the titles a schema stores in every culture by its UId.")]
+	public void GetTitlesByUId_ShouldReturnStoredTitles() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, IApplicationClient client) = CreateQaObjectReader("unused");
+
+		// Act
+		RuntimeEntitySchemaTitles titles = reader.GetTitlesByUId(Guid.Parse("1bab9dcf-17d5-49f8-9536-8e0064f1dce0"), 10000);
+
+		// Assert
+		titles.Caption.Should().Contain("uk-UA", "Базовий об'єкт").And.Contain("en-US", "Base object");
+		titles.Description.Should().Contain("en-US", "Base object hint");
+		client.Received(1).ExecutePostRequest("https://sandbox/runtime",
+			Arg.Is<string>(body => body.Contains("\"uId\":\"1bab9dcf-17d5-49f8-9536-8e0064f1dce0\"")),
+			10000, 1, 1);
 	}
 
 	[Test]

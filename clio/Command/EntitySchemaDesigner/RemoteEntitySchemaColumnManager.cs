@@ -620,10 +620,12 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			.Select(column => MapSchemaPropertyColumn(column, "own", cultureName))
 			.Concat(inheritedColumns.Select(column => MapSchemaPropertyColumn(column, InheritedColumnSource, cultureName)))
 			.ToList();
+		(string title, string description) = ResolveOwnTitles(schema, cultureName,
+			options.RuntimeReadTimeoutMilliseconds ?? System.Threading.Timeout.Infinite);
 		return new EntitySchemaPropertiesInfo(
 			schema.Name,
-			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, cultureName),
-			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, cultureName),
+			title,
+			description,
 			schema.Package?.Name ?? package.Descriptor.Name,
 			schema.ParentSchema?.Name,
 			schema.ExtendParent,
@@ -645,6 +647,43 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			schema.UseLiveEditing,
 			columns,
 			schema.PrimaryColorColumn?.Name);
+	}
+
+	/// <summary>
+	/// The package layer's title and description in <paramref name="cultureName"/>, skipping a value the site copied
+	/// from the parent schema for the layer's English one; see <see cref="InheritedSchemaTitle"/>.
+	/// </summary>
+	private (string Title, string Description) ResolveOwnTitles(EntityDesignSchemaDto schema, string cultureName,
+		int timeoutMilliseconds) {
+		IReadOnlyDictionary<string, string> ownCaption = ToCultureMap(schema.Caption);
+		IReadOnlyDictionary<string, string> ownDescription = ToCultureMap(schema.Description);
+		Guid parentUId = schema.ParentSchema?.UId ?? Guid.Empty;
+		bool mayCarryParentTitles = !schema.ExtendParent && parentUId != Guid.Empty
+			&& (InheritedSchemaTitle.NeedsParent(ownCaption, cultureName)
+				|| InheritedSchemaTitle.NeedsParent(ownDescription, cultureName));
+		RuntimeEntitySchemaTitles parent = mayCarryParentTitles ? TryReadTitles(parentUId, timeoutMilliseconds) : null;
+		return (
+			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption,
+				InheritedSchemaTitle.ResolveCulture(ownCaption, parent?.Caption, cultureName)),
+			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description,
+				InheritedSchemaTitle.ResolveCulture(ownDescription, parent?.Description, cultureName)));
+	}
+
+	private static IReadOnlyDictionary<string, string> ToCultureMap(IEnumerable<LocalizableStringDto> values) =>
+		InheritedSchemaTitle.ToCultureMap((values ?? [])
+			.Select(value => new KeyValuePair<string, string>(value.CultureName, value.Value)));
+
+	/// <summary>
+	/// The parent's titles, or <c>null</c> when they cannot be read: they only refine the layer's titles, so a
+	/// failed read must not fail the layer's read.
+	/// </summary>
+	private RuntimeEntitySchemaTitles TryReadTitles(Guid schemaUId, int timeoutMilliseconds) {
+		try {
+			return _runtimeEntitySchemaReader.GetTitlesByUId(schemaUId, timeoutMilliseconds);
+		}
+		catch (Exception) {
+			return null;
+		}
 	}
 
 	/// <summary>

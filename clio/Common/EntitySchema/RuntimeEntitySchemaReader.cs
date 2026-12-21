@@ -29,7 +29,19 @@ public interface IRuntimeEntitySchemaReader {
 	/// <param name="requestTimeoutMilliseconds">HTTP timeout in milliseconds.</param>
 	/// <param name="cultureName">Preferred culture, for example <c>uk-UA</c>.</param>
 	/// <returns>A rich runtime schema result with schema-level and column-level metadata.</returns>
+	/// <remarks>
+	/// A title or description in <paramref name="cultureName"/> that the site copied from the parent schema is
+	/// skipped for the <c>en-US</c> one, which costs one read of the parent; see <see cref="InheritedSchemaTitle"/>.
+	/// </remarks>
 	RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName);
+
+	/// <summary>
+	/// Reads the titles and descriptions a schema stores in every culture, by its UId. One request, no retries.
+	/// </summary>
+	/// <param name="schemaUId">Creatio entity schema UId.</param>
+	/// <param name="requestTimeoutMilliseconds">HTTP timeout in milliseconds.</param>
+	/// <exception cref="InvalidOperationException">Creatio did not return the schema.</exception>
+	RuntimeEntitySchemaTitles GetTitlesByUId(Guid schemaUId, int requestTimeoutMilliseconds);
 }
 
 /// <summary>
@@ -141,15 +153,47 @@ internal sealed class RuntimeEntitySchemaReader(
 	IServiceUrlBuilder serviceUrlBuilder)
 	: IRuntimeEntitySchemaReader {
 
-	// This reader intentionally supports only Name-based RuntimeEntitySchemaRequest reads.
-	// It does not replace the by-UId designer path used by RemoteEntitySchemaDesignerClient.
+	// The schema itself is read by name; a read by UId serves only the parent's titles. It does not replace the
+	// by-UId designer path used by RemoteEntitySchemaDesignerClient.
 	public RuntimeEntitySchemaResult GetByName(string schemaName) => GetByName(schemaName, System.Threading.Timeout.Infinite);
 
 	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds) =>
 		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds);
 
-	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName) =>
-		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds, cultureName);
+	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName) {
+		RuntimeEntitySchemaPayloadDto schema = ReadByName(applicationClient, serviceUrlBuilder, schemaName,
+			requestTimeoutMilliseconds);
+		IReadOnlyDictionary<string, string> ownCaption = ToCultureMap(schema.Caption);
+		IReadOnlyDictionary<string, string> ownDescription = ToCultureMap(schema.Description);
+		bool mayCarryParentTitles = !schema.ExtendParent && schema.ParentUId != Guid.Empty
+			&& (InheritedSchemaTitle.NeedsParent(ownCaption, cultureName)
+				|| InheritedSchemaTitle.NeedsParent(ownDescription, cultureName));
+		RuntimeEntitySchemaTitles? parent = mayCarryParentTitles
+			? TryGetTitlesByUId(schema.ParentUId, requestTimeoutMilliseconds)
+			: null;
+		return Map(schema, schemaName, cultureName,
+			InheritedSchemaTitle.ResolveCulture(ownCaption, parent?.Caption, cultureName),
+			InheritedSchemaTitle.ResolveCulture(ownDescription, parent?.Description, cultureName));
+	}
+
+	public RuntimeEntitySchemaTitles GetTitlesByUId(Guid schemaUId, int requestTimeoutMilliseconds) {
+		RuntimeEntitySchemaPayloadDto schema = ReadPayload(applicationClient, serviceUrlBuilder,
+			new RuntimeEntitySchemaByUIdRequestDto(schemaUId), schemaUId.ToString(), requestTimeoutMilliseconds);
+		return new RuntimeEntitySchemaTitles(ToCultureMap(schema.Caption), ToCultureMap(schema.Description));
+	}
+
+	/// <summary>
+	/// The parent's titles, or <c>null</c> when they cannot be read: they only refine the object's titles, so a
+	/// failed read must not fail the object's read.
+	/// </summary>
+	private RuntimeEntitySchemaTitles? TryGetTitlesByUId(Guid schemaUId, int requestTimeoutMilliseconds) {
+		try {
+			return GetTitlesByUId(schemaUId, requestTimeoutMilliseconds);
+		}
+		catch (Exception) {
+			return null;
+		}
+	}
 
 	/// <summary>
 	/// The by-name read itself, for a caller that already holds the client and URL builder of its target per call
@@ -160,24 +204,41 @@ internal sealed class RuntimeEntitySchemaReader(
 	internal static RuntimeEntitySchemaResult Read(IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds,
 		string cultureName = EntitySchemaDesignerSupport.DefaultCultureName) {
+		RuntimeEntitySchemaPayloadDto schema = ReadByName(applicationClient, serviceUrlBuilder, schemaName,
+			requestTimeoutMilliseconds);
+		return Map(schema, schemaName, cultureName, cultureName, cultureName);
+	}
+
+	private static RuntimeEntitySchemaPayloadDto ReadByName(IApplicationClient applicationClient,
+		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds) {
 		if (string.IsNullOrWhiteSpace(schemaName)) {
 			throw new InvalidOperationException("Schema name is required.");
 		}
+		return ReadPayload(applicationClient, serviceUrlBuilder, new RuntimeEntitySchemaRequestDto(schemaName),
+			schemaName, requestTimeoutMilliseconds);
+	}
 
+	private static RuntimeEntitySchemaPayloadDto ReadPayload<TRequest>(IApplicationClient applicationClient,
+		IServiceUrlBuilder serviceUrlBuilder, TRequest request, string schemaLabel, int requestTimeoutMilliseconds) {
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.RuntimeEntitySchemaRequest);
-		string requestBody = JsonSerializer.Serialize(
-			new RuntimeEntitySchemaRequestDto(schemaName),
-			RuntimeEntitySchemaJson.RequestOptions);
+		string requestBody = JsonSerializer.Serialize(request, RuntimeEntitySchemaJson.RequestOptions);
 		string responseJson = applicationClient.ExecutePostRequest(url, requestBody, requestTimeoutMilliseconds, 1, 1);
 		RuntimeEntitySchemaResponseDto? response = JsonSerializer.Deserialize<RuntimeEntitySchemaResponseDto>(
 			responseJson,
 			RuntimeEntitySchemaJson.Options);
 		if (response?.Success != true || response.Schema is null) {
 			throw new InvalidOperationException(
-				response?.ErrorInfo?.Message ?? $"Runtime schema '{schemaName}' was not returned by Creatio.");
+				response?.ErrorInfo?.Message ?? $"Runtime schema '{schemaLabel}' was not returned by Creatio.");
 		}
+		return response.Schema;
+	}
 
-		RuntimeEntitySchemaPayloadDto schema = response.Schema;
+	/// <summary>
+	/// Maps a runtime payload; column titles follow <paramref name="cultureName"/>, the schema's own title and
+	/// description the cultures resolved for them.
+	/// </summary>
+	private static RuntimeEntitySchemaResult Map(RuntimeEntitySchemaPayloadDto schema, string schemaName,
+		string cultureName, string captionCultureName, string descriptionCultureName) {
 		List<RuntimeEntitySchemaColumnResult> columns = schema.Columns?.Items?.Values
 			.Select(column => new RuntimeEntitySchemaColumnResult(
 				column.UId,
@@ -209,8 +270,8 @@ internal sealed class RuntimeEntitySchemaReader(
 			ResolvePrimaryDisplayColumnName(schema, columns),
 			schema.PrimaryDisplayColumnUId,
 			columns,
-			Caption: GetLocalizedValue(schema.Caption, cultureName),
-			Description: GetLocalizedValue(schema.Description, cultureName),
+			Caption: GetLocalizedValue(schema.Caption, captionCultureName),
+			Description: GetLocalizedValue(schema.Description, descriptionCultureName),
 			ParentUId: schema.ParentUId == Guid.Empty ? null : schema.ParentUId,
 			ExtendParent: schema.ExtendParent,
 			IsDBView: schema.IsDBView,
@@ -274,6 +335,12 @@ internal sealed class RuntimeEntitySchemaReader(
 			?? localizedValue.EnumerateObject().Select(property => GetText(property.Value)).FirstOrDefault(text => text is not null);
 	}
 
+	private static IReadOnlyDictionary<string, string> ToCultureMap(JsonElement localizedValue) =>
+		InheritedSchemaTitle.ToCultureMap(localizedValue.ValueKind == JsonValueKind.Object
+			? localizedValue.EnumerateObject()
+				.Select(property => new KeyValuePair<string, string>(property.Name, GetText(property.Value)))
+			: []);
+
 	private static string? GetCultureText(JsonElement localizedValue, string cultureName) =>
 		TryGetPropertyIgnoreCase(localizedValue, cultureName, out JsonElement value) ? GetText(value) : null;
 
@@ -313,6 +380,9 @@ internal sealed class RuntimeEntitySchemaReader(
 		RuntimeEntitySchemaErrorInfoDto? ErrorInfo);
 
 	private sealed record RuntimeEntitySchemaRequestDto(string Name);
+
+	private sealed record RuntimeEntitySchemaByUIdRequestDto(
+		[property: System.Text.Json.Serialization.JsonPropertyName("uId")] Guid UId);
 
 	private sealed record RuntimeEntitySchemaErrorInfoDto(string? Message);
 
