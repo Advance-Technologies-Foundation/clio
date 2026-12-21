@@ -112,7 +112,7 @@ internal static class ProcessDigest {
 	/// <summary>
 	/// A short content checksum of the graph: 12 hex characters of SHA-256 over the compact JSON of everything
 	/// except the version-family facts and tracing state, a timer start's live scheduler state (<c>timer.scheduled</c>),
-	/// the schema's own name and UId, every member named <c>uid</c> (element
+	/// the schema's own name and UId, every member named <c>uid</c> and the <c>ModifiedInSchemaUId</c> stamp inside a value stored as text (element
 	/// and parameter identities), the diagram layout, and the culture-resolved text clio reports as its own members
 	/// (captions, descriptions, flow labels, display values, result captions, page and email texts - see
 	/// <c>LocalizedMembers</c>). A constant inside an element parameter's <c>value</c> is still hashed as read.
@@ -528,11 +528,19 @@ internal static class ProcessDigest {
 	// Identities name the schema read, not what it does. On the measured stand a version keeps the element and
 	// parameter UIds of its source (and the [#...[Parameter:{uid}]#] macros in mapped values with them), so this
 	// is defensive: a server that re-minted them would otherwise mark every element of a new version as changed.
+	// A value serialised as text also carries the provenance stamp of the schema that wrote it
+	// (ModifiedInSchemaUId, inside a Set column values list for one): "Save new version" re-stamps it with the new
+	// version's UId, so it is blanked as well, or an untouched element is reported as changed (APD-21215).
 	private static void StripIdentities(JsonNode node) {
 		switch (node) {
 			case JsonObject obj:
 				obj.Remove("uid");
 				foreach (KeyValuePair<string, JsonNode> member in obj.ToList()) {
+					if (member.Value is JsonValue value && value.TryGetValue(out string text)
+						&& text.Contains(ProvenanceStampMember, StringComparison.Ordinal)) {
+						obj[member.Key] = WithoutProvenanceStamp(text);
+						continue;
+					}
 					StripIdentities(member.Value);
 				}
 				break;
@@ -543,6 +551,16 @@ internal static class ProcessDigest {
 				break;
 		}
 	}
+
+	private const string ProvenanceStampMember = "ModifiedInSchemaUId";
+
+	// The stamp sits in JSON nested as text one or more levels deep, so its quotes come escaped any number of times.
+	private static readonly System.Text.RegularExpressions.Regex ProvenanceStamp = new(
+		@"(ModifiedInSchemaUId\\*""\s*:\s*\\*"")[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",
+		System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+		TimeSpan.FromSeconds(1));
+
+	internal static string WithoutProvenanceStamp(string text) => ProvenanceStamp.Replace(text, "$1");
 
 	// Keyed by name; a name that repeats (it should not) keeps its first entry, so the diff stays defined.
 	private static Dictionary<string, (string Label, string Content)> Keyed<T>(IEnumerable<T> items,
