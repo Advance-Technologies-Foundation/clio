@@ -249,4 +249,27 @@ public sealed class PageSchemaMetadataHelperTests
 		row.Should().BeNull(because: "no row exists for the requested name");
 		error.Should().Be("Schema 'UsrPage' not found", because: "the caller reports which page name was not found");
 	}
+
+	[Test]
+	[Description("Ends the dependency walk on a cycle and still returns every package the cycle reaches.")]
+	public void PackageReach_ShouldStop_WhenTheDependenciesFormACycle() {
+		// Act
+		var reach = PageSchemaMetadataHelper.PackageReach("UsrApp",
+			[("UsrApp", "CrtOrder"), ("CrtOrder", "CrtBase"), ("CrtBase", "UsrApp")]);
+
+		// Assert
+		reach.Should().BeEquivalentTo(["UsrApp", "CrtOrder", "CrtBase"], because: "a cycle must not loop or drop a package");
+	}
+
+	[Test]
+	[Description("Matches package names case-insensitively, as Creatio does, and reaches a shared dependency once.")]
+	public void PackageReach_ShouldIgnoreCase_AndReachASharedDependencyOnce() {
+		// Act
+		var reach = PageSchemaMetadataHelper.PackageReach("usrapp",
+			[("UsrApp", "CrtOrder"), ("UsrApp", "CrtSales"), ("crtorder", "CrtBase"), ("CrtSales", "crtbase")]);
+
+		// Assert
+		reach.Should().HaveCount(4, because: "the diamond's shared base package counts once");
+		reach.Should().Contain("CRTBASE", because: "the reach is compared without case");
+	}
 }
