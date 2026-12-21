@@ -305,6 +305,31 @@ public sealed class TriggerSmokeRunnerTests {
 	}
 
 	[Test]
+	[Description("A sub-process of a newer version's run is attributed by the family root's code: its own code and "
+		+ "family differ from `process`, and only the run its RootId names belongs to the family (APD-21214).")]
+	public void Run_Should_Attribute_A_Sub_Process_Of_A_Newer_Versions_Run_By_The_Family_Root_Code() {
+		// Arrange
+		const string rootRunId = "7f0d6a52-3c1e-4b7a-9d25-6e8f1a2b3c4d";
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		// The first read asks for the sub-process run, the second for the root run its RootId names.
+		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("FamilyCode")), Arg.Any<int>(),
+				Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => call.ArgAt<string>(1).Contains(rootRunId)
+				? "{\"success\":true,\"rows\":[{\"Id\":\"" + rootRunId + "\",\"Code\":\"UsrRequestHandlingCustom1\","
+					+ "\"FamilyCode\":\"UsrRequestHandling\",\"RootId\":\"" + rootRunId + "\"}]}"
+				: "{\"success\":true,\"rows\":[{\"Id\":\"" + RunId + "\",\"Code\":\"UsrNotify\","
+					+ "\"FamilyCode\":\"\",\"RootId\":\"" + rootRunId + "\"}]}");
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the sub-process belongs to a run of the family's active version");
+		result.Processes.Should().ContainSingle(because: "the root run's family code matches `process`");
+		result.Unrelated.Should().BeEmpty(because: "a sub-process of the family's run is not unrelated");
+	}
+
+	[Test]
 	[Description("A run whose own code and family root's code both differ from `process` stays unrelated.")]
 	public void Run_Should_Not_Attribute_A_Run_Of_Another_Family() {
 		// Arrange

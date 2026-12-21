@@ -185,45 +185,56 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		string suffix = Guid.NewGuid().ToString("N")[..12];
 		string rootCode = $"UsrClioSmokeFamily{suffix}";
 		string namePrefix = $"clio-family-{suffix}";
-		await EnsureSignalProcessAsync(arrange, environmentName, rootCode, namePrefix);
-		string saved = await ClioRunTextAsync(arrange, "modify-business-process-as-new-version",
-			new Dictionary<string, object?> {
-				["environment-name"] = environmentName, ["process-name"] = rootCode, ["package-name"] = "Custom",
-				["operations"] = "[]"
-			});
-		// The platform composes the version's name (root + package + number, a prefix maybe prepended): read it back.
-		System.Text.RegularExpressions.Match created =
-			System.Text.RegularExpressions.Regex.Match(saved, @"Version \d+ '([^']+)' created");
-		created.Success.Should().BeTrue(because: "the arrange needs the new version saved: " + saved);
-		string versionCode = created.Groups[1].Value;
-		string activated = await ClioRunTextAsync(arrange, "set-active-business-process-version",
-			new Dictionary<string, object?> { ["environment-name"] = environmentName, ["version-name"] = versionCode });
-		activated.Should().Contain("is now the actual one", because: "the arrange needs the new version active: " + activated);
-
-		// Act
-		JsonElement response = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}",
-			process: rootCode);
-		string? activityId = FindActivityId(response);
+		// Deleted in finally, newest first: the version before its root.
+		List<string> builtProcesses = [];
+		string? activityId = null;
 		try {
+			await EnsureSignalProcessAsync(arrange, environmentName, rootCode, namePrefix);
+			builtProcesses.Add(rootCode);
+			CallToolResult saved = await ClioRunAsync(arrange, "modify-business-process-as-new-version",
+				new Dictionary<string, object?> {
+					["environment-name"] = environmentName, ["process-name"] = rootCode, ["package-name"] = "Custom",
+					["operations"] = "[]"
+				});
+			// The platform composes the version's name (root + package + number, a prefix maybe prepended): read it back.
+			string versionCode = ProcessDesignerE2EArrange.CreatedVersionName(saved);
+			builtProcesses.Add(versionCode);
+			string activated = TextOf(await ClioRunAsync(arrange, "set-active-business-process-version",
+				new Dictionary<string, object?> { ["environment-name"] = environmentName, ["version-name"] = versionCode }));
+			activated.Should().Contain("is now the actual one", because: "the arrange needs the new version active: " + activated);
+
+			// Act
+			JsonElement response = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}",
+				process: rootCode);
+			activityId = FindActivityId(response);
+
 			// Assert
 			response.GetProperty("success").GetBoolean().Should().BeTrue(because: response.ToString());
 			response.GetProperty("processes").EnumerateArray().Should().ContainSingle(
 				because: "the run of the active version belongs to the family the root's code names");
 		}
 		finally {
-			if (activityId is not null) {
-				await DeleteAsync(arrange, environmentName, activityId);
+			try {
+				if (activityId is not null) {
+					await DeleteAsync(arrange, environmentName, activityId);
+				}
+			}
+			finally {
+				for (int index = builtProcesses.Count - 1; index >= 0; index--) {
+					await ProcessDesignerE2ESupport.DeleteProcessAsync(environmentName, builtProcesses[index]);
+				}
 			}
 		}
 	}
 
-	private static async Task<string> ClioRunTextAsync(ArrangeContext arrange, string command,
-		Dictionary<string, object?> args) {
-		CallToolResult result = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
+	private static async Task<CallToolResult> ClioRunAsync(ArrangeContext arrange, string command,
+		Dictionary<string, object?> args) =>
+		await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
 			new Dictionary<string, object?> { ["command"] = command, ["args"] = args },
 			arrange.CancellationTokenSource.Token);
-		return string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
-	}
+
+	private static string TextOf(CallToolResult result) =>
+		string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
 
 	private static async Task<JsonElement> RunAsync(ArrangeContext arrange, string environmentName, string name,
 		int timeout = 15, string? process = null) {
