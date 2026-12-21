@@ -366,14 +366,16 @@ a package you name. `--parent-schema-uid`, `--parent-package-name` and `--parent
 `parent-schema-uid`, `parent-package-name`, `parent-checksum`), together with `--target-package-uid`,
 make that create guarded: the replacing schema is created only while the layer it replaces — the top
 layer of the page — is still that UId in that package with that checksum, and the target package
-depends on that package, directly or through other packages (otherwise the new layer would rank below
-the parent instead of replacing it). Read those values with `get-page --schema-uid --package-name` for the layer.
+ranks above that package in the package hierarchy (`SysPackage.HierarchyLevel`, the order the platform
+stacks the layers of a page in; otherwise the new layer would rank below the parent instead of replacing it).
+A package that depends on the parent's package always ranks above it; `Custom` usually does too, without
+depending on it. Read those values with `get-page --schema-uid --package-name` for the layer.
 
 | Situation | Result |
 |---|---|
 | Parent identity and checksum match, the target package holds no layer | the replacing schema is created with the body; `savedSchemaUId`, `savedPackageUId`, `savedPackageName`, `newChecksum` name it |
 | Another layer is now the top layer | `conflict`, `parent-changed`, nothing written |
-| The target package does not depend on the parent's package, or its dependencies cannot be read | `conflict`, `parent-changed` with `targetPackageName`, nothing written |
+| The target package does not rank above the parent's package (`HierarchyLevel`), or a level cannot be read | `conflict`, `parent-changed` with `targetPackageName`, nothing written |
 | The parent's checksum differs | `conflict`, `parent-checksum-mismatch`, nothing written |
 | The parent's checksum is blank or cannot be read | `conflict`, `parent-checksum-unavailable`, nothing written (fails closed, like the guarded `delete-schema`) |
 | The target package already holds a layer of the page | `conflict`, `schema-created-externally`, nothing written |

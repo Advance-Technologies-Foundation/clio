@@ -1,7 +1,6 @@
 namespace Clio.Tests.Command;
 
 using Clio.Command;
-using System.Linq;
 using Clio.Common;
 using FluentAssertions;
 using NSubstitute;
@@ -28,7 +27,8 @@ public sealed class PageReplacingParentGuardTests {
 		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetPackageProperties).Returns(PackagePropertiesUrl);
 		_guard = new PageReplacingParentGuard(_applicationClient, serviceUrlBuilder);
 		StubTargetPackageName(TargetPackage);
-		StubDependencies((TargetPackage, ParentPackage));
+		StubLevel(TargetPackage, 200);
+		StubLevel(ParentPackage, 100);
 	}
 
 	private void StubTargetPackageName(string name) =>
@@ -36,19 +36,19 @@ public sealed class PageReplacingParentGuardTests {
 				Arg.Any<int>())
 			.Returns(name is null ? "" : "{\"success\": true, \"package\": {\"name\": \"" + name + "\"}}");
 
-	private void StubDependencies(params (string Package, string DependsOn)[] dependencies) {
-		string rows = string.Join(",", dependencies.Select(d =>
-			$$"""{"PackageName": "{{d.Package}}", "DependsOnPackageName": "{{d.DependsOn}}"}"""));
-		StubDependenciesAnswer($$"""{"success": true, "rows": [{{rows}}]}""");
-	}
+	private void StubLevel(string package, int? level) =>
+		StubLevelAnswer(package, level is null
+			? """{"success": true, "rows": [{"HierarchyLevel": null}]}"""
+			: $$"""{"success": true, "rows": [{"HierarchyLevel": {{level}}}]}""");
 
-	private void StubDependenciesAnswer(string json) =>
-		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(body => body.Contains("SysPackageDependency")),
+	private void StubLevelAnswer(string package, string json) =>
+		_applicationClient.ExecutePostRequest(SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("HierarchyLevel") && body.Contains($"\"{package}\"", System.StringComparison.OrdinalIgnoreCase)),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(json);
 
 	private void StubParentRow(string json) =>
-		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(body => !body.Contains("SysPackageDependency")),
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(body => !body.Contains("HierarchyLevel")),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(json);
 
@@ -143,53 +143,61 @@ public sealed class PageReplacingParentGuardTests {
 	}
 
 	[Test]
-	[Description("The target reaches the parent's package only through another package, so the guard lets the create go on.")]
-	public void Check_ShouldReturnNull_WhenTheTargetDependsOnTheParentPackageTransitively() {
+	[Description("Custom depends on CrtCore only yet ranks above the parent's package (retest of ENG-109662), so the guard lets the create go on: the rank, not a dependency, decides the layer order.")]
+	public void Check_ShouldReturnNull_WhenTheTargetRanksAboveTheParentWithoutDependingOnIt() {
 		// Arrange
+		StubTargetPackageName("Custom");
+		StubLevel("Custom", 317);
+		StubLevel(ParentPackage, 298);
 		StubParentRow("""{"success": true, "rows": [{"Checksum": "parent-sum"}]}""");
-		StubDependencies((TargetPackage, "UsrMiddle"), ("usrmiddle", "crtbase"), ("UsrMiddle", TargetPackage));
 
 		// Act
 		PageConflictDetails refusal = _guard.Check(Options(), Parent());
 
 		// Assert
-		refusal.Should().BeNull(because: "a dependency through other packages still ranks the new layer above the parent");
+		refusal.Should().BeNull(because: "a layer in a package with a higher HierarchyLevel ranks above the parent");
 	}
 
-	[Test]
-	[Description("The parent sits in a package the target does not depend on (reopen of ENG-109662), so the create is refused as parent-changed before any checksum is read.")]
-	public void Check_ShouldRefuseAsParentChanged_WhenTheTargetDoesNotDependOnTheParentPackage() {
+	[TestCase(159, 160, TestName = "lower level (B under D)")]
+	[TestCase(160, 160, TestName = "equal level")]
+	[Description("The target ranks below or level with the parent's package (reopen of ENG-109662: B under D), so the create is refused as parent-changed before any checksum is read.")]
+	public void Check_ShouldRefuseAsParentChanged_WhenTheTargetDoesNotRankAboveTheParentPackage(int targetLevel,
+		int parentLevel) {
 		// Arrange
+		StubLevel(TargetPackage, targetLevel);
+		StubLevel(ParentPackage, parentLevel);
 		StubParentRow("""{"success": true, "rows": [{"Checksum": "parent-sum"}]}""");
-		StubDependencies((TargetPackage, "UsrBase"), ("UsrBase", "CrtCore"), (ParentPackage, TargetPackage));
 
 		// Act
 		PageConflictDetails refusal = _guard.Check(Options(), Parent());
 
 		// Assert
 		refusal.Reason.Should().Be(PageConflictReasons.ParentChanged,
-			because: "a layer saved in the target would rank below the parent instead of replacing it");
-		refusal.TargetPackageName.Should().Be(TargetPackage, because: "the refusal names the package that lacks the dependency");
+			because: "a layer saved in the target would not rank above the parent");
+		refusal.TargetPackageName.Should().Be(TargetPackage, because: "the refusal names the package that ranks too low");
 		refusal.ExpectedPackageName.Should().Be(ParentPackage, because: "the refusal names the parent's package");
-		PageReplacingParentRules.DescribeRefusal("Contacts_FormPage", refusal).Should().Contain("does not depend",
+		PageReplacingParentRules.DescribeRefusal("Contacts_FormPage", refusal).Should().Contain("does not rank above",
 			because: "the message explains the cause instead of naming the same layer as expected and actual");
 		_applicationClient.DidNotReceive().ExecutePostRequest(SelectQueryUrl,
 			Arg.Is<string>(body => body.Contains(ParentUId)), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
-	[TestCase("""{"success": false}""")]
-	[TestCase("")]
-	[Description("The package dependencies cannot be read, so the guard fails closed and refuses the create as parent-changed.")]
-	public void Check_ShouldRefuseAsParentChanged_WhenTheDependenciesCannotBeRead(string answer) {
+	[TestCase("target", """{"success": false}""", TestName = "target query fails")]
+	[TestCase("target", "", TestName = "target answer empty")]
+	[TestCase("target", """{"success": true, "rows": []}""", TestName = "target not found")]
+	[TestCase("parent", """{"success": true, "rows": [{"HierarchyLevel": null}]}""", TestName = "parent level null")]
+	[TestCase("parent", """{"success": true, "rows": [{"HierarchyLevel": "high"}]}""", TestName = "parent level not a number")]
+	[Description("A package level cannot be read, so the guard fails closed and refuses the create as parent-changed.")]
+	public void Check_ShouldRefuseAsParentChanged_WhenALevelCannotBeRead(string package, string answer) {
 		// Arrange
+		StubLevelAnswer(package == "target" ? TargetPackage : ParentPackage, answer);
 		StubParentRow("""{"success": true, "rows": [{"Checksum": "parent-sum"}]}""");
-		StubDependenciesAnswer(answer);
 
 		// Act
 		PageConflictDetails refusal = _guard.Check(Options(), Parent());
 
 		// Assert
-		refusal.Reason.Should().Be(PageConflictReasons.ParentChanged, because: "an unverifiable dependency must not let the create go on");
+		refusal.Reason.Should().Be(PageConflictReasons.ParentChanged, because: "an unverifiable rank must not let the create go on");
 	}
 
 	[Test]
@@ -203,7 +211,7 @@ public sealed class PageReplacingParentGuardTests {
 		PageConflictDetails refusal = _guard.Check(Options(), Parent());
 
 		// Assert
-		refusal.Reason.Should().Be(PageConflictReasons.ParentChanged, because: "the dependency of an unknown package cannot be verified");
+		refusal.Reason.Should().Be(PageConflictReasons.ParentChanged, because: "the rank of an unknown package cannot be verified");
 		refusal.TargetPackageName.Should().Be(Options().TargetPackageUId, because: "the UId is all the caller can recognize");
 	}
 

@@ -441,7 +441,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 
 		RuntimeEntitySchemaResult schema = ReadMergedRuntimeSchema(options.SchemaName.Trim(),
-			cultureName: ResolveProfileCulture(options));
+			cultureName: ResolveProfileCulture(options), resolveCopiedTitles: false);
 		RuntimeEntitySchemaColumnResult? runtimeColumn = schema.Columns.FirstOrDefault(column =>
 			string.Equals(column.Name, options.ColumnName.Trim(), StringComparison.OrdinalIgnoreCase));
 		if (runtimeColumn is null) {
@@ -620,10 +620,15 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			.Select(column => MapSchemaPropertyColumn(column, "own", cultureName))
 			.Concat(inheritedColumns.Select(column => MapSchemaPropertyColumn(column, InheritedColumnSource, cultureName)))
 			.ToList();
+		(string title, string description) = options.UseProfileCulture
+			? ResolveOwnTitles(schema, cultureName,
+				options.RuntimeReadTimeoutMilliseconds ?? ParentTitlesReadTimeoutMilliseconds)
+			: (EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, cultureName),
+				EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, cultureName));
 		return new EntitySchemaPropertiesInfo(
 			schema.Name,
-			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, cultureName),
-			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, cultureName),
+			title,
+			description,
 			schema.Package?.Name ?? package.Descriptor.Name,
 			schema.ParentSchema?.Name,
 			schema.ExtendParent,
@@ -646,6 +651,28 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			columns,
 			schema.PrimaryColorColumn?.Name);
 	}
+
+	/// <summary>
+	/// The package layer's title and description in <paramref name="cultureName"/>, skipping a value the site copied
+	/// from the parent schema for the layer's English one; see <see cref="InheritedSchemaTitle"/>.
+	/// </summary>
+	// The parent read only refines the titles, so a slow site must not hold up a read that needed no runtime call.
+	private const int ParentTitlesReadTimeoutMilliseconds = 10_000;
+
+	private (string Title, string Description) ResolveOwnTitles(EntityDesignSchemaDto schema, string cultureName,
+		int timeoutMilliseconds) {
+		(string captionCulture, string descriptionCulture) = InheritedSchemaTitle.ResolveCultures(
+			ToCultureMap(schema.Caption), ToCultureMap(schema.Description), schema.ExtendParent,
+			schema.ParentSchema?.UId ?? Guid.Empty, cultureName,
+			parentUId => _runtimeEntitySchemaReader.TryGetTitlesByUId(parentUId, timeoutMilliseconds));
+		return (
+			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, captionCulture),
+			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, descriptionCulture));
+	}
+
+	private static IReadOnlyDictionary<string, string> ToCultureMap(IEnumerable<LocalizableStringDto> values) =>
+		InheritedSchemaTitle.ToCultureMap((values ?? [])
+			.Select(value => new KeyValuePair<string, string>(value.CultureName, value.Value)));
 
 	/// <summary>
 	/// Builds the effective (merged) schema properties snapshot that unions columns from every package layer,
@@ -725,7 +752,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// ("unknown") so the merged read itself still succeeds; an expired session is not swallowed.
 	/// </remarks>
 	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options) =>
-		ReadEffectiveUseLiveEditing(schemaUId, options, IsBestEffortReadFailure);
+		ReadEffectiveUseLiveEditing(schemaUId, options, BestEffortReadFailure.Is);
 
 	/// <summary>
 	/// Performs the full-hierarchy read behind <see cref="ResolveEffectiveUseLiveEditing"/>, degrading to
@@ -766,11 +793,11 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// without the <c>BaseTool</c> catch-all, so all realistic failure types are normalized here.
 	/// </remarks>
 	private RuntimeEntitySchemaResult ReadMergedRuntimeSchema(string schemaName, int? timeoutMilliseconds = null,
-		string? cultureName = null) {
+		string? cultureName = null, bool resolveCopiedTitles = true) {
 		try {
 			if (cultureName is not null) {
 				return _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds ?? System.Threading.Timeout.Infinite,
-					cultureName);
+					cultureName, resolveCopiedTitles);
 			}
 			return timeoutMilliseconds.HasValue
 				? _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds.Value)
@@ -781,21 +808,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or TaskCanceledException) {
 			throw new EntitySchemaDesignerException(exception.Message, exception);
 		}
-	}
-
-	// The string ExecutePostRequest surfaces transport failures and timeouts wrapped in AggregateException, so the
-	// wrapper is unpacked; an expired session anywhere inside it is never treated as an unknown flag.
-	private static bool IsBestEffortReadFailure(Exception exception) {
-		if (exception is AggregateException aggregate) {
-			IReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
-			return inner.Count > 0 && inner.All(IsBestEffortReadFailure);
-		}
-		return exception is not SessionExpiredServiceResponseException
-			and (InvalidOperationException
-				or HttpRequestException
-				or TaskCanceledException
-				or JsonException
-				or Newtonsoft.Json.JsonException);
 	}
 
 	private static EntitySchemaPropertyColumnInfo MapRuntimePropertyColumn(RuntimeEntitySchemaColumnResult column) {
