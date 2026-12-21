@@ -204,6 +204,50 @@ public sealed class CompileStatusToolTests {
 		response.Note.Should().Contain("without a compile verdict", because: "the verdict is unconfirmed");
 	}
 
+	[Test]
+	[Description("A finished compile past the response deadline answers from the registry: its verdict is known, so the environment's history is not read.")]
+	public void GetStatus_Should_SkipHistory_WhenAnOverdueCompileHasFinished() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-11));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", packageName: "Custom");
+		registry.Finish(operation.OperationId, 0, []);
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		ICompilationHistoryReader reader = GiveHistoryReader(resolver);
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		response.Status.Should().Be("succeeded", because: "the compiler returned its own verdict");
+		response.CompilationHistory.Should().BeNull(because: "a known verdict needs no environment evidence");
+		reader.DidNotReceive().ReadLatest(Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("An ordinary verdict that arrives while an overdue poll reads the history wins over running and is reported as the compiler gave it, without the pending or unconfirmed note.")]
+	public void GetStatus_Should_ReturnTheOrdinaryVerdict_WhenItArrivesDuringTheHistoryRead() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-11));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", "Custom");
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		GiveHistoryReader(resolver).ReadLatest(Arg.Any<int>(), Arg.Any<int>()).Returns(_ => {
+			registry.Finish(operation.OperationId, 0, []);
+			return new CompilationHistoryReading(CheckedUtc, [
+				new CompilationHistoryRow("Terrasoft.Configuration.Dev.csproj", CheckedUtc.AddMinutes(-1), 30, true, [])
+			]);
+		});
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		response.Status.Should().Be("succeeded", because: "the verdict that arrived during the read wins over running");
+		response.ExitCode.Should().Be(0, because: "the compiler's own exit code is reported");
+		response.Note.Should().BeNull(because: "a confirmed verdict carries neither the pending nor the unconfirmed note");
+	}
+
 	private sealed class FixedClock(DateTime utcNow) : TimeProvider {
 		public override DateTimeOffset GetUtcNow() => new(utcNow);
 	}
