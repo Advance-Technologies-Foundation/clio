@@ -170,6 +170,13 @@ public class BundledProcessBuilderPackageTests {
 	/// process, one new source file), and the start count reads an empty manager name as the process schema manager
 	/// and counts a version whose check throws as not started. No request or response member changed, so the two
 	/// security counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.288 with it.</para>
+	/// <para>What 1.6.6.289 carries over 1.6.6.288 is the review of that round: when a run check fails for another
+	/// reason than a missing version, the throw question gives the start count as a lower bound ("at least N", or no
+	/// start part when N is 0) instead of a count that read short; only a setSignal looks its target up by name, a
+	/// target an earlier removeElement removed gets the ordinary refusal, and a setSignal on a wait or throw the same
+	/// batch adds is pointed at that addElement's own block. No source file was added and no request or response
+	/// member changed, so the two security counts stay. The create, modify and modify-as-new-version floor moves to
+	/// 1.6.6.289 with it.</para>
 	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
 	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
 	/// signal names that differ only in letter case all read the waiting count of the one group the database
@@ -333,7 +340,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"6240868B913A36765D3DCB70AAEE2F32A93EAD0FB63B9ED7352DF3809F6CC3B4";
+		"918D6CBCFA64124FD35E9D6E426D53875F2DD8F0BCE7B7942AAF11547781C2E6";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -361,7 +368,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.288";
+	private const string ExpectedArchiveVersion = "1.6.6.289";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -385,7 +392,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "cb823299db63868f5e3601335f369f255a0a7057";
+	private const string ExpectedProducingCommit = "366622a45e3b0c461393054088abe0fbafc8d944";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -411,7 +418,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797862954000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797865823000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -426,7 +433,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797861941000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797865682000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

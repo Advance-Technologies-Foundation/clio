@@ -1614,6 +1614,36 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
+	[Description("setSignal on a signal start an earlier removeElement of the batch removed gets the ordinary refusal")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_AsAnOrdinaryKey_WhenTheBatchRemovedTheTarget() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } },
+			  { "op": "removeElement", "elementName": "Start1" },
+			  { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("is not a key of",
+			because: "the target is gone by then, so nothing asks for a custom-signal start");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the not-buildable sentence answers only a signal start");
+	}
+
+	[Test]
+	[Description("setSignal placed before the addElement of its target leaves a custom signal name to the server, which reads the stored process")]
+	public void Check_Should_LeaveACustomSignalInSetSignal_ToTheServer_WhenItsAddElementComesLater() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } },
+			  { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().BeNull(because: "only earlier operations of the batch tell the target's type");
+	}
+
+	[Test]
 	[Description("setSignal whose target the batch does not add leaves a custom signal name to the server, which reads the stored element's type")]
 	public void Check_Should_LeaveACustomSignalInSetSignal_ToTheServer_WhenTheTargetIsStored() {
 		// Act
@@ -1652,8 +1682,8 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
-	[Description("setSignal on a wait the same batch adds is told that setSignal reconfigures a signal start only")]
-	public void Check_Should_PointSetSignalOnAWait_AtSetElement() {
+	[Description("setSignal on a wait the same batch adds is told to put the name in that addElement's own block")]
+	public void Check_Should_PointSetSignalOnAWaitTheBatchAdds_AtItsAddElement() {
 		// Act
 		ProcessBlockKeyCheckResult result = CheckOperations("""
 			[ { "op": "addElement", "element": { "name": "Wait1", "type": "signalWait", "signalWait": { "name": "UsrS" } } },
@@ -1661,9 +1691,9 @@ public sealed class ProcessBlockKeyCheckTests {
 			""");
 
 		// Assert
-		result.Error.Should().Contain("'setSignal' reconfigures a signalStart only: change a signalWait's signal name "
-			+ "with setElement and its 'signalWait' block ('name')",
-			because: "the wait's name is changed through its own block");
+		result.Error.Should().Contain("'setSignal' reconfigures a signalStart only: this batch adds the signalWait "
+			+ "itself, so put its signal name in that addElement's 'signalWait' block ('name')",
+			because: "the wait this batch adds takes its name in its own block");
 		result.Error.Should().NotContain("names a custom signal",
 			because: "the target is a wait, not a signal start");
 	}

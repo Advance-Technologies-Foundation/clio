@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.288 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.289 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.288 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.289 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -243,9 +243,11 @@ internal static class ProcessBlockKeyCheck {
 		if (owner.Type is null || !OwnNameBlocks.TryGetValue(owner.Type, out (string Block, string What) own)) {
 			return null;
 		}
+		// clio knows a setSignal target's type only when the same batch adds it, so its pointer is the package's
+		// "this batch adds" one; a stored target is the server's to answer.
 		return owner.ViaSetSignal
-			? $" - 'setSignal' reconfigures a signalStart only: change a {own.Block}'s {own.What} with setElement and its "
-				+ $"'{own.Block}' block ('name')"
+			? $" - 'setSignal' reconfigures a signalStart only: this batch adds the {own.Block} itself, so put its "
+				+ $"{own.What} in that addElement's '{own.Block}' block ('name')"
 			: $" - a {own.Block} element takes its {own.What} in its own '{own.Block}' block ('name'), not in 'signal'";
 	}
 
@@ -254,9 +256,9 @@ internal static class ProcessBlockKeyCheck {
 
 	/// <summary>
 	/// Whose <c>signal</c> block the walk is in: an element of a type, or the element a <c>setSignal</c> operation
-	/// targets. <see cref="Known"/> is false for a setSignal whose target no earlier addElement of the batch adds: its
-	/// type is in the stored process, which this check does not read, so the server answers that block's custom signal
-	/// name itself.
+	/// targets. <see cref="Known"/> is false for a setSignal whose target no earlier addElement or removeElement of the
+	/// batch names: its type is in the stored process, which this check does not read, so the server answers that
+	/// block's custom signal name itself. A target an earlier removeElement removed is known and has no type.
 	/// </summary>
 	private readonly record struct SignalOwner(string Type, bool ViaSetSignal, bool Known);
 
@@ -712,6 +714,12 @@ internal static class ProcessBlockKeyCheck {
 			walk.RefuseShape($"{where}: '{ElementKey}' takes the element OBJECT that addElement adds, so a name there "
 				+ $"makes the server fail the whole request. {remedy}");
 		}
+		if (string.Equals(op, "removeElement", StringComparison.OrdinalIgnoreCase)
+			&& (operation[ElementNameKey] as JsonValue)?.TryGetValue(out string removed) == true
+			&& !string.IsNullOrWhiteSpace(removed)) {
+			// Gone for the rest of the batch: a later setSignal on it gets the ordinary refusal, as on the server.
+			walk.AddedElementTypes[removed.Trim()] = null;
+		}
 		if (string.Equals(op, "addElement", StringComparison.OrdinalIgnoreCase)
 			&& operation[ElementKey] is JsonObject element) {
 			string type = TypeToken(element["type"]);
@@ -792,7 +800,10 @@ internal static class ProcessBlockKeyCheck {
 		/// <summary>The owner of the next <c>signal</c> block visited (<see cref="SignalOwner"/>).</summary>
 		internal SignalOwner Owner { get; set; }
 
-		/// <summary>The type tokens of the elements the batch's addElement operations add so far, by trimmed name.</summary>
+		/// <summary>
+		/// The type tokens of the elements the batch's addElement operations add so far, by trimmed name; an element an
+		/// earlier removeElement removed maps to <c>null</c>.
+		/// </summary>
 		internal Dictionary<string, string> AddedElementTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
 		private readonly List<string> _readBacks = [];
 

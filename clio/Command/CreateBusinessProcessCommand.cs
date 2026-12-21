@@ -367,7 +367,10 @@ namespace Clio.Command;
 // Raised to 1.6.6.288 by ENG-92722 for the custom-signal narrowing: only a signal start whose 'signal' block names no
 // record is refused as a custom-signal start; a wait, a throw or a record start that carries a signal name gets the
 // ordinary key refusal, a wait or throw pointed at its own block. ProcessBlockKeyCheck gives the same answers.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.288",
+// Raised to 1.6.6.289 by ENG-92722 for the start-count lower bound: when a run check fails for another reason than a
+// missing version, the throw question says "at least N" processes start on the signal, or leaves the start count out
+// when N is 0, instead of a count that read short; setSignal alone looks its target up by name.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.289",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

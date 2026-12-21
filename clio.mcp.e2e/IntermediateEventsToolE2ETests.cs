@@ -1121,8 +1121,10 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "the code tells the caller this is a question for the user, not a fault to fix");
 			LogText(refused).Should().Contain(signalName, because: "the refusal names the signal the user is asked about");
-			LogText(refused).Should().Contain("enabled process(es) that start on it",
-				because: "the question counts the processes the throw would start, not only the runs waiting for it");
+			LogText(refused).Should().MatchRegex(
+				@"\(\d+ run\(s\) waiting for it now( and (at least )?\d+ enabled process\(es\) that start on it)?\)",
+				because: "the question counts the runs waiting for the signal and the processes the throw would start - "
+					+ "'at least N' when a run check failed, and no start part when that lower bound is 0");
 			ShouldReportNothingApplied(refused, "the create is refused before the build saves anything");
 			LogText(refused).Should().Contain("confirm-signal-throw=true",
 				because: "the refusal names the argument that carries the user's yes");

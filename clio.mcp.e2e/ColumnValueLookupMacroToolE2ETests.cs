@@ -36,10 +36,10 @@ public sealed class ColumnValueLookupMacroToolE2ETests {
 	private const string CreateToolName = CreateBusinessProcessTool.CreateBusinessProcessToolName;
 
 	/// <summary>
-	/// The create/modify floor this clio enforces (1.6.6.288, the intermediate events, the in-place caption rename, their review fixes, the write confirmations, their texts, their rewording, the retest fixes, the custom-signal narrowing). The column-value lookup macros arrived in
+	/// The create/modify floor this clio enforces (1.6.6.289, the intermediate events, the in-place caption rename, their review fixes, the write confirmations, their texts, their rewording, the retest fixes, the custom-signal narrowing, the start-count lower bound). The column-value lookup macros arrived in
 	/// 1.6.6.186, but clio refuses create on a stand below its floor, so a lower pin would fail instead of being Ignored.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.288";
+	private const string MinimumPackageVersion = "1.6.6.289";
 
 	private const string Subject = "column-value lookup macro";
 
