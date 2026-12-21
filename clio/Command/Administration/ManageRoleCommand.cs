@@ -13,7 +13,7 @@ namespace Clio.Command.Administration;
 [Verb("manage-role", HelpText = "Inspect and manage organizational, functional and manager roles.")]
 public sealed class ManageRoleOptions : EnvironmentOptions {
 	/// <summary>Requires the guarded server deletion endpoint only when removing functional associations.</summary>
-	[RequiresPackage("cliogate", "2.0.0.50", Hint = "Run clio install-gate for this environment.")]
+	[RequiresPackage("cliogate", "2.0.0.50", Hint = ClioGateInstallHint.Text)]
 	public bool RequiresAdministrationGate => Action == "remove-functional";
 	/// <summary>Operation to perform.</summary>
 	[Option("action", Required = true, HelpText = "list | create | update | delete | ensure-manager | add-member | remove-member | memberships | members | functional-roles | add-functional | remove-functional")]
