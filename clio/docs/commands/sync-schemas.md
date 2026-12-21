@@ -406,8 +406,8 @@ answers the stored result of its earlier run; `"run-again": true` applies it aga
 [Progress](#progress)). Do **not** hand-compose a catch-up batch
 of only the operations that failed or did not run. When the batch also carries `seed-data` (inline
 `seed-rows` or a standalone `seed-data` op), a whole-batch replay is **only** safe when every seed row
-is `Name`-keyed (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise resubmit
-`resume-plan.operations` instead, because a no-`Name` seed row is not replay-safe.
+carries a `Name` or an `Id` (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise
+resubmit `resume-plan.operations` instead, because a row with neither is inserted again.
 
 ### `outcome` discriminator
 
@@ -472,10 +472,12 @@ A per-column type/shape mismatch that the backend rejects on an explicit `modify
 
 ## Seed Data Replay Contract
 
-Seed-data (`seed-rows`) dedups **by `Name`**. A row is replay-safe only when the target schema has a
-`Name` column AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column)
-are non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay. Re-running a batch whose
-seed rows carry a `Name` skips the already-present rows and creates no duplicates.
+Seed-data (`seed-rows`) binds a row to an existing record instead of inserting it again in two cases:
+the target schema has a `Name` column and a record with the row's `Name` exists, or the row's `Id` is
+already in the table. A row with neither a `Name` nor an `Id` gets a new `Id` and is inserted again
+every time it runs, so seed-data is not replay-safe for such rows. Running a batch again (a changed
+batch, or the same batch with `"run-again": true`) skips the rows already present by `Name` or `Id`
+and creates no duplicates of them.
 
 ## File System Development Mode
 
@@ -639,8 +641,8 @@ A failed operation carries `success: false` and a user-friendly `error`. A durab
 additionally carries `outcome: "collision"`, and a schema collision also `collision-info` (owning package). The safe recovery
 after an ambiguous failure is to fix the real cause (if any) and **re-submit the identical batch** when
 it is schema-only — the convergent ops replay already-applied work as `already-satisfied`/`reconciled`.
-If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row is
-`Name`-keyed, since a no-`Name` seed row is not replay-safe.
+If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row carries a
+`Name` or an `Id`, since a row with neither is inserted again.
 
 ## See Also
 
