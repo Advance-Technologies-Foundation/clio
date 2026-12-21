@@ -296,7 +296,7 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 	[Test]
 	[AllureTag(ToolName)]
 	[AllureName("place-section-in-workplace refuses a live-only role before any write")]
-	[Description("Creates an app and a functional role that no package binds, then places the section in a new workplace with that role and System administrators. Verifies the call is refused before any write, names the live-only role, and creates no workplace.")]
+	[Description("Creates an app and a functional role that no package binds, then places the section in a new workplace with that role and System administrators. Verifies the call is refused before any write with one refusal that names the live-only role and the step that binds it, and creates no workplace.")]
 	public async Task PlaceSectionInWorkplace_Should_Refuse_A_Live_Only_Role_Before_Any_Write() {
 		// Arrange
 		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(10));
@@ -323,8 +323,11 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 			AllureApi.Step("Assert the call is refused before any write", () => {
 				refused.Success.Should().BeFalse(because: "no package binds the functional role");
 				refused.WritesStarted.Should().BeNull(because: "bindability is checked before the first write");
-				refused.Error.Should().Contain("Nothing was written").And.Contain(roleName)
-					.And.Contain("bound in no package", because: "the error names the live-only role and its fix");
+				refused.Error.Should().Contain("Nothing was changed").And.Contain(roleName)
+					.And.Contain("create-data-binding-db",
+						because: "the package-carries-role check refuses the live-only role first and names the step that binds it");
+				refused.Error.Should().NotContain("bound in no package",
+					because: "a role in no package gets one refusal, not a second one from the reach check");
 				refused.Error.Should().NotContain($"'{GrantedRole}'", because: "System administrators is bindable");
 				workplaces.GetProperty("value").GetArrayLength().Should().Be(0,
 					because: "a refusal before any write creates no workplace");
