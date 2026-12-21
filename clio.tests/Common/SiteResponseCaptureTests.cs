@@ -216,4 +216,23 @@ public sealed class SiteResponseCaptureTests {
 		results[1].Status.Should().Be(503);
 	}
 
+	[TestCase(true, true, TestName = "RecordRefusalThatLeftNothing_ShouldCarryTheGivenAdvice_WhenItProves")]
+	[TestCase(false, false, TestName = "RecordRefusalThatLeftNothing_ShouldAdviseReadingBack_WhenItDoesNotProve")]
+	[Description("A refusal that left nothing carries the advice its caller gives, such as asking the user a confirmation question, only when it proves nothing was applied")]
+	public void RecordRefusalThatLeftNothing_ShouldCarryTheGivenAdvice_OnlyWhenItProves(bool declared, bool proves) {
+		// Arrange
+		using SiteResponseCapture.Scope scope = SiteResponseCapture.Begin(soleWriteCall: declared);
+		SiteHttpResponse answer = new(200, "{\"Result\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}");
+
+		// Act
+		SiteResponseCapture.RecordRefusalThatLeftNothing(answer, 1, DataWriteDiagnostic.ConfirmationRequiredAdvice);
+
+		// Assert
+		scope.LastProvesNothingApplied.Should().Be(proves,
+			because: "only the declared sole write sent once can speak for the whole call");
+		scope.LastDiagnostic.RetryAdvice.Should().Be(proves
+				? DataWriteDiagnostic.ConfirmationRequiredAdvice
+				: DataWriteDiagnostic.SiteRefusalUnknownAdvice,
+			because: "a confirmation question asks for the user's yes, not for a fix of the request");
+	}
 }
