@@ -133,6 +133,12 @@ public sealed class SavedListSettingsTests {
 			because: "the page still declares PDS_UsrBestBid as a row attribute and UsrBestBid is still a column of the object");
 		report.Note.Should().Be(string.Join(" ", SavedListSettingsAnalyzer.ReplacedNote,
 			SavedListSettingsAnalyzer.FixNote, SavedListSettingsAnalyzer.NobodyChangedNote));
+		// The text the agent passes on, as the AI Accelerator PR session approved it on 21 Dec 2026.
+		report.Note.Should().StartWith(
+			"The people in replaced set up this list their own way before this change (they sorted it, resized it or "
+			+ "picked its columns), so they still see the old columns instead of the new ones. Each of them gets the "
+			+ "current list by opening the list's settings and choosing \"Restore default settings\"; for a role, an "
+			+ "administrator saves the role's default layout again.");
 	}
 
 	[Test]
@@ -177,6 +183,12 @@ public sealed class SavedListSettingsTests {
 		report.Replaced.Should().BeNull();
 		report.Note.Should().Be(string.Join(" ", SavedListSettingsAnalyzer.BrokenNote,
 			SavedListSettingsAnalyzer.FixNote, SavedListSettingsAnalyzer.NobodyChangedNote));
+		// The text the agent passes on, as the AI Accelerator PR session approved it on 21 Dec 2026.
+		report.Note.Should().StartWith(
+			"The people in broken set up this list their own way earlier (they sorted it, resized it or picked its "
+			+ "columns), and their layout names a column the list can no longer show, so they see \"Column not found\" "
+			+ "there.");
+		report.Note.Should().EndWith("clio changed nobody's settings.");
 	}
 
 	[Test]

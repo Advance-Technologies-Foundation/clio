@@ -153,12 +153,13 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 internal static class SavedListSettingsAnalyzer {
 
 	internal const string BrokenNote =
-		"The people in broken saved their own layout of this list, and it names a column the list can no longer "
-		+ "show, so they see \"Column not found\" there.";
+		"The people in broken set up this list their own way earlier (they sorted it, resized it or picked its "
+		+ "columns), and their layout names a column the list can no longer show, so they see \"Column not found\" "
+		+ "there.";
 
 	internal const string ReplacedNote =
-		"The people in replaced saved their own layout of this list before this change, so they still see the old "
-		+ "columns named for them instead of the new ones.";
+		"The people in replaced set up this list their own way before this change (they sorted it, resized it or "
+		+ "picked its columns), so they still see the old columns instead of the new ones.";
 
 	internal const string FixNote =
 		"Each of them gets the current list by opening the list's settings and choosing \"Restore default "
