@@ -929,7 +929,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the operation, its argument and its family-wide scope are what a caller decides at call time");
 		description.Should().Contain("get-guidance name=process-tracing",
 			because: "the data and volume costs live in the guide, and the contract must route there");
-		description.Should().Contain("this clio requires 1.6.6.284, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
+		description.Should().Contain("this clio requires 1.6.6.290, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 		prompt.Should().Contain("`clearConnections`, or `setTracing`",
 			because: "the prompt's operation list must match its tool's contract");
@@ -1023,7 +1023,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the contract must route the block to the guide that owns it");
 		description.Should().Contain("by caption, record id or (Approval, callCreatioAi) outcome code",
 			because: "a branch from the element selects its status codes, not captions only");
-		description.Should().Contain("this clio requires 1.6.6.284, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
+		description.Should().Contain("this clio requires 1.6.6.290, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("a Call Creatio.ai element is `type:\"callCreatioAi\"` with its",
 			because: "the prompt must match its tool's generic-route refusal");
@@ -1192,5 +1192,43 @@ public class ModifyBusinessProcessToolTests {
 			.And.Contain("confirm-running-instances",
 				because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
 		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("modify-business-process declares its one write, so a refusal the server asks before the save reaches the caller as side-effect none with advice to do what the refusal asks.")]
+	public void ModifyBusinessProcess_Should_Report_No_Side_Effect_When_The_Server_Asks_Before_The_Save() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyBusinessProcessCommand>(Arg.Any<ModifyBusinessProcessOptions>())
+			.Returns(new RefusedBeforeWriteModifyCommand());
+		ModifyBusinessProcessTool tool = new(new FakeModifyBusinessProcessCommand(), ConsoleLogger.Instance,
+			commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.ModifyBusinessProcess(
+			new ModifyBusinessProcessArgs("docker_fix2", JsonArgument.Text(SampleOperations), "UsrSampleProcess", null));
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the edit was refused");
+		result.SiteResponse.Should().NotBeNull(because: "the refusal is the site's own answer");
+		result.Diagnostic.SideEffect.Should().Be("none",
+			because: "the server asked before saving and the call sends no other write");
+		result.Diagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
+			because: "the next step is the user's answer, not a fix of the request's shape");
+	}
+
+	private sealed class RefusedBeforeWriteModifyCommand : ModifyBusinessProcessCommand {
+		public RefusedBeforeWriteModifyCommand()
+			: base(Substitute.For<IModifyBusinessProcessService>(), Substitute.For<IProcessDescriber>(),
+				Substitute.For<ILogger>()) {
+		}
+
+		public override int Execute(ModifyBusinessProcessOptions options) {
+			SiteResponseCapture.RecordRefusalThatLeftNothing(new SiteHttpResponse(200,
+				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1,
+				DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			return 1;
+		}
 	}
 }

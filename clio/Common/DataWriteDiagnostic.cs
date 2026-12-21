@@ -110,6 +110,15 @@ public sealed record DataWriteDiagnostic(
 		"The site refused the change and confirmed that it left nothing behind, so nothing was applied. Fix what its "
 		+ "answer names before resubmitting.";
 
+	/// <summary>
+	/// Retry advice when the site's application refused the call's sole write before saving it with a question the
+	/// user has to answer first, such as a process write's signal-throw or running-instances confirmation.
+	/// </summary>
+	public const string ConfirmationRequiredAdvice =
+		"The site refused the request before writing anything, so nothing was applied. Put the question in its "
+		+ "message to the user; send the request again with the confirmation argument only after their explicit "
+		+ "yes, never on your own.";
+
 	/// <summary>Retry advice when a site refusal does not prove that nothing was applied.</summary>
 	public const string SiteRefusalUnknownAdvice =
 		"The site's answer does not prove that nothing was applied: the call may have written before or despite "
