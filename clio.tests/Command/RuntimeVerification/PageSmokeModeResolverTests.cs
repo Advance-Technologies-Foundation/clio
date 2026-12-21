@@ -160,8 +160,8 @@ public sealed class PageSmokeModeResolverTests {
 	}
 
 	[Test]
-	[Description("A page the environment does not list opens as a form page, and the warning says it was not found.")]
-	public void Resolve_Should_Open_As_A_Form_When_The_Page_Is_Not_Listed() {
+	[Description("A page the environment does not list is refused, and the refusal says it was not found.")]
+	public void Resolve_Should_Refuse_A_Page_That_Is_Not_Listed() {
 		// Arrange
 		PageSmokeModeResolver resolver = ResolverOver(DataServiceAnswers(new JObject { ["success"] = true, ["rows"] = new JArray() }));
 
@@ -169,10 +169,8 @@ public sealed class PageSmokeModeResolverTests {
 		PageSmokeModeDecision decision = resolver.Resolve("Missing_ListPage");
 
 		// Assert
-		decision.Mode.Should().Be(PageSmokeModes.Form, because: "without a row there is no list template to find");
-		decision.Warning.Should().Be(
-			"Page 'Missing_ListPage' was not found on the environment; it is opened as a form page.",
-			because: "the caller must be told the mode was a fallback");
+		decision.Refusal.Should().StartWith("Page 'Missing_ListPage' was not found on the environment, so nothing was opened.",
+			because: "a missing page would only wait out the timeout in the browser");
 	}
 
 	[Test]

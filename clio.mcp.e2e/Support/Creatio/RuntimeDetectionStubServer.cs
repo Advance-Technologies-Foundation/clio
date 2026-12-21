@@ -375,6 +375,19 @@ http.createServer((request, response) => {
       }
       return;
     }
+    // page-smoke (ENG-109327): the page lookup (list-pages, a SysSchema SelectQuery) finds the named page as a form page
+    // built on PageWithTabsFreedomTemplate, since page-smoke refuses a page the environment does not list.
+    if (config.FormPageSchemaName && request.method === "POST"
+      && (url === "/DataService/json/SyncReply/SelectQuery" || url === "/0/DataService/json/SyncReply/SelectQuery")
+      && body.includes('"SysSchema"')) {
+      sendJson(response, 200, { success: true, rows: [{
+        Name: config.FormPageSchemaName,
+        UId: "dddddddd-0000-0000-0000-000000000001",
+        PackageName: "Custom",
+        ParentSchemaName: "PageWithTabsFreedomTemplate"
+      }] });
+      return;
+    }
     if (request.method === "POST" && url === "/ServiceModel/AuthService.svc/Login") {
       sendJson(
         response,
@@ -1044,6 +1057,10 @@ http.createServer((request, response) => {
 /// <param name="ZipPackagesAnswerDelayMilliseconds">
 /// How long the <c>GetZipPackages</c> answer is held back, so a slow download can be observed (its progress heartbeat).
 /// </param>
+/// <param name="FormPageSchemaName">
+/// When set, a DataService <c>SelectQuery</c> on <c>SysSchema</c> answers with this one form page, so page-smoke finds the
+/// page it opens.
+/// </param>
 internal sealed record RuntimeDetectionStubServerConfiguration(
 	bool NetCoreHealthEnabled,
 	bool NetFrameworkHealthEnabled,
@@ -1080,7 +1097,8 @@ internal sealed record RuntimeDetectionStubServerConfiguration(
 	string? ThemePackageName = null,
 	bool ThemePackageLocked = false,
 	string? ZipPackagesAnswerBase64 = null,
-	int ZipPackagesAnswerDelayMilliseconds = 0);
+	int ZipPackagesAnswerDelayMilliseconds = 0,
+	string? FormPageSchemaName = null);
 
 /// <summary>
 /// One request served by <see cref="RuntimeDetectionStubServer"/>, as reported by

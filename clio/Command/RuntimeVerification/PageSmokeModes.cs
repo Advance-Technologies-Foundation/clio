@@ -17,7 +17,15 @@ public static class PageSmokeModes {
 /// <summary>The mode page-smoke opens a page in, with a caveat when the mode was a fallback.</summary>
 /// <param name="Mode"><see cref="PageSmokeModes.Form"/> or <see cref="PageSmokeModes.List"/>.</param>
 /// <param name="Warning">What the caller must know about the mode, or null when it was read from the page.</param>
-public sealed record PageSmokeModeDecision(string Mode, string Warning);
+/// <param name="Refusal">
+/// Why the page must not be opened at all - it is not on the environment, or it is a mobile page - or null. A refused page
+/// would only wait out the whole timeout in the browser.
+/// </param>
+public sealed record PageSmokeModeDecision(string Mode, string Warning, string Refusal = null) {
+
+	/// <summary>True when the mode was read from the page, not guessed after a failed lookup.</summary>
+	public bool IsRead => Warning is null && Refusal is null;
+}
 
 /// <summary>
 /// Decides whether a page is a list page, from the parent chain that list-pages reports for it. A page is a list page
@@ -36,7 +44,13 @@ public static class PageSmokeModeClassifier {
 	    "BlankPageTemplate"
 	};
 
-	// BaseMobileListTemplate is left out on purpose: a mobile list does not open on the web Section route.
+	// Mobile templates (ListEntityClientSchemasCommand): a mobile page opens in neither web route, so it is refused.
+	private static readonly HashSet<string> MobileTemplates = new(StringComparer.OrdinalIgnoreCase) {
+		"BaseMobileListTemplate",
+		"BaseMobilePageTemplate",
+		"MobilePageWithTabsFreedomTemplate"
+	};
+
 	private static readonly HashSet<string> ListTemplates = new(StringComparer.OrdinalIgnoreCase) {
 		"ListPageV3Template",
 		"ListPageV2Template",
@@ -53,11 +67,17 @@ public static class PageSmokeModeClassifier {
 			Func<string, IReadOnlyList<PageListItem>> lookup = Remembering(rowsOf);
 			IReadOnlyList<PageListItem> rows = lookup(page);
 			if (rows.Count == 0) {
-				return new PageSmokeModeDecision(PageSmokeModes.Form,
-					$"Page '{page}' was not found on the environment; it is opened as a form page.");
+				return new PageSmokeModeDecision(PageSmokeModes.Form, null,
+					$"Page '{page}' was not found on the environment, so nothing was opened. Schema names are case-sensitive "
+					+ "on some databases: copy the exact name from list-pages.");
 			}
-			bool isList = IsListPage(page, rows, lookup, 0);
-			return new PageSmokeModeDecision(isList ? PageSmokeModes.List : PageSmokeModes.Form, null);
+			string template = FindTemplate(page, rows, lookup, 0);
+			if (template is not null && MobileTemplates.Contains(template)) {
+				return new PageSmokeModeDecision(PageSmokeModes.Form, null,
+					$"Page '{page}' is a mobile page (built on {template}); page-smoke opens only web Freedom UI pages, "
+					+ "so nothing was opened.");
+			}
+			return new PageSmokeModeDecision(template is null ? PageSmokeModes.Form : PageSmokeModes.List, null);
 		}
 		catch (PageSmokeModeLookupException exception) {
 			return new PageSmokeModeDecision(PageSmokeModes.Form,
@@ -78,24 +98,26 @@ public static class PageSmokeModeClassifier {
 		};
 	}
 
-	// A failed lookup of one named parent does not decide the mode while another row still proves a list page. The failure
-	// is rethrown only when no row does, so the caller reports the fallback with its reason.
-	private static bool IsListPage(string name, IReadOnlyList<PageListItem> rows,
+	// The list or mobile template the page is built on, or null for a form page. A failed lookup of one named parent does
+	// not decide the mode while another row still proves a list or mobile page. The failure is rethrown only when no row
+	// does, so the caller reports the fallback with its reason.
+	private static string FindTemplate(string name, IReadOnlyList<PageListItem> rows,
 		Func<string, IReadOnlyList<PageListItem>> rowsOf, int depth) {
 		PageSmokeModeLookupException failure = null;
 		foreach (string parent in rows.Select(row => row.ParentSchemaName)) {
 			if (string.IsNullOrWhiteSpace(parent)) {
 				continue;
 			}
-			if (ListTemplates.Contains(parent)) {
-				return true;
+			if (ListTemplates.Contains(parent) || MobileTemplates.Contains(parent)) {
+				return parent;
 			}
 			if (!ShouldFollow(parent, name, depth)) {
 				continue;
 			}
 			try {
-				if (IsListPage(parent, rowsOf(parent) ?? [], rowsOf, depth + 1)) {
-					return true;
+				string template = FindTemplate(parent, rowsOf(parent) ?? [], rowsOf, depth + 1);
+				if (template is not null) {
+					return template;
 				}
 			}
 			catch (PageSmokeModeLookupException exception) {
@@ -105,7 +127,7 @@ public static class PageSmokeModeClassifier {
 		if (failure is not null) {
 			throw failure;
 		}
-		return false;
+		return null;
 	}
 
 	// A form template ends the walk. A page with the same name as its parent is an override in another package; its base
