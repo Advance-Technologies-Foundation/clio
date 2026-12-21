@@ -39,28 +39,13 @@ public static class ProcessWriteConsent {
 	/// <summary>The errorCode of an edit refused until the user agrees to strand the runs at a removed wait.</summary>
 	public const string RunningInstancesRequired = "running-instances-confirmation-required";
 
-	// The errorCodes CrtProcessBuilder answers only from a check that runs before anything is written (its owner's
-	// list, 1.6.6.287), so the write it names wrote nothing. The process writes set only the two confirmation codes;
-	// the rest belong to the package's other write families and are listed so a code that moves into a process
-	// handler keeps its meaning. Left out on purpose: internal-error (pre-write only because every write path catches
-	// its own exceptions, which nothing enforces), write-failed (can follow a link row inserted and removed),
-	// settings-conflict, case-exists, filter-required, filter-overlap and unfiltered-case-exists (also raised after
-	// the save - the outcome tells, not the code) and version-number-taken (always after the write).
+	// The errorCodes the process handlers of CrtProcessBuilder answer only from a check that runs before the save, so
+	// the write they name wrote nothing. Only these two: the package's other write families (dynamic cases, stages)
+	// have their own pre-write codes, but no process handler sets them, and a code listed here on the strength of
+	// another family would read a process refusal as proof the moment a handler started using it after the save.
 	// Ordinal: the codes are wire constants.
 	private static readonly HashSet<string> RefusedBeforeWriteCodes = new(StringComparer.Ordinal) {
-		SignalThrowRequired, RunningInstancesRequired,
-		"rights-missing", "unknown-keys", "invalid-request", "steps-not-supported", "package-not-found",
-		"package-read-only", "package-name-required", "entity-not-found", "entity-not-supported", "column-not-found",
-		"column-not-published", "column-not-lookup", "lookup-empty", "lookup-too-small", "lookup-too-large",
-		"stage-value-unknown", "stage-value-ambiguous", "stage-list-duplicate", "stage-group-invalid",
-		"order-column-invalid", "name-invalid", "name-taken", "dependencies-missing", "platform-validation-failed",
-		"case-not-found", "case-ambiguous", "version-not-found", "not-in-version", "settings-not-found", "stage-in-use",
-		"stage-is-condition-target", "step-type-not-supported", "step-invalid", "step-after-invalid", "step-in-use",
-		"step-read-by-formula", "step-condition-invalid", "step-condition-target-unknown",
-		"step-condition-not-supported", "step-value-source-unsupported", "step-acts-on-all-records",
-		"filter-column-invalid", "filter-value-unknown", "filter-value-ambiguous",
-		"stage-records-confirmation-required", "value-rename-confirmation-required",
-		"package-position-confirmation-required", "deactivation-confirmation-required"
+		SignalThrowRequired, RunningInstancesRequired
 	};
 
 	/// <summary>

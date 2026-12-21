@@ -22,13 +22,11 @@ names no saved schema. clio therefore records such an answer through
 other process refusal carries an `errorCode` today, so every other refusal stays `unknown` (create) or carries no
 `site-response` (modify, as-new-version).
 
-As of 1.6.6.287 the package owner also lists the codes its OTHER write families (the dynamic-case and stage
-writes) answer only before writing - `name-taken`, `case-not-found`, the four other `*-confirmation-required`
-codes and so on - and `RefusedBeforeWriteCodes` carries them too, so a code that moves into a process handler
-keeps its meaning. Deliberately NOT on the list: `internal-error`, `write-failed`, `settings-conflict`,
-`case-exists`, `filter-required`, `filter-overlap`, `unfiltered-case-exists` (raised after a save as well, where
-only the outcome - `failed-rolled-back` or `failed-leftover` - says what was left) and `version-number-taken`
-(always after the write). The dynamic-case tools do not read this list: they report the package's own outcome.
+
+The package's other write families (dynamic cases, stages) have pre-write codes of their own (`name-taken`,
+`case-not-found`, the other `*-confirmation-required` codes and more). They are deliberately NOT on the list: no
+process handler sets them, and listing a code a process handler might later raise after the save would turn that
+refusal into a false proof. The dynamic-case tools do not read this list; they report the package's own outcome.
 
 **Why it is this way** — QA (ENG-92722 retest) found clio saying "side-effect unknown" beside a refusal whose own
 text says "Nothing was saved". The proof clio already had (a 405/413/414/415 with no application body) cannot see

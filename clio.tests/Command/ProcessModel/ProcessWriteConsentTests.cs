@@ -11,8 +11,8 @@ public sealed class ProcessWriteConsentTests {
 
 	[TestCase("signal-throw-confirmation-required", null, true)]
 	[TestCase("running-instances-confirmation-required", "", true)]
-	[TestCase("name-taken", null, true)]
-	[TestCase("deactivation-confirmation-required", null, true)]
+	[TestCase("name-taken", null, false)]
+	[TestCase("deactivation-confirmation-required", null, false)]
 	[TestCase("signal-throw-confirmation-required", "5c58c4c4-134b-4744-9c67-96d9c69c9d55", false)]
 	[TestCase("internal-error", null, false)]
 	[TestCase("write-failed", null, false)]
@@ -24,7 +24,7 @@ public sealed class ProcessWriteConsentTests {
 	[TestCase("version-number-taken", null, false)]
 	[TestCase("Signal-Throw-Confirmation-Required", null, false)]
 	[TestCase(null, null, false)]
-	[Description("A refusal proves nothing was written only for a code the package gives before any write, and only when the answer names no saved schema")]
+	[Description("A refusal proves nothing was written only for the two process confirmation codes, which the package gives before the save, and only when the answer names no saved schema; the codes of its other write families prove nothing here")]
 	public void IsRefusedBeforeWrite_ShouldHoldOnlyForAPreWriteCodeWithNoSavedSchema(string errorCode,
 		string savedSchemaUId, bool expected) {
 		// Act
@@ -32,7 +32,7 @@ public sealed class ProcessWriteConsentTests {
 
 		// Assert
 		refusedBeforeWrite.Should().Be(expected,
-			because: "codes raised after a save, codes not on the package's list, other spellings and answers that "
+			because: "codes raised after a save, codes of other write families, other spellings and answers that "
 				+ "name a saved schema prove nothing");
 	}
 
