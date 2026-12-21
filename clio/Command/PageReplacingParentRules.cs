@@ -60,10 +60,11 @@ internal static class PageReplacingParentRules {
 	internal static string DescribeRefusal(string schemaName, PageConflictDetails details) {
 		string detail = details.Reason switch {
 			PageConflictReasons.ParentChanged when details.TargetPackageName is not null =>
-				$"the target package '{details.TargetPackageName}' does not depend, directly or through other packages, "
-				+ $"on package '{details.ExpectedPackageName}' of the parent layer uId={details.ExpectedSchemaUId}, or its "
-				+ "dependencies could not be read; a layer saved there would rank below the parent instead of replacing "
-				+ "it. Pick a target package that depends on the parent's package",
+				$"the target package '{details.TargetPackageName}' does not rank above package "
+				+ $"'{details.ExpectedPackageName}' of the parent layer uId={details.ExpectedSchemaUId} in the package "
+				+ "hierarchy (SysPackage.HierarchyLevel), or a level could not be read; a layer saved there would rank "
+				+ "below the parent instead of replacing it. Pick a target package that ranks above the parent's package, "
+				+ "for example one that depends on it",
 			PageConflictReasons.ParentChanged => details.ActualSchemaUId is null
 				? "the layer the new schema would replace could not be read"
 				: $"the layer the new schema would replace is now uId={details.ActualSchemaUId} in package "

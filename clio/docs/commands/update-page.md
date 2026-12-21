@@ -366,14 +366,16 @@ a package you name. `--parent-schema-uid`, `--parent-package-name` and `--parent
 `parent-schema-uid`, `parent-package-name`, `parent-checksum`), together with `--target-package-uid`,
 make that create guarded: the replacing schema is created only while the layer it replaces — the top
 layer of the page — is still that UId in that package with that checksum, and the target package
-depends on that package, directly or through other packages (otherwise the new layer would rank below
-the parent instead of replacing it). Read those values with `get-page --schema-uid --package-name` for the layer.
+ranks above that package in the package hierarchy (`SysPackage.HierarchyLevel`, the order the platform
+stacks the layers of a page in; otherwise the new layer would rank below the parent instead of replacing it).
+A package that depends on the parent's package always ranks above it; `Custom` usually does too, without
+depending on it. Read those values with `get-page --schema-uid --package-name` for the layer.
 
 | Situation | Result |
 |---|---|
 | Parent identity and checksum match, the target package holds no layer | the replacing schema is created with the body; `savedSchemaUId`, `savedPackageUId`, `savedPackageName`, `newChecksum` name it |
 | Another layer is now the top layer | `conflict`, `parent-changed`, nothing written |
-| The target package does not depend on the parent's package, or its dependencies cannot be read | `conflict`, `parent-changed` with `targetPackageName`, nothing written |
+| The target package does not rank above the parent's package (`HierarchyLevel`), or a level cannot be read | `conflict`, `parent-changed` with `targetPackageName`, nothing written |
 | The parent's checksum differs | `conflict`, `parent-checksum-mismatch`, nothing written |
 | The parent's checksum is blank or cannot be read | `conflict`, `parent-checksum-unavailable`, nothing written (fails closed, like the guarded `delete-schema`) |
 | The target package already holds a layer of the page | `conflict`, `schema-created-externally`, nothing written |
@@ -562,6 +564,16 @@ change the result. A fragment that is not a valid JavaScript array is appended u
 
 `SCHEMA_CONVERTERS` and `SCHEMA_VALIDATORS` entries merge by type key, and incoming wins. The final merged web body is rejected when a custom validator reference has no matching
 `SCHEMA_VALIDATORS` declaration. Built-in `crt.*` validators need no local declaration.
+
+`SCHEMA_DEPS` and `SCHEMA_ARGS` merge as a union by module name. A module the page does not import is added
+together with its matching argument, so an appended handler can use `sdk` when the fragment declares
+`["@creatio-devkit/common"]` and `(sdk)`. Imports the page already has are kept once, and every argument stays
+matched to its own module. The append is rejected, and nothing is saved, when the fragment imports a module
+under another alias than the page, uses an alias the page gives to a different module or already declares in its
+factory, or has imports that cannot be read (modules that are not strings, arguments that are not plain names,
+more arguments than modules, a `SCHEMA_DEPS` or `SCHEMA_ARGS` marker without its pair, or unmarked arguments of
+a factory that is not written inline in `define()`). A fragment that carries only imports still counts as empty
+and is rejected.
 
 For an undeclared field binding, use `merge` in `viewConfigDiff` only if the component itself comes from a parent
 schema. For an own-body field, submit its complete original `insert` with the edited values and

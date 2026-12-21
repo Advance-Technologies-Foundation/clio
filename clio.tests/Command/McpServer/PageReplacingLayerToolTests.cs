@@ -94,7 +94,7 @@ public sealed class PageReplacingLayerToolTests {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<PageGetCommand>(Arg.Any<PageGetOptions>()).Returns(command);
 		MockFileSystem mockFs = new();
-		PageGetTool tool = new(command, logger, commandResolver, new PageFileWriter(mockFs));
+		PageGetTool tool = new(command, logger, commandResolver, new PageFileWriter(mockFs, new MockConfinedFolderCleaner(mockFs)));
 
 		// Act
 		PageGetResponse response = tool.GetPage(new PageGetArgs("UsrMcp_FormPage", SchemaUId: LayerUId, PackageName: "UsrMcp") {

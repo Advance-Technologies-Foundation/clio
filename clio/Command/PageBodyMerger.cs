@@ -209,11 +209,10 @@ internal static class PageBodyMerger {
 	/// </summary>
 	/// <remarks>
 	/// Each section is merged only when its marker pair already exists in <paramref name="currentBody"/>.
-	/// If <paramref name="currentBody"/> pre-dates a section (e.g. an older page schema without a
-	/// <c>SCHEMA_CONVERTERS</c> or <c>SCHEMA_VALIDATORS</c> block), the computed merge result for that
-	/// section is silently discarded and the body is returned unchanged for that section. To add a new
-	/// section to an older page, first manually insert the empty marker pair into the body, then call
-	/// <c>Merge</c> with the desired content.
+	/// Without the pair, content the fragment brings for that section fails the merge; for
+	/// <c>SCHEMA_VIEW_CONFIG_DIFF</c> it is discarded and reported by
+	/// <see cref="PageAppendProjection.ViewConfigDiffApplied"/>. The module imports (<c>SCHEMA_DEPS</c> and
+	/// <c>SCHEMA_ARGS</c>) merge by module name, see <see cref="PageModuleImportMerger"/>.
 	/// </remarks>
 	/// <param name="currentBody">The schema body currently stored on the server.</param>
 	/// <param name="incomingBody">The fragment the caller wants merged into it.</param>
@@ -333,34 +332,96 @@ internal static class PageBodyMerger {
 		result = ReplaceSectionOrThrow(result, "SCHEMA_HANDLERS", mergedHandlers, !IsEmptyRawSection(incomingHandlers));
 		result = ReplaceSectionOrThrow(result, "SCHEMA_CONVERTERS", mergedConverters, !IsEmptyRawSection(incomingConverters));
 		result = ReplaceSectionOrThrow(result, "SCHEMA_VALIDATORS", mergedValidators, !IsEmptyRawSection(incomingValidators));
+		return MergeModuleImports(result, incomingBody);
+	}
+
+	private static string MergeModuleImports(string body, string incomingBody) {
+		string incomingDeps = ReadFragmentImportSection(incomingBody, "SCHEMA_DEPS");
+		string incomingArgs = ReadFragmentImportSection(incomingBody, "SCHEMA_ARGS");
+		if (incomingArgs is null && !IsEmptyRawSection(incomingDeps)) {
+			incomingArgs = ReadFactoryParameters(incomingBody)
+				?? throw new PageModuleImportException(UnreadableFactoryParametersMessage);
+		}
+		if (!PageModuleImportMerger.TryMerge(
+				ReadRawSection(body, "SCHEMA_DEPS"), ReadRawSection(body, "SCHEMA_ARGS"),
+				incomingDeps, incomingArgs,
+				out string mergedDeps, out string mergedArgs)) {
+			return body;
+		}
+		string result = ReplaceImportSection(body, "SCHEMA_DEPS", mergedDeps);
+		if (mergedArgs is null) {
+			return result;
+		}
+		result = ReplaceImportSection(result, "SCHEMA_ARGS", mergedArgs);
+		EnsureNewArgumentsParse(body, result);
 		return result;
 	}
 
 	/// <summary>
-	/// Copies the incoming body's <c>SCHEMA_DEPS</c> and <c>SCHEMA_ARGS</c> pairs into an empty web scaffold.
+	/// Refuses a merge whose new factory arguments break a stored body that parsed before, most often because the
+	/// factory already declares a variable with an import alias the fragment adds.
 	/// </summary>
-	/// <remarks>
-	/// GH-1839: an append against an empty stored body merges into an empty scaffold whose deps and args are
-	/// empty, and the section merge never touches those two pairs. A complete body appended there would keep its
-	/// handlers but lose the <c>define()</c> dependencies and the <c>sdk</c> parameter they call, so the
-	/// handlers fail at runtime. Only non-empty incoming pairs are carried; a section-only fragment leaves the
-	/// scaffold as it is.
-	/// </remarks>
-	/// <param name="scaffoldBody">The empty web body the fragment is merged into.</param>
-	/// <param name="incomingBody">The append fragment.</param>
-	/// <returns>The scaffold with the fragment's deps and args, when it has them.</returns>
-	internal static string AdoptSchemaHeader(string scaffoldBody, string incomingBody) {
-		if (string.IsNullOrWhiteSpace(incomingBody)) {
-			return scaffoldBody;
+	private static void EnsureNewArgumentsParse(string bodyBefore, string bodyAfter) {
+		if (TryParse(bodyBefore, out _) && !TryParse(bodyAfter, out string error)) {
+			throw new PageModuleImportException(
+				$"The imports of the append fragment would make the page invalid JavaScript ({error}). "
+				+ "Import the module under an alias the page does not already declare.");
 		}
-		string result = scaffoldBody;
-		foreach (string marker in new[] { "SCHEMA_DEPS", "SCHEMA_ARGS" }) {
-			string incomingSection = ReadRawSection(incomingBody, marker);
-			if (!string.IsNullOrWhiteSpace(incomingSection)) {
-				result = ReplaceSection(result, marker, incomingSection);
-			}
+	}
+
+	private static bool TryParse(string body, out string error) {
+		try {
+			new Parser().ParseScript(body);
+			error = null;
+			return true;
+		} catch (SyntaxErrorException exception) {
+			error = exception.Description;
+			return false;
 		}
-		return result;
+	}
+
+	private const string UnreadableFactoryParametersMessage =
+		"The append fragment imports modules, but clio cannot read the arguments of its define() factory, so they "
+		+ "would be lost. Mark them with /**SCHEMA_ARGS*/(...)/**SCHEMA_ARGS*/, or write the factory function inline "
+		+ "as the last argument of define().";
+
+	private static string ReadFragmentImportSection(string fragment, string marker) {
+		string content = ReadRawSection(fragment, marker);
+		if (content is null && fragment.Contains($"/**{marker}*/", StringComparison.Ordinal)) {
+			throw new PageModuleImportException(
+				$"The append fragment has an incomplete {marker} marker pair, so its imports would be lost. "
+				+ $"Put /**{marker}*/ both before and after the {marker} content.");
+		}
+		return content;
+	}
+
+	/// <returns>
+	/// The parameter list of the fragment's <c>define()</c> factory, or <see langword="null"/> when the fragment is not a
+	/// <c>define()</c> call with a function factory.
+	/// </returns>
+	private static string ReadFactoryParameters(string fragment) {
+		Script script;
+		try {
+			script = new Parser().ParseScript(fragment);
+		} catch (SyntaxErrorException) {
+			return null;
+		}
+		IFunction factory = script.Body
+			.OfType<ExpressionStatement>()
+			.Select(statement => statement.Expression)
+			.OfType<CallExpression>()
+			.Where(call => call.Callee is Identifier { Name: "define" } && call.Arguments.Count > 0)
+			.Select(call => call.Arguments[^1])
+			.OfType<IFunction>()
+			.FirstOrDefault();
+		return factory is null
+			? null
+			: "(" + string.Join(", ", factory.Params.Select(parameter => fragment[parameter.Start..parameter.End])) + ")";
+	}
+
+	private static string ReplaceImportSection(string body, string marker, string newContent) {
+		string result = ReplaceSection(body, marker, newContent, out bool replaced);
+		return replaced ? result : throw new PageModuleImportException(MissingMarkerPairMessage(marker));
 	}
 
 	/// <summary>
@@ -380,13 +441,15 @@ internal static class PageBodyMerger {
 	private static string ReplaceSectionOrThrow(string body, string marker, string newContent, bool incomingHasContent) {
 		string result = ReplaceSection(body, marker, newContent, out bool replaced);
 		if (!replaced && incomingHasContent) {
-			throw new InvalidOperationException(
-				$"The page's stored body has no /**{marker}*/ marker pair, so the {marker} content of the fragment "
-				+ "has nowhere to go and would be silently discarded. Read the body with get-page and save it with "
-				+ "mode 'replace', including the new content inside that marker pair.");
+			throw new InvalidOperationException(MissingMarkerPairMessage(marker));
 		}
 		return result;
 	}
+
+	private static string MissingMarkerPairMessage(string marker) =>
+		$"The page's stored body has no /**{marker}*/ marker pair, so the {marker} content of the fragment "
+		+ "has nowhere to go and would be silently discarded. Read the body with get-page and save it with "
+		+ "mode 'replace', including the new content inside that marker pair.";
 
 	/// <summary>
 	/// Merges two mobile page bodies (plain JSON with top-level <c>viewConfigDiff</c>,
@@ -906,9 +969,6 @@ internal static class PageBodyMerger {
 	private static string ReadRawSection(string body, string marker) {
 		return PageSchemaSectionReader.TryRead(body, out string content, marker) ? content.Trim() : null;
 	}
-
-	private static string ReplaceSection(string body, string marker, string newContent) =>
-		ReplaceSection(body, marker, newContent, out _);
 
 	/// <summary>
 	/// Replaces one marker-pair section, reporting whether the pair was actually there.
