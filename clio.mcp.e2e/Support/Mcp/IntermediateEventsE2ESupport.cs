@@ -206,11 +206,9 @@ internal static class IntermediateEventsE2ESupport {
 	/// the whole run before the waiting branch's step.
 	/// </summary>
 	/// <remarks>
-	/// Whether it does depends on branch order, which is the order of the flows array. <c>Split2</c>'s flow to
-	/// <c>Inner1</c> comes first, so <c>Inner1</c> is already at <c>Join2</c> when the throw arrives, the join completes
-	/// on the throw's own outgoing flow and <c>End1</c> terminates before the released <c>Wait1</c> branch reaches
-	/// <c>FollowUp1</c>. With the throw's flow first (measured on a stand, 1.6.6.287), the released branch ran
-	/// <c>FollowUp1</c> before <c>Inner1</c>, the join was not complete yet, and the step ran.
+	/// Whether it does is not stable: on sae-16456824 (1.6.6.287) the released <c>Wait1</c> branch ran
+	/// <c>FollowUp1</c> with either order of <c>Split2</c>'s flows, so the case asserts only the build warning and the
+	/// completed run. <c>Split2</c>'s flow to <c>Inner1</c> is kept first.
 	/// </remarks>
 	internal static string NestedSplitHandOverDescriptor(string processName, string messageName) {
 		string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");

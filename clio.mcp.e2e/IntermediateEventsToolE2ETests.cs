@@ -777,11 +777,11 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-22: Run time: the message hand-over with the throw inside its own inner parallel split and join, which then reaches a terminate, while the waiting branch never reaches that inner join. The build warns that the throw can reach a terminate before the waiting branch's join, naming the throw and the wait: the inner join is not the waiting branch's, so it holds nothing. With the inner step's flow ahead of the throw's, the inner join completes on the throw, so the run completes before the step after the wait runs; the outcome depends on that branch order. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[Description("TC-I-22: Run time: the message hand-over with the throw inside its own inner parallel split and join, which then reaches a terminate, while the waiting branch never reaches that inner join. The build warns that the throw can reach a terminate before the waiting branch's join, naming the throw and the wait: the inner join is not the waiting branch's, so it holds nothing. The run completes. Whether the step after the wait runs is not asserted: it depends on branch order and was not stable across stands. Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
-	[AllureName("run-process: a throw inside its own inner split and join still ends the run before the waiting branch's step")]
-	[AllureDescription("Runs a throw inside an inner parallel split and join that ends in a terminate beside a wait followed by a step, and checks the build warns and, with the inner step's branch first, the step did not run.")]
-	public async Task RunProcess_Should_EndTheRunBeforeTheWaitingBranchsStep_WhenTheThrowsInnerJoinIsNotTheWaitsJoin() {
+	[AllureName("create-business-process warns about a throw inside its own inner split and join that reaches a terminate")]
+	[AllureDescription("Builds and runs a throw inside an inner parallel split and join that ends in a terminate beside a wait followed by a step, and checks the build warns and the run completes.")]
+	public async Task RunProcess_Should_WarnAboutTheTerminate_WhenTheThrowsInnerJoinIsNotTheWaitsJoin() {
 		// Arrange
 		IgnoreUnlessDestructiveTestsAreAllowed("the nested-split message hand-over run case");
 		await using ProcessDesignerArrangeContext context = await StartAsync();
@@ -794,31 +794,23 @@ public sealed class IntermediateEventsToolE2ETests {
 			ShouldHaveBuilt(built, "the process whose throw sits in its own inner split and join is an arrange step, so "
 				+ "every assertion below is about the wrong failure if it was not built");
 			string buildWarnings = WarningText(built);
-			JsonObject graph = await DescribeGraphAsync(context, processName);
-			string splitUId = Text(Element(graph, "Split1"), "uid")!;
-			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
 
 			// Act
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 60));
-			IReadOnlyList<string> splitRows = await ElementLogStatusesAsync(context, run.ProcessId!, splitUId);
-			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
 
 			// Assert
 			buildWarnings.Should().Contain("a terminate end, before any parallel join",
 					because: "the inner join is not the waiting branch's, so the build still warns about the terminate")
 				.And.Contain("ends the WHOLE run", because: "the warning says what the terminate does")
 				.And.Contain("Throw1", because: "the warning names the throw")
-				.And.Contain("Wait1", because: "the warning names the wait whose branch is lost");
+				.And.Contain("Wait1", because: "the warning names the wait whose branch can be lost");
 			run.Status.Should().Be("completed",
-				because: "the terminate after the inner join ends the run, which the platform reports as Completed with "
-					+ "no error (run error: {0}, waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
-			splitRows.Should().Contain(CompletedStatusValue,
-				because: "the outer split started both branches, which also shows this run's elements are logged, so a "
-					+ "missing row below means the step did not run");
-			followUpRows.Should().BeEmpty(
-				because: "the inner step's branch comes first, so the inner join completes on the throw's own flow and "
-					+ "the terminate after it ends the run before the released waiting branch reaches its step");
+				because: "both ends are terminates, so the run ends Completed with no error whichever branch gets there "
+					+ "first (run error: {0}, waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
+			// Whether FollowUp1 ran is deliberately not asserted: on sae-16456824 (1.6.6.287) it ran with either flow
+			// order out of Split2, while QA saw it not run on their stand in a shape we do not know. Neither outcome is
+			// shown to be platform-stable, so the warning's "can" is the claim this case pins.
 		} finally {
 			await DeleteProcessesAsync(context, created);
 		}
