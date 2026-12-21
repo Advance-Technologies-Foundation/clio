@@ -66,17 +66,38 @@ public sealed class SchemaConvergenceServiceTests {
 		}
 	}
 
-	[TestCase("uk-UA")]
-	[TestCase("de-DE")]
+	[Test]
 	[Category("Unit")]
-	[Description("APD-21115: only cultures the site stores are compared, so a title in a culture the schema has no value for, or a schema with no stored title, is not taken for a rename.")]
-	public void Classify_ShouldNotRefuse_WhenRequestedCultureIsNotStored(string storedCulture) {
+	[Description("APD-21115: only en-US is compared, so a non-English title the site may have copied from the parent schema, or a culture the schema stores no title for, is not taken for a rename.")]
+	public void Classify_ShouldNotRefuse_WhenOnlyANonEnglishTitleDiffers() {
 		// Arrange
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
 		FakeProperties(resolver, Properties() with {
-			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [storedCulture] = "Заявка" }
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+				["en-US"] = "Bids", ["uk-UA"] = "Базовий об'єкт"
+			}
 		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Bids", ["uk-UA"] = "Ставки", ["de-DE"] = "Gebote" }
+		});
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "a non-English title can be the parent's copy, so it proves nothing about a rename");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: when the read made only for the title check fails, the create still converges as before instead of failing.")]
+	public void Classify_ShouldSkipTitleCheck_WhenThePackageReadFails() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties());
+		properties.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(_ => throw new InvalidOperationException("read failed"));
 		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
 		// Act
 		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
@@ -84,7 +105,7 @@ public sealed class SchemaConvergenceServiceTests {
 		});
 		// Assert
 		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
-			because: "a culture the site does not store proves nothing about a rename");
+			because: "the title check must not turn a replay that used to succeed into a failure");
 	}
 
 	[Test]

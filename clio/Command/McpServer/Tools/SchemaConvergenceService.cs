@@ -146,15 +146,14 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 				Package = target.PackageName,
 				SchemaName = target.SchemaName
 			};
-			EntitySchemaPropertiesInfo properties = commandResolver
-				.Resolve<GetEntitySchemaPropertiesCommand>(options).GetSchemaProperties(options);
-			string? titleError = comparesTitle
-				? DescribeTitleChange(target.SchemaName, target.RequestedTitleLocalizations!, properties.TitleLocalizations)
+			EntitySchemaPropertiesInfo? properties = ReadPackageProperties(options, mustRead: target.IsDBView.HasValue);
+			string? titleError = comparesTitle && properties is not null
+				? DescribeTitleChange(target.SchemaName, target.RequestedTitleLocalizations!, properties!.TitleLocalizations)
 				: null;
 			if (titleError != null) {
 				return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, titleError);
 			}
-			if (target.IsDBView.HasValue && properties.DbView != target.IsDBView.Value) {
+			if (target.IsDBView.HasValue && properties!.DbView != target.IsDBView.Value) {
 				return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName,
 					$"Error: schema '{target.SchemaName}' has a different is-db-view value. " +
 					"Use set-entity-schema-properties to explicitly change its storage kind.");
@@ -205,17 +204,29 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			?? results.OrderBy(result => result.PackageName, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
 	}
 
+	// The title check alone must not turn a replay that used to succeed into a failure, so a read made only for it
+	// is skipped when it fails; the is-db-view check still needs it.
+	private EntitySchemaPropertiesInfo? ReadPackageProperties(GetEntitySchemaPropertiesOptions options, bool mustRead) {
+		try {
+			return commandResolver.Resolve<GetEntitySchemaPropertiesCommand>(options).GetSchemaProperties(options);
+		} catch (Exception) when (!mustRead) {
+			return null;
+		}
+	}
+
 	// APD-21115: a create of an existing schema converges its columns only and never applies the title, so a title
-	// that differs from the stored one in the same culture would be dropped while the call reports success. Only
-	// cultures the site stores are compared; a culture it lacks proves nothing about a rename.
+	// that differs from the stored one would be dropped while the call reports success. Only en-US is compared: every
+	// create carries it, and the site never fills it from the parent schema, while another culture can hold a title
+	// it copied from the parent (see InheritedSchemaTitle), which would read as a rename nobody asked for.
 	private static string? DescribeTitleChange(string schemaName, IReadOnlyDictionary<string, string> requested,
 		IReadOnlyDictionary<string, string>? stored) {
 		if (stored is null || stored.Count == 0) {
 			return null;
 		}
 		List<string> changes = [];
-		foreach ((string culture, string value) in requested.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)) {
-			if (string.IsNullOrWhiteSpace(value) || !stored.TryGetValue(culture.Trim(), out string? current)) {
+		foreach ((string culture, string value) in requested) {
+			if (!string.Equals(culture.Trim(), EntitySchemaDesignerSupport.DefaultCultureName, StringComparison.OrdinalIgnoreCase)
+				|| string.IsNullOrWhiteSpace(value) || !stored.TryGetValue(culture.Trim(), out string? current)) {
 				continue;
 			}
 			if (!string.Equals(value.Trim(), current.Trim(), StringComparison.Ordinal)) {

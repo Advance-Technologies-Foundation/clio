@@ -434,10 +434,11 @@ carries a `collision-info` object naming the owning package. It is raised when:
 - a same-package schema exists but its parent/kind is **incompatible** with the request (e.g. a
   `BaseEntity`-derived entity vs. the requested `BaseLookup`).
 - a same-package schema exists and the `create-lookup` / `create-entity` (without `extend-parent`)
-  carries a title that differs from the stored title in the same culture. A create converges the
-  columns of an existing schema and never renames it, so the title would otherwise be dropped while the
-  operation reports `already-satisfied`. Rename with `set-entity-schema-properties`; a culture the
-  schema stores no title for is not compared.
+  carries an `en-US` title that differs from the stored `en-US` title (compared after trimming, case
+  included). A create converges the columns of an existing schema and never renames it, so the title
+  would otherwise be dropped while the operation reports `already-satisfied`. Rename with
+  `set-entity-schema-properties`. Other cultures are not compared, because the site can store the
+  parent schema's title in them.
 
 `create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
 they name a column that is already present with a **different** type. They are never turned into a
