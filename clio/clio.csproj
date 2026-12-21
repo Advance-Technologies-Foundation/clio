@@ -196,6 +196,7 @@
 		<PackageReference Include="ErrorOr" />
 		<PackageReference Include="System.IO.Abstractions" />
 		<PackageReference Include="ModelContextProtocol" />
+		<PackageReference Include="ModelContextProtocol.Extensions.Skills" />
 		<PackageReference Include="ModelContextProtocol.AspNetCore" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection" />
 		<PackageReference Include="Microsoft.Extensions.Http" />
@@ -236,4 +237,8 @@
 		</PropertyGroup>
 	</Target>
 
+	<ItemGroup>
+		<EmbeddedResource Include="Command/McpServer/Skills/clio-settings-triage/SKILL.md" LogicalName="clio-settings-triage/SKILL.md" />
+		<EmbeddedResource Include="Command/McpServer/Skills/clio-settings-triage/references/decisions.md" LogicalName="clio-settings-triage/references/decisions.md" />
+	</ItemGroup>
 </Project>

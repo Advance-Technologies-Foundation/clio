@@ -696,10 +696,11 @@ internal static class ToolContractCatalog {
 		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
 		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
 		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text) or, in create-business-process, said "
-		+ "it left nothing behind. A 401 or 403 never proves it: the HTTP client re-sends after a 401 unseen, and a "
-		+ "gateway can answer 403 after the write. Tools that prove it: update-page, create-page, sync-pages "
-		+ "per page, create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, "
+		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text), or create-business-process said it left "
+		+ "nothing or a write asked for confirmation. A 401 or 403 never proves it: the client re-sends after a "
+		+ "401 unseen, and a gateway can answer 403 after the write. Tools that prove it: update-page, create-page, "
+		+ "sync-pages per page, create-business-process, the 2 modify-process tools (a confirmation only), "
+		+ "delete-data-binding-db and compile-creatio. Else unknown, "
 		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
