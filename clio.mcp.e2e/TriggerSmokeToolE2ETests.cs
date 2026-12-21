@@ -166,6 +166,62 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 				because: "the trigger is cleaned up even when nothing ran");
 	}
 
+	[Test]
+	[Category("McpE2E.Sandbox")]
+	[Category(McpE2ECategories.ProcessDesigner)]
+	[Description("Once a newer version of a signal process is active, `process` = the family root's code still binds the run: the signal starts the active version, whose own code is the root's plus a package suffix and a number, and that run is counted, not reported as unrelated (APD-21214).")]
+	[AllureTag(ToolName)]
+	[AllureName("trigger-smoke attributes a run of the active newer version to the family root's code")]
+	public async Task TriggerSmoke_Should_Attribute_The_Active_Version_Run_To_The_Family_Root() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run trigger-smoke against the sandbox stand.");
+		}
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			"trigger-smoke MCP E2E requires the configured sandbox environment to be set and reachable.");
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+		string suffix = Guid.NewGuid().ToString("N")[..12];
+		string rootCode = $"UsrClioSmokeFamily{suffix}";
+		string namePrefix = $"clio-family-{suffix}";
+		await EnsureSignalProcessAsync(arrange, environmentName, rootCode, namePrefix);
+		string saved = await ClioRunTextAsync(arrange, "modify-business-process-as-new-version",
+			new Dictionary<string, object?> {
+				["environment-name"] = environmentName, ["process-name"] = rootCode, ["package-name"] = "Custom",
+				["operations"] = "[]"
+			});
+		string versionCode = $"{rootCode}Custom1";
+		saved.Should().Contain(versionCode, because: "the arrange needs the new version saved: " + saved);
+		string activated = await ClioRunTextAsync(arrange, "set-active-business-process-version",
+			new Dictionary<string, object?> { ["environment-name"] = environmentName, ["version-name"] = versionCode });
+		activated.Should().Contain("is now the actual one", because: "the arrange needs the new version active: " + activated);
+
+		// Act
+		JsonElement response = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}",
+			process: rootCode);
+		string? activityId = FindActivityId(response);
+		try {
+			// Assert
+			response.GetProperty("success").GetBoolean().Should().BeTrue(because: response.ToString());
+			response.GetProperty("processes").EnumerateArray().Should().ContainSingle(
+				because: "the run of the active version belongs to the family the root's code names");
+		}
+		finally {
+			if (activityId is not null) {
+				await DeleteAsync(arrange, environmentName, activityId);
+			}
+		}
+	}
+
+	private static async Task<string> ClioRunTextAsync(ArrangeContext arrange, string command,
+		Dictionary<string, object?> args) {
+		CallToolResult result = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
+			new Dictionary<string, object?> { ["command"] = command, ["args"] = args },
+			arrange.CancellationTokenSource.Token);
+		return string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+	}
+
 	private static async Task<JsonElement> RunAsync(ArrangeContext arrange, string environmentName, string name,
 		int timeout = 15, string? process = null) {
 		CallToolResult result = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
@@ -185,9 +241,10 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		return JsonDocument.Parse(text).RootElement.Clone();
 	}
 
-	private static async Task EnsureSignalProcessAsync(ArrangeContext arrange, string environmentName) {
+	private static async Task EnsureSignalProcessAsync(ArrangeContext arrange, string environmentName,
+		string processCode = SignalProcessCode, string namePrefix = "clio-smoke") {
 		string descriptor = JsonSerializer.Serialize(new Dictionary<string, object?> {
-			["name"] = SignalProcessCode,
+			["name"] = processCode,
 			["caption"] = "clio smoke signal (ENG-103024)",
 			["packageName"] = "Custom",
 			["elements"] = new object[] {
@@ -197,7 +254,7 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 					["filter"] = new Dictionary<string, object?> {
 						["logicalOperation"] = "and",
 						["conditions"] = new object[] {
-							new Dictionary<string, object?> { ["column"] = "Name", ["comparison"] = "startWith", ["value"] = "clio-smoke" }
+							new Dictionary<string, object?> { ["column"] = "Name", ["comparison"] = "startWith", ["value"] = namePrefix }
 						}
 					}
 				},
