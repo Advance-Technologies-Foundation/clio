@@ -7044,14 +7044,13 @@ internal static class ToolContractCatalog {
 	// An update matches the stored rule by name, which the service refuses to go without
 	// (BaseBusinessRuleService); the item type cannot mark it [Required] because create shares it.
 	private static IReadOnlyList<string> UpdateRuleItemRequired(Type itemType) {
-		return [.. RequiredJsonKeys(itemType), BusinessRuleUpdateMatchKey];
+		return [.. RequiredJsonKeys(itemType).Append(BusinessRuleUpdateMatchKey).Distinct(StringComparer.Ordinal)];
 	}
 
 	internal static IReadOnlyList<string> RequiredJsonKeys(Type itemType) {
 		return itemType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
-			.Where(property => property.GetCustomAttributes(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute), true).Length > 0)
-			.Select(property => property.GetCustomAttributes(typeof(JsonPropertyNameAttribute), true)
-				.OfType<JsonPropertyNameAttribute>().FirstOrDefault()?.Name ?? property.Name)
+			.Where(property => property.IsDefined(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute)))
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? property.Name)
 			.ToArray();
 	}
 
