@@ -1573,4 +1573,64 @@ public sealed class ProcessBlockKeyCheckTests {
 		}
 	}
 
+	[TestCase("name")]
+	[TestCase("signalName")]
+	[TestCase("CustomSignal")]
+	[TestCase("MESSAGE")]
+	[TestCase("waitingRandomSignal")]
+	[Description("A signal start whose 'signal' block names a custom signal is refused, before anything is sent, as a custom-signal start that is not buildable - with the package's own sentence, not as an unknown key the caller should rename")]
+	public void Check_Should_RefuseACustomSignalStart_AsNotBuildable(string key) {
+		// Arrange
+		string element = $$"""{ "name": "Start1", "type": "signalStart", "signal": { "{{key}}": "UsrMySignal" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent",
+			because: "the refusal is clio's, made before the request reaches the server");
+		result.Error.Should().Contain($"'signal.{key}' names a custom signal, which asks for a custom-signal start",
+			because: "the refusal says what the key asks for, in any letter case");
+		result.Error.Should().Contain("are not buildable yet: tell the user they can add them in the classic process designer",
+			because: "the agent tells the user instead of looking for another key");
+		result.Error.Should().Contain("use a signalWait element with a 'signalWait' block ('name')",
+			because: "the refusal names the buildable way to wait for a custom signal");
+		result.Error.Should().NotContain("is not a key of",
+			because: "an unknown-key refusal would send the caller looking for a key that does not exist");
+	}
+
+	[Test]
+	[Description("setSignal with a custom signal name is refused the same way as a build element's signal block")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_AsNotBuildable() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(
+			"""[ { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } } ]""");
+
+		// Assert
+		result.Error.Should().Contain("'signal.name' names a custom signal",
+			because: "setSignal configures the same signal start block");
+	}
+
+	[Test]
+	[Description("A signal block with several custom-signal keys gets the custom-signal sentence once, not once per key")]
+	public void Check_Should_RefuseACustomSignalStartOnce_WhenSeveralKeysNameIt() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(
+			"""{ "name": "Start1", "type": "signalStart", "signal": { "name": "UsrX", "signalName": "UsrX" } }""");
+
+		// Assert
+		result.Error.Split("names a custom signal").Length.Should().Be(2,
+			because: "a second key asks the same question, and the sentence is long");
+	}
+
+	[Test]
+	[Description("A record signal's own keys are still accepted beside the custom-signal check")]
+	public void Check_Should_AcceptARecordSignalStart() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(
+			"""{ "name": "Start1", "type": "signalStart", "signal": { "entity": "Contact", "on": "added" } }""");
+
+		// Assert
+		result.Error.Should().BeNull(because: "entity and on are the record signal's keys");
+	}
 }

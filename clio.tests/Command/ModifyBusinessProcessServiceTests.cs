@@ -453,7 +453,7 @@ public sealed class ModifyBusinessProcessServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(ModifyUrl, Arg.Any<string>()).Returns(
 			"{\"ModifyProcessResult\":{\"success\":false,\"errorCode\":\"running-instances-confirmation-required\","
-			+ "\"errorMessage\":\"This write removes the wait 'W' (1 run(s) stopped at it) while 2 run(s) of this process version are still running. Nothing was saved.\"}}");
+			+ "\"errorMessage\":\"This write removes the wait 'W' (1 run(s) stopped at it) while 2 run(s) of this process version are still running. Nothing was saved. Tell the user how many runs would be stranded (or that they could not be counted), and that a stranded run stays Running until someone cancels it. Send the same request again with confirm-running-instances=true only after the user said yes; or take the edit as a new version, which leaves the running instances on this one.\"}}");
 		ModifyBusinessProcessService service = CreateService(client);
 
 		// Act

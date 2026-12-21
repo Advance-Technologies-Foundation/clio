@@ -108,8 +108,9 @@ namespace Clio.Command;
 // intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait
 // read-back, to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts, to 1.6.6.281 for the reworded
 // refusals, to 1.6.6.282 for the narrowed near matches, to 1.6.6.283 for the required confirmation gates and
-// their texts and to 1.6.6.284 for the uncounted-runs wording; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.284",
+// their texts, to 1.6.6.284 for the uncounted-runs wording and to 1.6.6.287 for the retest fixes; the rationale is
+// on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.287",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
@@ -288,6 +289,9 @@ public sealed class ModifyProcessAsNewVersionService(
 		ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.VersionSchemaUId)
 		&& string.IsNullOrWhiteSpace(result.VersionName);
 
+	private static bool NamesVersion(ResultDto result) =>
+		!string.IsNullOrWhiteSpace(result.VersionName) || !string.IsNullOrWhiteSpace(result.VersionSchemaUId);
+
 	// A failure that still names a version is NOT a failed create: the version exists and the platform offers no
 	// way to delete one, so dropping the name here would leave the caller unable to address something that is
 	// really on their environment. Both cases travel on errorMessage, and only the identity tells them apart.
@@ -309,12 +313,17 @@ public sealed class ModifyProcessAsNewVersionService(
 		}
 
 		// The count is the recovery route for a caller that gets NO index, including one talking to a server too
-		// old to send it, so it is reported whenever the server sent operations at all - except after a question
-		// asked before the save: the server's own sentence says nothing was saved, and a count of operations
-		// "applied to the version draft" beside it reads as if a draft were left behind.
-		if (result.AppliedOperations > 0
-			&& !IsRefusedBeforeWrite(result)) {
-			message += $" {result.AppliedOperations} operation(s) had been applied to the version draft.";
+		// old to send it, so it is reported whenever the server sent operations at all. It says how far the loop
+		// got, nothing more: the server runs the operations on an unregistered in-memory clone and releases it in
+		// a finally. Only a refusal from the operation loop or from the check before the save proves the save was
+		// never attempted; a failed save names no version either, and the server's own sentence then says what
+		// may be left, so the count stays neutral there. "Applied to the version draft" read as if a draft had
+		// been left behind.
+		if (result.AppliedOperations > 0) {
+			message += !NamesVersion(result) && (result.FailedOperationIndex.HasValue || IsRefusedBeforeWrite(result))
+				? $" {result.AppliedOperations} operation(s) had run on an in-memory copy of the process before the "
+					+ "refusal; that copy was discarded, so nothing was saved and no version exists."
+				: $" {result.AppliedOperations} operation(s) had run before the failure.";
 		}
 
 		// No layout question is ever asked on this path, so nothing here offers a way to re-send. What the
@@ -325,7 +334,7 @@ public sealed class ModifyProcessAsNewVersionService(
 			message += result.LayoutChange.ElementsClause();
 		}
 
-		if (!string.IsNullOrWhiteSpace(result.VersionName) || !string.IsNullOrWhiteSpace(result.VersionSchemaUId)) {
+		if (NamesVersion(result)) {
 			message += $" The version '{result.VersionName}' (UId: {result.VersionSchemaUId}) WAS created and "
 				+ "still exists — a version cannot be deleted.";
 		}

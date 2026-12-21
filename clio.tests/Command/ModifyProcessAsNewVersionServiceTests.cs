@@ -384,7 +384,7 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
 			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
-			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
+			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now and 0 enabled process(es) that start on it), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
 		ModifyProcessAsNewVersionService service = CreateService(client);
 
 		// Act
@@ -401,7 +401,7 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 
 	[TestCase(true, TestName = "ModifyAsNewVersion_ShouldProveNothingApplied_WhenTheServerAsksForTheThrowBeforeTheSave")]
 	[TestCase(false, TestName = "ModifyAsNewVersion_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
-	[Description("A version refused for the user's yes, asked before the save, records the site's answer as applying nothing and does not report operations applied to a draft")]
+	[Description("A version refused for the user's yes, asked before the save, records the site's answer as applying nothing and says the operations ran on a discarded in-memory copy")]
 	public void ModifyAsNewVersion_ShouldProveNothingApplied_WhenTheServerAsksBeforeTheSave(bool declared) {
 		// Arrange
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
@@ -420,22 +420,30 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>()
-			.Which.Message.Should().NotContain("had been applied to the version draft",
-				because: "nothing was saved, so no draft is left behind to have operations applied to it");
+			.Which.Message.Should().Contain("2 operation(s) had run on an in-memory copy of the process before the "
+					+ "refusal; that copy was discarded, so nothing was saved and no version exists",
+				because: "the count says how far the operations got on a copy that was never saved");
 		capture.LastProvesNothingApplied.Should().Be(declared,
 			because: "only the declared one-write call can prove the version was not saved");
 		capture.Last.Should().NotBeNull(because: "a pre-save refusal is recorded even when it proves nothing");
 	}
 
-	[Test]
-	[Description("A version refused after operations ran, without a pre-save code, still reports how many operations were applied to the draft")]
-	public void ModifyAsNewVersion_ShouldReportTheAppliedCount_WhenTheRefusalIsNotAPreSaveQuestion() {
+	[TestCase("\"failedOperationIndex\":2,", null, true,
+		TestName = "ModifyAsNewVersion_ShouldSayTheCopyWasDiscarded_WhenAnOperationRefused")]
+	[TestCase("", null, false,
+		TestName = "ModifyAsNewVersion_ShouldStayNeutral_WhenTheSaveFailedWithNoVersionNamed")]
+	[TestCase("\"failedOperationIndex\":2,", "UsrProc_2", false,
+		TestName = "ModifyAsNewVersion_ShouldStayNeutral_WhenTheFailureNamesAVersion")]
+	[Description("The applied count says the operations ran on a discarded copy only when an operation refused and no version is named; a failed save may have left something, so the count stays neutral there")]
+	public void ModifyAsNewVersion_ShouldReportTheAppliedCount_WhenTheRefusalIsNotAPreSaveQuestion(string index,
+		string versionName, bool discarded) {
 		// Arrange
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		string version = versionName is null ? string.Empty : $"\"versionName\":\"{versionName}\",";
 		((IStatusPreservingApplicationClient)client)
 			.SendKeepingStatus(default, default, default, default, default, default, default)
 			.ReturnsForAnyArgs(new SiteHttpResponse(200,
-				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"appliedOperations\":2,"
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"appliedOperations\":2," + index + version
 				+ "\"errorMessage\":\"The save failed.\"}}"));
 		ModifyProcessAsNewVersionService service = CreateService(client);
 		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
@@ -445,9 +453,11 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>()
-			.Which.Message.Should().Contain("2 operation(s) had been applied to the version draft",
-				because: "the count is the recovery route when no index came back");
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().Contain("2 operation(s) had run",
+			because: "the count is the recovery route when no index came back");
+		message.Contains("nothing was saved and no version exists", StringComparison.Ordinal).Should().Be(discarded,
+			because: "only an operation refusal with no version named proves the save was never attempted");
 		capture.Last.Should().BeNull(because: "only a refusal asked before the save is recorded on this path");
 	}
 

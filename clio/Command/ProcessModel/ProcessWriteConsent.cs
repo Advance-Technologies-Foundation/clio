@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Clio.Command.ProcessModel;
@@ -37,11 +39,51 @@ public static class ProcessWriteConsent {
 	/// <summary>The errorCode of an edit refused until the user agrees to strand the runs at a removed wait.</summary>
 	public const string RunningInstancesRequired = "running-instances-confirmation-required";
 
-	// The errorCodes CrtProcessBuilder answers only from a check that runs before the save, so the write it names
-	// wrote nothing. Ordinal: the codes are wire constants.
+	// The errorCodes CrtProcessBuilder answers only from a check that runs before anything is written (its owner's
+	// list, 1.6.6.287), so the write it names wrote nothing. The process writes set only the two confirmation codes;
+	// the rest belong to the package's other write families and are listed so a code that moves into a process
+	// handler keeps its meaning. Left out on purpose: internal-error (pre-write only because every write path catches
+	// its own exceptions, which nothing enforces), write-failed (can follow a link row inserted and removed),
+	// settings-conflict, case-exists, filter-required, filter-overlap and unfiltered-case-exists (also raised after
+	// the save - the outcome tells, not the code) and version-number-taken (always after the write).
+	// Ordinal: the codes are wire constants.
 	private static readonly HashSet<string> RefusedBeforeWriteCodes = new(StringComparer.Ordinal) {
-		SignalThrowRequired, RunningInstancesRequired
+		SignalThrowRequired, RunningInstancesRequired,
+		"rights-missing", "unknown-keys", "invalid-request", "steps-not-supported", "package-not-found",
+		"package-read-only", "package-name-required", "entity-not-found", "entity-not-supported", "column-not-found",
+		"column-not-published", "column-not-lookup", "lookup-empty", "lookup-too-small", "lookup-too-large",
+		"stage-value-unknown", "stage-value-ambiguous", "stage-list-duplicate", "stage-group-invalid",
+		"order-column-invalid", "name-invalid", "name-taken", "dependencies-missing", "platform-validation-failed",
+		"case-not-found", "case-ambiguous", "version-not-found", "not-in-version", "settings-not-found", "stage-in-use",
+		"stage-is-condition-target", "step-type-not-supported", "step-invalid", "step-after-invalid", "step-in-use",
+		"step-read-by-formula", "step-condition-invalid", "step-condition-target-unknown",
+		"step-condition-not-supported", "step-value-source-unsupported", "step-acts-on-all-records",
+		"filter-column-invalid", "filter-value-unknown", "filter-value-ambiguous",
+		"stage-records-confirmation-required", "value-rename-confirmation-required",
+		"package-position-confirmation-required", "deactivation-confirmation-required"
 	};
+
+	/// <summary>
+	/// Whether a create descriptor adds a signal throw - an element of type <c>signalThrow</c> - which the server
+	/// writes only after the user's confirmation. A descriptor that is not a JSON object answers false: the build
+	/// refuses it on its own.
+	/// </summary>
+	/// <param name="descriptorJson">The create descriptor as the caller sent it.</param>
+	public static bool AddsSignalThrow(string? descriptorJson) {
+		if (string.IsNullOrWhiteSpace(descriptorJson)) {
+			return false;
+		}
+		try {
+			return JsonNode.Parse(descriptorJson) is JsonObject { } descriptor
+				&& descriptor["elements"] is JsonArray elements
+				&& elements.OfType<JsonObject>().Any(element =>
+					(element["type"] as JsonValue)?.TryGetValue(out string type) == true
+					&& string.Equals(type?.Trim(), "signalThrow", StringComparison.OrdinalIgnoreCase));
+		} catch (Exception exception) when (exception is JsonException or ArgumentException
+			or InvalidOperationException) {
+			return false;
+		}
+	}
 
 	/// <summary>
 	/// Whether a failed write answer is a refusal the server makes before it saves anything: it carries one of the

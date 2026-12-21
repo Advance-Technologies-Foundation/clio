@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.284 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.287 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.284 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.287 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -205,6 +205,23 @@ internal static class ProcessBlockKeyCheck {
 
 	private static readonly KeySet SignalBlock = new("ProcessSignalDescriptor", Signal, "DescribeSignalInfo",
 		"entity on changedColumns", "entitySchemaUId");
+
+	// The keys a caller sends in a signal start's 'signal' block when it asks for a custom-signal start, in any letter
+	// case. CrtProcessBuilder (from 1.6.6.287) refuses them as not buildable rather than as unknown keys, so clio, which
+	// checks the block before sending, gives the package's own sentence instead of "not a key of the 'signal' block" -
+	// that one sends the caller hunting for the right key, and there is none.
+	private static readonly HashSet<string> CustomSignalStartKeys = new(StringComparer.OrdinalIgnoreCase) {
+		"name", "signal", "signalName", "customSignal", "customSignalName", "message", "messageName",
+		"waitingRandomSignal", "randomSignal"
+	};
+
+	private static string CustomSignalStartRefusal(string where, string path) =>
+		$"{where}: '{path}' names a custom signal, which asks for a custom-signal start - a process that starts when a "
+		+ "signal of that name is thrown. A signal start's 'signal' block takes only a record signal ('entity', 'on', "
+		+ "'changedColumns'). Inclusive and event-based gateways, custom-signal starts, message starts, event "
+		+ "sub-processes and boundary or non-interrupting events are not buildable yet: tell the user they can add them "
+		+ "in the classic process designer. To wait for a custom signal inside a process, use a signalWait element with "
+		+ "a 'signalWait' block ('name').";
 
 	// The Timer start's schedule (ENG-91849). Element-level like 'signal', not a configuration block: it is set on
 	// create and addElement and changed by its own setTimer operation, never through setElement. Describe reports the
@@ -741,6 +758,8 @@ internal static class ProcessBlockKeyCheck {
 					+ "repeats a key, which leaves the value the server reads ambiguous. Send each key once.");
 				return;
 			}
+			// One custom-signal sentence per block: it is long, and a second key asks the same question.
+			bool customSignalRefused = false;
 			foreach ((string key, JsonNode value) in members) {
 				if (set == FilterCondition) {
 					RefuseFilterValueShape(key, value, where, prefix + key);
@@ -756,6 +775,11 @@ internal static class ProcessBlockKeyCheck {
 					}
 				} else if (set.ReadBack.Contains(key)) {
 					_readBacks.Add($"{where}: {prefix}{key}");
+				} else if (set == SignalBlock && CustomSignalStartKeys.Contains(key)) {
+					if (!customSignalRefused) {
+						RefuseShape(CustomSignalStartRefusal(where, prefix + key));
+						customSignalRefused = true;
+					}
 				} else {
 					_refusals.Add($"{where}: '{prefix}{key}' is not a key of {Describe(set, depth)}"
 						+ $"{Pointer(key, set, depth, placement)}. Accepted {set.Label} keys: "

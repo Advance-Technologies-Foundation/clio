@@ -784,8 +784,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	public async Task RunProcess_Should_EndTheRunBeforeTheWaitingBranchsStep_WhenTheThrowsInnerJoinIsNotTheWaitsJoin() {
 		// Arrange
 		IgnoreUnlessDestructiveTestsAreAllowed("the nested-split message hand-over run case");
-		// The build's warning for a throw inside its own inner split and join comes with this cut.
-		await using ProcessDesignerArrangeContext context = await StartAsync("1.6.6.287");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
 		List<string> created = [];
 		try {
 			string messageName = NewSignalName("RunNested");
@@ -1130,6 +1129,8 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "the code tells the caller this is a question for the user, not a fault to fix");
 			LogText(refused).Should().Contain(signalName, because: "the refusal names the signal the user is asked about");
+			LogText(refused).Should().Contain("enabled process(es) that start on it",
+				because: "the question counts the processes the throw would start, not only the runs waiting for it");
 			ShouldReportNothingApplied(refused, "the create is refused before the build saves anything");
 			LogText(refused).Should().Contain("confirm-signal-throw=true",
 				because: "the refusal names the argument that carries the user's yes");
@@ -1144,6 +1145,8 @@ public sealed class IntermediateEventsToolE2ETests {
 			ShouldBeRefused(renameRefused, "a new name is a new reach, so it needs the user's yes again");
 			LogText(renameRefused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "a rename is refused with the same code as a new throw");
+			LogText(renameRefused).Should().Contain("renames the throw signal",
+				because: "a renamed throw is asked about as a rename, not as a new throw");
 			ShouldReportNothingApplied(renameRefused, "the edit is refused before it is saved");
 			afterRefusal.Should().Be(signalName, because: "a refused edit saves nothing");
 			ShouldHaveLanded(renameConfirmed, "the rename with the user's yes lands");
@@ -1201,6 +1204,8 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain("(errorCode: running-instances-confirmation-required)",
 				because: "the code tells the caller this is a question for the user, not a fault to fix");
 			LogText(refused).Should().Contain("Wait1", because: "the refusal names the wait the edit removes");
+			LogText(refused).Should().Contain("a stranded run stays Running until someone cancels it",
+				because: "the refusal tells the agent that a stranded run has to be cancelled");
 			ShouldReportNothingApplied(refused, "the edit is refused before it is saved");
 			LogText(refused).Should().Contain("confirm-running-instances=true",
 				because: "the refusal names the argument that carries the user's yes");

@@ -521,7 +521,7 @@ public sealed class CreateBusinessProcessServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(BuildUrl, Arg.Any<string>()).Returns(
 			"{\"BuildProcessResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
-			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
+			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now and 0 enabled process(es) that start on it), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
 		CreateBusinessProcessService service = CreateService(client, out _);
 
 		// Act
