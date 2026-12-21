@@ -682,7 +682,7 @@ internal static class ProcessBlockKeyCheck {
 
 	private static void VisitOperation(Walk walk, JsonObject operation, int index) {
 		// Trimmed, as the server matches it.
-		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token?.Trim() : null;
+		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token.Trim() : null;
 		string target = ElementLabel(operation[ElementNameKey], null);
 		string where = $"operations[{index}] ({op}{(target is null ? "" : " " + target)})";
 		RefuseMisplacedElementName(walk, operation, op, where);
