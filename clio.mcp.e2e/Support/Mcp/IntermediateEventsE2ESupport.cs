@@ -202,9 +202,16 @@ internal static class IntermediateEventsE2ESupport {
 	/// waiting branch (<c>Wait1</c>, then <c>FollowUp1</c>, then its own end <c>End2</c>) and an inner split
 	/// (<c>Split2</c>) whose two branches - <c>Throw1</c> and a formula step <c>Inner1</c> - meet in <c>Join2</c>, which
 	/// leads to the end <c>End1</c>. The builder compiles both ends to terminates. <c>Join2</c> is a parallel join, but
-	/// the waiting branch never reaches it, so it does not hold the run for that branch: the terminate after it ends the
-	/// whole run.
+	/// the waiting branch never reaches it, so it does not hold the run for that branch: the terminate after it CAN end
+	/// the whole run before the waiting branch's step.
 	/// </summary>
+	/// <remarks>
+	/// Whether it does depends on branch order, which is the order of the flows array. <c>Split2</c>'s flow to
+	/// <c>Inner1</c> comes first, so <c>Inner1</c> is already at <c>Join2</c> when the throw arrives, the join completes
+	/// on the throw's own outgoing flow and <c>End1</c> terminates before the released <c>Wait1</c> branch reaches
+	/// <c>FollowUp1</c>. With the throw's flow first (measured on a stand, 1.6.6.287), the released branch ran
+	/// <c>FollowUp1</c> before <c>Inner1</c>, the join was not complete yet, and the step ran.
+	/// </remarks>
 	internal static string NestedSplitHandOverDescriptor(string processName, string messageName) {
 		string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
 		string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
@@ -232,8 +239,8 @@ internal static class IntermediateEventsE2ESupport {
 			    { "source": "Split1", "target": "Split2" },
 			    { "source": "Wait1", "target": "FollowUp1" },
 			    { "source": "FollowUp1", "target": "End2" },
-			    { "source": "Split2", "target": "Throw1" },
 			    { "source": "Split2", "target": "Inner1" },
+			    { "source": "Split2", "target": "Throw1" },
 			    { "source": "Throw1", "target": "Join2" },
 			    { "source": "Inner1", "target": "Join2" },
 			    { "source": "Join2", "target": "End1" } ] }

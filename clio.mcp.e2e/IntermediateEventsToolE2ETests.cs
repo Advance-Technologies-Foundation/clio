@@ -777,10 +777,10 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-22: Run time: the message hand-over with the throw inside its own inner parallel split and join, which then reaches a terminate, while the waiting branch never reaches that inner join. The build warns that the throw can reach a terminate before the waiting branch's join, naming the throw and the wait: the inner join is not the waiting branch's, so it holds nothing. The run completes, but the step after the wait never runs. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[Description("TC-I-22: Run time: the message hand-over with the throw inside its own inner parallel split and join, which then reaches a terminate, while the waiting branch never reaches that inner join. The build warns that the throw can reach a terminate before the waiting branch's join, naming the throw and the wait: the inner join is not the waiting branch's, so it holds nothing. With the inner step's flow ahead of the throw's, the inner join completes on the throw, so the run completes before the step after the wait runs; the outcome depends on that branch order. Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process: a throw inside its own inner split and join still ends the run before the waiting branch's step")]
-	[AllureDescription("Runs a throw inside an inner parallel split and join that ends in a terminate beside a wait followed by a step, and checks the build warns and the step never ran.")]
+	[AllureDescription("Runs a throw inside an inner parallel split and join that ends in a terminate beside a wait followed by a step, and checks the build warns and, with the inner step's branch first, the step did not run.")]
 	public async Task RunProcess_Should_EndTheRunBeforeTheWaitingBranchsStep_WhenTheThrowsInnerJoinIsNotTheWaitsJoin() {
 		// Arrange
 		IgnoreUnlessDestructiveTestsAreAllowed("the nested-split message hand-over run case");
@@ -817,8 +817,8 @@ public sealed class IntermediateEventsToolE2ETests {
 				because: "the outer split started both branches, which also shows this run's elements are logged, so a "
 					+ "missing row below means the step did not run");
 			followUpRows.Should().BeEmpty(
-				because: "the inner join waits only for the throw's own branches, so the terminate after it ends the run "
-					+ "before the waiting branch reaches its step");
+				because: "the inner step's branch comes first, so the inner join completes on the throw's own flow and "
+					+ "the terminate after it ends the run before the released waiting branch reaches its step");
 		} finally {
 			await DeleteProcessesAsync(context, created);
 		}
