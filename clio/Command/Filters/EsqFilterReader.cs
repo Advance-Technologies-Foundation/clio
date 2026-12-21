@@ -3,8 +3,8 @@ using System.Text.Json;
 
 namespace Clio.Command.Filters;
 
-// Tolerant on purpose: structure is the registry's job (the published ESQ filter types), so a node this
-// reader cannot interpret is skipped, not reported. Disabled nodes are skipped too: the runtime ignores them.
+// Tolerant on purpose: structure is the job of EsqFilterShapeValidator and of the registry (the published ESQ
+// filter types), so a node this reader cannot interpret is skipped, not reported. Disabled nodes are skipped too: the runtime ignores them.
 internal static class EsqFilterReader {
 
 	internal static EsqFilterGroupNode? ReadGroup(JsonElement element, string path) {

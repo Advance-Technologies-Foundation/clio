@@ -61,6 +61,48 @@ public sealed class WidgetFilterValidatorTests {
 	}
 
 	[Test]
+	[Description("ENG-110748: an in filter whose rightExpressions is a keyed map blocks the save it introduces and only warns when the page already stores it unchanged.")]
+	public void Validate_Should_Report_An_In_Filter_Without_An_Array_Of_Values() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string broken = Body("Name").Replace(
+			"\"filterType\": 2, \"comparisonType\": 2,",
+			"\"filterType\": 4, \"comparisonType\": 3, \"rightExpressions\": { \"c1\": { \"expressionType\": 2, \"parameter\": { \"dataValueType\": 1, \"value\": \"Acme\" } } },");
+
+		// Act
+		PageWidgetFilterReport introduced = validator.Validate(broken, PackageUId, persistedBody: Body("Name"));
+		PageWidgetFilterReport untouched = validator.Validate(broken, PackageUId, persistedBody: broken);
+
+		// Assert
+		introduced.Errors.Should().ContainSingle(because: "the widget would silently lose the condition")
+			.Which.Should().Be("Indicator.values.config.data.providing.filters.filter.items.a: an in filter (filterType 4) "
+				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
+				because: "the error names the leaf and the shape that works");
+		untouched.Errors.Should().BeEmpty(because: "a broken filter someone else left must not block an unrelated edit");
+		untouched.Warnings.Should().ContainSingle(because: "the stored broken filter is still worth reporting")
+			.Which.Should().StartWith("Already on the page", because: "the agent learns it did not cause the problem");
+	}
+
+	[Test]
+	[Description("Without a package only the shape is checked: a misspelled column passes, a broken in filter is still an error.")]
+	public void Validate_Should_Check_Only_The_Shape_Without_A_Package() {
+		// Arrange
+		IEntityBusinessRuleSchemaProvider schemas = Substitute.For<IEntityBusinessRuleSchemaProvider>();
+		WidgetFilterValidator validator = new(schemas);
+		string broken = Body("Nmae").Replace(
+			"\"filterType\": 2, \"comparisonType\": 2,",
+			"\"filterType\": 4, \"comparisonType\": 3, \"rightExpressions\": [],");
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(broken, packageUId: null);
+
+		// Assert
+		report.Errors.Should().ContainSingle(because: "the shape needs no entity schema")
+			.Which.Should().EndWith("got an empty array", because: "only the shape error is reported");
+		schemas.DidNotReceiveWithAnyArgs().GetSchema(default!, default);
+	}
+
+	[Test]
 	[Description("A filter whose rootSchemaName contradicts the data source's schemaName is skipped with a warning instead of being judged against either.")]
 	public void Validate_Should_Skip_A_Filter_With_A_Conflicting_Root() {
 		// Arrange

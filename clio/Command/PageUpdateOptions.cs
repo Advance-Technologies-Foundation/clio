@@ -562,14 +562,14 @@
 			return true;
 		}
 
-		// ENG-95270: needs the environment, so it runs on the save path rather than in validate-page. A check that
-		// could not run is a warning, never the reason a save is refused.
+		// ENG-95270: the column check needs the environment, so it runs on the save path; validate-page runs only the
+		// shape check. A check that could not run is a warning, never the reason a save is refused.
 		private PageWidgetFilterReport ValidateWidgetFilters(
 			PageUpdateOptions options, EditableSchemaContext context, string bodyToWrite, string? persistedBody = null) {
-			if (!options.Validate || _widgetFilterValidator is null || context.SchemaType == PageSchemaType.Mobile
-				|| !Guid.TryParse(context.DesignPackageUId, out Guid packageUId)) {
+			if (!options.Validate || _widgetFilterValidator is null || context.SchemaType == PageSchemaType.Mobile) {
 				return PageWidgetFilterReport.Empty;
 			}
+			Guid? packageUId = Guid.TryParse(context.DesignPackageUId, out Guid designPackageUId) ? designPackageUId : null;
 			try {
 				return _widgetFilterValidator.Validate(bodyToWrite, packageUId, persistedBody);
 			} catch (Exception ex) {

@@ -1111,4 +1111,37 @@ public sealed class ValidatePageToolTests {
 		response.Valid.Should().BeFalse(because: "a body that does not parse is not valid");
 		response.Validation.JsSyntaxOk.Should().BeFalse(because: "the syntax error is what is wrong with it");
 	}
+
+	private static string BodyWithIndicatorInFilter(string rightExpressions) =>
+		ValidWebBody.Replace("[]/**SCHEMA_VIEW_CONFIG_DIFF*/", "[{\"operation\":\"insert\",\"name\":\"OpenCritical\","
+			+ "\"values\":{\"type\":\"crt.IndicatorWidget\",\"config\":{\"data\":{\"providing\":{\"schemaName\":\"Case\","
+			+ "\"filters\":{\"filter\":{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{"
+			+ "\"PriorityIsCritical\":{\"filterType\":4,\"comparisonType\":3,"
+			+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ "\"rightExpressions\":" + rightExpressions + "}}}}}}}}}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+
+	private const string CriticalPriority =
+		"{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
+
+	[Test]
+	[Description("ENG-110748: an in filter whose rightExpressions is a keyed map fails validation and the error names the leaf; the array shape passes.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldRejectInFilter_WhenRightExpressionsIsNotAnArray() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+
+		// Act
+		PageValidateResponse keyed = await tool.ValidatePage(
+			new PageValidateArgs(Body: BodyWithIndicatorInFilter("{\"c1\":" + CriticalPriority + "}")));
+		PageValidateResponse array = await tool.ValidatePage(
+			new PageValidateArgs(Body: BodyWithIndicatorInFilter("[" + CriticalPriority + "]")));
+
+		// Assert
+		keyed.Valid.Should().BeFalse(because: "the saved metric would silently lose the condition and show a wrong number");
+		keyed.Validation.Errors.Should().Contain(
+			"OpenCritical.values.config.data.providing.filters.filter.items.PriorityIsCritical: an in filter (filterType 4) "
+				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
+			because: "the error names the leaf and the shape that works");
+		(array.Validation.Errors ?? []).Should().NotContain(e => e.Contains("rightExpressions"),
+			because: "an array of values is the shape the runtime builds");
+	}
 }

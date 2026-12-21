@@ -203,6 +203,17 @@ DESCRIPTION
     - Resource keys already stored on the schema count as registered: a later save
       of the same page does NOT have to repeat every key that an earlier save
       registered. --resources is additions/overrides on top of what is persisted.
+    - Rejected on web pages: a stored ESQ filter leaf (widget filters.filter,
+      funnel filters, aggregationConfig.filter, and the subFilters of exists
+      filters and sub-queries) without the expressions its filterType needs -
+      compare (1) leftExpression and rightExpression; is-null (2) and
+      exists (5) leftExpression; between (3) leftExpression,
+      rightLessExpression and rightGreaterExpression; in (4) leftExpression and
+      rightExpressions as a non-empty ARRAY, not a keyed map. A nested group
+      needs items as a map. Such a page saves, but the widget drops the
+      condition and shows a wrong number. A filter the page already stores
+      unchanged only warns; MCP validate-page has no stored page to compare
+      with and reports it as an error.
     - Rejected on web and mobile pages, also with validate=false: an "insert"
       or "move" that names a parentName but no propertyName. The differ places
       the element into the parent's propertyName slot (usually "items");

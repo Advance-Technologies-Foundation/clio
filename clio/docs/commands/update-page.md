@@ -272,6 +272,16 @@ name instead of trying to edit a non-existent local `insert`.
   have to repeat keys an earlier save registered. This guards the metric/chart-widget-title case (a title such as
   `#ResourceString(IndicatorWidget_<slug>_title)#` is registered only when you pass it in `--resources`;
   otherwise it renders raw as `$Resources.Strings.IndicatorWidget_<slug>_title`).
+- **Stored ESQ filters must be buildable** (web). In a widget's `filters.filter`, a funnel's `filters` and an
+  `aggregationConfig.filter`, including the `subFilters` of exists filters and sub-queries, every enabled leaf
+  must carry the expressions its `filterType` needs: compare (1) `leftExpression` and `rightExpression`; is-null
+  (2) and exists (5) `leftExpression`; between (3) `leftExpression`, `rightLessExpression` and
+  `rightGreaterExpression`; in (4) `leftExpression` and `rightExpressions` as a non-empty **array** of
+  expressions, not a keyed map like a group's `items`. A nested group needs `items` as a map. Otherwise the page
+  saves, but the widget drops the condition and shows a wrong number, so the save is **rejected** with the
+  leaf's path. A filter the page already stores unchanged only warns, so it does not block an unrelated edit.
+  MCP `validate-page` checks the same shapes but has no stored page to compare with, so it reports every such
+  filter as an error.
 - **A placement that names a parent must name its slot** (web and mobile, also with `validate: false`).
   An `insert` or `move` with a `parentName` but no `propertyName` is **rejected** before saving. The
   Creatio differ places the element into the parent's `propertyName` slot (usually `"items"`); without

@@ -100,6 +100,33 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 				because: "the rule is a warning and never rejects the body"));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("ENG-110748: the real MCP transport rejects a metric whose in filter carries rightExpressions as a keyed map, and accepts the array shape")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page rejects an in filter without an array of values")]
+	[AllureDescription("An inserted crt.IndicatorWidget whose in filter has rightExpressions as an object fails with an error naming the leaf; the same filter with an array passes the check.")]
+	public async Task PageValidateTool_ShouldRejectInFilter_WhenRightExpressionsIsNotAnArray(bool isArray) {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		const string critical = "{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
+		string rightExpressions = isArray ? $"[{critical}]" : $"{{\"c1\":{critical}}}";
+		string body = ValidPageBody.Replace("/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"insert\",\"name\":\"OpenCritical\",\"values\":{\"type\":\"crt.IndicatorWidget\","
+			+ "\"config\":{\"data\":{\"providing\":{\"schemaName\":\"Case\",\"filters\":{\"filter\":{\"filterType\":6,"
+			+ "\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{\"PriorityIsCritical\":{\"filterType\":4,"
+			+ "\"comparisonType\":3,\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ $"\"rightExpressions\":{rightExpressions}}}}}}}}}}}}}}}}}}}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate an indicator in filter through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify only the keyed map is rejected, at the leaf's path", () =>
+			(response.Validation.Errors ?? []).Any(e => e.Contains(
+				"filters.filter.items.PriorityIsCritical: an in filter (filterType 4) needs 'rightExpressions' as a non-empty array"))
+				.Should().Be(!isArray, because: "a keyed map of values silently drops the condition, while an array is the shape the runtime builds"));
+	}
+
 	[Test]
 	[Description("A page that calls an imported client module from its handler remains valid through real MCP")]
 	[AllureTag(ToolName)]
