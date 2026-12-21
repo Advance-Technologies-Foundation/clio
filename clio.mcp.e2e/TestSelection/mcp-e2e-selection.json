@@ -172,7 +172,6 @@
   ],
   "toolsWithoutFixtures": [
       "clio/Command/McpServer/Tools/GetTelemetryConsentTool.cs",
-      "clio/Command/McpServer/Tools/InstallGateTool.cs",
       "clio/Command/McpServer/Tools/ListCreatioBuildsTool.cs",
       "clio/Command/McpServer/Tools/StartTool.cs",
       "clio/Command/McpServer/Tools/StopTool.cs"
