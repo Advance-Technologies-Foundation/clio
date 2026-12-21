@@ -125,11 +125,15 @@ public sealed class SiteResponseCapture {
 	/// </summary>
 	/// <param name="response">The answer as the client returned it.</param>
 	/// <param name="maxAttempts">The attempt count the request was sent with.</param>
+	/// <param name="nothingAppliedAdvice">The retry advice when the refusal proves nothing was applied:
+	/// <see cref="DataWriteDiagnostic.ApplicationLeftNothingAdvice"/> unless the refusal is a question for the user,
+	/// which takes <see cref="DataWriteDiagnostic.ConfirmationRequiredAdvice"/>.</param>
 	/// <returns>The site response recorded, or <see langword="null"/> when nothing was recorded.</returns>
-	public static SiteResponse RecordRefusalThatLeftNothing(SiteHttpResponse response, int maxAttempts) {
+	public static SiteResponse RecordRefusalThatLeftNothing(SiteHttpResponse response, int maxAttempts,
+		string nothingAppliedAdvice = DataWriteDiagnostic.ApplicationLeftNothingAdvice) {
 		bool answerToTheOneSend = maxAttempts <= 1 && response is { Resent: false, Redirected: false };
 		return Record(response, answerToTheOneSend && Ambient.Value is { _soleWriteCall: true },
-			DataWriteDiagnostic.ApplicationLeftNothingAdvice);
+			nothingAppliedAdvice);
 	}
 
 	#endregion

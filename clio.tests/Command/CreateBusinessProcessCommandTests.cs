@@ -633,4 +633,35 @@ public sealed class CreateBusinessProcessCommandTests {
 		.Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteInfo))
 		.Select(call => call.GetArguments()[0] as string)
 		.SingleOrDefault(text => text != null && text.StartsWith("{\"summary\""));
+
+	[TestCase(false, true, TestName = "Execute_ResolveOnly_ShouldSayTheWriteWillAskForTheThrow_WhenTheThrowIsNotConfirmed")]
+	[TestCase(true, false, TestName = "Execute_ResolveOnly_ShouldSayItPassed_WhenTheThrowIsConfirmed")]
+	[Category("Unit")]
+	[Description("Resolve-only never reaches the package, so with an unconfirmed signal throw it says the write will ask for the user's confirmation instead of that it passed every check")]
+	public void Execute_ResolveOnly_ShouldNameTheThrowQuestion_OnlyWhenItIsStillOpen(bool confirmed, bool asks) {
+		// Arrange
+		CreateBusinessProcessOptions options = new() {
+			Environment = "sandbox",
+			ResolveOnly = true,
+			ConfirmSignalThrow = confirmed,
+			DescriptorJson = "{\"name\":\"UsrSampleProcess\",\"packageName\":\"Custom\",\"elements\":[{\"name\":\"Throw1\","
+				+ "\"type\":\"signalThrow\",\"signalThrow\":{\"name\":\"UsrX\"}}],\"flows\":[]}"
+		};
+		_createBusinessProcessService.ResolveProcess("sandbox", Arg.Any<CreateBusinessProcessRequest>())
+			.Returns(new CreateBusinessProcessResolution("UsrSampleProcess", "Custom"));
+		List<string> infos = [];
+		_logger.When(logger => logger.WriteInfo(Arg.Any<string>())).Do(call => infos.Add(call.Arg<string>()));
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "resolve-only reports a resolvable request as a success");
+		string info = string.Join("\n", infos);
+		info.Contains("signal-throw-confirmation-required", StringComparison.Ordinal).Should().Be(asks,
+			because: "only an unconfirmed throw leaves the package's question open");
+		info.Contains("passed every check", StringComparison.Ordinal).Should().Be(!asks,
+			because: "beside an open question 'passed every check' would read as a green light");
+		_createBusinessProcessService.DidNotReceive().BuildProcess(Arg.Any<string>(), Arg.Any<CreateBusinessProcessRequest>());
+	}
 }

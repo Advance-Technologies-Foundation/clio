@@ -360,7 +360,20 @@ namespace Clio.Command;
 // Raised to 1.6.6.284 by ENG-92722 for the uncounted-runs wording: the running-instances refusal also says
 // when the runs could not be counted, and on MSSQL written signal names that differ only in letter case all
 // read the waiting count of the one group the database folds them into.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.284",
+// Raised to 1.6.6.287 by ENG-92722 for the retest fixes: the throw question also counts the enabled processes
+// that start on the signal and words a rename as a rename, the running-instances refusal reminds that a stranded
+// run stays Running until someone cancels it, the terminate notice names captions and covers a throw inside its
+// own inner parallel join, and a custom-signal start is refused as not buildable.
+// Raised to 1.6.6.288 by ENG-92722 for the custom-signal narrowing: only a signal start whose 'signal' block names no
+// record is refused as a custom-signal start; a wait, a throw or a record start that carries a signal name gets the
+// ordinary key refusal, a wait or throw pointed at its own block. ProcessBlockKeyCheck gives the same answers.
+// Raised to 1.6.6.289 by ENG-92722 for the start-count lower bound: when a run check fails for another reason than a
+// missing version, the throw question says "at least N" processes start on the signal, or leaves the start count out
+// when N is 0, instead of a count that read short; setSignal alone looks its target up by name.
+// Raised to 1.6.6.290 by ENG-92722 for the full review round: the throw question also gives that lower bound when a
+// name has more versions than the check reads or a missing version could not be confirmed, and a 'signal' block on
+// any operation but setSignal and addElement is told that only setSignal reads it.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>
@@ -494,8 +507,11 @@ public sealed class CreateBusinessProcessService(
 		}
 		catch (InvalidOperationException exception) {
 			// Every refusal below is this answer failing the call, so it is what the tool reports as the site's.
-			if (exception is BuildProcessRefusedException { SaysNothingWasLeft: true }) {
-				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, BuildProcessAttempts);
+			if (exception is BuildProcessRefusedException { SaysNothingWasLeft: true } refused) {
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, BuildProcessAttempts,
+					refused.AsksForConfirmation
+						? DataWriteDiagnostic.ConfirmationRequiredAdvice
+						: DataWriteDiagnostic.ApplicationLeftNothingAdvice);
 			} else {
 				SiteResponseCapture.RecordRefusal(answer);
 			}
@@ -503,32 +519,43 @@ public sealed class CreateBusinessProcessService(
 		}
 	}
 
-	// CrtProcessBuilder's DescribeRollback ends a failed build with this tail when it asked the in-memory schema
-	// manager for the process after the failure and found none (ClassifyLeftover None, FindRegisteredSchemaUId over
-	// Manager.GetItems()). It is said only after that check, so it is the application's statement that the call left
-	// nothing behind. After a save that was sent and threw, that scan is weaker than a database read (APD-21147). Matched case-insensitively at the very end:
-	// JoinSentences capitalises the tail after a full stop and keeps it lower-case after ';' or ':'.
+	// CrtProcessBuilder's DescribeRollback ends a failed build with one of these tails when it asked the in-memory
+	// schema manager for the process after the failure and found none (ClassifyLeftover None,
+	// FindRegisteredSchemaUId over Manager.GetItems()): "nothing was left behind." after a save attempt, and from
+	// 1.6.6.287 "nothing was saved." when the failure came before the save was attempted. Each is said only after
+	// that check, so it is the application's statement that the call left nothing behind. After a save that was
+	// sent and threw, that scan is weaker than a database read (APD-21147). Matched case-insensitively at the very
+	// end: JoinSentences capitalises the tail after a full stop and keeps it lower-case after ';' or ':'.
 	private const string NothingLeftBehindTail = "nothing was left behind.";
+	private const string NothingSavedTail = "nothing was saved.";
 
 	/// <summary>
 	/// Whether a failed BuildProcess answer is the application's own statement that the call left nothing on the
-	/// site (APD-21126): the confirmation gate refused before any save (errorCode
-	/// signal-throw-confirmation-required), or the builder asked its in-memory schema manager after the failure and
-	/// found nothing.
+	/// site (APD-21126): a confirmation gate refused before any save (errorCode signal-throw-confirmation-required
+	/// or running-instances-confirmation-required), or the builder asked its in-memory schema manager after the
+	/// failure and found nothing.
 	/// "The draft has been rolled back" does not count: a CrtProcessBuilder before ENG-94374 said it before the
 	/// rollback ran, and clio cannot tell which builder the site runs. An answer that names a schema came after a
 	/// save, so it never counts.
 	/// </summary>
-	private static bool LeftNothing(BuildProcessResultDto result) =>
-		string.IsNullOrWhiteSpace(result.SchemaUId)
-		&& (string.Equals(result.ErrorCode, ProcessWriteConsent.SignalThrowRequired, StringComparison.Ordinal)
-			|| (result.ErrorMessage?.TrimEnd().EndsWith(NothingLeftBehindTail, StringComparison.OrdinalIgnoreCase)
-				?? false));
+	private static bool LeftNothing(BuildProcessResultDto result, bool asksForConfirmation) {
+		if (asksForConfirmation) {
+			return true;
+		}
+		string message = result.ErrorMessage?.TrimEnd();
+		return string.IsNullOrWhiteSpace(result.SchemaUId) && message is not null
+			&& (message.EndsWith(NothingLeftBehindTail, StringComparison.OrdinalIgnoreCase)
+				|| message.EndsWith(NothingSavedTail, StringComparison.OrdinalIgnoreCase));
+	}
 
-	/// <summary>A BuildProcess answer that refused the build, with whether it says the call left nothing.</summary>
-	private sealed class BuildProcessRefusedException(string message, bool leftNothing)
+	/// <summary>
+	/// A BuildProcess answer that refused the build, with whether it says the call left nothing and whether the
+	/// refusal is a question for the user.
+	/// </summary>
+	private sealed class BuildProcessRefusedException(string message, bool leftNothing, bool asksForConfirmation)
 		: InvalidOperationException(message) {
 		public bool SaysNothingWasLeft { get; } = leftNothing;
+		public bool AsksForConfirmation { get; } = asksForConfirmation;
 	}
 
 	// BuildProcess is sent once and never retried: a retry after a timeout could create the process twice.
@@ -574,11 +601,13 @@ public sealed class CreateBusinessProcessService(
 			string warnings = !string.IsNullOrWhiteSpace(result.SchemaUId) && result.Warnings is { Count: > 0 }
 				? " " + string.Join(" ", result.Warnings)
 				: string.Empty;
+			bool asksForConfirmation = ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId);
 			throw new BuildProcessRefusedException(
 				ProcessFormulaRefusal.WithRemedy(
 					ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode))
 				+ warnings,
-				LeftNothing(result));
+				LeftNothing(result, asksForConfirmation),
+				asksForConfirmation);
 		}
 
 		return new CreateBusinessProcessResult(result.SchemaName, result.SchemaUId, result.Warnings);
@@ -655,9 +684,18 @@ public class CreateBusinessProcessCommand(
 					options.Environment,
 					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName,
 						options.ConfirmSignalThrow));
-				logger.WriteInfo($"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
-					+ "passed every check the build runs before sending; BuildProcess was not called and nothing was "
-					+ "written.");
+				// Resolve-only never reaches the package, so it cannot ask the package's own questions. A throw the
+				// user has not confirmed is the one it can foresee: the write is then refused for the user's yes,
+				// and "passed every check" beside that would read as a green light.
+				logger.WriteInfo(!options.ConfirmSignalThrow && ProcessWriteConsent.AddsSignalThrow(options.DescriptorJson)
+					? $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') passed the checks "
+						+ "clio runs before sending, but it adds a signal throw: the write will ask for the user's "
+						+ "confirmation (errorCode signal-throw-confirmation-required) and saves nothing until it is sent "
+						+ "again with confirm-signal-throw=true after the user said yes. BuildProcess was not called and "
+						+ "nothing was written."
+					: $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
+						+ "passed every check the build runs before sending; BuildProcess was not called and nothing "
+						+ "was written.");
 				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
 					logger.WriteWarning(warning);
 				}

@@ -777,6 +777,46 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
+	[Description("TC-I-22: Run time: the message hand-over with the throw inside its own inner parallel split and join, which then reaches a terminate, while the waiting branch never reaches that inner join. The build warns that the throw can reach a terminate before the waiting branch's join, naming the throw and the wait: the inner join is not the waiting branch's, so it holds nothing. The run completes. Whether the step after the wait runs is not asserted: it depends on branch order and was not stable across stands. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("create-business-process warns about a throw inside its own inner split and join that reaches a terminate")]
+	[AllureDescription("Builds and runs a throw inside an inner parallel split and join that ends in a terminate beside a wait followed by a step, and checks the build warns and the run completes.")]
+	public async Task RunProcess_Should_WarnAboutTheTerminate_WhenTheThrowsInnerJoinIsNotTheWaitsJoin() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the nested-split message hand-over run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("RunNested");
+			string processName = NewProcessName("RunHandOverNested");
+			CallToolResult built = await CreateAsync(context, created, processName,
+				NestedSplitHandOverDescriptor(processName, messageName));
+			ShouldHaveBuilt(built, "the process whose throw sits in its own inner split and join is an arrange step, so "
+				+ "every assertion below is about the wrong failure if it was not built");
+			string buildWarnings = WarningText(built);
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 60));
+
+			// Assert
+			buildWarnings.Should().Contain("a terminate end, before any parallel join",
+					because: "the inner join is not the waiting branch's, so the build still warns about the terminate")
+				.And.Contain("ends the WHOLE run", because: "the warning says what the terminate does")
+				.And.Contain("Throw1", because: "the warning names the throw")
+				.And.Contain("Wait1", because: "the warning names the wait whose branch can be lost");
+			run.Status.Should().Be("completed",
+				because: "both ends are terminates, so the run ends Completed with no error whichever branch gets there "
+					+ "first (run error: {0}, waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
+			// Whether FollowUp1 ran is deliberately not asserted: on sae-16456824 (1.6.6.287) it ran with either flow
+			// order out of Split2, while QA saw it not run on their stand in a shape we do not know. Neither outcome is
+			// shown to be platform-stable, so the warning's "can" is the claim this case pins.
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
 	[Description("TC-I-16: Run time: a run parked on a message wait that no throw releases answers `running` with that wait in waitingOn, typed as a message wait, although the platform logs no row for a message wait (nor for the start event before it). Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process names the message wait a parked run waits on")]
@@ -1081,6 +1121,13 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "the code tells the caller this is a question for the user, not a fault to fix");
 			LogText(refused).Should().Contain(signalName, because: "the refusal names the signal the user is asked about");
+			LogText(refused).Should().MatchRegex(
+				@"\(\d+ run\(s\) waiting for it now( and (at least )?\d+ enabled process\(es\) that start on it)?\)",
+				because: "the question counts the runs waiting for the signal and the processes the throw would start - "
+					+ "'at least N' when a run check failed, and no start part when that lower bound is 0");
+			LogText(refused).Should().NotContain("at least 0 enabled",
+				because: "a lower bound of 0 says nothing, so the start part is left out instead");
+			ShouldReportNothingApplied(refused, "the create is refused before the build saves anything");
 			LogText(refused).Should().Contain("confirm-signal-throw=true",
 				because: "the refusal names the argument that carries the user's yes");
 			LogText(refused).Should().Contain("tell the user to update clio",
@@ -1094,6 +1141,9 @@ public sealed class IntermediateEventsToolE2ETests {
 			ShouldBeRefused(renameRefused, "a new name is a new reach, so it needs the user's yes again");
 			LogText(renameRefused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "a rename is refused with the same code as a new throw");
+			LogText(renameRefused).Should().Contain("renames the throw signal",
+				because: "a renamed throw is asked about as a rename, not as a new throw");
+			ShouldReportNothingApplied(renameRefused, "the edit is refused before it is saved");
 			afterRefusal.Should().Be(signalName, because: "a refused edit saves nothing");
 			ShouldHaveLanded(renameConfirmed, "the rename with the user's yes lands");
 			Text(Block(Element(await DescribeGraphAsync(context, processName), "Throw1"), "signalThrow"), "name")
@@ -1101,6 +1151,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			ShouldBeRefused(versionRefused, "a version that renames the throw writes a new name, so it needs the user's yes");
 			LogText(versionRefused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "a renaming version is refused with the same code as an in-place rename");
+			ShouldReportNothingApplied(versionRefused, "the version is refused before it is saved");
 			refusedVersionSaved.Should().BeFalse(because: "a refused version saves no version");
 			sourceAfterVersionRefusal.Should().Be(renamed, because: "a refused version leaves the source as it was");
 			ShouldHaveLanded(versionConfirmed, "the renaming version with the user's yes lands");
@@ -1149,6 +1200,9 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain("(errorCode: running-instances-confirmation-required)",
 				because: "the code tells the caller this is a question for the user, not a fault to fix");
 			LogText(refused).Should().Contain("Wait1", because: "the refusal names the wait the edit removes");
+			LogText(refused).Should().Contain("a stranded run stays Running until someone cancels it",
+				because: "the refusal tells the agent that a stranded run has to be cancelled");
+			ShouldReportNothingApplied(refused, "the edit is refused before it is saved");
 			LogText(refused).Should().Contain("confirm-running-instances=true",
 				because: "the refusal names the argument that carries the user's yes");
 			LogText(refused).Should().Contain("tell the user to update clio",
@@ -1286,4 +1340,14 @@ public sealed class IntermediateEventsToolE2ETests {
 
 	#endregion
 
+	// A confirmation refusal is answered by the server before it saves, with a 2xx and its own envelope, and the
+	// tool declares its one write: the result says nothing was applied. A 500 instead would leave it unknown.
+	private static void ShouldReportNothingApplied(CallToolResult result, string because) {
+		(string? sideEffect, int? siteStatus, string? retryAdvice) = SiteRefusal(result);
+		siteStatus.Should().BeInRange(200, 299,
+			because: "the server answers a confirmation refusal in its own envelope, which the proof relies on");
+		sideEffect.Should().Be("none", because: Escape(because));
+		retryAdvice.Should().Be(Clio.Common.DataWriteDiagnostic.ConfirmationRequiredAdvice,
+			because: "a confirmation refusal asks for the user's yes before the request is sent again");
+	}
 }

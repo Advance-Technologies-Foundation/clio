@@ -108,8 +108,9 @@ namespace Clio.Command;
 // intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait
 // read-back, to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts, to 1.6.6.281 for the reworded
 // refusals, to 1.6.6.282 for the narrowed near matches, to 1.6.6.283 for the required confirmation gates and
-// their texts and to 1.6.6.284 for the uncounted-runs wording; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.284",
+// their texts, to 1.6.6.284 for the uncounted-runs wording, to 1.6.6.287 for the retest fixes, to 1.6.6.288 for the custom-signal narrowing, to 1.6.6.289 for the start-count lower bound and to 1.6.6.290 for the full review round; the rationale is
+// on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
@@ -225,7 +226,10 @@ public sealed class ModifyProcessAsNewVersionService(
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
 		logger.WriteInfo($"Saving a new version of process '{processIdentity}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove no
+		// version was created.
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: ModifyAsNewVersionAttempts);
+		string responseBody = answer.Body;
 		// Parsed inside a try, for the reason the in-place sibling added the same guard after a real incident
 		// (ModifyBusinessProcessCommand, "Reported by manual testing on ENG-92713"): a body that is not this
 		// envelope makes JsonSerializer throw a message built for a developer - a .NET type name and a byte
@@ -264,6 +268,11 @@ public sealed class ModifyProcessAsNewVersionService(
 			.Result
 			?? throw new InvalidOperationException("ModifyProcessAsNewVersion returned an unexpected response shape.");
 		if (!result.Success) {
+			if (IsRefusedBeforeWrite(result)) {
+				// A question for the user, asked before the version is saved: the tool reports it as applying nothing.
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, ModifyAsNewVersionAttempts,
+					DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
 
@@ -271,6 +280,18 @@ public sealed class ModifyProcessAsNewVersionService(
 			result.IsActiveVersion, result.VersionRootSchemaUId, result.AppliedOperations, result.Warnings,
 			result.LayoutChange?.ElementsClause());
 	}
+
+	// ModifyProcessAsNewVersion is sent once and never retried: a retry after a timeout could save a second version.
+	private const int ModifyAsNewVersionAttempts = 1;
+
+	// A pre-save question names no version: a refusal that names one, by UId or by name, is read as one that may
+	// have left a version behind, whatever its code - the failure message then says the version exists.
+	private static bool IsRefusedBeforeWrite(ResultDto result) =>
+		ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.VersionSchemaUId)
+		&& string.IsNullOrWhiteSpace(result.VersionName);
+
+	private static bool NamesVersion(ResultDto result) =>
+		!string.IsNullOrWhiteSpace(result.VersionName) || !string.IsNullOrWhiteSpace(result.VersionSchemaUId);
 
 	// A failure that still names a version is NOT a failed create: the version exists and the platform offers no
 	// way to delete one, so dropping the name here would leave the caller unable to address something that is
@@ -293,9 +314,17 @@ public sealed class ModifyProcessAsNewVersionService(
 		}
 
 		// The count is the recovery route for a caller that gets NO index, including one talking to a server too
-		// old to send it, so it is reported whenever the server sent operations at all.
+		// old to send it, so it is reported whenever the server sent operations at all. It says how far the loop
+		// got, nothing more: the server runs the operations on an unregistered in-memory clone and releases it in
+		// a finally. Only a refusal from the operation loop or from the check before the save proves the save was
+		// never attempted; a failed save names no version either, and the server's own sentence then says what
+		// may be left, so the count stays neutral there. "Applied to the version draft" read as if a draft had
+		// been left behind.
 		if (result.AppliedOperations > 0) {
-			message += $" {result.AppliedOperations} operation(s) had been applied to the version draft.";
+			message += !NamesVersion(result) && (result.FailedOperationIndex.HasValue || IsRefusedBeforeWrite(result))
+				? $" {result.AppliedOperations} operation(s) had run on an in-memory copy of the process before the "
+					+ "refusal; that copy was discarded, so nothing was saved and no version exists."
+				: $" {result.AppliedOperations} operation(s) had run before the failure.";
 		}
 
 		// No layout question is ever asked on this path, so nothing here offers a way to re-send. What the
@@ -306,7 +335,7 @@ public sealed class ModifyProcessAsNewVersionService(
 			message += result.LayoutChange.ElementsClause();
 		}
 
-		if (!string.IsNullOrWhiteSpace(result.VersionName) || !string.IsNullOrWhiteSpace(result.VersionSchemaUId)) {
+		if (NamesVersion(result)) {
 			message += $" The version '{result.VersionName}' (UId: {result.VersionSchemaUId}) WAS created and "
 				+ "still exists — a version cannot be deleted.";
 		}
