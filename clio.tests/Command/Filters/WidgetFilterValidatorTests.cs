@@ -89,7 +89,7 @@ public sealed class WidgetFilterValidatorTests {
 		PageWidgetFilterReport untouched = validator.Validate(broken, PackageUId, persistedBody: broken);
 
 		// Assert
-		introduced.Errors.Should().ContainSingle(because: "the widget would silently lose the condition")
+		introduced.Errors.Should().ContainSingle(because: "an in filter with a keyed map makes the widget show 0 with no error")
 			.Which.Should().Be("Indicator.values.config.data.providing.filters.filter.items.a: an in filter (filterType 4) "
 				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
 				because: "the error names the leaf and the shape that works");
@@ -129,7 +129,7 @@ public sealed class WidgetFilterValidatorTests {
 
 		// Assert
 		report.Errors.Should().HaveCount(11, because: "twelve broken leaves in two widgets give ten listed errors and one count line");
-		report.Errors[^1].Should().Be("2 more stored filter leaves with a broken shape are not listed.",
+		report.Errors[^1].Should().Be("2 more stored filters with a broken shape are not listed.",
 			because: "the agent learns that more leaves need the same fix");
 	}
 

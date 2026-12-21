@@ -1142,7 +1142,7 @@ public sealed class ValidatePageToolTests {
 			new PageValidateArgs(Body: BodyWithIndicatorInFilter("[" + CriticalPriority + "]")));
 
 		// Assert
-		keyed.Valid.Should().BeFalse(because: "the saved metric would silently lose the condition and show a wrong number");
+		keyed.Valid.Should().BeFalse(because: "the saved metric would show 0 with no error");
 		keyed.Validation.Errors.Should().Contain(
 			"OpenCritical.values.config.data.providing.filters.filter.items.PriorityIsCritical: an in filter (filterType 4) "
 				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
@@ -1163,7 +1163,7 @@ public sealed class ValidatePageToolTests {
 		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
 
 		// Assert
-		response.Validation.Errors.Should().ContainSingle(error => error == "2 more stored filter leaves with a broken shape are not listed.",
+		response.Validation.Errors.Should().ContainSingle(error => error == "2 more stored filters with a broken shape are not listed.",
 			because: "twelve broken leaves in two widgets give ten listed errors and one count line");
 		response.Validation.Errors.Count(error => error.Contains("an is-null filter (filterType 2)")).Should().Be(10,
 			because: "only the first ten broken leaves of the whole body are listed");

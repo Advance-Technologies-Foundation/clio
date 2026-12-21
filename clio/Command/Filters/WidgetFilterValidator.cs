@@ -54,8 +54,8 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 				CheckColumns(filter, read.Group, validator, isUnchanged, report);
 			}
 		}
-		report.AddFindings(EsqFilterShapeError.ToMessages(shapeErrors), isUnchanged: false);
-		report.AddFindings(EsqFilterShapeError.ToMessages(unchangedShapeErrors), isUnchanged: true);
+		report.AddErrors(EsqFilterShapeError.ToCappedMessages(shapeErrors));
+		report.AddUnchangedWarnings(EsqFilterShapeError.ToCappedMessages(unchangedShapeErrors));
 		return report.Build();
 	}
 
@@ -76,7 +76,11 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 			return;
 		}
 		EsqFilterFindings findings = validator.Validate(group, filter.RootSchemaName);
-		report.AddFindings(findings.Errors, isUnchanged);
+		if (isUnchanged) {
+			report.AddUnchangedWarnings(findings.Errors);
+		} else {
+			report.AddErrors(findings.Errors);
+		}
 		foreach (string warning in findings.Warnings) {
 			report.AddWarning(warning);
 		}
@@ -90,13 +94,11 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 		private readonly List<string> _warnings = [];
 		private readonly HashSet<string> _seenWarnings = new(StringComparer.Ordinal);
 
-		internal void AddFindings(IEnumerable<string> errors, bool isUnchanged) {
+		internal void AddErrors(IEnumerable<string> errors) => _errors.AddRange(errors);
+
+		internal void AddUnchangedWarnings(IEnumerable<string> errors) {
 			foreach (string error in errors) {
-				if (isUnchanged) {
-					AddWarning(UnchangedPrefix + error);
-				} else {
-					_errors.Add(error);
-				}
+				AddWarning(UnchangedPrefix + error);
 			}
 		}
 

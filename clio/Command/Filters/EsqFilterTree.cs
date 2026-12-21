@@ -53,36 +53,51 @@ internal static class EsqFilterCodes {
 	internal const int DatePartFunction = 3;
 }
 
-internal sealed record EsqFilterKind(int FilterType, string Name, IReadOnlyList<string> RequiredExpressions,
-	bool TakesValueList = false) {
-	internal string Label => $"{Name} (filterType {FilterType})";
-
-	internal IReadOnlyList<string> RequiredMembers =>
-		TakesValueList ? [.. RequiredExpressions, EsqFilterKinds.RightExpressions] : RequiredExpressions;
-}
-
-internal static class EsqFilterKinds {
+internal static class EsqFilterMembers {
+	internal const string FilterType = "filterType";
+	internal const string Items = "items";
+	internal const string IsEnabled = "isEnabled";
+	internal const string SubFilters = "subFilters";
 	internal const string LeftExpression = "leftExpression";
 	internal const string RightExpression = "rightExpression";
 	internal const string RightLessExpression = "rightLessExpression";
 	internal const string RightGreaterExpression = "rightGreaterExpression";
 	internal const string RightExpressions = "rightExpressions";
+}
 
+internal sealed record EsqFilterKind(int FilterType, string Name, IReadOnlyList<string> RequiredExpressions,
+	bool TakesRightExpressions = false) {
+	internal string Label => $"{Name} (filterType {FilterType})";
+
+	internal IReadOnlyList<string> RequiredMembers =>
+		TakesRightExpressions ? [.. RequiredExpressions, EsqFilterMembers.RightExpressions] : RequiredExpressions;
+}
+
+internal static class EsqFilterKinds {
+	// What each leaf kind must carry, as the server's QueryExtension.Create*Filter methods check it.
 	internal static readonly IReadOnlyDictionary<int, EsqFilterKind> Leaves = new[] {
-		new EsqFilterKind(EsqFilterCodes.CompareFilter, "a compare filter", [LeftExpression, RightExpression]),
-		new EsqFilterKind(EsqFilterCodes.IsNullFilter, "an is-null filter", [LeftExpression]),
+		new EsqFilterKind(EsqFilterCodes.CompareFilter, "a compare filter",
+			[EsqFilterMembers.LeftExpression, EsqFilterMembers.RightExpression]),
+		new EsqFilterKind(EsqFilterCodes.IsNullFilter, "an is-null filter", [EsqFilterMembers.LeftExpression]),
 		new EsqFilterKind(EsqFilterCodes.BetweenFilter, "a between filter",
-			[LeftExpression, RightLessExpression, RightGreaterExpression]),
-		new EsqFilterKind(EsqFilterCodes.InFilter, "an in filter", [LeftExpression], TakesValueList: true),
-		new EsqFilterKind(EsqFilterCodes.ExistsFilter, "an exists filter", [LeftExpression])
+			[EsqFilterMembers.LeftExpression, EsqFilterMembers.RightLessExpression, EsqFilterMembers.RightGreaterExpression]),
+		new EsqFilterKind(EsqFilterCodes.InFilter, "an in filter", [EsqFilterMembers.LeftExpression],
+			TakesRightExpressions: true),
+		new EsqFilterKind(EsqFilterCodes.ExistsFilter, "an exists filter", [EsqFilterMembers.LeftExpression])
 	}.ToDictionary(kind => kind.FilterType);
+
+	// rightExpressions must be a non-empty array: an empty list passes the server's null check
+	// (QueryExtension.CreateInEsqFilter) but builds "column =" with no right side, which the database refuses
+	// (EntitySchemaQueryFilter.CreateQueryCondition, DBEngine.BuildCompareConditionSqlText).
+	internal static bool IsNonEmptyArray(JsonElement rightExpressions) =>
+		rightExpressions.ValueKind == JsonValueKind.Array && rightExpressions.GetArrayLength() > 0;
 }
 
 internal sealed record EsqFilterShapeError(string Path, string Problem) {
 	private const int MaxListed = 10;
 	private const int MaxEchoedPathLength = 300;
 
-	internal static IReadOnlyList<string> ToMessages(IEnumerable<EsqFilterShapeError> errors) {
+	internal static IReadOnlyList<string> ToCappedMessages(IEnumerable<EsqFilterShapeError> errors) {
 		List<string> listed = [];
 		int unlisted = 0;
 		foreach (EsqFilterShapeError error in errors) {
@@ -93,7 +108,7 @@ internal sealed record EsqFilterShapeError(string Path, string Problem) {
 			}
 		}
 		if (unlisted > 0) {
-			listed.Add($"{unlisted} more stored filter leaves with a broken shape are not listed.");
+			listed.Add($"{unlisted} more stored filters with a broken shape are not listed.");
 		}
 		return listed;
 	}

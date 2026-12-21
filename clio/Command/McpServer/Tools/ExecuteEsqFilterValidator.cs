@@ -49,16 +49,6 @@ internal static class ExecuteEsqFilterValidator {
 	private const int FilterGroup = EsqFilterCodes.FilterGroup;
 	private const int SegmentFilter = EsqFilterCodes.SegmentFilter;
 
-	private const string FilterTypeMember = "filterType";
-	private const string ItemsMember = "items";
-	private const string IsEnabledMember = "isEnabled";
-	private const string LeftExpressionMember = EsqFilterKinds.LeftExpression;
-	private const string RightExpressionMember = EsqFilterKinds.RightExpression;
-	private const string RightExpressionsMember = EsqFilterKinds.RightExpressions;
-	private const string SubFiltersMember = "subFilters";
-	private const string RightLessExpressionMember = EsqFilterKinds.RightLessExpression;
-	private const string RightGreaterExpressionMember = EsqFilterKinds.RightGreaterExpression;
-
 	/// <summary>
 	/// The most ignored-comparison warnings one query returns; the rest are counted in one closing line. Each
 	/// warning names its path twice, so without a cap the response grows with the number of offending groups.
@@ -67,8 +57,8 @@ internal static class ExecuteEsqFilterValidator {
 
 	// Comparison members a filter group does not read: sent next to 'items', they are ignored by the server.
 	private static readonly string[] ComparisonMembers = [
-		LeftExpressionMember, RightExpressionMember, RightExpressionsMember, RightLessExpressionMember,
-		RightGreaterExpressionMember
+		EsqFilterMembers.LeftExpression, EsqFilterMembers.RightExpression, EsqFilterMembers.RightExpressions,
+		EsqFilterMembers.RightLessExpression, EsqFilterMembers.RightGreaterExpression
 	];
 
 	/// <summary>A filter group holding one comparison, the shape every refusal points at.</summary>
@@ -80,9 +70,8 @@ internal static class ExecuteEsqFilterValidator {
 	private const string ValidKinds =
 		"1 (compare), 2 (is null), 3 (between), 4 (in), 5 (exists), 6 (group), 7 (segment)";
 
-	// Members each filter kind must carry, as the server's Create*Filter methods check them.
 	private static readonly Dictionary<int, IReadOnlyList<string>> RequiredMembers =
-		new(EsqFilterKinds.Leaves.Select(kind => KeyValuePair.Create(kind.Key, kind.Value.RequiredMembers))) {
+		new(EsqFilterKinds.Leaves.Values.Select(kind => KeyValuePair.Create(kind.FilterType, kind.RequiredMembers))) {
 			[SegmentFilter] = ["segmentFilterOptions"]
 		};
 
@@ -125,15 +114,15 @@ internal static class ExecuteEsqFilterValidator {
 
 	private static string? CheckFilter(JsonElement filter, string path, List<string> warnings) {
 		if (filter.ValueKind != JsonValueKind.Object) {
-			return $"'{path}' must be a filter object, not {Describe(filter)}.";
+			return $"'{path}' must be a filter object, not {JsonKindDescription.Of(filter)}.";
 		}
-		if (TryGetMember(filter, IsEnabledMember, out JsonElement enabled) && IsFalse(enabled)) {
+		if (TryGetMember(filter, EsqFilterMembers.IsEnabled, out JsonElement enabled) && IsFalse(enabled)) {
 			// The server skips a disabled filter entirely, so its shape cannot break the query.
 			return null;
 		}
-		bool hasItems = TryGetMember(filter, ItemsMember, out JsonElement items) && items.ValueKind != JsonValueKind.Null;
-		bool looksLikeComparison = TryGetMember(filter, LeftExpressionMember, out _);
-		if (!TryGetMember(filter, FilterTypeMember, out JsonElement kindElement) || kindElement.ValueKind == JsonValueKind.Null) {
+		bool hasItems = TryGetMember(filter, EsqFilterMembers.Items, out JsonElement items) && items.ValueKind != JsonValueKind.Null;
+		bool looksLikeComparison = TryGetMember(filter, EsqFilterMembers.LeftExpression, out _);
+		if (!TryGetMember(filter, EsqFilterMembers.FilterType, out JsonElement kindElement) || kindElement.ValueKind == JsonValueKind.Null) {
 			return $"'{path}' has no 'filterType'; {MissingKindAdvice(hasItems, looksLikeComparison)}";
 		}
 		if (!TryReadKind(kindElement, out int kind)) {
@@ -165,7 +154,7 @@ internal static class ExecuteEsqFilterValidator {
 					+ "named filters (an empty map {} for no condition).";
 		}
 		if (items.ValueKind != JsonValueKind.Object) {
-			return $"'{path}.items' must be a map of named filters {{\"<key>\":{{...}}}}, not {Describe(items)}.";
+			return $"'{path}.items' must be a map of named filters {{\"<key>\":{{...}}}}, not {JsonKindDescription.Of(items)}.";
 		}
 		if (IgnoredComparisonWarning(group, path) is { } ignored) {
 			warnings.Add(ignored);
@@ -209,10 +198,10 @@ internal static class ExecuteEsqFilterValidator {
 	// RightExpressions, CreateBetweenEsqFilter RightLess/RightGreaterExpression, CreateCompareFilter
 	// RightExpression), so following the advice yields a filter the server builds instead of a new refusal.
 	private static string AdvisedKind(List<string> carried) {
-		if (carried.Contains(RightExpressionsMember)) {
+		if (carried.Contains(EsqFilterMembers.RightExpressions)) {
 			return "\"filterType\":4 (in)";
 		}
-		if (carried.Contains(RightLessExpressionMember) || carried.Contains(RightGreaterExpressionMember)) {
+		if (carried.Contains(EsqFilterMembers.RightLessExpression) || carried.Contains(EsqFilterMembers.RightGreaterExpression)) {
 			return "\"filterType\":3 (between)";
 		}
 		return "\"filterType\":1 (compare)";
@@ -234,16 +223,15 @@ internal static class ExecuteEsqFilterValidator {
 		if (missing.Count > 0) {
 			return $"'{path}' is a filter of kind {kind} but has no {string.Join(", ", missing)}.";
 		}
-		if (EsqFilterKinds.Leaves.GetValueOrDefault(kind) is { TakesValueList: true }
-			&& TryGetMember(filter, RightExpressionsMember, out JsonElement right)
-			&& (right.ValueKind != JsonValueKind.Array || right.GetArrayLength() == 0)) {
-			// An empty list passes the server's null check but builds "column =" with no right side, which the
-			// database refuses (EntitySchemaQueryFilter.CreateQueryCondition, DBEngine.BuildCompareConditionSqlText).
-			return $"'{path}.{RightExpressionsMember}' must be a non-empty array of expressions, not {Describe(right)}.";
+		if (EsqFilterKinds.Leaves.GetValueOrDefault(kind) is { TakesRightExpressions: true }
+			&& TryGetMember(filter, EsqFilterMembers.RightExpressions, out JsonElement right)
+			&& !EsqFilterKinds.IsNonEmptyArray(right)) {
+			return $"'{path}.rightExpressions' must be a non-empty array of expressions, not {JsonKindDescription.Of(right)}.";
 		}
-		if ((kind is EsqFilterCodes.ExistsFilter or SegmentFilter) && TryGetMember(filter, SubFiltersMember, out JsonElement subFilters)
+		if ((kind is EsqFilterCodes.ExistsFilter or SegmentFilter)
+			&& TryGetMember(filter, EsqFilterMembers.SubFilters, out JsonElement subFilters)
 			&& subFilters.ValueKind != JsonValueKind.Null) {
-			return CheckFilter(subFilters, $"{path}.{SubFiltersMember}", warnings);
+			return CheckFilter(subFilters, $"{path}.subFilters", warnings);
 		}
 		return null;
 	}
@@ -292,16 +280,6 @@ internal static class ExecuteEsqFilterValidator {
 		JsonValueKind.Number => Clio.Common.TextUtilities.SanitizeForDisplay(value.GetRawText(),
 			McpToolArgumentSupport.MaxEchoedKeyLength),
 		JsonValueKind.String => $"\"{McpToolArgumentSupport.DescribeCallerKey(value.GetString() ?? string.Empty)}\"",
-		_ => Describe(value)
-	};
-
-	private static string Describe(JsonElement value) => value.ValueKind switch {
-		JsonValueKind.Array when value.GetArrayLength() == 0 => "an empty array",
-		JsonValueKind.Array => "an array",
-		JsonValueKind.String => "a string",
-		JsonValueKind.Number => "a number",
-		JsonValueKind.Object => "an object",
-		JsonValueKind.True or JsonValueKind.False => "a boolean",
-		_ => "null"
+		_ => JsonKindDescription.Of(value)
 	};
 }
