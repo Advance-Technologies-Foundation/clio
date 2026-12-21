@@ -487,10 +487,19 @@ public sealed record ToolInputSchemaContract(
 	[property: JsonPropertyName("validators")] IReadOnlyList<ToolContractValidator>? Validators = null
 );
 
+/// <param name="Name">The argument name.</param>
+/// <param name="Type">The JSON type of the argument.</param>
+/// <param name="Description">What the argument carries.</param>
+/// <param name="ItemRequired">
+/// For an array of objects, the keys every item must carry, read from the item type the tool binds; null when the
+/// contract publishes none.
+/// </param>
 public sealed record ToolContractField(
 	[property: JsonPropertyName("name")] string Name,
 	[property: JsonPropertyName("type")] string Type,
-	[property: JsonPropertyName("description")] string Description
+	[property: JsonPropertyName("description")] string Description,
+	[property: JsonPropertyName("item-required"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string>? ItemRequired = null
 );
 
 public sealed record ToolOutputContract(
@@ -842,6 +851,7 @@ internal static class ToolContractCatalog {
 		"Name of the package entities and pages were read from (see `package-role`).";
 	private const string RuleFieldName = "rule";
 	private const string RulesFieldName = "rules";
+	internal const string BusinessRuleUpdateMatchKey = "name";
 	private const string SectionCodeFieldName = "section-code";
 	private const string SectionsFieldName = "sections";
 	private const string DeleteEntitySchemaFieldName = "delete-entity-schema";
@@ -3500,7 +3510,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Target package name."),
 					Field(EntitySchemaNameFieldName, StringType, "Target entity schema name."),
-					Field(RulesFieldName, ArrayType, "Array of one or more entity business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more actions. Unary filled-in comparisons omit rightExpression. EITHER side of a condition may be an attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example LockEquipmentAfterSubmission; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported) — any pairing is allowed; type/reference-schema compatibility is the only constraint. Role-based logic: CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id. Relational comparisons only support numeric and date/time operands. Set values actions support Const assignments for text, number, boolean, Date, DateTime, Time, and Lookup targets, Formula assignments with simple numeric direct-field expressions such as Field1 + Field2, and AttributeValue assignments from same-typed direct or forward reference paths such as Owner.Age. Apply-filter actions target one lookup field and may use an empty condition group because the filter logic is expressed inside the action itself.")
+					RulesField(CreateRuleItemRequired(typeof(EntityBusinessRuleMcpContract)), "Array of one or more entity business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more actions. Unary filled-in comparisons omit rightExpression. EITHER side of a condition may be an attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example LockEquipmentAfterSubmission; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported) — any pairing is allowed; type/reference-schema compatibility is the only constraint. Role-based logic: CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id. Relational comparisons only support numeric and date/time operands. Set values actions support Const assignments for text, number, boolean, Date, DateTime, Time, and Lookup targets, Formula assignments with simple numeric direct-field expressions such as Field1 + Field2, and AttributeValue assignments from same-typed direct or forward reference paths such as Owner.Age. Apply-filter actions target one lookup field and may use an empty condition group because the filter logic is expressed inside the action itself.")
 				],
 				Validators: [
 					.. BusinessRuleConditionValidators(),
@@ -3765,7 +3775,7 @@ internal static class ToolContractCatalog {
 					Field(PackageNameFieldName, StringType, "Target package name where the page BusinessRule add-on will be saved."),
 					Field(PageSchemaNameFieldName, StringType, PageSchemaNameWithAliasDescription),
 					Field(SchemaNameFieldName, StringType, SchemaNameAliasDescription),
-					Field(RulesFieldName, ArrayType, "Array of one or more page business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more page actions. " + PageBusinessRuleContractText.ConditionAttributes + " EITHER side of a condition may be a page attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example DisableEquipmentDelivery; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported). A common visibility pattern is hiding a control when a Boolean system setting is enabled: SysSetting equal a Const true. For role-based or current-user visibility (e.g. 'show field only for administrators / for the supervisor') put CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id, or compare CurrentUser/CurrentUserContact/CurrentUserAccount to a Const id — use this instead of a HandleViewModelInitRequest handler. Action items must be page element names from recursive get-page bundle.viewConfig. Lookup constants are supported when supplied as stable GUID strings.")
+					RulesField(CreateRuleItemRequired(typeof(PageBusinessRuleMcpContract)), "Array of one or more page business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more page actions. " + PageBusinessRuleContractText.ConditionAttributes + " EITHER side of a condition may be a page attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example DisableEquipmentDelivery; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported). A common visibility pattern is hiding a control when a Boolean system setting is enabled: SysSetting equal a Const true. For role-based or current-user visibility (e.g. 'show field only for administrators / for the supervisor') put CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id, or compare CurrentUser/CurrentUserContact/CurrentUserAccount to a Const id — use this instead of a HandleViewModelInitRequest handler. Action items must be page element names from recursive get-page bundle.viewConfig. Lookup constants are supported when supplied as stable GUID strings.")
 				],
 				AnyOf: [
 					new[] { PageSchemaNameFieldName },
@@ -4050,7 +4060,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Target package name where the layered rule diff is stored."),
 					Field(EntitySchemaNameFieldName, StringType, "Target entity schema name."),
-					Field(RulesFieldName, ArrayType, "Full replacement definitions for existing rules. Each item uses the same contract as create-entity-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions/set-value items — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
+					RulesField(UpdateRuleItemRequired(typeof(EntityBusinessRuleMcpContract)), "Full replacement definitions for existing rules. Each item uses the same contract as create-entity-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions/set-value items — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
 				],
 				Validators: [
 					.. BusinessRuleUpdateValidators(ReadEntityBusinessRuleTool.ToolName),
@@ -4189,7 +4199,7 @@ internal static class ToolContractCatalog {
 					Field(PackageNameFieldName, StringType, "Target package name where the layered rule diff is stored."),
 					Field(PageSchemaNameFieldName, StringType, PageSchemaNameWithAliasDescription),
 					Field(SchemaNameFieldName, StringType, SchemaNameAliasDescription),
-					Field(RulesFieldName, ArrayType, "Full replacement definitions for existing rules. Each item uses the same contract as create-page-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
+					RulesField(UpdateRuleItemRequired(typeof(PageBusinessRuleMcpContract)), "Full replacement definitions for existing rules. Each item uses the same contract as create-page-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
 				],
 				AnyOf: [
 					new[] { PageSchemaNameFieldName },
@@ -7019,6 +7029,30 @@ internal static class ToolContractCatalog {
 
 	private static ToolContractField Field(string name, string type, string description) {
 		return new ToolContractField(name, type, description);
+	}
+
+	// APD-21168: the keys a rule item must carry are read from the [Required] members of the item type the tool
+	// binds, so the contract follows the binding instead of a second hand-kept list.
+	private static ToolContractField RulesField(IReadOnlyList<string> itemRequired, string description) {
+		return new ToolContractField(RulesFieldName, ArrayType, description, itemRequired);
+	}
+
+	private static IReadOnlyList<string> CreateRuleItemRequired(Type itemType) {
+		return RequiredJsonKeys(itemType);
+	}
+
+	// An update matches the stored rule by name, which the service refuses to go without
+	// (BaseBusinessRuleService); the item type cannot mark it [Required] because create shares it.
+	private static IReadOnlyList<string> UpdateRuleItemRequired(Type itemType) {
+		return [.. RequiredJsonKeys(itemType), BusinessRuleUpdateMatchKey];
+	}
+
+	internal static IReadOnlyList<string> RequiredJsonKeys(Type itemType) {
+		return itemType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+			.Where(property => property.GetCustomAttributes(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute), true).Length > 0)
+			.Select(property => property.GetCustomAttributes(typeof(JsonPropertyNameAttribute), true)
+				.OfType<JsonPropertyNameAttribute>().FirstOrDefault()?.Name ?? property.Name)
+			.ToArray();
 	}
 
 	private static IReadOnlyDictionary<string, string> LocalizationMap(string enUs) {
