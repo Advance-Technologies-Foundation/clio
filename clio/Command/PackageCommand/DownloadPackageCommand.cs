@@ -37,7 +37,7 @@
 
 		[Option('a', "async", Required = false,
 			HelpText = "Async download file.", Default = false)]
-		[RequiresPackage("cliogate", Hint = "Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) to install/update cliogate.")]
+		[RequiresPackage("cliogate", Hint = ClioGateInstallHint.Text)]
 		public bool Async {
 			get; set;
 		}

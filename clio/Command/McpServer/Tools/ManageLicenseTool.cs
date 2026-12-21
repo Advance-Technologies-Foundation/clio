@@ -33,7 +33,7 @@ public sealed class ManageLicenseTool(ManageLicenseCommand command, ILogger logg
 		OperationFamily = McpToolOperationFamily.None, BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-	[Description("Manage license administration through native Creatio services. Read get-guidance name=administration first. role-redistribute requires ClioGate 2.0.0.50 or newer in the selected environment; use install-gate to satisfy the requirement. Scheduling is not proof of completed user assignments. Mutations verify persisted state; inspect after a failure before retrying because partial changes may exist.")]
+	[Description("Manage license administration through native Creatio services. Read get-guidance name=administration first. role-redistribute requires ClioGate 2.0.0.50 or newer in the selected environment; use install-gate to satisfy the requirement, after the user agrees: the install restarts the site. Scheduling is not proof of completed user assignments. Mutations verify persisted state; inspect after a failure before retrying because partial changes may exist.")]
 	public CommandExecutionResult Manage([Required, Description("Environment and exact action parameters.")] ManageLicenseArgs args) => Execute(args, true);
 
 	private CommandExecutionResult Execute(ManageLicenseArgs args, bool confirm) {
