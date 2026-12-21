@@ -1600,15 +1600,72 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
-	[Description("setSignal with a custom signal name is refused the same way as a build element's signal block")]
-	public void Check_Should_RefuseACustomSignalInSetSignal_AsNotBuildable() {
+	[Description("setSignal on a signal start the same batch adds, with a custom signal name and no record, is refused as a custom-signal start")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_WhenTheBatchAddsTheSignalStart() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } },
+			  { "op": "setSignal", "elementName": "start1", "signal": { "name": "UsrMySignal" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("'signal.name' names a custom signal",
+			because: "setSignal configures that signal start's block, found by name in any letter case");
+	}
+
+	[Test]
+	[Description("setSignal whose target the batch does not add leaves a custom signal name to the server, which reads the stored element's type")]
+	public void Check_Should_LeaveACustomSignalInSetSignal_ToTheServer_WhenTheTargetIsStored() {
 		// Act
 		ProcessBlockKeyCheckResult result = CheckOperations(
 			"""[ { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } } ]""");
 
 		// Assert
-		result.Error.Should().Contain("'signal.name' names a custom signal",
-			because: "setSignal configures the same signal start block");
+		result.Error.Should().BeNull(
+			because: "clio cannot tell a stored signal start from a stored wait, and the server answers each its own way");
+	}
+
+	[TestCase("""{ "name": "Wait1", "type": "signalWait", "signal": { "name": "UsrS" } }""",
+		"a signalWait element takes its signal name in its own 'signalWait' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointASignalWaitAtItsOwnBlock")]
+	[TestCase("""{ "name": "Throw1", "type": "SignalThrow", "signal": { "signalName": "UsrS" } }""",
+		"a signalThrow element takes its signal name in its own 'signalThrow' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointASignalThrowAtItsOwnBlock")]
+	[TestCase("""{ "name": "Wait1", "type": "messageWait", "signal": { "message": "UsrM" } }""",
+		"a messageWait element takes its message name in its own 'messageWait' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointAMessageWaitAtItsOwnBlock")]
+	[TestCase("""{ "name": "Start1", "type": "signalStart", "signal": { "entity": "Contact", "name": "UsrS" } }""",
+		"Accepted",
+		TestName = "Check_Should_RefuseANameAsAnOrdinaryKey_WhenTheSignalStartNamesARecord")]
+	[Description("A custom signal name in the 'signal' block of anything but a record-less signal start is an ordinary unknown key, and a wait or throw is pointed at its own block")]
+	public void Check_Should_RefuseACustomSignalName_AsAnOrdinaryKey_OutsideARecordlessSignalStart(string element,
+		string expected) {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().Contain("is not a key of",
+			because: "only a signal start with no record asks for a custom-signal start");
+		result.Error.Should().Contain(expected, because: "the refusal says where the name belongs");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the not-buildable sentence would tell the user to use the classic designer for a buildable element");
+	}
+
+	[Test]
+	[Description("setSignal on a wait the same batch adds is told that setSignal reconfigures a signal start only")]
+	public void Check_Should_PointSetSignalOnAWait_AtSetElement() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Wait1", "type": "signalWait", "signalWait": { "name": "UsrS" } } },
+			  { "op": "setSignal", "elementName": "Wait1", "signal": { "name": "UsrS" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("'setSignal' reconfigures a signalStart only: change a signalWait's signal name "
+			+ "with setElement and its 'signalWait' block ('name')",
+			because: "the wait's name is changed through its own block");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the target is a wait, not a signal start");
 	}
 
 	[Test]

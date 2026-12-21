@@ -164,6 +164,12 @@ public class BundledProcessBuilderPackageTests {
 	/// is refused as not buildable; a build failure before the save ends "Nothing was saved.". SignalThrowGate's
 	/// constructor takes an IProcessRunCheck; no request or response member is added, so the operation and gate
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.287 with it.</para>
+	/// <para>What 1.6.6.288 carries over 1.6.6.287 is the review of that round: the custom-signal refusal answers only
+	/// a signal start whose 'signal' block names no record (a wait, a throw or a record start gets the ordinary key
+	/// refusal, a wait or throw pointed at its own block, and a setSignal target is read from the batch or the stored
+	/// process, one new source file), and the start count reads an empty manager name as the process schema manager
+	/// and counts a version whose check throws as not started. No request or response member changed, so the two
+	/// security counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.288 with it.</para>
 	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
 	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
 	/// signal names that differ only in letter case all read the waiting count of the one group the database
@@ -327,7 +333,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"65E2C02144CDEC82AC65B46EAD819FBA19204658FED03BAE1ECFBD71D65F94AC";
+		"6240868B913A36765D3DCB70AAEE2F32A93EAD0FB63B9ED7352DF3809F6CC3B4";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -355,7 +361,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.287";
+	private const string ExpectedArchiveVersion = "1.6.6.288";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -379,7 +385,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "ba8eebb4c64e98328040bbe9d6b64cc84f06a5dd";
+	private const string ExpectedProducingCommit = "cb823299db63868f5e3601335f369f255a0a7057";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -405,7 +411,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797855705000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797862954000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -420,7 +426,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797855362000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797861941000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -1058,6 +1064,33 @@ public class BundledProcessBuilderPackageTests {
 		int afterLabel = caseNone + "case LeftoverKind.None:".Length;
 		archive.Substring(afterLabel, answer - afterLabel).Should().NotContain("case ",
 			because: "no other outcome shares that answer");
+	}
+
+	[Test]
+	[Description("clio refuses a custom-signal start before sending with the bundled builder's own lists: the sentence that names what is not buildable, and the keys that name a custom signal in a 'signal' block. A rebundle that moves either one without clio would answer the same request two ways.")]
+	public void BundledArchive_ShouldShareTheCustomSignalListsWithClio() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		string notBuildable = string.Concat(StringLiteralsOf(archive, "const string NotBuildableKinds ="));
+		string[] customSignalKeys = StringLiteralsOf(archive, "HashSet<string> CustomSignalNameKeys =");
+
+		// Assert
+		notBuildable.Should().Be(Clio.Command.ProcessModel.ProcessBlockKeyCheck.NotBuildableKinds,
+			because: "clio's refusal repeats the builder's sentence word for word");
+		customSignalKeys.Should().BeEquivalentTo(Clio.Command.ProcessModel.ProcessBlockKeyCheck.CustomSignalStartKeys,
+			because: "clio answers the same keys the builder does, so a request is refused the same way on either side");
+	}
+
+	// The string literals of the declaration that starts at the one uncommented occurrence of declaration, up to its ';'.
+	private static string[] StringLiteralsOf(string text, string declaration) {
+		int start = text.IndexOf(declaration, StringComparison.Ordinal);
+		start.Should().BeGreaterThan(-1, because: $"the bundled builder declares '{declaration}'");
+		int end = text.IndexOf(';', start);
+		return System.Text.RegularExpressions.Regex.Matches(text[start..end], "\"((?:[^\"\\\\]|\\\\.)*)\"")
+			.Select(match => match.Groups[1].Value)
+			.ToArray();
 	}
 
 	[Test]

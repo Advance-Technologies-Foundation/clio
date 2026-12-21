@@ -364,7 +364,10 @@ namespace Clio.Command;
 // that start on the signal and words a rename as a rename, the running-instances refusal reminds that a stranded
 // run stays Running until someone cancels it, the terminate notice names captions and covers a throw inside its
 // own inner parallel join, and a custom-signal start is refused as not buildable.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.287",
+// Raised to 1.6.6.288 by ENG-92722 for the custom-signal narrowing: only a signal start whose 'signal' block names no
+// record is refused as a custom-signal start; a wait, a throw or a record start that carries a signal name gets the
+// ordinary key refusal, a wait or throw pointed at its own block. ProcessBlockKeyCheck gives the same answers.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.288",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

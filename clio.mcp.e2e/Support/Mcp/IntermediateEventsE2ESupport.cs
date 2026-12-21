@@ -32,10 +32,10 @@ internal static class IntermediateEventsE2ESupport {
 	/// generator turns into a case and adds each inner flow's branchesOnActivityResult, and 1.6.6.278 reads a timer with
 	/// no wait of its own back as an empty timerWait block that replays, and 1.6.6.279 refuses a signal throw or a wait
 	/// removed under parked runs until the request carries the user's yes, and 1.6.6.280 also refuses a wait removal
-	/// whose running instances cannot be counted and asks both questions in one refusal, 1.6.6.281 rewords those refusals, 1.6.6.282 narrows the unknown-type near matches, 1.6.6.283 makes the confirmation gates required and asks about several throws at once, 1.6.6.284 says when the runs could not be counted and 1.6.6.287 counts the processes a throw starts, reminds the agent to cancel stranded runs and warns about a throw inside its own inner join. Below it every case is Ignored, because clio
+	/// whose running instances cannot be counted and asks both questions in one refusal, 1.6.6.281 rewords those refusals, 1.6.6.282 narrows the unknown-type near matches, 1.6.6.283 makes the confirmation gates required and asks about several throws at once, 1.6.6.284 says when the runs could not be counted and 1.6.6.288 counts the processes a throw starts, reminds the agent to cancel stranded runs and warns about a throw inside its own inner join, and 1.6.6.288 refuses a custom signal name as a custom-signal start only in a signal start that names no record. Below it every case is Ignored, because clio
 	/// refuses create and modify there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.287";
+	internal const string MinimumPackageVersion = "1.6.6.288";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Intermediate events";
