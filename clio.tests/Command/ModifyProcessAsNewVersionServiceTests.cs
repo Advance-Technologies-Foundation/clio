@@ -398,4 +398,83 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 			.And.Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[TestCase(true, TestName = "ModifyAsNewVersion_ShouldProveNothingApplied_WhenTheServerAsksForTheThrowBeforeTheSave")]
+	[TestCase(false, TestName = "ModifyAsNewVersion_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
+	[Description("A version refused for the user's yes, asked before the save, records the site's answer as applying nothing and does not report operations applied to a draft")]
+	public void ModifyAsNewVersion_ShouldProveNothingApplied_WhenTheServerAsksBeforeTheSave(bool declared) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"appliedOperations\":2,"
+				+ "\"errorCode\":\"signal-throw-confirmation-required\","
+				+ "\"errorMessage\":\"This write throws the signal 'UsrX'. Nothing was saved.\"}}"));
+		ModifyProcessAsNewVersionService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: declared);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().NotContain("had been applied to the version draft",
+				because: "nothing was saved, so no draft is left behind to have operations applied to it");
+		capture.LastProvesNothingApplied.Should().Be(declared,
+			because: "only the declared one-write call can prove the version was not saved");
+		capture.Last.Should().NotBeNull(because: "a pre-save refusal is recorded even when it proves nothing");
+	}
+
+	[Test]
+	[Description("A version refused after operations ran, without a pre-save code, still reports how many operations were applied to the draft")]
+	public void ModifyAsNewVersion_ShouldReportTheAppliedCount_WhenTheRefusalIsNotAPreSaveQuestion() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"appliedOperations\":2,"
+				+ "\"errorMessage\":\"The save failed.\"}}"));
+		ModifyProcessAsNewVersionService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().Contain("2 operation(s) had been applied to the version draft",
+				because: "the count is the recovery route when no index came back");
+		capture.Last.Should().BeNull(because: "only a refusal asked before the save is recorded on this path");
+	}
+
+	[Test]
+	[Description("A confirmation refusal that names a version, even by name alone, is not read as applying nothing: the message says the version exists")]
+	public void ModifyAsNewVersion_ShouldNotProve_WhenTheRefusalNamesAVersion() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"versionName\":\"UsrProc_2\","
+				+ "\"errorCode\":\"signal-throw-confirmation-required\","
+				+ "\"errorMessage\":\"This write throws the signal 'UsrX'.\"}}"));
+		ModifyProcessAsNewVersionService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().Contain("WAS created and still exists",
+				because: "a named version is reported as existing");
+		capture.LastProvesNothingApplied.Should().BeFalse(
+			because: "a result that says a version exists must not sit beside side-effect none");
+		capture.Last.Should().BeNull(because: "a refusal that names a version is not read as a pre-save question");
+	}
 }

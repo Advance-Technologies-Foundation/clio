@@ -466,4 +466,59 @@ public sealed class ModifyBusinessProcessServiceTests {
 			.And.Contain("(errorCode: running-instances-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[TestCase("running-instances-confirmation-required", null, true, true,
+		TestName = "ModifyProcess_ShouldProveNothingApplied_WhenTheServerAsksAboutRunningInstancesBeforeTheSave")]
+	[TestCase("signal-throw-confirmation-required", null, true, true,
+		TestName = "ModifyProcess_ShouldProveNothingApplied_WhenTheServerAsksForTheThrowBeforeTheSave")]
+	[TestCase("running-instances-confirmation-required", null, false, false,
+		TestName = "ModifyProcess_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
+	[TestCase("running-instances-confirmation-required", "5c58c4c4-134b-4744-9c67-96d9c69c9d55", true, false,
+		TestName = "ModifyProcess_ShouldNotProve_WhenTheRefusalNamesASavedSchema")]
+	[Description("An edit refused for the user's yes, asked before the save, records the site's answer as applying nothing")]
+	public void ModifyProcess_ShouldProveNothingApplied_OnlyForAQuestionAskedBeforeTheSave(string errorCode,
+		string schemaUId, bool declared, bool proves) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200, "{\"ModifyProcessResult\":{\"success\":false"
+				+ $",\"errorCode\":\"{errorCode}\""
+				+ (schemaUId is null ? "" : $",\"schemaUId\":\"{schemaUId}\"")
+				+ ",\"errorMessage\":\"This edit removes the wait 'W'. Nothing was saved.\"}}"));
+		ModifyBusinessProcessService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: declared);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("This edit removes the wait 'W'*",
+			because: "the server's sentence is the failure either way");
+		capture.LastProvesNothingApplied.Should().Be(proves,
+			because: "only a pre-save question answered to the one write proves the edit wrote nothing");
+		(capture.Last is not null).Should().Be(schemaUId is null,
+			because: "a pre-save refusal is recorded even when it proves nothing, and one naming a saved schema is not");
+	}
+
+	[Test]
+	[Description("An edit refused without a pre-save code records no site answer, so the result says nothing it cannot prove")]
+	public void ModifyProcess_ShouldRecordNothing_WhenTheRefusalIsNotAPreSaveQuestion() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Element 'X' not found.\"}}"));
+		ModifyBusinessProcessService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("Element 'X' not found.*",
+			because: "the server's sentence is the failure");
+		capture.Last.Should().BeNull(because: "only a refusal asked before the save is recorded on this path");
+	}
 }

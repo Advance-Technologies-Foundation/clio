@@ -225,7 +225,10 @@ public sealed class ModifyProcessAsNewVersionService(
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
 		logger.WriteInfo($"Saving a new version of process '{processIdentity}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove no
+		// version was created.
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: ModifyAsNewVersionAttempts);
+		string responseBody = answer.Body;
 		// Parsed inside a try, for the reason the in-place sibling added the same guard after a real incident
 		// (ModifyBusinessProcessCommand, "Reported by manual testing on ENG-92713"): a body that is not this
 		// envelope makes JsonSerializer throw a message built for a developer - a .NET type name and a byte
@@ -264,6 +267,10 @@ public sealed class ModifyProcessAsNewVersionService(
 			.Result
 			?? throw new InvalidOperationException("ModifyProcessAsNewVersion returned an unexpected response shape.");
 		if (!result.Success) {
+			if (IsRefusedBeforeWrite(result)) {
+				// A question for the user, asked before the version is saved: the tool reports it as applying nothing.
+				SiteResponseCapture.RecordRefusalBeforeWrite(answer, ModifyAsNewVersionAttempts);
+			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
 
@@ -271,6 +278,15 @@ public sealed class ModifyProcessAsNewVersionService(
 			result.IsActiveVersion, result.VersionRootSchemaUId, result.AppliedOperations, result.Warnings,
 			result.LayoutChange?.ElementsClause());
 	}
+
+	// ModifyProcessAsNewVersion is sent once and never retried: a retry after a timeout could save a second version.
+	private const int ModifyAsNewVersionAttempts = 1;
+
+	// A pre-save question names no version: a refusal that names one, by UId or by name, is read as one that may
+	// have left a version behind, whatever its code - the failure message then says the version exists.
+	private static bool IsRefusedBeforeWrite(ResultDto result) =>
+		ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.VersionSchemaUId)
+		&& string.IsNullOrWhiteSpace(result.VersionName);
 
 	// A failure that still names a version is NOT a failed create: the version exists and the platform offers no
 	// way to delete one, so dropping the name here would leave the caller unable to address something that is
@@ -293,8 +309,11 @@ public sealed class ModifyProcessAsNewVersionService(
 		}
 
 		// The count is the recovery route for a caller that gets NO index, including one talking to a server too
-		// old to send it, so it is reported whenever the server sent operations at all.
-		if (result.AppliedOperations > 0) {
+		// old to send it, so it is reported whenever the server sent operations at all - except after a question
+		// asked before the save: the server's own sentence says nothing was saved, and a count of operations
+		// "applied to the version draft" beside it reads as if a draft were left behind.
+		if (result.AppliedOperations > 0
+			&& !IsRefusedBeforeWrite(result)) {
 			message += $" {result.AppliedOperations} operation(s) had been applied to the version draft.";
 		}
 

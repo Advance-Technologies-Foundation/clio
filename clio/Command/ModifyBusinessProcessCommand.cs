@@ -368,7 +368,10 @@ public sealed class ModifyBusinessProcessService(
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
 		logger.WriteInfo($"Editing process '{processIdentity}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove the
+		// edit applied nothing.
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: ModifyProcessAttempts);
+		string responseBody = answer.Body;
 		// The response is parsed inside a try, for the reason ParseOperations just below parses the REQUEST inside
 		// one: a body that is not this envelope makes JsonSerializer throw a message built for a developer — a
 		// .NET type name and a byte offset — and this one reaches an agent, which cannot act on it. Worse, it
@@ -402,12 +405,19 @@ public sealed class ModifyBusinessProcessService(
 		ModifyProcessResultDto result = envelope.Result
 			?? throw new InvalidOperationException("ModifyProcess returned an unexpected response shape.");
 		if (!result.Success) {
+			if (ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)) {
+				// A question for the user, asked before the save: the tool reports it as applying nothing.
+				SiteResponseCapture.RecordRefusalBeforeWrite(answer, ModifyProcessAttempts);
+			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
 
 		return new ModifyBusinessProcessResult(result.SchemaName, result.SchemaUId, result.AppliedOperations,
 			result.Warnings);
 	}
+
+	// ModifyProcess is sent once and never retried: a retry after a timeout could apply the edit twice.
+	private const int ModifyProcessAttempts = 1;
 
 	// Surfaced HERE or nowhere. The success record cannot carry a failure (it is only built on success), and the throw
 	// is the only way a refused operation leaves clio — so discarding the index would leave the caller doing on the

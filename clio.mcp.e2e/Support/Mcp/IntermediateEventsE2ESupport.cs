@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
@@ -61,6 +62,40 @@ internal static class IntermediateEventsE2ESupport {
 	/// <summary>Opens a session, or ignores the test when the stand is missing, unreachable or behind the cut.</summary>
 	internal static Task<ProcessDesignerArrangeContext> StartAsync() =>
 		ProcessDesignerE2EArrange.StartAsync(Subject, MinimumPackageVersion, TimeSpan.FromMinutes(8));
+
+	/// <summary>Opens a session for a case that needs a later package than the rest of the fixture.</summary>
+	internal static Task<ProcessDesignerArrangeContext> StartAsync(string minimumPackageVersion) =>
+		ProcessDesignerE2EArrange.StartAsync(Subject, minimumPackageVersion, TimeSpan.FromMinutes(8));
+
+	/// <summary>
+	/// The <c>side-effect</c> of the result's <c>diagnostic</c> and the <c>status</c> of its <c>site-response</c>,
+	/// read from the structured content or, failing that, from the first text block that parses as a JSON object;
+	/// <see langword="null"/> for a member the result does not carry.
+	/// </summary>
+	internal static (string? SideEffect, int? SiteStatus) SiteRefusal(CallToolResult result) {
+		JsonNode? root = result.StructuredContent is null
+			? null
+			: JsonNode.Parse(JsonSerializer.Serialize(result.StructuredContent));
+		if (root?["diagnostic"] is null) {
+			root = result.Content.OfType<TextContentBlock>()
+				.Select(block => TryParseObject(block.Text))
+				.FirstOrDefault(node => node?["diagnostic"] is not null) ?? root;
+		}
+		string? sideEffect = root?["diagnostic"]?["side-effect"]?.GetValue<string>();
+		int? status = root?["site-response"]?["status"]?.GetValue<int>();
+		return (sideEffect, status);
+	}
+
+	private static JsonNode? TryParseObject(string? text) {
+		if (string.IsNullOrWhiteSpace(text) || !text.TrimStart().StartsWith('{')) {
+			return null;
+		}
+		try {
+			return JsonNode.Parse(text);
+		} catch (JsonException) {
+			return null;
+		}
+	}
 
 	/// <summary>A process code unique to this run, in the <c>UsrClioBpIev&lt;Case&gt;E2e</c> family.</summary>
 	internal static string NewProcessName(string caseName) => $"UsrClioBpIev{caseName}E2e{Guid.NewGuid():N}";
@@ -164,6 +199,49 @@ internal static class IntermediateEventsE2ESupport {
 			    { "name": "FollowUp1", "type": "formulaTask", "caption": "{{FollowUpCaption}}",
 			      "formula": { "body": "1", "resultProcessParameter": "FollowedUp" } },
 			""" + tail;
+	}
+
+	/// <summary>
+	/// The message hand-over with the throw inside its own inner parallel split and join: the outer split starts the
+	/// waiting branch (<c>Wait1</c>, then <c>FollowUp1</c>, then its own end <c>End2</c>) and an inner split
+	/// (<c>Split2</c>) whose two branches - <c>Throw1</c> and a formula step <c>Inner1</c> - meet in <c>Join2</c>, which
+	/// leads to the end <c>End1</c>. The builder compiles both ends to terminates. <c>Join2</c> is a parallel join, but
+	/// the waiting branch never reaches it, so it does not hold the run for that branch: the terminate after it ends the
+	/// whole run.
+	/// </summary>
+	internal static string NestedSplitHandOverDescriptor(string processName, string messageName) {
+		string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
+		string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
+		return $$"""
+			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+			  "parameters": [
+			    { "name": "FollowedUp", "type": "Integer", "direction": "Variable", "value": "0" },
+			    { "name": "InnerDone", "type": "Integer", "direction": "Variable", "value": "0" } ],
+			  "elements": [
+			    { "name": "Start1", "type": "startEvent" },
+			    { "name": "Split1", "type": "parallelGateway" },
+			    { "name": "Split2", "type": "parallelGateway" },
+			    {{throwJson}},
+			    { "name": "Inner1", "type": "formulaTask", "caption": "Inner step",
+			      "formula": { "body": "1", "resultProcessParameter": "InnerDone" } },
+			    { "name": "Join2", "type": "parallelGateway" },
+			    {{waitJson}},
+			    { "name": "FollowUp1", "type": "formulaTask", "caption": "{{FollowUpCaption}}",
+			      "formula": { "body": "1", "resultProcessParameter": "FollowedUp" } },
+			    { "name": "End1", "type": "endEvent" },
+			    { "name": "End2", "type": "endEvent" } ],
+			  "flows": [
+			    { "source": "Start1", "target": "Split1" },
+			    { "source": "Split1", "target": "Wait1" },
+			    { "source": "Split1", "target": "Split2" },
+			    { "source": "Wait1", "target": "FollowUp1" },
+			    { "source": "FollowUp1", "target": "End2" },
+			    { "source": "Split2", "target": "Throw1" },
+			    { "source": "Split2", "target": "Inner1" },
+			    { "source": "Throw1", "target": "Join2" },
+			    { "source": "Inner1", "target": "Join2" },
+			    { "source": "Join2", "target": "End1" } ] }
+			""";
 	}
 
 	/// <summary>

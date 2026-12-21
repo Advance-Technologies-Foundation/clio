@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Text.Json.Nodes;
 
 namespace Clio.Command.ProcessModel;
@@ -34,6 +36,24 @@ public static class ProcessWriteConsent {
 
 	/// <summary>The errorCode of an edit refused until the user agrees to strand the runs at a removed wait.</summary>
 	public const string RunningInstancesRequired = "running-instances-confirmation-required";
+
+	// The errorCodes CrtProcessBuilder answers only from a check that runs before the save, so the write it names
+	// wrote nothing. Ordinal: the codes are wire constants.
+	private static readonly HashSet<string> RefusedBeforeWriteCodes = new(StringComparer.Ordinal) {
+		SignalThrowRequired, RunningInstancesRequired
+	};
+
+	/// <summary>
+	/// Whether a failed write answer is a refusal the server makes before it saves anything: it carries one of the
+	/// errorCodes the server answers only from a pre-save check, and it names no saved schema. A failure that names
+	/// the schema came after the save, whatever its code.
+	/// </summary>
+	/// <param name="errorCode">The server's errorCode; null or blank when the answer carries none.</param>
+	/// <param name="savedSchemaUId">The schema UId the failed answer names; null or blank when it names none.</param>
+	/// <returns><see langword="true"/> when the answer proves the server wrote nothing for this request.</returns>
+	public static bool IsRefusedBeforeWrite(string? errorCode, string? savedSchemaUId) =>
+		!string.IsNullOrWhiteSpace(errorCode) && RefusedBeforeWriteCodes.Contains(errorCode)
+		&& string.IsNullOrWhiteSpace(savedSchemaUId);
 
 	/// <summary>Sets <paramref name="member"/> on the request when the user agreed; sends nothing otherwise.</summary>
 	/// <param name="request">The request object sent under the <c>request</c> wrapper.</param>

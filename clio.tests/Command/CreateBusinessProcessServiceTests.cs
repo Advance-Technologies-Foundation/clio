@@ -534,4 +534,39 @@ public sealed class CreateBusinessProcessServiceTests {
 			.And.EndWith("(errorCode: signal-throw-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[TestCase("signal-throw-confirmation-required", null, true, true,
+		TestName = "BuildProcess_ShouldProveNothingApplied_WhenTheServerAsksForTheThrowBeforeTheSave")]
+	[TestCase("signal-throw-confirmation-required", null, false, false,
+		TestName = "BuildProcess_ShouldNotProve_WhenTheCaptureIsNotDeclaredForAConfirmation")]
+	[TestCase("signal-throw-confirmation-required", "5c58c4c4-134b-4744-9c67-96d9c69c9d55", true, false,
+		TestName = "BuildProcess_ShouldNotProve_WhenTheRefusalNamesASavedSchema")]
+	[TestCase(null, null, true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheRefusalCarriesNoCode")]
+	[TestCase("layout-change-required", null, true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheCodeIsNotAPreSaveQuestion")]
+	[Description("A build refused for the user's yes, asked before the save, reports side-effect none; any other refusal stays unknown")]
+	public void BuildProcess_ShouldProveNothingApplied_OnlyForAQuestionAskedBeforeTheSave(string errorCode,
+		string schemaUId, bool declared, bool proves) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200, "{\"BuildProcessResult\":{\"success\":false"
+				+ (errorCode is null ? "" : $",\"errorCode\":\"{errorCode}\"")
+				+ (schemaUId is null ? "" : $",\"schemaUId\":\"{schemaUId}\"")
+				+ ",\"errorMessage\":\"This write throws the signal 'UsrX'. Nothing was saved.\"}}"));
+		CreateBusinessProcessService service = CreateService(client, out _);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: declared);
+
+		// Act
+		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("This write throws the signal 'UsrX'*",
+			because: "the server's sentence is the failure either way");
+		capture.Last.Should().NotBeNull(because: "every refused build reports the site's answer");
+		capture.LastProvesNothingApplied.Should().Be(proves,
+			because: "only a pre-save question answered to the one write proves the build wrote nothing");
+		capture.LastDiagnostic.SideEffect.Should().Be(proves ? "none" : "unknown",
+			because: "the diagnostic must not call a refusal that wrote nothing unknown");
+	}
 }

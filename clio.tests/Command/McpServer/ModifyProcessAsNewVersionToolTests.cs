@@ -382,4 +382,39 @@ public class ModifyProcessAsNewVersionToolTests {
 			because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
 		ConsoleLogger.Instance.ClearMessages();
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("modify-business-process-as-new-version declares its one write, so a refusal the server asks before the save reaches the caller as side-effect none.")]
+	public void ModifyProcessAsNewVersion_Should_Report_No_Side_Effect_When_The_Server_Asks_Before_The_Save() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyProcessAsNewVersionCommand>(Arg.Any<ModifyProcessAsNewVersionOptions>())
+			.Returns(new RefusedBeforeWriteCommand());
+		ModifyProcessAsNewVersionTool tool = new(new FakeCommand(), ConsoleLogger.Instance, commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.ModifyProcessAsNewVersion(new ModifyProcessAsNewVersionArgs(
+			"docker_fix2", "UsrSampleProcess", null) {
+			Operations = JsonArgument.Text(SampleOperations)
+		});
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the version was refused");
+		result.Diagnostic.SideEffect.Should().Be("none",
+			because: "the server asked before saving and the call sends no other write");
+	}
+
+	private sealed class RefusedBeforeWriteCommand : ModifyProcessAsNewVersionCommand {
+		public RefusedBeforeWriteCommand()
+			: base(Substitute.For<IModifyProcessAsNewVersionService>(), Substitute.For<IProcessDescriber>(),
+				Substitute.For<ILogger>()) {
+		}
+
+		public override int Execute(ModifyProcessAsNewVersionOptions options) {
+			SiteResponseCapture.RecordRefusalBeforeWrite(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1);
+			return 1;
+		}
+	}
 }

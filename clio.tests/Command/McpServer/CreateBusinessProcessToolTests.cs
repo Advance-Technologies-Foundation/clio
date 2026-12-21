@@ -811,4 +811,19 @@ public class CreateBusinessProcessToolTests {
 			because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
 		ConsoleLogger.Instance.ClearMessages();
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The create prompt says a start on a custom signal is not buildable and names what to offer instead, so an agent asked for a signal start with a name does not guess a key of the signal block.")]
+	public void CreateBusinessProcessPrompt_ShouldSayACustomSignalStartIsNotBuildable() {
+		// Act
+		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
+
+		// Assert
+		prompt.Should().Contain("A start on a custom signal",
+				because: "the request reaches the not-buildable refusal, and the prompt should say so first")
+			.And.Contain("is not buildable here", because: "the agent tells the user instead of retrying keys")
+			.And.Contain("a plain start followed by a `signalWait` with that name",
+				because: "the prompt names the buildable shape to offer");
+	}
 }

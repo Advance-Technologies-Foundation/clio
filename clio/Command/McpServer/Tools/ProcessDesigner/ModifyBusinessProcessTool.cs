@@ -431,7 +431,9 @@ public class ModifyBusinessProcessTool(
 		// (ENG-95706). An edit that adds a script task, replaces its body or changes a using does need one: the
 		// server then warns that the process cannot run "until the configuration is compiled", and the gate
 		// drops the note rather than contradict it (ENG-92711). The gate appends, so a command-set note stays.
-		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options);
+		// One modify-business-process call sends one write, ModifyProcess: the describe and page reads come before it,
+		// and the describe read after it runs only when it succeeded.
+		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options, soleWriteCall: true);
 		return ProcessToolArgumentAliases.WithWarnings(
 			result.ExitCode != 0 ? result : result.WithCompileNotRequiredNote(), identity.Warnings);
 	}

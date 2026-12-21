@@ -90,12 +90,26 @@ public sealed record DataWriteDiagnostic(
 	/// </summary>
 	/// <param name="itemIndex">The item's index in a batch result, or <see langword="null"/>.</param>
 	/// <param name="nothingApplied">Whether the refusal proves the call (or the item) applied nothing.</param>
-	public static DataWriteDiagnostic ForSiteRefusal(int? itemIndex, bool nothingApplied) {
+	/// <param name="refusedBeforeWrite">Whether that proof is the application's own answer that it refused before
+	/// writing anything, rather than a refusal of the request's shape; it changes only the retry advice.</param>
+	public static DataWriteDiagnostic ForSiteRefusal(int? itemIndex, bool nothingApplied,
+		bool refusedBeforeWrite = false) {
 		DataWriteDiagnostic answered = Create(null, null, itemIndex, true, true, false, null);
-		return nothingApplied
-			? answered.AsRefusedWithoutProcessing()
-			: answered with { RetryAdvice = SiteRefusalUnknownAdvice };
+		if (!nothingApplied) {
+			return answered with { RetryAdvice = SiteRefusalUnknownAdvice };
+		}
+		DataWriteDiagnostic refused = answered.AsRefusedWithoutProcessing();
+		return refusedBeforeWrite ? refused with { RetryAdvice = RefusedBeforeWriteAdvice } : refused;
 	}
+
+	/// <summary>
+	/// Retry advice when the application answered that it refused the call's sole write before writing anything,
+	/// for example a question the user has to answer first.
+	/// </summary>
+	public const string RefusedBeforeWriteAdvice =
+		"The site refused the request before writing anything, so nothing was applied. Put the question in its "
+		+ "message to the user; send the request again with the confirmation argument only after their explicit "
+		+ "yes, never on your own.";
 
 	/// <summary>Retry advice when a site refusal does not prove that nothing was applied.</summary>
 	public const string SiteRefusalUnknownAdvice =

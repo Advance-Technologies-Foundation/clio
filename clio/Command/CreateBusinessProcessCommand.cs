@@ -492,6 +492,12 @@ public sealed class CreateBusinessProcessService(
 		try {
 			return ReadBuildProcessAnswer(answer.Body);
 		}
+		catch (ProcessWriteRefusedBeforeWriteException) {
+			// The server answered that it refused before saving anything (a question for the user), so this answer
+			// can prove the call applied nothing; RecordRefusalBeforeWrite checks the rest.
+			SiteResponseCapture.RecordRefusalBeforeWrite(answer, BuildProcessAttempts);
+			throw;
+		}
 		catch (InvalidOperationException) {
 			// Every refusal below is this answer failing the call, so it is what the tool reports as the site's.
 			SiteResponseCapture.RecordRefusal(answer);
@@ -542,9 +548,11 @@ public sealed class CreateBusinessProcessService(
 			string warnings = !string.IsNullOrWhiteSpace(result.SchemaUId) && result.Warnings is { Count: > 0 }
 				? " " + string.Join(" ", result.Warnings)
 				: string.Empty;
-			throw new InvalidOperationException(
-				ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode)
-				+ warnings);
+			string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.",
+				result.ErrorCode) + warnings;
+			throw ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)
+				? new ProcessWriteRefusedBeforeWriteException(message)
+				: new InvalidOperationException(message);
 		}
 
 		return new CreateBusinessProcessResult(result.SchemaName, result.SchemaUId, result.Warnings);

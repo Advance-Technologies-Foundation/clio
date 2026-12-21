@@ -160,7 +160,10 @@ public class ModifyProcessAsNewVersionTool(
 		// a version that throws NotImplementedException out of CreateProcess on first run. A version of a process
 		// with a script task is the second case: interpretable, yet its MethodsWrapper does not exist until a
 		// compile, and the package (from 1.6.6.30) warns in the same phrase.
-		CommandExecutionResult result = InternalExecute<ModifyProcessAsNewVersionCommand>(options);
+		// One modify-business-process-as-new-version call sends one write, ModifyProcessAsNewVersion: the describe and
+		// page reads come before it, and the describe read after it runs only when it succeeded.
+		CommandExecutionResult result =
+			InternalExecute<ModifyProcessAsNewVersionCommand>(options, soleWriteCall: true);
 		if (result.ExitCode != 0) {
 			return ProcessToolArgumentAliases.WithWarnings(result, identity.Warnings);
 		}

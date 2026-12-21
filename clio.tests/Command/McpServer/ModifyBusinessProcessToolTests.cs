@@ -1193,4 +1193,41 @@ public class ModifyBusinessProcessToolTests {
 				because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
 		ConsoleLogger.Instance.ClearMessages();
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("modify-business-process declares its one write, so a refusal the server asks before the save reaches the caller as side-effect none with advice to do what the refusal asks.")]
+	public void ModifyBusinessProcess_Should_Report_No_Side_Effect_When_The_Server_Asks_Before_The_Save() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyBusinessProcessCommand>(Arg.Any<ModifyBusinessProcessOptions>())
+			.Returns(new RefusedBeforeWriteModifyCommand());
+		ModifyBusinessProcessTool tool = new(new FakeModifyBusinessProcessCommand(), ConsoleLogger.Instance,
+			commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.ModifyBusinessProcess(
+			new ModifyBusinessProcessArgs("docker_fix2", JsonArgument.Text(SampleOperations), "UsrSampleProcess", null));
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the edit was refused");
+		result.SiteResponse.Should().NotBeNull(because: "the refusal is the site's own answer");
+		result.Diagnostic.SideEffect.Should().Be("none",
+			because: "the server asked before saving and the call sends no other write");
+		result.Diagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.RefusedBeforeWriteAdvice,
+			because: "the next step is the user's answer, not a fix of the request's shape");
+	}
+
+	private sealed class RefusedBeforeWriteModifyCommand : ModifyBusinessProcessCommand {
+		public RefusedBeforeWriteModifyCommand()
+			: base(Substitute.For<IModifyBusinessProcessService>(), Substitute.For<IProcessDescriber>(),
+				Substitute.For<ILogger>()) {
+		}
+
+		public override int Execute(ModifyBusinessProcessOptions options) {
+			SiteResponseCapture.RecordRefusalBeforeWrite(new SiteHttpResponse(200,
+				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1);
+			return 1;
+		}
+	}
 }

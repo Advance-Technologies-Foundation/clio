@@ -423,13 +423,20 @@ answer.) The proof needs all three of these:
    above), not JSON of any kind, parseable or not, and not markup other than an HTML page, such as an XML or SOAP
    fault.
 
+The three process writes have a second proof, which replaces point 3: CrtProcessBuilder answered, with a 2xx and
+in its own envelope, a refusal whose `errorCode` it gives only from a check that runs before the save
+(`signal-throw-confirmation-required`, `running-instances-confirmation-required`), and the answer names no saved
+schema. Points 1 and 2 still hold, and the answer must be to the request clio sent. `retry-advice` then says to do
+what the refusal asks (a confirmation needs the user's yes) before sending the request again.
+
 | Tool | Its writes, in order | `side-effect` on a refusal |
 |---|---|---|
 | `update-page`; `sync-pages`, per page | one save (reads before it; cache reset and checksum read only after it succeeds) | `none` when the save is refused without processing |
 | `create-page` | one save (template, catalog and hierarchy reads before it) | `none` when the save is refused without processing |
 | `odata-update` | one PATCH (`$metadata` reads before it) | `none` when the PATCH is refused without processing |
 | `odata-create`, per row | one POST per row, never replayed by clio (with `verify`: `$metadata` read before the first one when a row has no `Id`, its key type is not remembered and no read of it failed in the last five minutes, and a read-back GET by clio's `Id` after an unknown answer) | `none` (`record-created: false`) when the row is refused without processing or rejected while Creatio reads the body |
-| `create-business-process` | one BuildProcess | `none` when BuildProcess is refused without processing |
+| `create-business-process` | one BuildProcess (package and page reads before it; describe reads after it, only on success) | `none` when BuildProcess is refused without processing, or refused with a confirmation `errorCode` |
+| `modify-business-process`, `modify-business-process-as-new-version` | one ModifyProcess / ModifyProcessAsNewVersion (describe and page reads before it) | `none` when refused with a confirmation `errorCode`; any other refusal carries no `site-response` |
 | `delete-data-binding-db` | one binding delete | `none` when the delete is refused without processing |
 | `delete-pkg-remote` | one package delete, after read-only pre-flight reads | `none` when the delete is refused without processing or before the request was sent; `unknown` when no answer came back (timeout) |
 | `compile-creatio` | one build request | `none` when the build request is refused without processing |

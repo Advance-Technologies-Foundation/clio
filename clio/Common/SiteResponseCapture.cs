@@ -21,7 +21,9 @@ namespace Clio.Common;
 /// </para>
 /// <para>
 /// Each refusal also carries whether it proves the call applied nothing on the site; see
-/// <see cref="RecordRefusalOfSoleWrite"/>. A refusal recorded through <see cref="RecordRefusal"/> never does.
+/// <see cref="RecordRefusalOfSoleWrite"/> (a refusal of the request's shape) and
+/// <see cref="RecordRefusalBeforeWrite"/> (the application's own refusal before it writes). A refusal recorded
+/// through <see cref="RecordRefusal"/> never does.
 /// </para>
 /// </remarks>
 public sealed class SiteResponseCapture {
@@ -52,7 +54,8 @@ public sealed class SiteResponseCapture {
 
 	/// <summary>
 	/// Whether the last refusal recorded in this capture proves the call applied nothing on the site; see
-	/// <see cref="RecordRefusalOfSoleWrite"/>. <see langword="false"/> when nothing was recorded.
+	/// <see cref="RecordRefusalOfSoleWrite"/> and <see cref="RecordRefusalBeforeWrite"/>. <see langword="false"/>
+	/// when nothing was recorded.
 	/// </summary>
 	public bool LastProvesNothingApplied => Volatile.Read(ref _last)?.NothingApplied ?? false;
 
@@ -114,23 +117,51 @@ public sealed class SiteResponseCapture {
 		return Record(response, refusedOnceWithoutProcessing && Ambient.Value is { _soleWriteCall: true });
 	}
 
+	/// <summary>
+	/// Records an answer in which the application itself refused a write before writing anything - a refusal its
+	/// contract names by a code, such as a question the user has to answer first. The refusal proves that nothing
+	/// was applied only when all of these hold: the capture was opened with the sole-write declaration
+	/// (<see cref="Begin"/>); the request was sent with a single attempt; the status is a 2xx, so the answer is the
+	/// application's own; and clio neither sent the request again nor got the answer to a redirected request.
+	/// Otherwise it is recorded like <see cref="RecordRefusal"/>.
+	/// </summary>
+	/// <param name="response">The answer as the client returned it.</param>
+	/// <param name="maxAttempts">The attempt count the request was sent with; see
+	/// <see cref="RecordRefusalOfSoleWrite"/>.</param>
+	/// <returns>The site response recorded, or <see langword="null"/> when nothing was recorded.</returns>
+	/// <remarks>
+	/// The caller decides that the answer is such a refusal, from the code the application's contract gives it; this
+	/// only checks that the answer is the one to the request clio sent once. Any 2xx is accepted, unlike
+	/// <see cref="RecordRefusalOfSoleWrite"/>: the HTTP client may re-send after a 401 out of sight, but each send is
+	/// answered by the same pre-save check, and an answer that refuses before the save is proof for the send it
+	/// answers. A hidden earlier send that the check let through would have answered success or another code, and
+	/// clio sees only the last answer; that window - the environment's state changing between two sends of one
+	/// request - is accepted.
+	/// </remarks>
+	public static SiteResponse RecordRefusalBeforeWrite(SiteHttpResponse response, int maxAttempts) {
+		bool answeredOnce = maxAttempts <= 1
+			&& response is { Resent: false, Redirected: false, StatusCode: >= 200 and <= 299 };
+		bool nothingApplied = answeredOnce && Ambient.Value is { _soleWriteCall: true };
+		return Record(response, nothingApplied, beforeWrite: nothingApplied);
+	}
+
 	#endregion
 
 	#region Methods: Private
 
-	private static SiteResponse Record(SiteHttpResponse response, bool nothingApplied) {
+	private static SiteResponse Record(SiteHttpResponse response, bool nothingApplied, bool beforeWrite = false) {
 		SiteResponseCapture capture = Ambient.Value;
 		if (capture is null) {
 			return null;
 		}
 		SiteResponse siteResponse = SiteResponse.FromRefusal(response);
 		if (siteResponse is not null) {
-			Volatile.Write(ref capture._last, new Recorded(siteResponse, nothingApplied));
+			Volatile.Write(ref capture._last, new Recorded(siteResponse, nothingApplied, beforeWrite));
 		}
 		return siteResponse;
 	}
 
-	private sealed record Recorded(SiteResponse Response, bool NothingApplied);
+	private sealed record Recorded(SiteResponse Response, bool NothingApplied, bool BeforeWrite);
 
 	#endregion
 
@@ -161,10 +192,19 @@ public sealed class SiteResponseCapture {
 		/// proves the call applied nothing, otherwise <c>unknown</c>; <see langword="null"/> when nothing was
 		/// recorded.
 		/// </summary>
-		public DataWriteDiagnostic LastDiagnostic {
+		public DataWriteDiagnostic LastDiagnostic => LastRefusalWithDiagnostic.Diagnostic;
+
+		/// <summary>
+		/// The last refusal and the <c>diagnostic</c> that goes beside it, read together so they always belong to
+		/// the same refusal; both <see langword="null"/> when nothing was recorded.
+		/// </summary>
+		public (SiteResponse Response, DataWriteDiagnostic Diagnostic) LastRefusalWithDiagnostic {
 			get {
-				(SiteResponse response, bool nothingApplied) = LastRefusal;
-				return response is null ? null : DataWriteDiagnostic.ForSiteRefusal(null, nothingApplied);
+				Recorded recorded = Volatile.Read(ref Capture._last);
+				return recorded is null
+					? (null, null)
+					: (recorded.Response,
+						DataWriteDiagnostic.ForSiteRefusal(null, recorded.NothingApplied, recorded.BeforeWrite));
 			}
 		}
 

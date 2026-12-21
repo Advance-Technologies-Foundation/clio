@@ -693,15 +693,14 @@ internal static class ToolContractCatalog {
 	private const string SiteResponseShortDescription =
 		"Site answer to a failed save: status, message, code, body kind.";
 	private const string SiteRefusalDiagnosticDescription =
-		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
-		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
-		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape - HTTP 405, 413, 414 or 415 with an empty, page or plain-text body. A 401 or 403 never proves it: "
-		+ "the HTTP client re-sends after a 401 without showing the first answer, and a gateway can answer 403 after "
-		+ "the write ran. Tools that can prove it: update-page, create-page, sync-pages per page, "
-		+ "create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, the "
-		+ "restart tools included (they send with up to 3 attempts): read back before retrying. retry-advice says "
-		+ "what to do next.";
+		"Beside every site-response; same as the odata tools' diagnostic (operation, entity, message null). "
+		+ "side-effect is none only when clio proves nothing was applied: the tool sends one write per call, sent "
+		+ "once, not re-sent or redirected, and the site refused its shape (405, 413, 414 or 415 with an empty, page "
+		+ "or plain-text body) or, on the 3 process writes, answered a 2xx with a pre-save confirmation errorCode. "
+		+ "Never a 401 (re-sent out of sight) or a 403 (a gateway can send it after the write). Tools that can prove "
+		+ "it: update-page, create-page, sync-pages per page, create-business-process, delete-data-binding-db, "
+		+ "compile-creatio and the process writes. Else unknown, restart tools included (up to 3 attempts): read back "
+		+ "before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
 	private const string ExampleAccountSchemaName = "Account";
