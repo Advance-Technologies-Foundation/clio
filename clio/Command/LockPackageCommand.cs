@@ -11,7 +11,7 @@ namespace Clio.Command
 	#region Class: LockPackageOptions
 
 	[Verb("lock-package", Aliases = ["lp"], HelpText = "Lock package")]
-	[RequiresPackage("cliogate", "2.0.0.42", Hint = "Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) to install/update cliogate.")]
+	[RequiresPackage("cliogate", "2.0.0.42", Hint = ClioGateInstallHint.Text)]
 	public class LockPackageOptions : EnvironmentOptions
 	{
 

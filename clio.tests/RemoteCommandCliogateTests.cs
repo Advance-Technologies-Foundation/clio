@@ -89,7 +89,7 @@ namespace Clio.Tests
     public class CliogateRequiresPackageAttributeTests
     {
         private const string ExpectedCliogateHint =
-            "Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) to install/update cliogate.";
+            ClioGateInstallHint.Text;
 
         private static RequiresPackageAttribute GetCliogateRequirement(Type optionsType)
             => (RequiresPackageAttribute[])optionsType.GetCustomAttributes(typeof(RequiresPackageAttribute), inherit: false)

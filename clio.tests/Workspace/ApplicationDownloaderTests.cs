@@ -23,6 +23,7 @@ public class ApplicationDownloaderTests : BaseClioModuleTests
 	private readonly IInitializedCsprojFile _initializedCsprojFile = Substitute.For<IInitializedCsprojFile>();
 	private readonly ICsprojFile _csprojFileMock = Substitute.For<ICsprojFile>();
 	private readonly IClioGateway _clioGatewayMock = Substitute.For<IClioGateway>();
+	private readonly ILogger _loggerMock = Substitute.For<ILogger>();
 
 	private readonly Func<string, string> _mockHintPath = packageName => "$(RelativePkgFolderPath)/"
 		+ packageName +
@@ -37,6 +38,7 @@ public class ApplicationDownloaderTests : BaseClioModuleTests
 		containerBuilder.AddSingleton(_csprojFileMock);
 		containerBuilder.AddSingleton(_downloaderMock);
 		containerBuilder.AddSingleton(_clioGatewayMock);
+		containerBuilder.AddSingleton(_loggerMock);
 	}
 
 	#endregion
@@ -95,6 +97,47 @@ public class ApplicationDownloaderTests : BaseClioModuleTests
 		_downloaderMock.ClearReceivedCalls();
 	}
 	
+	[Test]
+	[Description("Without cliogate the core-library download is skipped with a warning that names install-gate and the site restart, so an agent offers the install and asks first (APD-21218).")]
+	public void Download_Should_Warn_With_InstallGate_Hint_When_ClioGate_Is_Missing(){
+		// Arrange
+		IApplicationDownloader downloader = Container.GetRequiredService<IApplicationDownloader>();
+		_clioGatewayMock.IsCompatibleWith("2.0.0.0").Returns(false);
+		_loggerMock.ClearReceivedCalls();
+
+		// Act
+		downloader.Download(["CalendarBase"]);
+
+		// Assert
+		_loggerMock.Received(1).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("install-gate") && message.Contains(ClioGateInstallHint.Text)));
+		_downloaderMock.DidNotReceive().Download(Arg.Any<IEnumerable<DownloadInfo>>());
+		_clioGatewayMock.ClearReceivedCalls();
+		_downloaderMock.ClearReceivedCalls();
+	}
+
+	[Test]
+	[Description("With a cliogate too old for package dlls the dll download is skipped with a warning that names install-gate and the site restart (APD-21218).")]
+	public void DownloadPackageDll_Should_Warn_With_InstallGate_Hint_When_ClioGate_Is_Old(){
+		// Arrange
+		_csprojFileMock.Initialize(Arg.Any<string>()).Returns(_initializedCsprojFile);
+		_initializedCsprojFile.GetPackageReferences().Returns([
+			new Reference("CalendarBase", null, _mockHintPath("CalendarBase"), false, false)
+		]);
+		IApplicationDownloader downloader = Container.GetRequiredService<IApplicationDownloader>();
+		_clioGatewayMock.IsCompatibleWith("2.0.0.0").Returns(true);
+		_clioGatewayMock.IsCompatibleWith("2.0.0.29").Returns(false);
+		_loggerMock.ClearReceivedCalls();
+
+		// Act
+		downloader.Download(["CalendarBase"]);
+
+		// Assert
+		_loggerMock.Received(1).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("package dlls") && message.Contains(ClioGateInstallHint.Text)));
+		_downloaderMock.ClearReceivedCalls();
+	}
+
 	[Test]
 	public void Download_Skips_WhenPackagesEmpty(){
 		// Arrange

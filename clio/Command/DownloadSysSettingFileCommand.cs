@@ -11,7 +11,7 @@ namespace Clio.Command;
 
 /// <summary>Options for saving a Binary system setting to a caller-named file.</summary>
 [Verb("download-sys-setting-file", HelpText = "Save a Binary system setting's exact bytes to a required filename.")]
-[RequiresPackage("cliogate", Hint = "Run 'clio install-gate -e <environment>' first.")]
+[RequiresPackage("cliogate", Hint = ClioGateInstallHint.Text)]
 public sealed class DownloadSysSettingFileOptions : EnvironmentOptions {
 
 	/// <summary>Gets or sets the system setting code.</summary>

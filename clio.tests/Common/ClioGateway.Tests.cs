@@ -195,7 +195,7 @@ public class ClioGatewayTests : BaseClioModuleTests
 		actualPackageInfo.Should().Be(expectedResult);
 	}
 	
-	[TestCase("1.0.0", "2.0.0", false, "To use this command, you need to install the cliogate package version 2.0.0 or higher. Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) and retry.")]
+	[TestCase("1.0.0", "2.0.0", false, "To use this command, you need to install the cliogate package version 2.0.0 or higher. Install or update cliogate with 'clio install-gate -e <environment>' (or the install-gate MCP tool), then retry. The install restarts the site for every connected user: warn the user and ask before installing.")]
 	[TestCase("2.0.0", "1.0.0", true, null)]
 	[TestCase("2.0.0", "2.0.0", true, null)]
 	public void CheckCompatibleVersion_Should_BehaveAsExpected(string installedVersion, string requiredVersion, bool shouldNotThrow, string expectedMessage){
@@ -291,7 +291,7 @@ public class ClioGatewayDelegationTests : BaseClioModuleTests
 		act.Should().Throw<NotSupportedException>()
 			.WithMessage(
 				"To use this command, you need to install the cliogate package version 2.0.0 or higher. " +
-				"Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) and retry.",
+				"Install or update cliogate with 'clio install-gate -e <environment>' (or the install-gate MCP tool), then retry. The install restarts the site for every connected user: warn the user and ask before installing.",
 				because: "the cliogate-specific message is a public contract relied on by ApplicationDownloader and get-info");
 	}
 

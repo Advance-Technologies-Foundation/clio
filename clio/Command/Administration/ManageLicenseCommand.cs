@@ -9,7 +9,7 @@ namespace Clio.Command.Administration;
 [Verb("manage-license", HelpText = "Inspect and manage user and role license assignments.")]
 public sealed class ManageLicenseOptions : EnvironmentOptions {
 	/// <summary>Requires the guarded scheduling endpoint only for explicit redistribution.</summary>
-	[RequiresPackage("cliogate", "2.0.0.50", Hint = "Run clio install-gate for this environment.")]
+	[RequiresPackage("cliogate", "2.0.0.50", Hint = ClioGateInstallHint.Text)]
 	public bool RequiresAdministrationGate => Action == "role-redistribute";
 	/// <summary>Allows redistribution to change manual assignments.</summary>
 	[Option("include-manual", HelpText = "Allow role-redistribute to change manually assigned licenses.")]

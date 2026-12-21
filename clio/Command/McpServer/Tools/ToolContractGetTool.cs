@@ -7420,7 +7420,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildInstallGate() {
 		return new ToolContractDefinition(
 			InstallGateTool.InstallGateToolName,
-			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\".",
+			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\" or warns that downloading libraries \"requires cliogate\". ASK THE USER BEFORE EVERY CALL: the install restarts the site for every connected user, so a refusal or warning that names this tool means the install is NEEDED, never that the user approved it. Warn them that the site restarts and ask whether to install now or postpone; if they postpone, do not call it and do not work around the missing cliogate - they can run `clio install-gate -e <ENV>` themselves later.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -7440,12 +7440,13 @@ internal static class ToolContractCatalog {
 					InstallGateTool.InstallGateToolName,
 					RestoreWorkspaceTool.RestoreWorkspaceToolName
 				],
-				"Install cliogate first, then retry the gate-dependent tool (for example restore-workspace) that reported the missing-cliogate error."),
+				"Ask the user first (the install restarts the site), install cliogate, then retry the gate-dependent tool (for example restore-workspace) that reported the missing-cliogate error."),
 			[],
 			[],
 			Preconditions: [
 				"The target environment is registered (see list-environments / reg-web-app).",
-				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\", or this is a freshly deployed instance that has not yet had cliogate installed."
+				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\", or this is a freshly deployed instance that has not yet had cliogate installed.",
+				"The user approved this install after being told it restarts the site for every connected user."
 			]);
 	}
 
@@ -7768,7 +7769,7 @@ internal static class ToolContractCatalog {
 					ShowPassingInfrastructureTool.ShowPassingInfrastructureToolName,
 					InstallerCommandTool.DeployCreatioToolName
 				],
-				"Always run the full deploy preflight before deploy-creatio. After deployment, register the instance with reg-web-app and install cliogate with install-gate before using workspace tools."),
+				"Always run the full deploy preflight before deploy-creatio. After deployment, register the instance with reg-web-app and install cliogate with install-gate (it restarts the site, so ask the user first) before using workspace tools."),
 			[],
 			[],
 			Preconditions: [
@@ -7836,7 +7837,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildRestoreWorkspace() {
 		return new ToolContractDefinition(
 			RestoreWorkspaceTool.RestoreWorkspaceToolName,
-			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. Requires the cliogate package on the target environment; when it is missing, install it with install-gate and retry.",
+			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. Requires the cliogate package on the target environment; when it is missing, offer install-gate: it restarts the site, so ask the user first, then retry.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, WorkspacePathFieldName],
 				[
@@ -7863,7 +7864,7 @@ internal static class ToolContractCatalog {
 			[],
 			Preconditions: [
 				"The environment is registered (see list-environments / reg-web-app).",
-				"cliogate is installed on the target environment; if restore fails with a missing-cliogate error, run install-gate and retry.",
+				"cliogate is installed on the target environment; if restore fails with a missing-cliogate error, offer install-gate (it restarts the site, so ask the user first) and retry.",
 				"workspace-path is a local absolute path to an existing directory (network-share paths are not supported).",
 				"Only packages eligible from .clio/workspaceSettings.json are downloaded; when none are eligible, the tool warns and does not clear or delete existing package directories."
 			]);
