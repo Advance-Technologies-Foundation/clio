@@ -19,9 +19,13 @@ namespace Clio.Command.McpServer.Tools;
 /// </remarks>
 internal static class SavedListSettingsProbe {
 
-	internal const string FailureWarningPrefix =
-		"Saved list settings for this page could not be checked, so people who changed its lists' layout were not "
-		+ "looked up: ";
+	/// <summary>Starts every warning this check adds, so a caller or a test can recognize them all.</summary>
+	internal const string WarningPrefix = "Saved list settings for this page ";
+
+	internal const string FailureWarningPrefix = WarningPrefix
+		+ "could not be checked, so people who changed its lists' layout were not looked up: ";
+
+	internal const string PartialWarningPrefix = WarningPrefix + "were checked only in part: ";
 
 	internal const string PageNotReadAfterSave = "the page could not be read back after the save.";
 
@@ -91,10 +95,12 @@ internal static class SavedListSettingsProbe {
 			}
 			SavedListSettingsReport report = SavedListSettingsAnalyzer.Analyze(rows, check.PageBefore,
 				check.PageBeforeFailure, pageAfter, readObjectColumns);
-			// A report that names somebody already says the comparison was skipped; one that names nobody is absent,
+			// A report that names somebody says in its note what the check left out; one that names nobody is absent,
 			// so the answer still has to say it.
-			string warning = report is null && check.PageBefore is null
-				? SavedListSettingsAnalyzer.NotCompared(check.PageBeforeFailure)
+			IReadOnlyList<string> gaps =
+				SavedListSettingsAnalyzer.Gaps(rows, check.PageBefore, check.PageBeforeFailure);
+			string warning = report is null && gaps.Count > 0
+				? PartialWarningPrefix + string.Join(" ", gaps)
 				: null;
 			return new SavedListSettingsOutcome(report, warning);
 		} catch (Exception exception) {

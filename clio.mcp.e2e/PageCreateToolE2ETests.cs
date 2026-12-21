@@ -648,7 +648,7 @@ public sealed class PageCreateToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("APD-21135: re-saving a page created a moment ago, which nobody saved list settings for, answers with no saved-list-settings and no warning that the saved settings could not be checked. A SysProfileData select the site refused would be that warning. The test cannot show that the select ran: DataService refuses ObjectData as text, so it cannot seed a saved layout, and unit tests pin the report itself.")]
+	[Description("APD-21135: re-saving a page created a moment ago, which nobody saved list settings for, answers with no saved-list-settings and no warning that the saved settings could not be checked. PageSyncTool_Should_Name_The_Owner_Whose_Saved_Layout_The_Save_Left_Behind covers a page somebody saved list settings for. The created page is deleted at the end.")]
 	[AllureTag(PageUpdateTool.ToolName)]
 	[AllureName("update-page re-saves a page nobody saved list settings for without a saved-list-settings report")]
 	public async Task PageUpdateTool_Should_NotReportSavedListSettings_WhenNobodySavedAny() {
@@ -658,54 +658,58 @@ public sealed class PageCreateToolE2ETests : McpContractFixtureBase {
 		string environmentName = await ResolveReachableEnvironmentAsync(settings);
 		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
 		string schemaName = $"UsrE2E_SavedListPage_{Guid.NewGuid():N}".Substring(0, 40);
-		CallToolResult createResult = await arrangeContext.Session.CallToolAsync(
-			ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["schema-name"] = schemaName,
-					["template"] = "BlankPageTemplate",
-					["package-name"] = PackageName,
-					["caption"] = "E2E saved list settings",
-					["environment-name"] = environmentName
-				}
-			},
-			arrangeContext.CancellationTokenSource.Token);
-		EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(createResult).Success.Should().BeTrue(
-			because: "the scenario needs a fresh page to save");
-		CallToolResult getResult = await arrangeContext.Session.CallToolAsync(
-			PageGetTool.ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["schema-name"] = schemaName,
-					["environment-name"] = environmentName
-				}
-			},
-			arrangeContext.CancellationTokenSource.Token);
-		PageGetResponse getResponse = EntitySchemaStructuredResultParser.Extract<PageGetResponse>(getResult);
-		getResponse.Success.Should().BeTrue(because: $"the new page must be readable. Error: {getResponse.Error}");
-		string body = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+		try {
+			CallToolResult createResult = await arrangeContext.Session.CallToolAsync(
+				ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["schema-name"] = schemaName,
+						["template"] = "BlankPageTemplate",
+						["package-name"] = PackageName,
+						["caption"] = "E2E saved list settings",
+						["environment-name"] = environmentName
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(createResult).Success.Should().BeTrue(
+				because: "the scenario needs a fresh page to save");
+			CallToolResult getResult = await arrangeContext.Session.CallToolAsync(
+				PageGetTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["schema-name"] = schemaName,
+						["environment-name"] = environmentName
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			PageGetResponse getResponse = EntitySchemaStructuredResultParser.Extract<PageGetResponse>(getResult);
+			getResponse.Success.Should().BeTrue(because: $"the new page must be readable. Error: {getResponse.Error}");
+			string body = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
 
-		// Act
-		CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
-			PageUpdateTool.ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["schema-name"] = schemaName,
-					["body"] = body,
-					["environment-name"] = environmentName
-				}
-			},
-			arrangeContext.CancellationTokenSource.Token);
-		PageUpdateResponse updateResponse = EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(updateResult);
+			// Act
+			CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
+				PageUpdateTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["schema-name"] = schemaName,
+						["body"] = body,
+						["environment-name"] = environmentName
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			PageUpdateResponse updateResponse = EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(updateResult);
 
-		// Assert
-		updateResponse.Success.Should().BeTrue(because: $"re-saving the page's own body must succeed. Error: {updateResponse.Error}");
-		updateResponse.SavedListSettings.Should().BeNull(
-			because: "nobody saved settings for a page created a moment ago, so the check names nobody: "
-				+ $"{updateResponse.SavedListSettings?.Note}");
-		(updateResponse.Warnings ?? []).Should().NotContain(
-			warning => warning.StartsWith(SavedListSettingsProbe.FailureWarningPrefix, StringComparison.Ordinal),
-			because: "the SysProfileData select must not fail on a real stand");
+			// Assert
+			updateResponse.Success.Should().BeTrue(because: $"re-saving the page's own body must succeed. Error: {updateResponse.Error}");
+			updateResponse.SavedListSettings.Should().BeNull(
+				because: "nobody saved settings for a page created a moment ago, so the check names nobody: "
+					+ $"{updateResponse.SavedListSettings?.Note}");
+			(updateResponse.Warnings ?? []).Should().NotContain(
+				warning => warning.StartsWith(SavedListSettingsProbe.WarningPrefix, StringComparison.Ordinal),
+				because: "the check must run in full on a real stand");
+		} finally {
+			await DeleteSchemaAsync(settings, schemaName, environmentName);
+		}
 	}
 
 }

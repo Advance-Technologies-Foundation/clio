@@ -379,10 +379,54 @@ public sealed class SavedListSettingsTests {
 			.Which.Columns.Should().Equal(["UsrBidText"], because: "UsrBidText has no row attribute");
 		somebody.Replaced.Should().BeNull(because: "replaced needs the page before the save");
 		somebody.Note.Should().Be(string.Join(" ", SavedListSettingsAnalyzer.BrokenNote, SavedListSettingsAnalyzer.FixNote,
-			SavedListSettingsAnalyzer.NotCompared("timeout"), SavedListSettingsAnalyzer.NobodyChangedNote),
+			NotComparedTimeout, SavedListSettingsAnalyzer.NobodyChangedNote),
 			because: "the note says the comparison was skipped, and why");
-		SavedListSettingsAnalyzer.NotCompared("timeout").Should().Contain("(timeout)",
-			because: "the reason the page could not be read is named");
+		NotComparedTimeout.Should().Contain("(timeout)", because: "the reason the page could not be read is named");
+	}
+
+	[Test]
+	[Description("Review of f2512b159: a page with more saved rows than clio reads is never reported as checked in full: the note says so in a report, and a warning says so when the report would name nobody.")]
+	public void Analyze_ShouldSayThePageWasReadInPart_WhenItHasMoreRowsThanTheLimit() {
+		// Arrange
+		SavedPageSettingsRead replaced = new([new SavedPageSettingsRow("Supervisor", false, SupervisorBeforeTheFix)],
+			null, IsTruncated: true);
+		SavedPageSettingsRead uncheckedOwner = new([new SavedPageSettingsRow("Supervisor", false, null)],
+			"SelectQuery failed: NotSupportedException", IsTruncated: true);
+		SavedPageSettingsRead nobody = new([new SavedPageSettingsRow("Supervisor", false, DesignSettings(UserAddedCreatedOn))],
+			null, IsTruncated: true);
+
+		// Act
+		SavedListSettingsReport replacedReport = SavedListSettingsAnalyzer.Analyze(replaced, PageBefore(), null,
+			PageAfter(), _ => TradeRequestColumns);
+		SavedListSettingsReport uncheckedReport = SavedListSettingsAnalyzer.Analyze(uncheckedOwner, null, null, null, _ => null);
+		SavedListSettingsOutcome nobodyOutcome = SavedListSettingsProbe.After(
+			SavedListSettingsProbe.Before(() => nobody, PageBefore), PageAfter, _ => TradeRequestColumns);
+
+		// Assert
+		replacedReport.Note.Should().Contain(SavedListSettingsAnalyzer.TruncatedNote,
+			because: "other affected people may be among the rows that were not read");
+		uncheckedReport.Note.Should().EndWith(SavedListSettingsAnalyzer.TruncatedNote,
+			because: "the unchecked owners are not all the owners either");
+		nobodyOutcome.Report.Should().BeNull(because: "nobody in the rows read is affected");
+		nobodyOutcome.Warning.Should().Be(
+			SavedListSettingsProbe.PartialWarningPrefix + SavedListSettingsAnalyzer.TruncatedNote,
+			because: "silence would read as nobody being affected");
+	}
+
+	[Test]
+	[Description("Review of f2512b159: a saved row that names neither a user nor a contact is reported under its row Id, as an owner of unknown kind, never as a user without a name.")]
+	public void Analyze_ShouldLabelARowThatNamesNobody() {
+		// Arrange
+		SavedPageSettingsRow nameless = new("SysProfileData row 6f0f7e52-1c1a-4d3e-9b55-0c1105e00001", false,
+			SupervisorBeforeTheFix, NamesOwner: false);
+
+		// Act
+		SavedListSettingsReport report = Analyze(nameless);
+
+		// Assert
+		report.Replaced.Should().ContainSingle(because: "its layout keeps the replaced column")
+			.Which.Should().BeEquivalentTo(new { Owner = nameless.Owner, OwnerKind = "unknown" },
+				because: "the row Id is what an administrator can look up");
 	}
 
 	[Test]
@@ -416,7 +460,8 @@ public sealed class SavedListSettingsTests {
 				{"success":true,"rows":[
 				 {"SysUserName":"Supervisor","SysUserType":4,"ContactName":"","ObjectData":"{}"},
 				 {"SysUserName":"All employees","SysUserType":6,"ContactName":"","ObjectData":"{}"},
-				 {"SysUserName":"","SysUserType":null,"ContactName":"Old user","ObjectData":null}]}
+				 {"SysUserName":"","SysUserType":null,"ContactName":"Old user","ObjectData":null},
+				 {"Id":"6f0f7e52-1c1a-4d3e-9b55-0c1105e00001","SysUserName":"","ContactName":"","ObjectData":"{}"}]}
 				""");
 
 		// Act
@@ -427,8 +472,11 @@ public sealed class SavedListSettingsTests {
 		read.Rows.Should().Equal([
 			new SavedPageSettingsRow("Supervisor", false, "{}"),
 			new SavedPageSettingsRow("All employees", true, "{}"),
-			new SavedPageSettingsRow("Old user", false, null)
-		], because: "a user type 4 is a user, any other unit type a role, and a row without a user is named by its contact");
+			new SavedPageSettingsRow("Old user", false, null),
+			new SavedPageSettingsRow("SysProfileData row 6f0f7e52-1c1a-4d3e-9b55-0c1105e00001", false, "{}", NamesOwner: false)
+		], because: "a user type 4 is a user, any other unit type a role, a row without a user is named by its contact, and "
+			+ "a row without either by its Id");
+		read.IsTruncated.Should().BeFalse(because: "every row was read");
 		string body = (string)client.ReceivedCalls().Single().GetArguments()[1];
 		body.Should().Contain("\"SysProfileData\"", because: "the saved settings live in SysProfileData")
 			.And.Contain("Schema__UsrTradeRequest_ListPage", because: "Freedom UI keys them by Schema__ and the page name")
@@ -442,7 +490,7 @@ public sealed class SavedListSettingsTests {
 		(IApplicationClient client, IServiceUrlBuilder urls) = Arrange();
 		client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"ObjectData\"")),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns("""{"success":false,"errorInfo":{"message":"NotSupportedException"}}""");
+			.Returns("""{"success":false,"errorInfo":{"message":"NotSupportedException for https://u:secret@sandbox/0"}}""");
 		client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => !body.Contains("\"ObjectData\"")),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns("""{"success":true,"rows":[{"SysUserName":"Supervisor","SysUserType":4}]}""");
@@ -453,7 +501,29 @@ public sealed class SavedListSettingsTests {
 		// Assert
 		read.Rows.Should().Equal([new SavedPageSettingsRow("Supervisor", false, null)],
 			because: "the second select, without ObjectData, still names the owner");
-		read.ObjectDataFailure.Should().Contain("NotSupportedException", because: "the site's refusal is passed on");
+		read.ObjectDataFailure.Should().Contain("NotSupportedException", because: "the site's refusal is passed on")
+			.And.NotContain("secret", because: "the refusal goes into the answer's note, so credentials in it are redacted");
+	}
+
+	[TestCase(0, false, TestName = "Read_ShouldReadEveryRow_WhenThePageHasExactlyTheLimit")]
+	[TestCase(1, true, TestName = "Read_ShouldSayItReadOnlyPart_WhenThePageHasMoreRowsThanTheLimit")]
+	[Description("Review of f2512b159: the reader asks for one row past its limit, so a page with more saved rows is known to be read only in part.")]
+	public void Read_ShouldKnowWhetherItReadEveryRow(int rowsPastTheLimit, bool truncated) {
+		// Arrange
+		(IApplicationClient client, IServiceUrlBuilder urls) = Arrange();
+		string rows = string.Join(",", Enumerable.Range(0, SavedPageSettingsReader.MaxRows + rowsPastTheLimit)
+			.Select(index => $"{{\"SysUserName\":\"User {index}\",\"SysUserType\":4}}"));
+		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"success\":true,\"rows\":[{rows}]}}");
+
+		// Act
+		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrTradeRequest_ListPage");
+
+		// Assert
+		read.IsTruncated.Should().Be(truncated, because: "a cut-off read must never pass for a complete one");
+		read.Rows.Should().HaveCount(SavedPageSettingsReader.MaxRows, because: "the limit bounds what one check reads");
+		((string)client.ReceivedCalls().Single().GetArguments()[1]).Should()
+			.Contain($"\"rowCount\":{SavedPageSettingsReader.MaxRows + 1}", because: "only one row more tells the two apart");
 	}
 
 	[Test]
@@ -515,9 +585,12 @@ public sealed class SavedListSettingsTests {
 			because: "the page after the save is what every comparison needs");
 		unreadBefore.Report.Should().BeNull(
 			because: "Supervisor's layout is only replaced, which needs the page before the save, so nobody is named");
-		unreadBefore.Warning.Should().Be(SavedListSettingsAnalyzer.NotCompared("timeout"),
+		unreadBefore.Warning.Should().Be(SavedListSettingsProbe.PartialWarningPrefix + NotComparedTimeout,
 			because: "the answer still has to say that whose layout keeps replaced columns was not looked up, and why");
 	}
+
+	private static string NotComparedTimeout =>
+		string.Format(SavedListSettingsAnalyzer.NotComparedNoteFormat, "timeout");
 
 	private static (IApplicationClient, IServiceUrlBuilder) Arrange() {
 		IApplicationClient client = Substitute.For<IApplicationClient>();

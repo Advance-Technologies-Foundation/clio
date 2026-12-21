@@ -1,9 +1,11 @@
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -546,6 +548,101 @@ public sealed class PageUpdateToolTests {
 			_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
 				Arg.Any<int>());
 		});
+	}
+
+	[TestCase(true, new[] { "UsrGone", "PDS_UsrOld" })]
+	[TestCase(false, new[] { "UsrGone" })]
+	[Description("APD-21135, review of f2512b159: update-page compares the page get-page reads before the save with the one it reads after it, and judges a saved column with its own path by the object's columns; when those cannot be read, that column is not judged and the rest still is.")]
+	public async Task UpdatePage_ShouldReportBrokenAndReplaced_FromThePageBeforeAndAfterTheSave(
+		bool objectColumnsReadable, string[] broken) {
+		// Arrange
+		ArrangeListPageThatTheSaveChanges();
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("Supervisor", false, SavedLayout)], null));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		IRuntimeEntitySchemaReader schemaReader = Substitute.For<IRuntimeEntitySchemaReader>();
+		if (objectColumnsReadable) {
+			schemaReader.GetByName("UsrTradeRequest").Returns(new RuntimeEntitySchemaResult(Guid.Empty, "UsrTradeRequest",
+				Guid.Empty, null, null, [ObjectColumn("UsrName"), ObjectColumn("UsrBid")]));
+		} else {
+			schemaReader.GetByName("UsrTradeRequest").Throws(new InvalidOperationException("schema is not available"));
+		}
+		_commandResolver.Resolve<IRuntimeEntitySchemaReader>(Arg.Any<EnvironmentOptions>()).Returns(schemaReader);
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Error}");
+		(response.Warnings ?? []).Should().NotContain(
+			warning => warning.StartsWith(SavedListSettingsProbe.WarningPrefix, StringComparison.Ordinal),
+			because: "both page reads worked");
+		response.SavedListSettings.Should().NotBeNull(because: "Supervisor's layout names columns the save took off the list");
+		response.SavedListSettings.Broken.Should().ContainSingle(because: "one owner, one list")
+			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", broken),
+				because: "UsrGone has no row attribute, and UsrOld is no column of the object when its columns are known");
+		response.SavedListSettings.Replaced.Should().ContainSingle(because: "one owner, one list")
+			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrBid"]),
+				because: "the list showed PDS_UsrBid before the save and does not after it");
+	}
+
+	// The saved layout of a list that showed the name and the bid: one column with no row attribute, one built from an
+	// object column that no longer exists, and the two the page had.
+	private const string SavedLayout = """
+		{"schema":{"viewConfigDiff":[{"operation":"merge","name":"DataTable","values":{"_designOptions":{"designSettings":{"columns":[
+			{"viewMetadata":{"code":"PDS_UsrName"},"modelMetadata":{"path":"UsrName"}},
+			{"viewMetadata":{"code":"PDS_UsrBid"},"modelMetadata":{"path":"UsrBid"}},
+			{"viewMetadata":{"code":"UsrGone"}},
+			{"viewMetadata":{"code":"PDS_UsrOld"},"modelMetadata":{"path":"UsrOld"}}]}}}}]}}
+		""";
+
+	private static RuntimeEntitySchemaColumnResult ObjectColumn(string name) =>
+		new(Guid.Empty, name, null, null, 1, false, false, null);
+
+	private static string ListPageBody(string columns) =>
+		"define(\"Test_FormPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { "
+		+ "viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"insert\",\"name\":\"DataTable\",\"values\":"
+		+ "{\"type\":\"crt.DataGrid\",\"items\":\"$Items\",\"columns\":[" + columns + "]}}]/**SCHEMA_VIEW_CONFIG_DIFF*/, "
+		+ "viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"attributes\":"
+		+ "{\"Items\":{\"isCollection\":true,\"modelConfig\":{\"path\":\"PDS\"},\"viewModelConfig\":{\"attributes\":{"
+		+ "\"PDS_UsrName\":{\"modelConfig\":{\"path\":\"PDS.UsrName\"}},\"PDS_UsrBid\":{\"modelConfig\":{\"path\":\"PDS.UsrBid\"}}"
+		+ "}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, "
+		+ "modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"dataSources\":"
+		+ "{\"PDS\":{\"type\":\"crt.EntityDataSource\",\"config\":{\"entitySchemaName\":\"UsrTradeRequest\"}}}}}]/**SCHEMA_MODEL_CONFIG_DIFF*/, "
+		+ "handlers: /**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/, "
+		+ "converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, "
+		+ "validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+	// get-page reads a list with the name and the bid until the save lands, and with the name only after it.
+	private void ArrangeListPageThatTheSaveChanges() {
+		const string nameColumn = "{\"id\":\"1\",\"code\":\"PDS_UsrName\"}";
+		const string bidColumn = "{\"id\":\"2\",\"code\":\"PDS_UsrBid\"}";
+		bool saved = false;
+		_applicationClient.ExecutePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				saved = true;
+				return """{"success": true}""";
+			});
+		IApplicationClient pageClient = Substitute.For<IApplicationClient>();
+		pageClient.ExecutePostRequest(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success": true, "rows": [{"Name": "{{SchemaName}}", "UId": "{{SchemaUId}}", "PackageName": "TestPkg", "PackageUId": "test-pkg-uid", "ParentSchemaName": "BasePage"}]}""");
+		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
+		hierarchyClient.GetDesignPackageUId(Arg.Any<string>()).Returns("test-pkg-uid");
+		hierarchyClient.GetParentSchemas(Arg.Any<string>(), Arg.Any<string>()).Returns(_ => [
+			new PageDesignerHierarchySchema {
+				UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid", PackageName = "TestPkg",
+				SchemaVersion = 1, Body = ListPageBody(saved ? nameColumn : nameColumn + "," + bidColumn)
+			}
+		]);
+		PageGetCommand getCommand = new(pageClient, Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>(),
+			hierarchyClient, new PageSchemaBodyParser(),
+			new PageBundleBuilder(() => new JsonDiffApplier(), () => new JsonPathDiffApplier()),
+			Substitute.For<IPageFileWriter>(), Substitute.For<IPageLayerInspector>());
+		_commandResolver.Resolve<PageGetCommand>(Arg.Any<PageGetOptions>()).Returns(getCommand);
 	}
 
 	[Test]

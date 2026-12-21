@@ -55,8 +55,9 @@ public sealed class SavedListSettingsReport {
 }
 
 /// <summary>One owner's saved layout of one list, and the saved columns that are broken or were replaced.</summary>
-/// <param name="Owner">The user's or role's name.</param>
-/// <param name="OwnerKind"><c>user</c>, or <c>role</c> for defaults an administrator applied to a role.</param>
+/// <param name="Owner">The user's or role's name, or the row's Id when the row names neither.</param>
+/// <param name="OwnerKind"><c>user</c>; <c>role</c> for defaults an administrator applied to a role; <c>unknown</c>
+/// for a row that names no owner.</param>
 /// <param name="List">The list's element name on the page.</param>
 /// <param name="Columns">The saved column codes, or sorted column names, in question.</param>
 public sealed record SavedListSettingsOwner(
@@ -66,13 +67,20 @@ public sealed record SavedListSettingsOwner(
 	[property: JsonPropertyName("columns")] IReadOnlyList<string> Columns);
 
 /// <summary>One <c>SysProfileData</c> row saved for a page.</summary>
-/// <param name="Owner">The owner's name.</param>
+/// <param name="Owner">The owner's name, or a label with the row's Id when the row names nobody.</param>
 /// <param name="IsRole">Whether the owner is a role rather than a user.</param>
 /// <param name="ObjectData">The saved diff as JSON, or <see langword="null"/> when the site does not let clio read it.</param>
-public sealed record SavedPageSettingsRow(string Owner, bool IsRole, string ObjectData);
+/// <param name="NamesOwner">Whether the row names a user or role; <see langword="false"/> makes
+/// <paramref name="Owner"/> a label.</param>
+public sealed record SavedPageSettingsRow(string Owner, bool IsRole, string ObjectData, bool NamesOwner = true);
 
-/// <summary>The rows saved for a page, and why <c>ObjectData</c> could not be read when it could not.</summary>
-public sealed record SavedPageSettingsRead(IReadOnlyList<SavedPageSettingsRow> Rows, string ObjectDataFailure);
+/// <summary>The rows saved for a page.</summary>
+/// <param name="Rows">The rows read, at most <see cref="SavedPageSettingsReader.MaxRows"/>.</param>
+/// <param name="ObjectDataFailure">Why <c>ObjectData</c> could not be read, credentials redacted, or
+/// <see langword="null"/> when it was.</param>
+/// <param name="IsTruncated">Whether the page has more rows than were read.</param>
+public sealed record SavedPageSettingsRead(IReadOnlyList<SavedPageSettingsRow> Rows, string ObjectDataFailure,
+	bool IsTruncated = false);
 
 /// <summary>Reads the <c>SysProfileData</c> rows Freedom UI saved for one page.</summary>
 public interface ISavedPageSettingsReader {
@@ -87,7 +95,8 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 
 	internal const string KeyPrefix = "Schema__";
 
-	/// <summary>More owners than this for one page is not a list a caller acts on owner by owner.</summary>
+	/// <summary>How many rows one check reads. A page with more is reported as checked only in part, because more
+	/// owners than this is not a list a caller acts on owner by owner, and every row carries a whole saved layout.</summary>
 	internal const int MaxRows = 2000;
 
 	// SysAdminUnitTypeValue: 4 is a user, 5 a portal user; every other value is an organization unit or a role.
@@ -97,16 +106,16 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 	/// <inheritdoc />
 	public SavedPageSettingsRead Read(string pageSchemaName) {
 		try {
-			return new SavedPageSettingsRead(Select(pageSchemaName, withObjectData: true), null);
+			return Select(pageSchemaName, withObjectData: true, objectDataFailure: null);
 		} catch (InvalidOperationException exception)
 			when (exception.Message.StartsWith(SelectQueryHelper.FailureMessagePrefix, StringComparison.Ordinal)) {
 			// A .NET Framework site refuses ObjectData in a select (NotSupportedException, clio ENG-95229 diary,
 			// Aug 2026); Key and SysUser stay readable, so the owners can still be named.
-			return new SavedPageSettingsRead(Select(pageSchemaName, withObjectData: false), exception.Message);
+			return Select(pageSchemaName, withObjectData: false, SensitiveErrorTextRedactor.Redact(exception.Message));
 		}
 	}
 
-	private List<SavedPageSettingsRow> Select(string pageSchemaName, bool withObjectData) {
+	private SavedPageSettingsRead Select(string pageSchemaName, bool withObjectData, string objectDataFailure) {
 		var columns = new List<SelectQueryHelper.SelectQueryColumnDefinition> {
 			new("Id", "Id", OrderDirection: 1, OrderPosition: 0),
 			new("SysUser.Name", "SysUserName"),
@@ -116,17 +125,25 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 		if (withObjectData) {
 			columns.Add(new("ObjectData", "ObjectData"));
 		}
+		// One row past the limit tells a page with more rows from one with exactly MaxRows.
 		object query = SelectQueryHelper.BuildSelectQuery("SysProfileData", columns,
 			[new SelectQueryHelper.SelectQueryFilterDefinition("Key", KeyPrefix + pageSchemaName,
 				SelectQueryHelper.TextDataValueType)],
-			MaxRows);
+			MaxRows + 1);
 		RowsResponse response = SelectQueryHelper.ExecuteSelectQuery<RowsResponse>(
 			applicationClient, serviceUrlBuilder, query);
-		return response.Rows.Select(row => new SavedPageSettingsRow(
-				string.IsNullOrWhiteSpace(row.SysUserName) ? row.ContactName ?? string.Empty : row.SysUserName,
-				!string.IsNullOrWhiteSpace(row.SysUserName) && row.SysUserType is not (UserType or PortalUserType),
-				row.ObjectData))
-			.ToList();
+		return new SavedPageSettingsRead(response.Rows.Take(MaxRows).Select(ToSettings).ToList(), objectDataFailure,
+			response.Rows.Count > MaxRows);
+	}
+
+	private static SavedPageSettingsRow ToSettings(Row row) {
+		if (!string.IsNullOrWhiteSpace(row.SysUserName)) {
+			return new SavedPageSettingsRow(row.SysUserName, row.SysUserType is not (UserType or PortalUserType),
+				row.ObjectData);
+		}
+		return string.IsNullOrWhiteSpace(row.ContactName)
+			? new SavedPageSettingsRow($"SysProfileData row {row.Id}", false, row.ObjectData, NamesOwner: false)
+			: new SavedPageSettingsRow(row.ContactName, false, row.ObjectData);
 	}
 
 	private sealed class RowsResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
@@ -136,6 +153,9 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 	}
 
 	private sealed class Row {
+
+		[JsonPropertyName("Id")]
+		public string Id { get; set; }
 
 		[JsonPropertyName("SysUserName")]
 		public string SysUserName { get; set; }
@@ -173,6 +193,10 @@ internal static class SavedListSettingsAnalyzer {
 		"clio could not read the page as it was before the save ({0}), so it could not tell whose saved layout still "
 		+ "shows columns this save took off the list.";
 
+	internal static readonly string TruncatedNote =
+		$"This page has more than {SavedPageSettingsReader.MaxRows} saved layouts and clio read only that many, so it "
+		+ "did not check the people behind the rest.";
+
 	internal const string NobodyChangedNote = "clio changed nobody's settings.";
 
 	internal const string UncheckedNoteFormat =
@@ -202,9 +226,10 @@ internal static class SavedListSettingsAnalyzer {
 			return null;
 		}
 		if (read.ObjectDataFailure is not null) {
+			string note = string.Format(UncheckedNoteFormat, read.ObjectDataFailure);
 			return new SavedListSettingsReport {
 				UncheckedOwners = rows.Select(Describe).Distinct(StringComparer.Ordinal).ToList(),
-				Note = string.Format(UncheckedNoteFormat, read.ObjectDataFailure)
+				Note = read.IsTruncated ? $"{note} {TruncatedNote}" : note
 			};
 		}
 		IReadOnlyDictionary<string, PageList> after = PageList.ReadAll(pageAfter);
@@ -221,16 +246,25 @@ internal static class SavedListSettingsAnalyzer {
 		return new SavedListSettingsReport {
 			Broken = broken.Count == 0 ? null : Merge(broken),
 			Replaced = replaced.Count == 0 ? null : Merge(replaced),
-			Note = ComposeNote(broken.Count > 0, replaced.Count > 0,
-				pageBefore is null ? NotCompared(pageBeforeFailure) : null)
+			Note = ComposeNote(broken.Count > 0, replaced.Count > 0, Gaps(read, pageBefore, pageBeforeFailure))
 		};
 	}
 
-	/// <summary>The sentence that says the page before the save could not be read, and why.</summary>
-	internal static string NotCompared(string reason) =>
-		string.Format(NotComparedNoteFormat, string.IsNullOrWhiteSpace(reason) ? "no reason given" : reason);
+	/// <summary>What a check of readable rows left out, one sentence each; empty when it covered everything.</summary>
+	internal static IReadOnlyList<string> Gaps(SavedPageSettingsRead read, PageBundleInfo pageBefore,
+		string pageBeforeFailure) {
+		List<string> gaps = [];
+		if (pageBefore is null) {
+			gaps.Add(string.Format(NotComparedNoteFormat,
+				string.IsNullOrWhiteSpace(pageBeforeFailure) ? "no reason given" : pageBeforeFailure));
+		}
+		if (read.IsTruncated) {
+			gaps.Add(TruncatedNote);
+		}
+		return gaps;
+	}
 
-	private static string ComposeNote(bool anyBroken, bool anyReplaced, string notCompared) {
+	private static string ComposeNote(bool anyBroken, bool anyReplaced, IReadOnlyList<string> gaps) {
 		var note = new List<string>();
 		if (anyBroken) {
 			note.Add(BrokenNote);
@@ -239,9 +273,7 @@ internal static class SavedListSettingsAnalyzer {
 			note.Add(ReplacedNote);
 		}
 		note.Add(FixNote);
-		if (notCompared is not null) {
-			note.Add(notCompared);
-		}
+		note.AddRange(gaps);
 		note.Add(NobodyChangedNote);
 		return string.Join(" ", note);
 	}
@@ -254,6 +286,13 @@ internal static class SavedListSettingsAnalyzer {
 			.ToList();
 
 	private static string Describe(SavedPageSettingsRow row) => row.IsRole ? $"{row.Owner} (role)" : row.Owner;
+
+	private static string OwnerKind(SavedPageSettingsRow row) {
+		if (!row.NamesOwner) {
+			return "unknown";
+		}
+		return row.IsRole ? "role" : "user";
+	}
 
 	/// <summary>Each list's saved columns and sorted column names in one row.</summary>
 	private static Dictionary<string, List<SavedReference>> SavedReferences(string objectData,
@@ -420,7 +459,7 @@ internal static class SavedListSettingsAnalyzer {
 		/// <paramref name="savedLists"/>, the row's saved columns.</summary>
 		internal void Classify(SavedPageSettingsRow row, Dictionary<string, List<SavedReference>> savedLists,
 			List<SavedListSettingsOwner> broken, List<SavedListSettingsOwner> replaced) {
-			string kind = row.IsRole ? "role" : "user";
+			string kind = OwnerKind(row);
 			foreach ((string listName, List<SavedReference> saved) in savedLists) {
 				// A list that is gone from the page is not shown, so its saved columns cannot break it.
 				if (!after.TryGetValue(listName, out PageList list)) {
