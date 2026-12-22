@@ -223,8 +223,16 @@ internal sealed class TriggerSmokeRunner(
 	private sealed class RunAttribution(string process, string me) {
 		public string Process { get; } = process;
 		public string Me { get; } = me;
-		public Dictionary<string, (string Code, string RootId)> Facts { get; } = new(StringComparer.OrdinalIgnoreCase);
+		public Dictionary<string, RunFacts> Facts { get; } = new(StringComparer.OrdinalIgnoreCase);
 		public bool FactsUnreadable { get; set; }
+	}
+
+	// What decides whether a run belongs to the named process: its own code, the code of its version family's root
+	// (SysSchema.Parent of a version made by "Save new version"; empty for a root), and the run it is a sub-process of.
+	private sealed record RunFacts(string Code, string FamilyCode, string RootId) {
+		public bool IsOf(string process) =>
+			string.Equals(Code, process, StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(FamilyCode, process, StringComparison.OrdinalIgnoreCase);
 	}
 
 	private static string ReasonUnrelated(CreatedRecord run, RunAttribution attribution) {
@@ -244,19 +252,21 @@ internal sealed class TriggerSmokeRunner(
 		if (string.Equals(run.Title, attribution.Process, StringComparison.OrdinalIgnoreCase)) {
 			return true;
 		}
-		if (!attribution.Facts.TryGetValue(run.Id, out (string Code, string RootId) facts)) {
+		if (!attribution.Facts.TryGetValue(run.Id, out RunFacts facts)) {
 			return false;
 		}
-		if (string.Equals(facts.Code, attribution.Process, StringComparison.OrdinalIgnoreCase)) {
+		// A run of any version counts when the family root's code is named: once a newer version is active, the
+		// signal starts that version, whose own code is the root's plus a package suffix and a number.
+		if (facts.IsOf(attribution.Process)) {
 			return true;
 		}
 		// A sub-process counts when its root is a run of the named process.
 		return facts.RootId is not null && !string.Equals(facts.RootId, run.Id, StringComparison.OrdinalIgnoreCase)
-			&& attribution.Facts.TryGetValue(facts.RootId, out (string Code, string RootId) root)
-			&& string.Equals(root.Code, attribution.Process, StringComparison.OrdinalIgnoreCase);
+			&& attribution.Facts.TryGetValue(facts.RootId, out RunFacts root)
+			&& root.IsOf(attribution.Process);
 	}
 
-	// The code (SysSchema.Name) and RootId of the runs not read yet, and of their roots.
+	// The code (SysSchema.Name), the family root's code (SysSchema.Parent.Name) and RootId of the runs not read yet, and of their roots.
 	private void ReadRunFacts(IEnumerable<CreatedRecord> runs, RunAttribution attribution, DateTimeOffset stopAt,
 		TriggerSmokeResult result) {
 		if (attribution.Process is null || attribution.FactsUnreadable) {
@@ -265,10 +275,11 @@ internal sealed class TriggerSmokeRunner(
 		List<string> unread = runs.Select(run => run.Id).Where(id => id is not null && !attribution.Facts.ContainsKey(id)).ToList();
 		try {
 			for (int round = 0; round < 2 && unread.Count > 0; round++) {
-				foreach (JToken row in SelectByIds(ProcessLogEntity, [("Code", "SysSchema.Name"), ("RootId", "RootId")],
+				foreach (JToken row in SelectByIds(ProcessLogEntity, [("Code", "SysSchema.Name"), ("FamilyCode", "SysSchema.Parent.Name"), ("RootId", "RootId")],
 						unread, stopAt)) {
 					string root = RunRecordProvenance.LookupValue(row["RootId"]);
-					attribution.Facts[row["Id"]?.ToString() ?? string.Empty] = (row["Code"]?.ToString(), root);
+					attribution.Facts[row["Id"]?.ToString() ?? string.Empty] =
+						new RunFacts(row["Code"]?.ToString(), row["FamilyCode"]?.ToString(), root);
 				}
 				unread = attribution.Facts.Values.Select(facts => facts.RootId)
 					.Where(id => id is not null && !attribution.Facts.ContainsKey(id)).Distinct().ToList();
