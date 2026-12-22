@@ -539,7 +539,7 @@ internal static class SavedListSettingsAnalyzer {
 				return false;
 			}
 			string first = FirstSegment(reference.OwnPath);
-			// A backward reference ([Activity:UsrTradeRequest].Id) is an aggregated column a user added, such as
+			// A backward reference ([Activity:UsrOrder].Id) is an aggregated column a user added, such as
 			// "Number of activities"; the browser builds it from that path, so it is not judged by the object's columns.
 			if (first.StartsWith('[')) {
 				return false;
