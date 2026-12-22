@@ -34,6 +34,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 	private IGranteeLookup _granteeLookup;
 	private ILogger _logger;
 	private ObjectRightsState _saved;
+	private ObjectPermissionSwitches _sentSwitches;
 	private IReadOnlyList<RoleOperationRights> _savedSources;
 	private List<string> _errors;
 	private List<string> _infos;
@@ -56,15 +57,22 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
 		_reader = Substitute.For<IObjectRightsReader>();
-		_runtimeReader = ObjectRightsBinderStub.RunningObject();
+		RunningAsListedReader rights = new(_reader);
+		_runtimeReader = rights.RuntimeReader;
 		_writer = Substitute.For<IObjectRightsWriter>();
 		_saved = null;
+		_sentSwitches = null;
 		_savedSources = null;
 		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
-			.Returns(call => { _saved = (ObjectRightsState)call[2]; return ObjectRightsSaveResult.Saved; });
+			.Returns(call => {
+				_sentSwitches = (ObjectPermissionSwitches)call[1];
+				_saved = (ObjectRightsState)call[2];
+				return ObjectRightsSaveResult.Saved;
+			});
 		_writer.SaveRows(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(),
 				Arg.Any<IReadOnlyList<RoleOperationRights>>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(call => {
+				_sentSwitches = (ObjectPermissionSwitches)call[1];
 				_saved = (ObjectRightsState)call[2];
 				_savedSources = (IReadOnlyList<RoleOperationRights>)call[3];
 				return ObjectRightsSaveResult.Saved;
@@ -80,7 +88,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		_logger.When(l => l.WriteWarning(Arg.Any<string>())).Do(call => _warnings.Add((string)call[0]));
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
-		containerBuilder.AddTransient(_ => _reader);
+		containerBuilder.AddTransient<IObjectRightsReader>(_ => rights);
 		containerBuilder.AddTransient(_ => _runtimeReader);
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _granteeLookup);
@@ -134,6 +142,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		exitCode.Should().Be(0, because: "the switch went on and the read-back shows it");
 		_saved.Should().NotBeNull(because: "a switch change is a change even when no row changes");
 		_saved.AdministratedByOperations.Should().BeTrue(because: "the enable is what the call asked for");
+		_sentSwitches.Operations.Should().BeTrue(because: "the save applies the switch it is sent, not the plan's");
 		_infos.Should().Contain(line => line.Contains("operation permissions turned ON"),
 			because: "the result says what changed");
 	}
@@ -206,6 +215,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		exitCode.Should().Be(0, because: "the save and the read-back match the plan");
 		_writer.DidNotReceiveWithAnyArgs().Save(default, default, default, default);
 		_saved.AdministratedByOperations.Should().BeTrue(because: "the enable is part of the call");
+		_sentSwitches.Operations.Should().BeTrue(because: "the save applies the switch it is sent, not the plan's");
 		_saved.Roles.Should().Equal(new[] { Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "") },
 			because: "no row above the grantee grants the named operations to every employee");
 		_savedSources.Should().Equal(new RoleOperationRights[] { null, Row(AllEmployees, 0, "RCED") },

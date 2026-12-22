@@ -90,6 +90,22 @@ public class RightManagementServiceClientRecordTests {
 		((int)info.RecordRules[1].Read).Should().Be(3, because: "an invalid stored level is not normalised away");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("The read projects recordRightsDenied, and the object with its running switches has record permissions OFF when they are denied, whatever the running schema holds.")]
+	public void RunningWith_ShouldKeepRecordPermissionsOff_WhenTheyAreDenied(bool denied) {
+		// Arrange
+		ObjectIsWith(false, denied);
+
+		// Act
+		ObjectRightsInfo running = Read().RunningWith(new ObjectPermissionSwitches(false, true, true));
+
+		// Assert
+		running.AdministratedByRecords.Should().Be(!denied, because: "the service refuses a save that sends them ON");
+		running.AdministratedByOperations.Should().BeFalse(because: "the running value replaces the listed one");
+		running.AdministratedByColumns.Should().BeTrue(because: "the running value replaces the listed one");
+	}
+
 	[Test]
 	[Description("An object whose read has no record collection (or an 8.3 read without recordRightsDenied) reads as no rules, not as a failure.")]
 	public void GetObjectRights_ShouldReadNoRules_WhenCollectionIsMissing() {

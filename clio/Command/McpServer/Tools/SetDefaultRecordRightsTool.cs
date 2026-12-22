@@ -28,9 +28,9 @@ public sealed class SetDefaultRecordRightsTool(
 		"Valid: environment-name, entity-schema-name, author, grantee, operations, level, do-not-apply-for-manager, "
 		+ "revoke, enable-record-permissions, disable-record-permissions, preview.";
 
-	// The worker is killed at its budget (120 s by default). A call makes up to ten requests in sequence: two
-	// SysAdminUnit lookups, the SysSchema lookup, the read, the record count, the read again and the running switches
-	// right before the save, the save, the read-back and the running switches after it. Each gets one
+	// The worker is killed at its budget (120 s by default). A call makes up to eleven requests in sequence: two
+	// SysAdminUnit lookups, the SysSchema lookup, the read and the running switches, the record count, the read and the
+	// running switches again right before the save, the save, the read-back and the running switches after it. Each gets one
 	// attempt of at most 25 s, all share a 100 s limit, and the save is sent only while 50 s are left for it and the
 	// read-back — the same limits as set-object-rights.
 	internal const int McpRequestTimeoutMilliseconds = SetObjectRightsTool.McpRequestTimeoutMilliseconds;

@@ -217,7 +217,8 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 			Flag(node, AdministratedByOperationsField), ProjectRoles(node), Snapshot: new ObjectRightsSnapshot(node),
 			AdministratedByRecords: Flag(node, AdministratedByRecordsField), RecordRules: ProjectRecordRules(node),
 			SchemaUId: Guid.TryParse(Str(node["uId"]), out Guid uId) ? uId : Guid.Empty,
-			AdministratedByColumns: OptionalFlag(node, AdministratedByColumnsField), Columns: ProjectColumnRights(node));
+			AdministratedByColumns: OptionalFlag(node, AdministratedByColumnsField), Columns: ProjectColumnRights(node),
+			RecordRightsDenied: Flag(node, "recordRightsDenied"));
 	}
 
 	/// <inheritdoc />

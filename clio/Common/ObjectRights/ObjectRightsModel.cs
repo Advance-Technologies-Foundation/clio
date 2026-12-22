@@ -228,6 +228,8 @@ public sealed class ObjectRightsSnapshot {
 /// failed or the answer carried no readable switch.</param>
 /// <param name="Columns">The object's column permission rows per column; <see langword="null"/> when the read
 /// failed.</param>
+/// <param name="RecordRightsDenied">The platform allows no record permissions on the object (a virtual one): it lists
+/// them OFF whatever the schema holds, and refuses a save that sends them ON.</param>
 public sealed record ObjectRightsInfo(
 	bool Found,
 	string Name,
@@ -241,7 +243,24 @@ public sealed record ObjectRightsInfo(
 	IReadOnlyList<DefaultRecordRule> RecordRules = null,
 	Guid SchemaUId = default,
 	bool? AdministratedByColumns = null,
-	IReadOnlyList<ColumnRights> Columns = null) {
+	IReadOnlyList<ColumnRights> Columns = null,
+	bool RecordRightsDenied = false) {
+
+	/// <summary>
+	/// This object with the switches it runs with in place of those the rights service lists. The service takes a switch
+	/// from one package layer of the object, not always the one that applies, but renders the rows by the running
+	/// switches, so only this object's switches and rows belong together.
+	/// </summary>
+	/// <param name="running">The switches the object runs with.</param>
+	/// <returns>The object to plan on, or to compare with a plan.</returns>
+	public ObjectRightsInfo RunningWith(ObjectPermissionSwitches running) {
+		ArgumentNullException.ThrowIfNull(running);
+		return this with {
+			AdministratedByOperations = running.Operations,
+			AdministratedByColumns = running.Columns,
+			AdministratedByRecords = running.Records && !RecordRightsDenied
+		};
+	}
 
 	/// <summary>The state the planner works on.</summary>
 	public ObjectRightsState State => new(AdministratedByOperations, Roles);

@@ -55,7 +55,8 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
 		_reader = Substitute.For<IObjectRightsReader>();
-		_runtimeReader = ObjectRightsBinderStub.RunningObject();
+		RunningAsListedReader rights = new(_reader);
+		_runtimeReader = rights.RuntimeReader;
 		_writer = Substitute.For<IObjectRightsWriter>();
 		_saved = null;
 		_writer.SaveRowLayout(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(),
@@ -70,7 +71,7 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 		_infos = new List<string>();
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
-		containerBuilder.AddTransient(_ => _reader);
+		containerBuilder.AddTransient<IObjectRightsReader>(_ => rights);
 		containerBuilder.AddTransient(_ => _runtimeReader);
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _granteeLookup);

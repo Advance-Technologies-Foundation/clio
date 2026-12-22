@@ -32,6 +32,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	private ILogger _logger;
 	private IObjectRightsWriter _writer;
 	private IObjectRightsReader _reader;
+	private Clio.Tests.Command.ObjectRights.RunningAsListedReader _rights;
 	private IConnectedObjectsResolver _connected;
 	private IToolCommandResolver _resolver;
 	private SetObjectRightsOptions _capturedSet;
@@ -53,6 +54,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(ObjectRightsSaveResult.Saved);
 		_reader = Substitute.For<IObjectRightsReader>();
+		_rights = new Clio.Tests.Command.ObjectRights.RunningAsListedReader(_reader);
 		_connected = Substitute.For<IConnectedObjectsResolver>();
 		_connected.Resolve(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<int?>())
 			.Returns(callInfo => new ConnectedObjectsResolution(new[] { (string)callInfo[0] }, Array.Empty<string>()));
@@ -76,7 +78,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	private SetObjectRightsCommand SetCommand() =>
-		new(_reader, Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.RunningObject(), _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
+		new(_rights, _rights.RuntimeReader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
 			_binder ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
 			_unboundRoles ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(),
@@ -327,7 +329,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		// Assert
 		response.Success.Should().BeTrue(because: $"the switch went off as planned. Error: {response.Error}");
 		response.Output.Should().Contain("operation permissions turned OFF", because: "the result names the switch");
-		_writer.Received(1).Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(),
+		_writer.Received(1).Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Is<ObjectPermissionSwitches>(sent => !sent.Operations),
 			Arg.Is<ObjectRightsState>(state => !state.AdministratedByOperations && state.Roles.Count == 1),
 			Arg.Any<CreatioRequestOptions>());
 	}

@@ -453,6 +453,11 @@ internal static class ObjectRightsCommandInput {
 		if (layerChanged(fresh)) {
 			changed.Add($"{layer} changed");
 		}
+		return UnchangedSincePlan(label, changed, logger);
+	}
+
+	// Writes the changes as the refusal; true when there is none.
+	private static bool UnchangedSincePlan(string label, List<string> changed, ILogger logger) {
 		if (changed.Count == 0) {
 			return true;
 		}
@@ -497,54 +502,151 @@ internal static class ObjectRightsCommandInput {
 	}
 
 	/// <summary>
-	/// Reads the switches the object runs with right before a save. <c>SaveAdministratedObject</c> carries all three and
-	/// the platform applies each one it is sent, so a call sends these values for every switch it does not change.
+	/// Reads the switches the object runs with and returns the object with them, which is what a call plans on: a plan
+	/// from the listed switches would describe rows as deciding access while their layer is off, or the reverse.
 	/// </summary>
 	/// <param name="reader">The runtime schema reader.</param>
 	/// <param name="schemaName">The object's code.</param>
 	/// <param name="label">The object as the output names it.</param>
+	/// <param name="listed">The object as the rights service lists it.</param>
 	/// <param name="requestOptions">The call's request options.</param>
 	/// <param name="logger">Where a refusal is written.</param>
-	/// <param name="running">The running switches; <see langword="null"/> when the read failed.</param>
-	/// <returns><see langword="false"/> after writing why nothing is saved.</returns>
-	internal static bool TryReadSwitchesToSend(IRuntimeEntitySchemaReader reader, string schemaName, string label,
-		CreatioRequestOptions requestOptions, ILogger logger, out ObjectPermissionSwitches running) {
-		if (TryReadRunningSwitches(reader, schemaName, requestOptions, out running, out string error)) {
+	/// <param name="running">The object with the switches it runs with; <see langword="null"/> when they were not
+	/// read.</param>
+	/// <returns><see langword="false"/> after writing why nothing is planned or saved.</returns>
+	internal static bool TryReadAsRunning(IRuntimeEntitySchemaReader reader, string schemaName, string label,
+		ObjectRightsInfo listed, CreatioRequestOptions requestOptions, ILogger logger, out ObjectRightsInfo running) {
+		if (TryReadRunningSwitches(reader, schemaName, requestOptions, out ObjectPermissionSwitches switches,
+				out string error)) {
+			running = listed.RunningWith(switches);
 			return true;
 		}
-		logger.WriteError($"Error: the current permission switches of {label} could not be read: {error}. A save sends "
-			+ "them too, so nothing was changed.");
+		running = null;
+		logger.WriteError($"Error: the permission switches {label} runs with could not be read: {error}. The call plans on "
+			+ "them and a save sends them, so nothing was changed.");
 		return false;
 	}
+
+	/// <summary>
+	/// The switches the rights service lists with another value than the object runs with, as a fact for the preview and
+	/// the result; <see langword="null"/> when there is none.
+	/// </summary>
+	/// <param name="listed">The object as the rights service lists it.</param>
+	/// <param name="running">The object with the switches it runs with.</param>
+	/// <returns>The fact, or <see langword="null"/>.</returns>
+	internal static string DescribeListedOtherwise(ObjectRightsInfo listed, ObjectRightsInfo running) {
+		List<string> differences = new();
+		AddIfListedOtherwise(differences, "operation", listed.AdministratedByOperations, running.AdministratedByOperations);
+		AddIfListedOtherwise(differences, "column", listed.AdministratedByColumns, running.AdministratedByColumns);
+		AddIfListedOtherwise(differences, "record", listed.AdministratedByRecords, running.AdministratedByRecords);
+		return differences.Count == 0
+			? null
+			: "The object runs with other permission switches than the rights service lists (get-object-rights and "
+				+ $"get-column-rights show the listed ones): {string.Join(", ", differences)}. This call goes by the running "
+				+ "values, and a save sends them for every switch the call does not turn.";
+	}
+
+	// A switch the service's answer does not carry is not listed at all, so there is nothing to compare.
+	private static void AddIfListedOtherwise(List<string> differences, string layer, bool? listed, bool? running) {
+		if (listed is not null && listed != running) {
+			differences.Add($"{layer} permissions are {OnOff(running)}, listed {OnOff(listed)}");
+		}
+	}
+
+	/// <summary>
+	/// Reads the running switches again right before a save, and refuses when one changed since the plan.
+	/// <c>SaveAdministratedObject</c> carries all three and the platform applies each one it is sent, so a call sends
+	/// these values for every switch it does not turn.
+	/// </summary>
+	/// <param name="reader">The runtime schema reader.</param>
+	/// <param name="schemaName">The object's code.</param>
+	/// <param name="label">The object as the output names it.</param>
+	/// <param name="before">The object the plan was made on, from <see cref="TryReadAsRunning"/>.</param>
+	/// <param name="requestOptions">The call's request options.</param>
+	/// <param name="logger">Where a refusal is written.</param>
+	/// <param name="running">The switches to send; <see langword="null"/> when nothing is saved.</param>
+	/// <returns><see langword="false"/> after writing why nothing is saved.</returns>
+	internal static bool TryReadSwitchesToSend(IRuntimeEntitySchemaReader reader, string schemaName, string label,
+		ObjectRightsInfo before, CreatioRequestOptions requestOptions, ILogger logger,
+		out ObjectPermissionSwitches running) {
+		running = null;
+		if (!TryReadAsRunning(reader, schemaName, label, before, requestOptions, logger, out ObjectRightsInfo now)
+			|| !UnchangedSincePlan(label, SwitchesChanged(before, now), logger)) {
+			return false;
+		}
+		running = RunningSwitches(now);
+		return true;
+	}
+
+	private static ObjectPermissionSwitches RunningSwitches(ObjectRightsInfo running) =>
+		new(running.AdministratedByOperations, running.AdministratedByColumns == true, running.AdministratedByRecords);
+
+	/// <summary>The switches after a save: those it sent and those the object runs with then.</summary>
+	/// <param name="Sent">The switches the save sent.</param>
+	/// <param name="Running">The switches read after it; <see langword="null"/> when they were not read.</param>
+	/// <param name="Error">Why they were not read; <see langword="null"/> when they were.</param>
+	internal sealed record SwitchesReadBack(ObjectPermissionSwitches Sent, ObjectPermissionSwitches Running, string Error) {
+
+		/// <summary>
+		/// The object read back, with the switches to compare with the plan: those it runs with, or those sent when the
+		/// running ones were not read (the warning says so). The switch the call turns must also be what the rights
+		/// service lists, so one listed otherwise stays as listed.
+		/// </summary>
+		/// <param name="actual">The object as the rights service lists it after the save.</param>
+		/// <param name="turned">The switch the call turns; <see langword="null"/> for none.</param>
+		/// <returns>The object to compare with the plan.</returns>
+		public ObjectRightsInfo Of(ObjectRightsInfo actual, ObjectPermissionSwitch? turned) {
+			ObjectRightsInfo running = actual.RunningWith(Running ?? Sent);
+			return turned switch {
+				ObjectPermissionSwitch.Operations when actual.AdministratedByOperations != Sent.Operations =>
+					running with { AdministratedByOperations = actual.AdministratedByOperations },
+				ObjectPermissionSwitch.Columns when actual.AdministratedByColumns != Sent.Columns =>
+					running with { AdministratedByColumns = actual.AdministratedByColumns },
+				ObjectPermissionSwitch.Records when actual.AdministratedByRecords != Sent.Records =>
+					running with { AdministratedByRecords = actual.AdministratedByRecords },
+				_ => running
+			};
+		}
+	}
+
+	/// <summary>Reads, after a save, the switches the object runs with.</summary>
+	/// <param name="reader">The runtime schema reader.</param>
+	/// <param name="schemaName">The object's code.</param>
+	/// <param name="before">The object the plan was made on.</param>
+	/// <param name="sent">The switches the save sent.</param>
+	/// <param name="requestOptions">The request options of the read-back.</param>
+	/// <returns>The switches sent and read; a failed read is in <see cref="SwitchesReadBack.Error"/>.</returns>
+	internal static SwitchesReadBack ReadSwitchesBack(IRuntimeEntitySchemaReader reader, string schemaName,
+		ObjectRightsInfo before, ObjectPermissionSwitches sent, CreatioRequestOptions requestOptions) =>
+		TryReadRunningSwitches(reader, schemaName, requestOptions, out ObjectPermissionSwitches running, out string error)
+			? new SwitchesReadBack(sent, RunningSwitches(before.RunningWith(running)), null)
+			: new SwitchesReadBack(sent, null, error);
 
 	/// <summary>
 	/// Warns, after the call's own result, about a switch the call does not change that the object runs with another
 	/// value for than the save sent, and about a check that could not run.
 	/// </summary>
-	/// <param name="reader">The runtime schema reader.</param>
-	/// <param name="schemaName">The object's code.</param>
 	/// <param name="label">The object as the output names it.</param>
-	/// <param name="sent">The switches the save sent.</param>
-	/// <param name="changed">The switch the call reports itself, left out here; <see langword="null"/> for none.</param>
-	/// <param name="requestOptions">The request options of the read-back.</param>
+	/// <param name="switches">The switches sent and read back.</param>
+	/// <param name="reported">The switch the call's own result covers, left out here; <see langword="null"/> for
+	/// none.</param>
 	/// <param name="logger">Where the warning is written.</param>
-	internal static void WarnIfOtherSwitchesMoved(IRuntimeEntitySchemaReader reader, string schemaName, string label,
-		ObjectPermissionSwitches sent, ObjectPermissionSwitch? changed, CreatioRequestOptions requestOptions,
-		ILogger logger) {
-		if (!TryReadRunningSwitches(reader, schemaName, requestOptions, out ObjectPermissionSwitches running,
-				out string error)) {
-			logger.WriteWarning($"Warning: {label}: the permission switches this call does not change could not be read "
-				+ $"back ({error}), so whether they changed after the save was not checked.");
+	internal static void WarnIfOtherSwitchesMoved(string label, SwitchesReadBack switches,
+		ObjectPermissionSwitch? reported, ILogger logger) {
+		if (switches.Running is not { } running) {
+			logger.WriteWarning($"Warning: {label}: the permission switches the object runs with could not be read back "
+				+ $"({switches.Error}), so whether they are as the save sent them was not checked.");
 			return;
 		}
+		ObjectPermissionSwitches sent = switches.Sent;
 		List<string> moved = new();
-		if (changed != ObjectPermissionSwitch.Columns) {
+		if (reported != ObjectPermissionSwitch.Columns) {
 			AddIfChanged(moved, "column", sent.Columns, running.Columns);
 		}
-		if (changed != ObjectPermissionSwitch.Operations) {
+		if (reported != ObjectPermissionSwitch.Operations) {
 			AddIfChanged(moved, "operation", sent.Operations, running.Operations);
 		}
-		if (changed != ObjectPermissionSwitch.Records) {
+		if (reported != ObjectPermissionSwitch.Records) {
 			AddIfChanged(moved, "record", sent.Records, running.Records);
 		}
 		if (moved.Count > 0) {

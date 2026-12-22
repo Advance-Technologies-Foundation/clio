@@ -137,24 +137,39 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 		if (!TryResolveRule(options, rule, requestOptions, out DefaultRecordRuleChange ruleChange)) {
 			return 1;
 		}
-		ObjectRightsInfo before = _reader.GetObjectRights(schemaName, requestOptions);
-		if (!before.IsRead) {
-			_logger.WriteError($"Error: '{schemaName}': {before.FailureReason}. Nothing was changed.");
+		ObjectRightsInfo listed = _reader.GetObjectRights(schemaName, requestOptions);
+		if (!listed.IsRead) {
+			_logger.WriteError($"Error: '{schemaName}': {listed.FailureReason}. Nothing was changed.");
 			return 1;
 		}
+		if (!ObjectRightsCommandInput.TryReadAsRunning(_runtimeSchemaReader, schemaName, $"'{schemaName}'", listed,
+				requestOptions, _logger, out ObjectRightsInfo before)) {
+			return 1;
+		}
+		string listedOtherwise = ObjectRightsCommandInput.DescribeListedOtherwise(listed, before);
 		DefaultRecordRightsChangeRequest request = new(ruleChange, options.EnableRecordPermissions,
 			options.DisableRecordPermissions);
 		DefaultRecordRightsPlan plan = _planner.Plan(before.RecordState, request);
 		Change change = new(schemaName, request, plan);
 		if (plan.Refused) {
-			_logger.WriteError($"Error: {RefusalMessage(change)} Nothing was changed.");
+			_logger.WriteError($"Error: {RefusalMessage(change)} Nothing was changed."
+				+ (listedOtherwise is null ? "" : $" {listedOtherwise}"));
 			return 1;
 		}
-		if (!plan.Changes) {
+		bool turnsSwitch = request.EnableRecordPermissions || request.DisableRecordPermissions;
+		// A switch the object already runs with as asked, but the rights service lists otherwise, is still saved, so
+		// get-object-rights reads it back too.
+		if (!plan.Changes && !(turnsSwitch && listed.AdministratedByRecords != request.EnableRecordPermissions)) {
 			_logger.WriteInfo($"'{schemaName}': {NoChangeReason(change)} (no change).");
+			if (listedOtherwise is not null) {
+				_logger.WriteInfo($"  {listedOtherwise}");
+			}
 			return 0;
 		}
 		List<string> facts = DescribePlan(change).ToList();
+		if (listedOtherwise is not null) {
+			facts.Insert(0, listedOtherwise);
+		}
 		// The whole planned state, so the operator approves the switch and every rule the save sends, not only the
 		// one rule the call names.
 		facts.Add($"Planned: record permissions {DefaultRecordRightsFormat.Switch(plan.After)}; rules: "
@@ -185,14 +200,13 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 			return 1;
 		}
 		using IDisposable lease = held;
-		if (!ObjectRightsCommandInput.TryReadFresh(_reader, schemaName, $"'{schemaName}'", before,
-				"the default record rules", fresh => fresh.RecordState.RulesDifferFrom(before.RecordState), requestOptions,
+		if (!ObjectRightsCommandInput.TryReadFresh(_reader, schemaName, $"'{schemaName}'", listed,
+				"the default record rules", fresh => fresh.RecordState.RulesDifferFrom(listed.RecordState), requestOptions,
 				_logger, out ObjectRightsInfo fresh)
 			|| !ObjectRightsCommandInput.TryReadSwitchesToSend(_runtimeSchemaReader, schemaName, $"'{schemaName}'",
-				requestOptions, _logger, out ObjectPermissionSwitches running)) {
+				before, requestOptions, _logger, out ObjectPermissionSwitches running)) {
 			return 1;
 		}
-		bool turnsSwitch = request.EnableRecordPermissions || request.DisableRecordPermissions;
 		ObjectPermissionSwitches switches = turnsSwitch
 			? running with { Records = request.EnableRecordPermissions }
 			: running;
@@ -202,14 +216,16 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, switches, plan.After, requestOptions);
 		// After a failed save the read-back is one attempt as well, so on MCP the answer still arrives within the budget.
 		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
+		ObjectPermissionSwitch? turned = turnsSwitch ? ObjectPermissionSwitch.Records : null;
 		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
+		ObjectRightsCommandInput.SwitchesReadBack switchesBack = ObjectRightsCommandInput.ReadSwitchesBack(
+			_runtimeSchemaReader, schemaName, before, switches, readBackOptions);
+		actual = switchesBack.Of(actual, turned);
 		// The call's own result first — a failed save is never hidden behind it; a switch the call does not change that
 		// moved after the save is a separate warning.
 		int result = save.Succeeded ? ReportSaved(change, facts, actual) : ReportFailedSave(change, facts, save, actual);
-		if (actual.IsRead) {
-			ObjectRightsCommandInput.WarnIfOtherSwitchesMoved(_runtimeSchemaReader, schemaName, $"'{schemaName}'", switches,
-				turnsSwitch ? ObjectPermissionSwitch.Records : null, readBackOptions, _logger);
-		}
+		ObjectRightsCommandInput.WarnIfOtherSwitchesMoved($"'{schemaName}'", switchesBack,
+			actual.IsRead ? ObjectPermissionSwitch.Records : turned, _logger);
 		return result;
 	}
 

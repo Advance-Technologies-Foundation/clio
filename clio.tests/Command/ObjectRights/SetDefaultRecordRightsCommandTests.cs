@@ -60,7 +60,8 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
 		_reader = Substitute.For<IObjectRightsReader>();
-		_runtimeReader = ObjectRightsBinderStub.RunningObject();
+		RunningAsListedReader rights = new(_reader);
+		_runtimeReader = rights.RuntimeReader;
 		_writer = Substitute.For<IDefaultRecordRightsWriter>();
 		_saved = null;
 		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<DefaultRecordRightsState>(), Arg.Any<CreatioRequestOptions>())
@@ -77,7 +78,7 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 		_logger.When(l => l.WriteWarning(Arg.Any<string>())).Do(call => _warnings.Add((string)call[0]));
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
-		containerBuilder.AddTransient(_ => _reader);
+		containerBuilder.AddTransient<IObjectRightsReader>(_ => rights);
 		containerBuilder.AddTransient(_ => _runtimeReader);
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _unitLookup);
@@ -103,9 +104,9 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 				? before
 				: Info(_saved.AdministratedByRecords, _saved.Rules.ToArray())));
 
-	// The running object: read right before the save, then after it.
+	// The running object: read for the plan and right before the save, then after it.
 	private void RunsWith(RuntimeEntitySchemaResult beforeSave, params RuntimeEntitySchemaResult[] afterSave) =>
-		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(beforeSave, afterSave);
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(beforeSave, [beforeSave, .. afterSave]);
 
 	private ObjectPermissionSwitches SentSwitches(string method) =>
 		(ObjectPermissionSwitches)ReceivedCallLog.CallsTo(_writer, method).Should().ContainSingle(
@@ -356,14 +357,14 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 	}
 
 	[Test]
-	[Description("A rule change sends every switch as the object runs with it, also when the rights service lists the opposite values before and after the save, and reports no change after the save.")]
+	[Description("A rule change on an object that runs with record permissions ON sends every switch as the object runs with it, also when the rights service lists the opposite values before and after the save, and reports no change after the save.")]
 	public void Execute_ShouldSendTheRunningSwitches_WhenTheServiceListsOtherValues([Values] bool operations,
-		[Values] bool columns, [Values] bool records) {
+		[Values] bool columns) {
 		// Arrange
-		ObjectRightsInfo before = Info(true) with { AdministratedByOperations = !operations, AdministratedByColumns = !columns };
+		ObjectRightsInfo before = Info(false) with { AdministratedByOperations = !operations, AdministratedByColumns = !columns };
 		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(_ => before, _ => before,
 			_ => before with { RecordRules = _saved.Rules });
-		RunsWith(ObjectRightsBinderStub.Running(operations, columns, records));
+		RunsWith(ObjectRightsBinderStub.Running(operations, columns, true));
 
 		// Act
 		int exitCode = _command.Execute(RuleOptions("read,edit"));
@@ -371,9 +372,72 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 		// Assert
 		exitCode.Should().Be(0, because: "the rule landed as planned");
 		SentSwitches(nameof(IDefaultRecordRightsWriter.Save)).Should().Be(
-			new ObjectPermissionSwitches(operations, columns, records),
+			new ObjectPermissionSwitches(operations, columns, Records: true),
 			because: "the platform applies what it is sent, so a value the object does not run with would change it");
+		_infos.Should().Contain(m => m.Contains("record permissions are ON, listed OFF"),
+			because: "get-object-rights shows another value than the call goes by");
 		_warnings.Should().NotContain(m => m.Contains("after the save"), because: "the running switches did not move");
+	}
+
+	[Test]
+	[Description("A rule for an object the rights service lists ON but that runs OFF is refused without --enable-record-permissions, naming both values and the flag: the rule would give nobody anything.")]
+	public void Execute_ShouldRefuseTheRule_WhenTheObjectIsListedOnButRunsOff() {
+		// Arrange
+		ObjectIs(Info(true));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false));
+
+		// Act
+		int exitCode = _command.Execute(RuleOptions("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call would report a rule as in effect that is not");
+		_errors.Should().ContainSingle(because: "the refusal is one message").Which.Should()
+			.Contain("--enable-record-permissions", because: "the flag that makes the rule apply is named")
+			.And.Contain("record permissions are OFF, listed ON", because: "both values are named");
+		NothingSaved();
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("With --enable-record-permissions the same rule plans the enable: the preview and the result name both values, and the save sends the switch ON.")]
+	public void Execute_ShouldPlanTheEnable_WhenTheObjectIsListedOnButRunsOff(bool preview) {
+		// Arrange
+		ObjectIs(Info(true));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false), ObjectRightsBinderStub.Running(true, false, true));
+
+		// Act
+		int exitCode = _command.Execute(RuleOptions("read,edit", o => {
+			o.EnableRecordPermissions = true;
+			o.Preview = preview;
+			o.Confirm = !preview;
+		}));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the enable is named");
+		_infos.Should().Contain(m => m.Contains("record permissions are OFF, listed ON"), because: "both values are named");
+		if (preview) {
+			NothingSaved();
+			return;
+		}
+		SentSwitches(nameof(IDefaultRecordRightsWriter.Save)).Records.Should().BeTrue(because: "the call turns the switch on");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A switch call that finds the object running with the value it asks for still saves when the rights service lists the other one, so get-object-rights reads it back.")]
+	public void Execute_ShouldSaveTheSwitch_WhenOnlyTheListedValueDiffers(bool on) {
+		// Arrange
+		ObjectIs(Info(!on), Info(on));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, on));
+
+		// Act
+		int exitCode = _command.Execute(new SetDefaultRecordRightsOptions {
+			EntitySchemaName = "UsrFoo", EnableRecordPermissions = on, DisableRecordPermissions = !on, Confirm = true
+		});
+
+		// Assert
+		exitCode.Should().Be(0, because: "both values are as asked after the call");
+		SentSwitches(nameof(IDefaultRecordRightsWriter.Save)).Records.Should().Be(on, because: "the call names the switch");
 	}
 
 	[TestCase(true)]
@@ -383,7 +447,7 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 		// Arrange
 		ObjectIs(Info(!on) with { AdministratedByOperations = false, AdministratedByColumns = false },
 			Info(on) with { AdministratedByOperations = false });
-		RunsWith(ObjectRightsBinderStub.Running(true, true, !on));
+		RunsWith(ObjectRightsBinderStub.Running(true, true, !on), ObjectRightsBinderStub.Running(true, true, on));
 		SetDefaultRecordRightsOptions options = new() {
 			EntitySchemaName = "UsrFoo", EnableRecordPermissions = on, DisableRecordPermissions = !on, Confirm = true
 		};
@@ -399,8 +463,8 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 	}
 
 	[Test]
-	[Description("On a call that changes rules only, a record switch that moved in the running object after the save is a warning too.")]
-	public void Execute_ShouldWarn_WhenTheRecordSwitchMovedAfterARuleSave() {
+	[Description("On a call that changes rules only, a record switch that moved in the running object after the save fails the call: the rules it reports would give nobody anything.")]
+	public void Execute_ShouldFail_WhenTheRecordSwitchMovedAfterARuleSave() {
 		// Arrange
 		ObjectIs(Info(true));
 		RunsWith(ObjectRightsBinderStub.Running(true, false, true), ObjectRightsBinderStub.Running(true, false, false));
@@ -409,34 +473,53 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 		int exitCode = _command.Execute(RuleOptions("read,edit"));
 
 		// Assert
-		exitCode.Should().Be(0, because: "the call's own change landed as planned");
-		_warnings.Should().ContainSingle(m => m.Contains("after the save, record permissions are OFF (were ON)"),
-			because: "the rules apply only while that switch is on");
+		exitCode.Should().Be(1, because: "the rules apply only while that switch is on");
+		_errors.Should().ContainSingle(m => m.Contains("does not match the plan") && m.Contains("record permissions"),
+			because: "the error names the difference");
+		_warnings.Should().NotContain(m => m.Contains("after the save"), because: "the error already says it");
 	}
 
-	[TestCase("failed", "The connection was closed")]
-	[TestCase("operations", "does not contain all three")]
-	[TestCase("columns", "does not contain all three")]
-	[TestCase("records", "does not contain all three")]
-	[Description("When the switches the object runs with cannot be read right before the save, nothing is sent and the error says why.")]
-	public void Execute_ShouldNotSave_WhenTheRunningSwitchesCannotBeRead(string missing, string reason) {
+	[TestCase("operation")]
+	[TestCase("column")]
+	[TestCase("record")]
+	[Description("A switch the object runs with that changed between the plan and the save refuses the call: the plan was made on the other value.")]
+	public void Execute_ShouldNotSave_WhenARunningSwitchChangedSinceThePlan(string moved) {
 		// Arrange
 		ObjectIs(Info(true));
-		if (missing == "failed") {
-			_runtimeReader.GetByName("UsrFoo", Arg.Any<int>())
-				.Returns(_ => throw new System.Net.WebException("The connection was closed"));
-		} else {
-			RunsWith(ObjectRightsBinderStub.Running(missing == "operations" ? null : true,
-				missing == "columns" ? null : true, missing == "records" ? null : true));
-		}
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(ObjectRightsBinderStub.Running(true, true, true),
+			ObjectRightsBinderStub.Running(moved != "operation", moved != "column", moved != "record"));
+
+		// Act
+		int exitCode = _command.Execute(RuleOptions("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the plan no longer describes the object");
+		_errors.Should().ContainSingle(line => line.Contains($"{moved} permissions") && line.Contains("changed after the call read it"),
+			because: "the refusal names what changed");
+		NothingSaved();
+	}
+
+	[Test]
+	[Description("When the switches the object runs with cannot be read for the plan, or again right before the save, nothing is sent and the error says why.")]
+	public void Execute_ShouldNotSave_WhenTheRunningSwitchesCannotBeRead(
+		[Values("failed", "operations", "columns", "records")] string missing, [Values] bool forThePlan) {
+		// Arrange
+		ObjectIs(Info(true));
+		RuntimeEntitySchemaResult Unread() => missing == "failed"
+			? throw new System.Net.WebException("The connection was closed")
+			: ObjectRightsBinderStub.Running(missing == "operations" ? null : true, missing == "columns" ? null : true,
+				missing == "records" ? null : true);
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(
+			_ => forThePlan ? Unread() : ObjectRightsBinderStub.Running(true, false, true), _ => Unread());
+		string reason = missing == "failed" ? "The connection was closed" : "does not contain all three";
 
 		// Act
 		int exitCode = _command.Execute(RuleOptions("read,edit"));
 
 		// Assert
 		exitCode.Should().Be(1, because: "a save with a guessed switch could turn permissions on or off");
-		_errors.Should().ContainSingle(m => m.Contains("the current permission switches of") && m.Contains(reason)
-			&& m.Contains("nothing was changed"), because: "the refusal names what was not read");
+		_errors.Should().ContainSingle(m => m.Contains("the permission switches 'UsrFoo' runs with could not be read")
+			&& m.Contains(reason) && m.Contains("nothing was changed"), because: "the refusal names what was not read");
 		NothingSaved();
 	}
 
@@ -446,6 +529,7 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 		// Arrange
 		ObjectIs(Info(true));
 		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(_ => ObjectRightsBinderStub.Running(true, false, true),
+			_ => ObjectRightsBinderStub.Running(true, false, true),
 			_ => throw new System.Net.WebException("The connection was closed"));
 
 		// Act
@@ -458,7 +542,33 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 	}
 
 	[Test]
-	[Description("Both reads of the running switches are bounded by the call's request timeout.")]
+	[Description("When the read-back of the object uses up the call's time limit, the running switches are not requested any more: the call keeps its own result and warns that the check did not run.")]
+	public void Execute_ShouldKeepItsResultAndWarn_WhenNoTimeIsLeftToReadTheRunningSwitchesBack() {
+		// Arrange
+		ObjectRightsInfo before = Info(true);
+		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(_ => before, _ => before,
+			call => {
+				RequestDeadline deadline = ((CreatioRequestOptions)call[1]).Deadline;
+				System.Threading.SpinWait.SpinUntil(() => deadline.IsSpent);
+				return before with { RecordRules = _saved.Rules };
+			});
+
+		// Act
+		int exitCode = _command.Execute(RuleOptions("read,edit", o => {
+			o.TimeOut = 100;
+			o.CallBudget = TimeSpan.FromSeconds(2);
+		}));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the call's own change was read back as planned");
+		ReceivedCallLog.CallsTo(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Should().HaveCount(2,
+			because: "a request past the time limit is not sent");
+		_warnings.Should().ContainSingle(m => m.Contains("time limit of 2 s is spent") && m.Contains("was not checked"),
+			because: "a check that did not run is said, not taken for a pass");
+	}
+
+	[Test]
+	[Description("Every read of the running switches is bounded by the call's request timeout.")]
 	public void Execute_ShouldBoundTheRunningSwitchReads_WhenSaving() {
 		// Arrange
 		ObjectIs(Info(true));
@@ -468,7 +578,8 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 
 		// Assert
 		ReceivedCallLog.CallsTo(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Select(call => call[1])
-			.Should().Equal(new object[] { 20_000, 20_000 }, because: "a hung read must not outlast the caller's limit");
+			.Should().Equal(new object[] { 20_000, 20_000, 20_000 },
+				because: "a hung read must not outlast the caller's limit");
 	}
 
 	[Test]

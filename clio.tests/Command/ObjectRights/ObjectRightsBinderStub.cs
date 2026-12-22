@@ -25,16 +25,6 @@ internal static class ObjectRightsBinderStub {
 		return lease;
 	}
 
-	/// <summary>
-	/// A runtime schema reader whose every read answers the same permission switches, for the tests that are not about
-	/// them.
-	/// </summary>
-	internal static IRuntimeEntitySchemaReader RunningObject() {
-		IRuntimeEntitySchemaReader reader = Substitute.For<IRuntimeEntitySchemaReader>();
-		reader.GetByName(default, default).ReturnsForAnyArgs(Running(operations: true, columns: false, records: false));
-		return reader;
-	}
-
 	/// <summary>The site's answer for an object that runs with these permission switches; null for one it leaves out.</summary>
 	internal static RuntimeEntitySchemaResult Running(bool? operations, bool? columns, bool? records) =>
 		new(Guid.Parse("5a1c4f3e-0000-4000-8000-000000000002"), "UsrFoo", Guid.Empty, null, null, [],

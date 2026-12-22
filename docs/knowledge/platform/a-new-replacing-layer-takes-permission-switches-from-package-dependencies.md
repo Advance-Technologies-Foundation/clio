@@ -50,5 +50,7 @@ the package already holds is different: its values are its own and must be sent 
 
 `SaveAdministratedObject` has the same trap: it carries all three switches and can apply each one it is sent, so a save
 that sends the rights service's answer back can switch a permission layer nobody named. `set-object-rights`,
-`set-default-record-rights` and `set-column-rights` send the running value of every switch they do not change and
-compare running values after the save, because a comparison of two rights-service reads cannot see the change.
+`set-default-record-rights` and `set-column-rights` plan on the running switches, send the running value of every
+switch they do not change and compare running values after the save, because a comparison of two rights-service reads
+cannot see the change. A plan on the listed switches would report rows as restricting access while the object runs with
+that layer off.

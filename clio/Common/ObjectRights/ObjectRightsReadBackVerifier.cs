@@ -45,8 +45,9 @@ public sealed class ObjectRightsReadBackVerifier : IObjectRightsReadBackVerifier
 		List<string> critical = new();
 		List<string> differences = new();
 		if (actual.AdministratedByOperations != planned.AdministratedByOperations) {
-			critical.Add($"operation permissions are {ObjectRightsSupport.FormatSwitch(actual)}, the plan turned them "
-				+ ObjectRightsSupport.FormatSwitch(planned));
+			critical.Add($"operation permissions are {ObjectRightsSupport.FormatSwitch(actual)}, the plan "
+				+ (plan.EnablesOperationPermissions || plan.DisablesOperationPermissions ? "turned" : "left")
+				+ $" them {ObjectRightsSupport.FormatSwitch(planned)}");
 		}
 		ObjectRightsRowDifference diff = planned.DiffRows(actual);
 		List<RoleOperationRights> extra = diff.Extra.Where(row => !IsSynthesizedForNoStoredRows(plan, actual, row)).ToList();
