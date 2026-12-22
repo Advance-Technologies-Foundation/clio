@@ -1,10 +1,12 @@
 ---
-description: a new replacing layer gets AdministratedByOperations / Columns / Records from the merged metadata of its package's dependencies, not from the running object, so a designer save of a first column or a replacement can turn object permissions on or off; read the running value with RuntimeEntitySchemaRequest, not from the rights service
+description: a new replacing layer gets AdministratedByOperations / Columns / Records from the merged metadata of its package's dependencies, and the rights service can list another package layer's values, so a save that sends either back can turn object permissions on or off; read the running value with RuntimeEntitySchemaRequest
 applies-to:
   - clio/Command/EntitySchemaDesigner/ReplacingLayerPermissionSwitches.cs
   - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaColumnManager.cs
   - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaCreator.cs
   - clio/Common/EntitySchema/RuntimeEntitySchemaReader.cs
+  - clio/Command/ObjectRights/SetColumnRightsCommand.cs
+  - clio/Command/ObjectRights/ObjectRightsCommandInput.cs
 ticket: APD-21535
 date: 2026-12-22
 ---
@@ -21,7 +23,9 @@ date: 2026-12-22
   values several times. A new layer therefore gets ON or OFF depending on the package's dependencies.
 - `RuntimeEntitySchemaRequest` answers from the lists the access checks use. `RightManagementService` reads
   `VwWorkspaceObjects`, which picks the top layer by its own ordering: on that site it answered OFF for `DayOff` while
-  the object was running with operation permissions ON. The lists can also hold an operation switch that
+  the object was running with operation permissions ON. There the package with the base layer has a higher
+  `HierarchyLevel` than the package that extends the object, and the view took the base layer. It was the only one of
+  1717 objects whose stored switches differed that way. The lists can also hold an operation switch that
   `SaveAdministratedObject` changed only in memory (`the-operation-permissions-switch-is-stored-in-the-entity-schema.md`);
   a new layer then stores it.
 - `UseDenyRecordRights` is not in the `RuntimeEntitySchemaRequest` answer, so clio still saves the designer's value for it.
@@ -33,3 +37,8 @@ running object. The Freedom UI designer uses the same call, so it is expected to
 topmost one. After the publish the whole object has operation permissions switched on, so users without a rights row
 lose access, or switched off, so everyone gains it. The save reports success and nobody asked for the change. A layer
 the package already holds is different: its values are its own and must be sent back unchanged.
+
+`SaveAdministratedObject` has the same trap: it carries all three switches and can apply each one it is sent, so a save
+of column rows that sends the rights service's answer back can switch operation or record permissions.
+`set-column-rights` sends the running values of those two and compares running values after the save, because a
+comparison of two rights-service reads cannot see the change.

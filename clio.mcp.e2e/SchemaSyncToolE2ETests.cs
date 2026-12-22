@@ -87,8 +87,9 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	[Test]
 	[Category("McpE2E.Manual")]
 	[Explicit("Publishes on an exclusively owned disposable Creatio instance.")]
-	[Description("The first column a package adds to a Base object creates a replacing schema with the permission switches the object has on the site.")]
+	[Description("The first column a package adds to a Base object creates a replacing schema with the permission switches the object has on the site, and turning column permissions on afterwards leaves its operation and record switches as they were.")]
 	[AllureTag(ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName)]
+	[AllureTag(SetColumnRightsTool.ToolName)]
 	[AllureName("modify-entity-schema-column keeps the object's permission switches in a new replacing schema")]
 	public async Task ModifyEntitySchemaColumn_ShouldKeepPermissionSwitches_WhenItCreatesAReplacingSchema() {
 		// Arrange
@@ -119,6 +120,33 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		EntitySchemaPropertiesInfo replacement = await GetSchemaPropertiesAsync(context.Session,
 			context.EnvironmentName!, context.PackageName!, schemaName, token);
 		AssertPermissionSwitchesKept(replacement, runtimeBefore, baseLayer);
+		runtimeBefore.AdministratedByColumns.Should().BeFalse(
+			because: "the next step turns column permissions on, and off again at the end");
+
+		// Act
+		await SetColumnPermissionsAsync(context, schemaName, "enable-column-permissions", token);
+		try {
+			// Assert
+			EntitySchemaPropertiesInfo runtimeAfter = await GetSchemaPropertiesAsync(context.Session,
+				context.EnvironmentName!, packageName: null, schemaName, token);
+			AllureApi.Step("Verify the running switches", () => PermissionSwitches(runtimeAfter).Should()
+				.Be((runtimeBefore.AdministratedByOperations, true, runtimeBefore.AdministratedByRecords),
+					because: "turning column permissions on changes no other switch"));
+		} finally {
+			await SetColumnPermissionsAsync(context, schemaName, "disable-column-permissions", token);
+		}
+	}
+
+	private static async Task SetColumnPermissionsAsync(ArrangeContext context, string schemaName, string switchArgument,
+		CancellationToken token) {
+		CallToolResult result = await context.Session.CallToolAsync(SetColumnRightsTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName, ["entity-schema-name"] = schemaName,
+				[switchArgument] = true
+			} }, token);
+		ObjectRightsToolResponse response = EntitySchemaStructuredResultParser.Extract<ObjectRightsToolResponse>(result);
+		AllureApi.Step($"Verify {switchArgument}", () => response.Success.Should()
+			.BeTrue(because: $"the object exists and the account may change its permissions: {response.Error}"));
 	}
 
 	private static async Task AddBaseDependencyAsync(ArrangeContext context, CancellationToken token) {
