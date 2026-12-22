@@ -166,6 +166,76 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 				because: "the trigger is cleaned up even when nothing ran");
 	}
 
+	[Test]
+	[Category("McpE2E.Sandbox")]
+	[Category(McpE2ECategories.ProcessDesigner)]
+	[Description("Once a newer version of a signal process is active, `process` = the family root's code still binds the run: the signal starts the active version, whose own code is the root's plus a package suffix and a number, and that run is counted, not reported as unrelated (APD-21214).")]
+	[AllureTag(ToolName)]
+	[AllureName("trigger-smoke attributes a run of the active newer version to the family root's code")]
+	public async Task TriggerSmoke_Should_Attribute_The_Active_Version_Run_To_The_Family_Root() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run trigger-smoke against the sandbox stand.");
+		}
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			"trigger-smoke MCP E2E requires the configured sandbox environment to be set and reachable.");
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+		string suffix = Guid.NewGuid().ToString("N")[..12];
+		string rootCode = $"UsrClioSmokeFamily{suffix}";
+		string namePrefix = $"clio-family-{suffix}";
+		// Deleted in finally, newest first: the version before its root.
+		List<string> builtProcesses = [];
+		string? activityId = null;
+		try {
+			await EnsureSignalProcessAsync(arrange, environmentName, rootCode, namePrefix);
+			builtProcesses.Add(rootCode);
+			CallToolResult saved = await ClioRunAsync(arrange, "modify-business-process-as-new-version",
+				new Dictionary<string, object?> {
+					["environment-name"] = environmentName, ["process-name"] = rootCode, ["package-name"] = "Custom",
+					["operations"] = "[]"
+				});
+			// The platform composes the version's name (root + package + number, a prefix maybe prepended): read it back.
+			string versionCode = ProcessDesignerE2EArrange.CreatedVersionName(saved);
+			builtProcesses.Add(versionCode);
+			string activated = TextOf(await ClioRunAsync(arrange, "set-active-business-process-version",
+				new Dictionary<string, object?> { ["environment-name"] = environmentName, ["version-name"] = versionCode }));
+			activated.Should().Contain("is now the actual one", because: "the arrange needs the new version active: " + activated);
+
+			// Act
+			JsonElement response = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}",
+				process: rootCode);
+			activityId = FindActivityId(response);
+
+			// Assert
+			response.GetProperty("success").GetBoolean().Should().BeTrue(because: response.ToString());
+			response.GetProperty("processes").EnumerateArray().Should().ContainSingle(
+				because: "the run of the active version belongs to the family the root's code names");
+		}
+		finally {
+			try {
+				if (activityId is not null) {
+					await DeleteAsync(arrange, environmentName, activityId);
+				}
+			}
+			finally {
+				for (int index = builtProcesses.Count - 1; index >= 0; index--) {
+					await ProcessDesignerE2ESupport.DeleteProcessAsync(environmentName, builtProcesses[index]);
+				}
+			}
+		}
+	}
+
+	private static async Task<CallToolResult> ClioRunAsync(ArrangeContext arrange, string command,
+		Dictionary<string, object?> args) =>
+		await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
+			new Dictionary<string, object?> { ["command"] = command, ["args"] = args },
+			arrange.CancellationTokenSource.Token);
+
+	private static string TextOf(CallToolResult result) =>
+		string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+
 	private static async Task<JsonElement> RunAsync(ArrangeContext arrange, string environmentName, string name,
 		int timeout = 15, string? process = null) {
 		CallToolResult result = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
@@ -185,9 +255,10 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		return JsonDocument.Parse(text).RootElement.Clone();
 	}
 
-	private static async Task EnsureSignalProcessAsync(ArrangeContext arrange, string environmentName) {
+	private static async Task EnsureSignalProcessAsync(ArrangeContext arrange, string environmentName,
+		string processCode = SignalProcessCode, string namePrefix = "clio-smoke") {
 		string descriptor = JsonSerializer.Serialize(new Dictionary<string, object?> {
-			["name"] = SignalProcessCode,
+			["name"] = processCode,
 			["caption"] = "clio smoke signal (ENG-103024)",
 			["packageName"] = "Custom",
 			["elements"] = new object[] {
@@ -197,7 +268,7 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 					["filter"] = new Dictionary<string, object?> {
 						["logicalOperation"] = "and",
 						["conditions"] = new object[] {
-							new Dictionary<string, object?> { ["column"] = "Name", ["comparison"] = "startWith", ["value"] = "clio-smoke" }
+							new Dictionary<string, object?> { ["column"] = "Name", ["comparison"] = "startWith", ["value"] = namePrefix }
 						}
 					}
 				},
