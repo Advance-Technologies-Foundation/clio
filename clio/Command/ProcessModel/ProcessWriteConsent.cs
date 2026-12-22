@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Clio.Command.ProcessModel;
@@ -34,6 +38,49 @@ public static class ProcessWriteConsent {
 
 	/// <summary>The errorCode of an edit refused until the user agrees to strand the runs at a removed wait.</summary>
 	public const string RunningInstancesRequired = "running-instances-confirmation-required";
+
+	// The errorCodes the process handlers of CrtProcessBuilder answer only from a check that runs before the save, so
+	// the write they name wrote nothing. Only these two: the package's other write families (dynamic cases, stages)
+	// have their own pre-write codes, but no process handler sets them, and a code listed here on the strength of
+	// another family would read a process refusal as proof the moment a handler started using it after the save.
+	// Ordinal: the codes are wire constants.
+	private static readonly HashSet<string> RefusedBeforeWriteCodes = new(StringComparer.Ordinal) {
+		SignalThrowRequired, RunningInstancesRequired
+	};
+
+	/// <summary>
+	/// Whether a create descriptor adds a signal throw - an element of type <c>signalThrow</c> - which the server
+	/// writes only after the user's confirmation. A descriptor that is not a JSON object answers false: the build
+	/// refuses it on its own.
+	/// </summary>
+	/// <param name="descriptorJson">The create descriptor as the caller sent it.</param>
+	public static bool AddsSignalThrow(string? descriptorJson) {
+		if (string.IsNullOrWhiteSpace(descriptorJson)) {
+			return false;
+		}
+		try {
+			return JsonNode.Parse(descriptorJson) is JsonObject { } descriptor
+				&& descriptor["elements"] is JsonArray elements
+				&& elements.OfType<JsonObject>().Any(element =>
+					(element["type"] as JsonValue)?.TryGetValue(out string type) == true
+					&& string.Equals(type.Trim(), "signalThrow", StringComparison.OrdinalIgnoreCase));
+		} catch (Exception exception) when (exception is JsonException or ArgumentException
+			or InvalidOperationException) {
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// Whether a failed write answer is a refusal the server makes before it saves anything: it carries one of the
+	/// errorCodes the server answers only from a pre-save check, and it names no saved schema. A failure that names
+	/// the schema came after the save, whatever its code.
+	/// </summary>
+	/// <param name="errorCode">The server's errorCode; null or blank when the answer carries none.</param>
+	/// <param name="savedSchemaUId">The schema UId the failed answer names; null or blank when it names none.</param>
+	/// <returns><see langword="true"/> when the answer proves the server wrote nothing for this request.</returns>
+	public static bool IsRefusedBeforeWrite(string? errorCode, string? savedSchemaUId) =>
+		!string.IsNullOrWhiteSpace(errorCode) && RefusedBeforeWriteCodes.Contains(errorCode)
+		&& string.IsNullOrWhiteSpace(savedSchemaUId);
 
 	/// <summary>Sets <paramref name="member"/> on the request when the user agreed; sends nothing otherwise.</summary>
 	/// <param name="request">The request object sent under the <c>request</c> wrapper.</param>

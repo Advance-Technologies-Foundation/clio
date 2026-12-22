@@ -15,7 +15,7 @@ namespace Clio.Command;
 [Verb("show-package-file-content", Aliases = ["show-files", "files"],
 	HelpText = "List or read files materialized for a compiled Creatio package")]
 [RequiresPackage("cliogate", "2.0.0.47",
-	Hint = "Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) to install/update cliogate.")]
+	Hint = ClioGateInstallHint.Text)]
 public class ShowPackageFileContentOptions : RemoteCommandOptions {
 	/// <summary>Gets or sets the package name.</summary>
 	[Option("package", Required = true, HelpText = "Package name")]
@@ -202,7 +202,7 @@ public class ShowPackageFileContentCommand : RemoteCommand<ShowPackageFileConten
 			rawResponse.TrimStart().StartsWith("<", StringComparison.Ordinal)) {
 			throw new InvalidOperationException(
 				$"ClioGate could not complete {route}. The package or file may not exist; inspect the Creatio Error.log. " +
-				"If the installed gate artifacts are stale, run install-gate and retry.");
+				"If the installed gate artifacts are stale, update cliogate with install-gate and retry; the install restarts the site, so ask the user before installing.");
 		}
 		T result = JsonConvert.DeserializeObject<T>(rawResponse);
 		return result ?? throw new InvalidOperationException($"ClioGate returned an empty JSON value from {route}.");

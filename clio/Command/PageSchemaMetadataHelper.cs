@@ -849,6 +849,25 @@ namespace Clio.Command {
 				.ToList(), null);
 		}
 
+		/// <summary>
+		/// The package and every package it depends on, directly or not, case-insensitively; a cycle ends the walk.
+		/// </summary>
+		/// <param name="packageName">The package to start from.</param>
+		/// <param name="dependencies">Direct dependencies, as <see cref="QueryPackageDependencies"/> returns them.</param>
+		internal static HashSet<string> PackageReach(string packageName,
+			IReadOnlyList<(string packageName, string dependsOnPackageName)> dependencies) {
+			ILookup<string, string> direct = dependencies.ToLookup(dependency => dependency.packageName,
+				dependency => dependency.dependsOnPackageName, StringComparer.OrdinalIgnoreCase);
+			var reach = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { packageName };
+			var pending = new Queue<string>([packageName]);
+			while (pending.Count > 0) {
+				foreach (string next in direct[pending.Dequeue()].Where(reach.Add)) {
+					pending.Enqueue(next);
+				}
+			}
+			return reach;
+		}
+
 		private static JObject BuildColumnSelection(params (string alias, string path)[] columns) {
 			var items = new JObject();
 			foreach ((string alias, string path) in columns) {

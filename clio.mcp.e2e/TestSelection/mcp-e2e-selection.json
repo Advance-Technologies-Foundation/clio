@@ -100,6 +100,8 @@
     "holds is the narrower one: no fixture in clio.mcp.e2e asserts on any of it. `grep -rn 'docs://'`",
     "over the fixtures and Support/** returns only docs://mcp/guides and docs://mcp/references, never",
     "docs://help/. Add a fixture that reads one of these and the path has to leave this list.",
+    "clio/Command/McpServer/Skills/** has: it is served as skill:// resources, McpSkillsE2ETests reads it,",
+    "so it is excepted here and explicitMappings selects that fixture for it.",
     "Checked BEFORE relevantPaths, so a file listed here is ignored even when the workflow's paths:",
     "filter let the run start."
   ],
@@ -110,6 +112,7 @@
     "clio/Commands.md",
     "clio/**/*.md",
     "!clio/tpl/**",
+    "!clio/Command/McpServer/Skills/**",
     "clio.mcp.e2e/**/*.md",
     "docs/**",
     "cliogate/Resources/**"
@@ -169,7 +172,6 @@
   ],
   "toolsWithoutFixtures": [
       "clio/Command/McpServer/Tools/GetTelemetryConsentTool.cs",
-      "clio/Command/McpServer/Tools/InstallGateTool.cs",
       "clio/Command/McpServer/Tools/ListCreatioBuildsTool.cs",
       "clio/Command/McpServer/Tools/StartTool.cs",
       "clio/Command/McpServer/Tools/StopTool.cs"
@@ -211,7 +213,16 @@
       "clio/Command/McpServer/Resources/MultiSourceKnowledgeResource.cs",
       "clio/Command/McpServer/Resources/RestartResource.cs"
   ],
-  "explicitMappings": [],
+  "explicitMappings": [
+    {
+      "paths": [
+        "clio/Command/McpServer/Skills/**"
+      ],
+      "fixtures": [
+        "McpSkillsE2ETests"
+      ]
+    }
+  ],
   "_fullRunOnlyFixtures": [
     "Fixtures that exercise server-level behaviour (startup, shutdown, worker processes, HTTP routing,",
     "progress relay) rather than one MCP tool. Their code lives entirely under fullRunPaths, so they run",

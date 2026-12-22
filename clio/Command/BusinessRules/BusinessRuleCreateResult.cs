@@ -26,6 +26,8 @@ public sealed record BusinessRuleCreateResult(string RuleName, int? FilterMatchC
 /// <param name="FilterMatchCount">For an apply-static-filter rule, how many records of the target lookup its filter
 /// matched on the environment when it was checked.</param>
 /// <param name="Warning">Set when something about the rule could not be checked.</param>
+/// <param name="Unverified">On a failed item: the change was sent in an add-on save that failed, so the site may have
+/// kept it. <c>false</c> on a failed item means it was refused before the save and the site does not have it.</param>
 public sealed record BusinessRuleBatchItemResult(
 	string Name,
 	bool Success,
@@ -33,4 +35,5 @@ public sealed record BusinessRuleBatchItemResult(
 	string? Error,
 	IReadOnlyList<string>? Warnings = null,
 	int? FilterMatchCount = null,
-	string? Warning = null);
+	string? Warning = null,
+	bool Unverified = false);

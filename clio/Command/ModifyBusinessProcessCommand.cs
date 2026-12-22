@@ -244,8 +244,9 @@ namespace Clio.Command;
 // intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait
 // read-back, to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts, to 1.6.6.281 for the reworded
 // refusals, to 1.6.6.282 for the narrowed near matches, to 1.6.6.283 for the required confirmation gates and
-// their texts and to 1.6.6.284 for the uncounted-runs wording; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.284",
+// their texts, to 1.6.6.284 for the uncounted-runs wording, to 1.6.6.287 for the retest fixes, to 1.6.6.288 for the custom-signal narrowing, to 1.6.6.289 for the start-count lower bound and to 1.6.6.290 for the full review round; the rationale is
+// on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) to edit. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
@@ -368,7 +369,10 @@ public sealed class ModifyBusinessProcessService(
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
 		logger.WriteInfo($"Editing process '{processIdentity}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove the
+		// edit applied nothing.
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: ModifyProcessAttempts);
+		string responseBody = answer.Body;
 		// The response is parsed inside a try, for the reason ParseOperations just below parses the REQUEST inside
 		// one: a body that is not this envelope makes JsonSerializer throw a message built for a developer — a
 		// .NET type name and a byte offset — and this one reaches an agent, which cannot act on it. Worse, it
@@ -402,12 +406,20 @@ public sealed class ModifyBusinessProcessService(
 		ModifyProcessResultDto result = envelope.Result
 			?? throw new InvalidOperationException("ModifyProcess returned an unexpected response shape.");
 		if (!result.Success) {
+			if (ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)) {
+				// A question for the user, asked before the save: the tool reports it as applying nothing.
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, ModifyProcessAttempts,
+					DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
 
 		return new ModifyBusinessProcessResult(result.SchemaName, result.SchemaUId, result.AppliedOperations,
 			result.Warnings);
 	}
+
+	// ModifyProcess is sent once and never retried: a retry after a timeout could apply the edit twice.
+	private const int ModifyProcessAttempts = 1;
 
 	// Surfaced HERE or nowhere. The success record cannot carry a failure (it is only built on success), and the throw
 	// is the only way a refused operation leaves clio — so discarding the index would leave the caller doing on the
@@ -434,7 +446,8 @@ public sealed class ModifyBusinessProcessService(
 		if (saved && result.Warnings is { Count: > 0 }) {
 			message += " " + string.Join(" ", result.Warnings);
 		}
-		return message;
+		// Last, so the index and the layout question stay next to the platform's verdict (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {

@@ -1019,6 +1019,98 @@ public sealed class EntityBusinessRuleServiceTests {
 		results[2].Error.Should().Contain("Add-on save failed.", because: "all converted rules share the same save error");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21125 (D&M rehearsal PB-23): a rule sent with name but without caption is refused before any write, "
+		+ "and its outcome says so (not unverified), so a host can tell the author nothing was saved.")]
+	public void Create_Batch_Should_Refuse_A_Rule_Without_Caption_Before_The_Save_And_Say_It_Was_Not_Saved() {
+		// Arrange
+		BusinessRule rule = CreateRule(caption: null!) with { Name = "Model list follows the chosen make" };
+		BusinessRulesBatchRequest request = new("UsrPkg", "UsrOrder", [rule]);
+
+		// Act
+		IReadOnlyList<BusinessRuleBatchItemResult> results = _service.Create(request);
+
+		// Assert
+		results.Should().ContainSingle(because: "the one input rule gets one outcome");
+		results[0].Success.Should().BeFalse(because: "a rule without a caption cannot be created");
+		results[0].Unverified.Should().BeFalse(
+			because: "the rule was refused before the save, so it is known not to be on the site");
+		results[0].Error.Should().StartWith("rule.caption is required.",
+			because: "the refusal names the missing field first");
+		results[0].Error.Should().Contain("'Model list follows the chosen make'",
+			because: "the refusal names the text the caller put in name");
+		results[0].Error.Should().Contain("internal",
+			because: "the caller has to learn that name is the internal code, not the caption");
+		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21125: when the single add-on save fails, the rules sent in it are unverified (the site may have "
+		+ "saved them); a rule refused before the save is not.")]
+	public void Create_Batch_Should_Mark_Only_The_Rules_Sent_In_A_Failed_Save_As_Unverified() {
+		// Arrange
+		_addonSchemaDesignerClient
+			.When(client => client.SaveSchema(Arg.Any<AddonSchemaDto>()))
+			.Do(_ => throw new InvalidOperationException("Add-on save failed."));
+		BusinessRulesBatchRequest request = new(
+			"UsrPkg",
+			"UsrOrder",
+			[
+				CreateRule(caption: "Good rule"),
+				CreateRule(caption: "Bad rule", leftPath: "MissingStatus")
+			]);
+
+		// Act
+		IReadOnlyList<BusinessRuleBatchItemResult> results = _service.Create(request);
+
+		// Assert
+		results[0].Unverified.Should().BeTrue(because: "the rule was sent in a save that got no confirmation");
+		results[0].Error.Should().Be("Add-on save failed.", because: "the save error reaches the caller unchanged");
+		results[1].Unverified.Should().BeFalse(because: "the rule failed validation and was never sent");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21125: a failure while reading the add-on before the save leaves every rule known not saved.")]
+	public void Create_Batch_Should_Not_Mark_Rules_Unverified_When_The_Read_Before_The_Save_Fails() {
+		// Arrange
+		_addonSchemaDesignerClient.GetSchema(Arg.Any<AddonGetRequestDto>())
+			.Returns(_ => throw new InvalidOperationException("GetSchema failed."));
+		BusinessRulesBatchRequest request = new("UsrPkg", "UsrOrder", [CreateRule(caption: "Good rule")]);
+
+		// Act
+		IReadOnlyList<BusinessRuleBatchItemResult> results = _service.Create(request);
+
+		// Assert
+		results[0].Success.Should().BeFalse(because: "the add-on could not be read");
+		results[0].Unverified.Should().BeFalse(because: "nothing was sent to the save");
+		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21125: an update whose save fails leaves its rules unverified; a delete likewise.")]
+	public void Update_And_Delete_Should_Mark_Rules_Sent_In_A_Failed_Save_As_Unverified() {
+		// Arrange
+		_addonSchemaDesignerClient
+			.When(client => client.SaveSchema(Arg.Any<AddonSchemaDto>()))
+			.Do(_ => throw new InvalidOperationException("Add-on save failed."));
+		BusinessRule update = CreateRule(caption: "Existing rule") with { Name = "BusinessRule_old" };
+
+		// Act
+		IReadOnlyList<BusinessRuleBatchItemResult> updated =
+			_service.Update(new BusinessRulesBatchRequest("UsrPkg", "UsrOrder", [update]));
+		IReadOnlyList<BusinessRuleBatchItemResult> deleted =
+			_service.Delete(new BusinessRulesDeleteRequest("UsrPkg", "UsrOrder", ["BusinessRule_old", "NoSuchRule"]));
+
+		// Assert
+		updated[0].Unverified.Should().BeTrue(because: "the updated rule was sent in a save that got no confirmation");
+		deleted[0].Unverified.Should().BeTrue(because: "the deletion was sent in a save that got no confirmation");
+		deleted[1].Unverified.Should().BeFalse(because: "a rule that was not found was never sent");
+	}
+
 	[TestCase("", "UsrOrder", "package-name is required.")]
 	[TestCase("UsrPkg", "", "entity-schema-name is required.")]
 	[Category("Unit")]

@@ -696,12 +696,12 @@ internal static class ToolContractCatalog {
 		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
 		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
 		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape - HTTP 405, 413, 414 or 415 with an empty, page or plain-text body. A 401 or 403 never proves it: "
-		+ "the HTTP client re-sends after a 401 without showing the first answer, and a gateway can answer 403 after "
-		+ "the write ran. Tools that can prove it: update-page, create-page, sync-pages per page, "
-		+ "create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, the "
-		+ "restart tools included (they send with up to 3 attempts): read back before retrying. retry-advice says "
-		+ "what to do next.";
+		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text), or create-business-process said it left "
+		+ "nothing or a write asked for confirmation. A 401 or 403 never proves it: the client re-sends after a "
+		+ "401 unseen, and a gateway can answer 403 after the write. Tools that prove it: update-page, create-page, "
+		+ "sync-pages per page, create-business-process, the 2 modify-process tools (a confirmation only), "
+		+ "delete-data-binding-db and compile-creatio. Else unknown, "
+		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
 	private const string ExampleAccountSchemaName = "Account";
@@ -885,6 +885,9 @@ internal static class ToolContractCatalog {
 	/// <summary>Response member every odata-* tool stamps, on success and on failure alike.</summary>
 	private const string CorrelationIdFieldName = "correlation-id";
 	private const string CaptionCultureFieldName = "caption-culture";
+	private const string SavedListSettingsFieldName = "saved-list-settings";
+	private const string SavedListSettingsDescription =
+		"Real save: whose saved list layout is now `broken` or keeps `replaced` columns; tell the author.";
 	private const string WarningsFieldName = "warnings";
 	private const string NextStepFieldName = "next-step";
 
@@ -4932,7 +4935,7 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, "Whether every page operation succeeded."),
-				Field(PagesFieldName, ArrayType, "Per-page results with `schema-name`, `success`, `body-length`, `validation`, `error`, `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect none only when the page's save was refused for its shape: HTTP 405, 413, 414 or 415 with an empty, page or plain-text body, not re-sent or redirected; never a 401 or 403), `resources-registered` (new keys), `resources-updated` (existing keys whose en-US value changed), optional `page` metadata, optional `verified-body-file` when `verify=true`, and on a saved page a `digest` (validation, basis, components written, otherSections, checksum - the update-page digest) to confirm the save without get-page.")
+				Field(PagesFieldName, ArrayType, "Per-page results with `schema-name`, `success`, `body-length`, `validation`, `error`, `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect none only when the page's save was refused for its shape: HTTP 405, 413, 414 or 415 with an empty, page or plain-text body, not re-sent or redirected; never a 401 or 403), `resources-registered` (new keys), `resources-updated` (existing keys whose en-US value changed), optional `page` metadata, optional `verified-body-file` when `verify=true`, and on a saved page a `digest` (validation, basis, components written, otherSections, checksum - the update-page digest) to confirm the save without get-page, and `saved-list-settings` as in update-page.")
 			),
 			CommonErrorContract,
 			[],
@@ -5750,6 +5753,7 @@ internal static class ToolContractCatalog {
 			"workplace-type (general, portal, self-service) sets the Type of a created workplace and is carried in its binding; a Portal workplace is what external (portal) users reach. An existing workplace of another type is refused before any write, never retyped. " +
 			"With remove-from-my-applications (default true) the section's existing `My applications` row is moved, so the app appears in one place; otherwise a second placement is added; a move into a non-General (for example portal) workplace is reported in warnings, since internal users then no longer reach the app from `My applications` (pass false to keep it there). " +
 			"A move is refused before any write when no role would see the target workplace (pass roles), or when another package ships the moved row (pass that package as package-name). " +
+			"A role whose grant would be bound into package-name is refused before any write unless its SysAdminUnit row is bound in package-name or a package it depends on, directly or not (Creatio cannot bind the grant otherwise); a role that no package carries is refused first by the package-carries-role check, with its next step (bind an existing functional role with create-data-binding-db, or create the app's roles with manage-role package); a role bound only in packages package-name does not depend on is refused naming the fix: add the package that binds it as a dependency (add-package-dependency). When the package-carries-role check cannot be read, a role whose bindings show it in no package is still refused (bind it first, or grant it by hand). A grant another package ships, or one package-name already binds, is not checked for dependencies; when the bindings or the dependencies cannot be read, the call goes on with a warning. " +
 			"With remove-from-my-applications, once package-name places no section in `My applications`, its data bindings to that workplace (SysWorkplace) and to role grants on it (SysAdminUnitInWorkplace), which app creation can leave in the package, are dropped from the package so installing it elsewhere no longer brings the shared workplace and its grants; the workplace and the grants stay on the environment. A binding is kept while the package still places a section there, or when it also ships other rows. source-bindings names each binding, dropped or kept, with the reason. " +
 			"An existing workplace another package ships is used but not bound into package-name (a warning names its owner), and a position change for it is refused. " +
 			"Every row is written live and bound into package-name (SysWorkplace_<Workplace>, SysModuleInWorkplace_<SectionCode>, SysAdminUnitInWorkplace_<Workplace>, or the binding that already ships the row), so it transfers with the package. " +
@@ -5767,7 +5771,7 @@ internal static class ToolContractCatalog {
 					Field("mode", StringType, "existing: the workplace must exist. new: create it, refused when a same-named workplace exists that package-name does not already ship. none: write nothing and only report section-workplaces. Omitted: reuse it when it exists, create it otherwise."),
 					Field(PackageNameFieldName, StringType, "Package that ships every row; use the app's own package. Omitted: the environment's current package, as get-target-package resolves it. Must be editable."),
 					Field(clientTypeField, StringType, "web (default) or mobile."),
-					Field(rolesField, ArrayType, "SysAdminUnit names or ids that see the workplace; default none. Moving the section into a workplace no role sees is refused. A name must match exactly one row."),
+					Field(rolesField, ArrayType, "SysAdminUnit names or ids that see the workplace; default none. Moving the section into a workplace no role sees is refused. A name must match exactly one row. A role whose SysAdminUnit is bound neither in package-name nor in a package it depends on is refused before any write."),
 					Field(removeField, BooleanType, "Move the My applications placement instead of adding one; default true."),
 					Field("position", NumberType, "Optional workplace position in the switcher. The platform renumbers positions, so read the returned value.")
 				]),
@@ -5846,7 +5850,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(pageField, StringType, "Freedom UI page schema name, e.g. UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them. A Classic UI page is refused."),
 					Field(recordIdField, StringType, "GUID of the record to open in edit mode; omitted opens add mode (a new, unsaved record). Refused with mode=list."),
-					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible."),
+					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible. Given, it must agree with the page: a contradiction, or a page that could not be read, is a warning, and with click it is refused. A page the environment does not list (names are case-sensitive on some databases) or a mobile page is refused at once."),
 					Field("timeout", NumberType, "Seconds to wait for the page to be ready, 5-45, default 30."),
 					Field(clickField, StringType, "WRITE, opt-in: caption or element name of one visible button, matched case-insensitively. Refused (success=false, click.candidates) when no button or several match, or the button is disabled."),
 					Field(clickWaitField, NumberType, "With click: seconds to wait for the page to settle, 1-20, default 8."),
@@ -6776,10 +6780,11 @@ internal static class ToolContractCatalog {
 				Field(CamelCaseSchemaNameFieldName, StringType, "Page schema name."),
 				Field("bodyLength", NumberType, "Saved body length."),
 				Field("dryRun", BooleanType, "Whether the call ran in validation mode."),
-				Field("appendProjection", ObjectType, "What the append merge did (dry run: WOULD do) to viewConfigDiff; absent for `replace`. Counts: `currentOperationCount`, `incomingOperationCount`, `projectedOperationCount`, `addedOperationCount`, `incoming{Model,ViewModel}ConfigDiffOperationCount`. THREE DISTINCT LOSS CHANNELS: `droppedOperations`/`droppedOperationCount` = SERVER-body entries the merge drops (see `mode`), each also a `warnings` entry; `collapsedIncomingOperations`/`collapsedIncomingOperationCount` = entries of YOUR fragment that a later entry in it supersedes, data only, no warning; `viewConfigDiffApplied` = false: no SCHEMA_VIEW_CONFIG_DIFF marker pair, nothing written - use `mode: replace`. `replacedOperations`/`replacedOperationCount` is NOT a loss. Lists are capped; counts are exact. Covers viewConfigDiff ONLY: a non-empty sibling `*_DIFF` section with no stored marker pair, or an all-empty fragment, is rejected (use `mode: replace`). `removedHandlers`: per `request`, how many CURRENT handlers your fragment replaced (`removedCount`); `hadDuplicates: true` = several chained handlers, all gone - re-add the ones you need."),
+				Field("appendProjection", ObjectType, "What the append merge did (dry run: WOULD do) to viewConfigDiff; absent for `replace`. Counts: `projectedOperationCount`, `{current,incoming,added}OperationCount`, `incoming{Model,ViewModel}ConfigDiffOperationCount`. THREE DISTINCT LOSS CHANNELS: `droppedOperations` = SERVER-body entries the merge drops (see `mode`), each also a `warnings` entry; `collapsedIncomingOperations` = entries of YOUR fragment that a later entry in it supersedes, no warning; `viewConfigDiffApplied` = false: no SCHEMA_VIEW_CONFIG_DIFF marker pair, nothing written. `replacedOperations` is NOT a loss. These lists are capped; each has an exact `*OperationCount`. Covers viewConfigDiff ONLY: a non-empty sibling `*_DIFF` section with no stored marker pair, or an all-empty fragment, is rejected. All three cases need `mode: replace`. `removedHandlers`: per `request`, how many CURRENT handlers your fragment replaced (`removedCount`); `hadDuplicates: true` = several chained handlers, all gone - re-add the ones you need."),
 				Field("resourcesRegistered", NumberType, "New resource keys this save added."),
 				Field("resourcesUpdated", NumberType, "Existing keys whose en-US value this save changed."),
 				Field("digest", ObjectType, "Real save: written `components`, `otherSections`, post-save `checksum`; confirm the save from it."),
+				Field(SavedListSettingsFieldName, ObjectType, SavedListSettingsDescription),
 				Field(WarningsFieldName, ArrayType, "Advisory warnings, omitted when none. When `success` is true the save already succeeded - never retry on a warning. A rejected save (`success: false`, see `error`) can carry warnings too, and nothing was written. On a dry run, the viewModelConfigDiff/modelConfigDiff merges the runtime throws on are listed here as warnings that say the merge \"breaks the page\": the real save of the same body is rejected, so fix them first. Covers an operation the differ silently drops because another operation for the same component name cancels it (see `mode`), an `insert` this body replaced with a `merge`/`move`/`remove`, an existing operation an `append` could not preserve (the fragment superseded an identity the page carried twice), an `append` with no stored marker pair (see `appendProjection.viewConfigDiffApplied`), a config `merge` whose `path` the parent schemas and earlier merges do not produce (saved, but skipped by the differ), page-body lint findings, and the best-effort Designer Presence push."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription + " update-page also rejects a save, writing nothing, when a viewModelConfigDiff/modelConfigDiff `merge` would make the Creatio runtime throw: a `path` that ends on a single value, a `path` whose first segment matches an element `_id` but whose rest does not exist under it, or a missing or null `values` on a target that exists. Each such merge is named here, one per line."),
 				Field(SiteResponseFieldName, ObjectType, SiteResponseShortDescription),
@@ -7420,7 +7425,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildInstallGate() {
 		return new ToolContractDefinition(
 			InstallGateTool.InstallGateToolName,
-			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\".",
+			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\" or warns that downloading libraries \"requires cliogate\". ASK THE USER BEFORE EVERY CALL: the install restarts the site for every connected user, so a refusal or warning that names this tool means the install is NEEDED, never that the user approved it. Warn them that the site restarts and ask whether to install now or postpone; if they postpone, do not call it and do not work around the missing cliogate - they can run `clio install-gate -e <ENV>` themselves later.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -7440,12 +7445,13 @@ internal static class ToolContractCatalog {
 					InstallGateTool.InstallGateToolName,
 					RestoreWorkspaceTool.RestoreWorkspaceToolName
 				],
-				"Install cliogate first, then retry the gate-dependent tool (for example restore-workspace) that reported the missing-cliogate error."),
+				"Ask the user first (the install restarts the site), install cliogate, then retry the gate-dependent tool (for example restore-workspace) that reported the missing-cliogate error."),
 			[],
 			[],
 			Preconditions: [
 				"The target environment is registered (see list-environments / reg-web-app).",
-				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\", or this is a freshly deployed instance that has not yet had cliogate installed."
+				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\", or this is a freshly deployed instance that has not yet had cliogate installed.",
+				"The user approved this install after being told it restarts the site for every connected user."
 			]);
 	}
 
@@ -7768,7 +7774,7 @@ internal static class ToolContractCatalog {
 					ShowPassingInfrastructureTool.ShowPassingInfrastructureToolName,
 					InstallerCommandTool.DeployCreatioToolName
 				],
-				"Always run the full deploy preflight before deploy-creatio. After deployment, register the instance with reg-web-app and install cliogate with install-gate before using workspace tools."),
+				"Always run the full deploy preflight before deploy-creatio. After deployment, register the instance with reg-web-app and install cliogate with install-gate (it restarts the site, so ask the user first) before using workspace tools."),
 			[],
 			[],
 			Preconditions: [
@@ -7836,7 +7842,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildRestoreWorkspace() {
 		return new ToolContractDefinition(
 			RestoreWorkspaceTool.RestoreWorkspaceToolName,
-			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. Requires the cliogate package on the target environment; when it is missing, install it with install-gate and retry.",
+			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. Requires the cliogate package on the target environment; when it is missing, offer install-gate: it restarts the site, so ask the user first, then retry.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, WorkspacePathFieldName],
 				[
@@ -7863,7 +7869,7 @@ internal static class ToolContractCatalog {
 			[],
 			Preconditions: [
 				"The environment is registered (see list-environments / reg-web-app).",
-				"cliogate is installed on the target environment; if restore fails with a missing-cliogate error, run install-gate and retry.",
+				"cliogate is installed on the target environment; if restore fails with a missing-cliogate error, offer install-gate (it restarts the site, so ask the user first) and retry.",
 				"workspace-path is a local absolute path to an existing directory (network-share paths are not supported).",
 				"Only packages eligible from .clio/workspaceSettings.json are downloaded; when none are eligible, the tool warns and does not clear or delete existing package directories."
 			]);
@@ -8074,7 +8080,7 @@ internal static class ToolContractCatalog {
 		+ "the element is read-only, required or hidden by default.";
 
 	private static ToolOutputContract BusinessRuleBatchOutput(string resultsDescription =
-		"Per-rule outcomes in input order; each item has name, success, ruleName, and error.",
+		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item, diagnostic (item-index, write-attempted, side-effect, retry-advice).",
 		string warningsDescription = "") {
 		return new ToolOutputContract(
 			"business-rule-batch-result",
@@ -8086,6 +8092,9 @@ internal static class ToolContractCatalog {
 			[
 				Field("succeeded", NumberType, "Number of items that succeeded."),
 				Field("failed", NumberType, "Number of items that failed."),
+				Field("unverified", NumberType, "Failed items the site may have kept, a subset of failed: sent in an "
+					+ "add-on save that failed (diagnostic side-effect unknown). Read the rules back before sending them "
+					+ "again. side-effect not-attempted: refused before the save, nothing changed."),
 				Field(ResultsFieldName, ArrayType, resultsDescription + warningsDescription),
 				Field(ErrorFieldName, StringType, "Request-level error that prevented the whole batch from running. Note: when the requested environment cannot be resolved (unknown/unreachable), the tool instead returns the standard command-execution envelope (exit-code 1 with execution-log-messages referencing the environment) rather than this batch shape.")
 			]);

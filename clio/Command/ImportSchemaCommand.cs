@@ -16,7 +16,7 @@ namespace Clio.Command;
 // importer and fails every import on cores from 10.3.1146 (ENG-106408), with a message that does not say to update
 // cliogate. Requiring the fixed gate turns that into the install-gate hint below.
 [RequiresPackage("cliogate", "2.0.0.54",
-	Hint = "Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) to install/update cliogate.")]
+	Hint = ClioGateInstallHint.Text)]
 public class ImportSchemaOptions : EnvironmentOptions {
 
 	/// <summary>

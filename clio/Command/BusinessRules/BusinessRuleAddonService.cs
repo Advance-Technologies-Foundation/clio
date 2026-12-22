@@ -90,7 +90,12 @@ internal sealed class BusinessRuleAddonService(
 
 	public void SaveSchema(AddonSchemaDto schema) {
 		ArgumentNullException.ThrowIfNull(schema);
-		addonSchemaDesignerClient.SaveSchema(schema);
+		try {
+			addonSchemaDesignerClient.SaveSchema(schema);
+		} catch (Exception exception) {
+			// Everything that failed before this call is known not saved; a failed save may still have been kept.
+			throw new BusinessRuleSaveNotConfirmedException(exception);
+		}
 		// Clears the server-side RequireJS module cache so the saved addon schema
 		// is immediately visible to the current user without a full page reload.
 		addonSchemaDesignerClient.ResetClientScriptCache();
@@ -170,8 +175,10 @@ internal sealed class BusinessRuleAddonService(
 				results[index] = new BusinessRuleBatchItemResult(name, true, name, null);
 			}
 		} catch (Exception exception) {
+			bool unverified = exception is BusinessRuleSaveNotConfirmedException;
 			foreach ((int index, string name) in pending) {
-				results[index] = new BusinessRuleBatchItemResult(name, false, null, exception.Message);
+				results[index] = new BusinessRuleBatchItemResult(name, false, null, exception.Message,
+					Unverified: unverified);
 			}
 		}
 	}
