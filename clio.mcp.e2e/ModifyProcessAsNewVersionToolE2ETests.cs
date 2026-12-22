@@ -316,6 +316,60 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("Over the real MCP path, a new version of a process with a Modify data element whose column values the edit does not touch reports no element as changed: the server re-stamps every stored value with the new version's UId (ModifiedInSchemaUId), and that stamp is not a change (APD-21215).")]
+	[AllureTag(ToolName)]
+	[AllureName("modify-business-process-as-new-version does not report a re-stamped Modify data element as changed")]
+	public async Task ModifyProcessAsNewVersion_Should_NotReportAnUntouchedChangeDataElement_AsChanged() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"UsrClioBpVersionStampE2e{Guid.NewGuid():N}";
+		await CallToolExpectingSuccessAsync(context, CreateToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildChangeDataDescriptor(processName)
+		});
+
+		// Act
+		CallToolResult callResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["process-name"] = processName,
+			["package-name"] = "Custom",
+			["operations"] = BuildAddParameterOperations()
+		});
+
+		// Assert
+		JsonSerializer.Serialize(callResult).Should().Contain("\\u0022exit-code\\u0022:0",
+			because: "the version has to be saved for its change list to mean anything");
+		JsonObject digest = DescribedProcessGraph.ReadWriteDigest(callResult);
+		digest["changes"]!["parametersAdded"]!.ToJsonString().Should().Contain("RecordId",
+			because: "the edit added RecordId, so the change list is not empty and is read from the real write");
+		digest["changes"]!["elementsChanged"].Should().BeNull(
+			because: "the edit touched no element; SetTitle's column values differ from the source only in the "
+				+ "ModifiedInSchemaUId stamp, which names the schema that wrote them, not what the element does");
+	}
+
+	private static string BuildChangeDataDescriptor(string processName) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Version Stamp E2E",
+		  "packageName": "Custom",
+		  "parameters": [ { "name": "ContactIdParameter", "type": "Guid", "direction": "In", "caption": "Contact Id" } ],
+		  "elements": [
+		    { "name": "StartEvent1", "type": "startEvent" },
+		    { "name": "SetTitle", "type": "changeData",
+		      "changeData": { "source": "Contact", "values": [ { "column": "JobTitle", "value": "TBD" } ] },
+		      "filter": { "object": "Contact", "conditions": [
+		        { "column": "Id", "comparison": "equal", "processParameter": "ContactIdParameter" } ] } },
+		    { "name": "EndEvent1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "StartEvent1", "target": "SetTitle" },
+		    { "source": "SetTitle", "target": "EndEvent1" }
+		  ]
+		}
+		""";
+
 	// A source process with a custom-message sendEmail element, so the version edit has a mode to switch FROM.
 	private static string BuildSendEmailDescriptor(string processName) =>
 		$$"""
