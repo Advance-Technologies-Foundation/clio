@@ -275,7 +275,13 @@ internal static class ObjectRightsCommandInput {
 	/// <param name="extra">Time the step needs beyond its requests, such as a publish.</param>
 	/// <returns><see langword="true"/> when the step may be sent.</returns>
 	internal static bool HasTimeFor(CreatioRequestOptions requestOptions, int requests, string schemaName, string step,
-		string needs, string outcome, ILogger logger, TimeSpan extra = default) {
+		string needs, string outcome, ILogger logger, TimeSpan extra = default) =>
+		HasTimeFor(requestOptions, requests, schemaName, step, needs, () => outcome, logger, extra);
+
+	/// <inheritdoc cref="HasTimeFor(CreatioRequestOptions, int, string, string, string, string, ILogger, TimeSpan)"/>
+	/// <remarks><paramref name="outcome"/> runs only on a refusal, so it may read the site.</remarks>
+	internal static bool HasTimeFor(CreatioRequestOptions requestOptions, int requests, string schemaName, string step,
+		string needs, Func<string> outcome, ILogger logger, TimeSpan extra = default) {
 		if (requestOptions.Deadline is not { } deadline) {
 			return true;
 		}
@@ -285,7 +291,7 @@ internal static class ObjectRightsCommandInput {
 		}
 		logger.WriteError($"Error: '{schemaName}': the reads before the {step} took most of the call's time limit "
 			+ $"of {deadline.Budget.TotalSeconds:0} s: {deadline.Remaining.TotalSeconds:0} s are left, and {needs} "
-			+ $"up to {needed.TotalSeconds:0} s. The {step} was not sent — {outcome}. Re-run the call.");
+			+ $"up to {needed.TotalSeconds:0} s. The {step} was not sent — {outcome()}. Re-run the call.");
 		return false;
 	}
 
@@ -466,7 +472,7 @@ internal static class ObjectRightsCommandInput {
 	/// <param name="running">The running switches; <see langword="null"/> when the read failed.</param>
 	/// <param name="error">Why the switches were not read; <see langword="null"/> on success.</param>
 	/// <returns><see langword="false"/> when the switches could not be read.</returns>
-	private static bool TryReadRunningSwitches(IRuntimeEntitySchemaReader reader, string schemaName,
+	internal static bool TryReadRunningSwitches(IRuntimeEntitySchemaReader reader, string schemaName,
 		CreatioRequestOptions requestOptions, out ObjectPermissionSwitches running, out string error) {
 		running = null;
 		error = null;

@@ -355,8 +355,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				? _writer.SaveRowLayout(fresh.Snapshot, switches, plan.After, requestOptions)
 				: _writer.Save(fresh.Snapshot, switches, plan.After, requestOptions);
 		// The rows are saved first; only then is the switch stored, so a refused row save leaves the schema untouched.
-		// SaveAdministratedObject changes the switch only in the running application, so the read-back below would
-		// otherwise read the stored value the save never wrote.
+		// SaveAdministratedObject does not write the switch to a package layer, so the read-back below could otherwise
+		// read the layer's value, which the save never wrote.
 		if (save.Succeeded
 				&& StoreSwitch(change, target, before.AdministratedByOperations, rowsSent: true, requestOptions,
 					out _) is int switchFailed) {
@@ -1153,10 +1153,10 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			? $" The rows were saved, and with them the request to turn operation permissions {state}: the running "
 				+ $"application may already treat the object as {treatedAs}. {reload}"
 			: "";
-		string runtime = Runtime($"Its next reload undoes that: the layer still holds {SwitchState(!value)}.");
+		string RunningNow() => rowsSent ? DescribeRunningSwitch(change.SchemaName, value, requestOptions) : "";
 		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchStoreRequests, change.SchemaName,
 				"schema save of the switch", "the schema save, its publish and the read-backs need",
-				$"the switch was not stored.{runtime} The rows are not bound", _logger,
+				() => $"the switch was not stored.{RunningNow()} The rows are not bound", _logger,
 				OperationPermissionsSwitchStore.PublishCost)) {
 			return 1;
 		}
@@ -1167,7 +1167,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			case OperationPermissionsSwitchStatus.NotStored:
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was NOT stored "
 					+ $"{state} in the object's schema layer in {package}: {result.Error}. Nothing was published and the "
-					+ $"rows are not bound.{runtime}{retry}");
+					+ $"rows are not bound.{RunningNow()}{retry}");
 				return 1;
 			case OperationPermissionsSwitchStatus.StoredNotPublished:
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was stored {state} in "
@@ -1185,7 +1185,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 					+ $"object's schema layer in {package} got no usable answer: {result.Error}. It may or may not be stored, and "
 					+ "nothing was published; the rows are not bound. Read the layer with get-entity-schema-properties "
 					+ $"package-name='{target.PackageName}' and the object with get-object-rights."
-					+ Runtime("Whether its next reload keeps that depends on what the layer holds.")
+					+ RunningNow()
 					+ retry);
 				return 1;
 			case OperationPermissionsSwitchStatus.PublishOutcomeUnknown:
@@ -1209,6 +1209,24 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			default:
 				return null;
 		}
+	}
+
+	// What the object runs with after its rows went out with the new switch and the package layer was not written, or may
+	// not have been. Whether SaveAdministratedObject keeps the value over a reload depends on the Creatio version, so
+	// the text does not say.
+	private string DescribeRunningSwitch(string schemaName, bool requested, CreatioRequestOptions requestOptions) {
+		string saved = " The rows were saved, and with them the request to turn operation permissions "
+			+ $"{SwitchState(requested)}.";
+		if (!ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, schemaName, requestOptions,
+				out ObjectPermissionSwitches running, out string error)) {
+			return $"{saved} clio could not read whether the object runs with them ON or OFF now ({error}): it may be "
+				+ "restricted by its rows or open to all internal users. Read it with get-entity-schema-properties "
+				+ "without package-name.";
+		}
+		string still = running.Operations == requested ? "" : "still ";
+		string access = running.Operations ? "restricted by its rows" : "open to all internal users";
+		return $"{saved} The object {still}runs with operation permissions {SwitchState(running.Operations)} now, so it "
+			+ $"is {access}. Whether that lasts after the application reloads is not known.";
 	}
 
 	// Binds the rows stored now; the rows themselves are already saved and verified, so a failed binding says so and

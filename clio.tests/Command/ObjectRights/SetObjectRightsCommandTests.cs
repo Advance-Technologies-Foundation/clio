@@ -742,25 +742,102 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		StoreReceived(value: false, publishWhenStored: true);
 	}
 
-	[Test]
+	[TestCase(true, true, "The object runs with operation permissions ON now, so it is restricted by its rows.")]
+	[TestCase(true, false, "The object still runs with operation permissions OFF now, so it is open to all internal users.")]
+	[TestCase(false, false, "The object runs with operation permissions OFF now, so it is open to all internal users.")]
+	[TestCase(false, true, "The object still runs with operation permissions ON now, so it is restricted by its rows.")]
 	[Category("Unit")]
-	[Description("Round 3 M2: a refused schema save fails the call, says the switch was NOT stored and nothing was published, warns that the running application may already treat the object as restricted, and binds nothing.")]
-	public void Execute_ShouldSayNotStoredAndRuntimeMayHoldIt_WhenTheSchemaSaveIsRefused() {
+	[Description("A refused schema save fails the call and binds nothing. The error says the package layer was not written, the rows were saved, what the object runs with now as read after the save, and that nobody knows whether a reload keeps it.")]
+	public void Execute_ShouldSayWhatTheObjectRunsWith_WhenTheSchemaSaveIsRefused(bool enable, bool running, string now) {
 		// Arrange
-		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		ObjectIs(Info(!enable, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(!enable, false, false), ObjectRightsBinderStub.Running(running, false, false));
+		StoreAnswers(OperationPermissionsSwitchStatus.NotStored, "SaveSchema answered success: false");
+		string requested = enable ? "ON" : "OFF";
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(enable));
+
+		// Assert
+		exitCode.Should().Be(1, because: "a switch that is not in the package layer is not stored");
+		_errors.Should().ContainSingle(because: "the failure is one message").Which.Should()
+			.Contain($"switch was NOT stored {requested} in the object's schema layer in package 'UsrApp': "
+				+ "SaveSchema answered success: false. Nothing was published and the rows are not bound.",
+				because: "the reader learns what did not happen and why")
+			.And.Contain($"The rows were saved, and with them the request to turn operation permissions {requested}. {now} "
+				+ "Whether that lasts after the application reloads is not known.",
+				because: "access follows the switch the object runs with, and what a reload does depends on the version")
+			.And.NotContain("undoes", because: "a reload does not restore the old value on every version");
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Category("Unit")]
+	[Description("When the schema save is refused and the object's running switch cannot be read either, the error says so, names both possible states and the read that tells.")]
+	public void Execute_ShouldSayTheRunningSwitchIsUnread_WhenTheSchemaSaveIsRefusedAndTheReadFails(bool enable) {
+		// Arrange
+		ObjectIs(Info(!enable, Row(AllEmployees, 0, "RCED")));
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(_ => ObjectRightsBinderStub.Running(!enable, false, false),
+			_ => throw new System.Net.WebException("The connection was closed"));
 		StoreAnswers(OperationPermissionsSwitchStatus.NotStored, "SaveSchema answered success: false");
 
 		// Act
-		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+		int exitCode = _command.Execute(SwitchOptions(enable));
 
 		// Assert
-		exitCode.Should().Be(1, because: "an object whose switch is not stored is not restricted");
-		ErrorContains("switch was NOT stored ON", because: "the failure names what did not happen");
-		ErrorContains("SaveSchema answered success: false", because: "the designer's refusal reaches the caller");
-		ErrorContains("Nothing was published", because: "the caller learns the publish did not run");
-		ErrorContains("may already treat the object as restricted by its rows. Its next reload undoes that: the layer still holds OFF.",
-			because: "SaveAdministratedObject already changed the running application's copy, and the layer still holds the old value");
-		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+		exitCode.Should().Be(1, because: "the switch is not stored");
+		ErrorContains("clio could not read whether the object runs with them ON or OFF now (The connection was closed): it "
+			+ "may be restricted by its rows or open to all internal users. Read it with get-entity-schema-properties "
+			+ "without package-name.", because: "an unread state is not guessed, and the open one is named");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("When the row save used up the time the schema save and the publish need, the refusal says the rows were saved and what the object runs with now.")]
+	public void Execute_ShouldSayWhatTheObjectRunsWith_WhenNoTimeIsLeftForTheSchemaSave() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false), ObjectRightsBinderStub.Running(false, false, false));
+		TimeSpan requestTimeout = TimeSpan.FromMilliseconds(100);
+		TimeSpan storeNeeds = requestTimeout * (OperationPermissionsSwitchStore.DesignerRequests + 1)
+			+ OperationPermissionsSwitchStore.PublishCost;
+		_writer.Save(default, default, default, default).ReturnsForAnyArgs(call => {
+			RequestDeadline deadline = ((CreatioRequestOptions)call[3]).Deadline;
+			System.Threading.SpinWait.SpinUntil(() => deadline.Remaining < storeNeeds);
+			return ObjectRightsSaveResult.Saved;
+		});
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on: false, o => {
+			o.TimeOut = (int)requestTimeout.TotalMilliseconds;
+			o.CallBudget = storeNeeds + requestTimeout + TimeSpan.FromSeconds(2);
+		}));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the switch was not stored");
+		ErrorContains("The schema save of the switch was not sent — the switch was not stored. The rows were saved, and with "
+			+ "them the request to turn operation permissions OFF. The object runs with operation permissions OFF now, so it "
+			+ "is open to all internal users. Whether that lasts after the application reloads is not known. The rows are "
+			+ "not bound. Re-run the call.", because: "the reader must see that the object is open");
+		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A call whose switch is stored reads the running switches twice, right before the save and after it: the read for the failure text is not made.")]
+	public void Execute_ShouldReadTheRunningSwitchesTwice_WhenTheSwitchIsStored() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on: false));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the switch was stored and read back");
+		ReceivedCallLog.CallsTo(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Should().HaveCount(2,
+			because: "a request nobody needs costs the call's time");
 	}
 
 	[Test]
@@ -802,6 +879,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ErrorContains("got no usable answer", because: "the failure says no answer came");
 		ErrorContains("may or may not be stored", because: "the caller must not assume either way");
 		ErrorContains("get-entity-schema-properties package-name='UsrApp'", because: "the read that tells is named");
+		ErrorContains("The object runs with operation permissions ON now, so it is restricted by its rows. Whether that lasts "
+			+ "after the application reloads is not known.", because: "the state now is read, and what a reload does is not known");
 	}
 
 	[Test]
