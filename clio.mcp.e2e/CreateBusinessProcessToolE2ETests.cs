@@ -362,7 +362,7 @@ public sealed class CreateBusinessProcessToolE2ETests {
 	}
 
 	[Test]
-	[Description("APD-21134: over the real MCP path, a formula naming DayOfWeek.Monday is refused BY THE SERVER, and clio adds a remedy after the platform's sentence; the two comparisons the remedy offers then build on the same stand. The D&M Leasing rehearsal lost about 14 minutes and three refusals to this name and to TimeZoneInfo.")]
+	[Description("APD-21134: over the real MCP path, a formula naming DayOfWeek.Monday is refused BY THE SERVER, and clio adds a remedy after the platform's sentence; the two comparisons the remedy offers then build on the same stand. A rehearsal lost about 14 minutes and three refusals to this name and to TimeZoneInfo.")]
 	[AllureTag(ToolName)]
 	[AllureName("create-business-process explains an unknown formula name, and its advice builds")]
 	public async Task CreateBusinessProcess_Should_ExplainAnUnknownFormulaName_AndItsAdviceShouldBuild() {
@@ -993,7 +993,7 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		""";
 
 	[Test]
-	[Description("APD-21126: over the real MCP path, a flow condition that is short as written but longer than the 2048 characters allowed for stored process text once its parameter names are expanded is refused BY THE SERVER before anything is saved, and clio reports the refusal as nothing applied (diagnostic side-effect none). The D&M Leasing rehearsal hit this refusal, clio answered side-effect unknown, and the author was told part of the change might be on the site.")]
+	[Description("APD-21126: over the real MCP path, a flow condition that is short as written but longer than the 2048 characters allowed for stored process text once its parameter names are expanded is refused BY THE SERVER before anything is saved, and clio reports the refusal as nothing applied (diagnostic side-effect none). A rehearsal hit this refusal, clio answered side-effect unknown, and the author was told part of the change might be on the site.")]
 	[AllureTag(ToolName)]
 	[AllureName("create-business-process reports an expanded-length refusal as nothing applied")]
 	public async Task CreateBusinessProcess_Should_ReportAnExpandedLengthRefusal_AsNothingApplied() {

@@ -15,7 +15,7 @@ namespace Clio.Tests.Command;
 /// <summary>
 /// APD-21135: whose saved layout of a list a page write leaves broken ("Column not found") or on the columns it
 /// replaced. The saved-settings shapes are the ones read from <c>SysProfileData</c> on a local Creatio on 20 Dec 2026;
-/// the rules are the ones the same stand's Freedom UI bundle applies. The page is the D&amp;M rehearsal's request list
+/// the rules are the ones the same stand's Freedom UI bundle applies. The page is a rehearsal's request list
 /// before and after its 0.00 fix, from the Accelerator project's page snapshots.
 /// </summary>
 [TestFixture]
@@ -29,7 +29,7 @@ public sealed class SavedListSettingsTests {
 		"Id", "UsrName", "UsrBestBid", "UsrEquity", "UsrLeasingAgent", "CreatedOn"
 	});
 
-	// The D&M rehearsal (20 Dec 2026, PB-47): before the 0.00 fix the list showed the object's columns PDS_UsrBestBid
+	// The rehearsal of 20 Dec 2026: before the 0.00 fix the list showed the object's columns PDS_UsrBestBid
 	// and PDS_UsrEquity; the fix replaced them on the list with page attributes UsrBestBidShown and UsrEquityShown.
 	// The page still declares PDS_UsrBestBid and PDS_UsrEquity as row attributes.
 	private static PageBundleInfo PageBefore() => Page(

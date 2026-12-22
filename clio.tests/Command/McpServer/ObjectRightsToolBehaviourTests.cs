@@ -454,10 +454,10 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	[Test]
-	[Description("APD-21127 (D&M rehearsal PB-38): a failed run answers with the failure as the first line of error, even when "
+	[Description("APD-21127: a failed run answers with the failure as the first line of error, even when "
 		+ "the command logged a warning and its progress first. A host shows a failure's first line as its reason.")]
 	public void From_ShouldPutTheFailureFirst_WhenWarningsAndProgressWereLoggedBeforeIt() {
-		// Arrange: the order set-object-rights logged in the D&M rehearsal (18:07:06Z): the OData build-status warning,
+		// Arrange: the order set-object-rights logged in a rehearsal: the OData build-status warning,
 		// the publish and the grant, and only then the binding failure.
 		const string buildStatusWarning = "The OData entities build status could not be read - the environment did not "
 			+ "answer IsODataBuildRunning with a usable response. Starting 'UsrTradeRequest' without waiting for a "

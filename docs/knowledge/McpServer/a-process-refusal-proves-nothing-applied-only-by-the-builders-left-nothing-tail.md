@@ -31,7 +31,7 @@ the only source. clio does not check which CrtProcessBuilder the site runs. Befo
 its site check, clio tells the AI Accelerator author that nothing was saved while a process exists. A retry then
 fails with "already exists", or a human deletes the wrong thing. If the tail is reworded, clio silently falls
 back to `unknown`, which is safe, and the author again sees "part of it may already be done" for a clean refusal
-(D&M rehearsal PB-32, PB-33). Update `NothingLeftBehindTail`, `NothingSavedTail` and the drift test together.
+(seen in a rehearsal). Update `NothingLeftBehindTail`, `NothingSavedTail` and the drift test together.
 
 **Known gap** — this concerns only "nothing was left behind."; "nothing was saved." is said only when no save
 was attempted. The builder appends the left-behind tail after a save that was sent and then returned false, or threw
