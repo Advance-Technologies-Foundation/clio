@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Clio.Command.ProcessModel;
 
@@ -112,8 +113,9 @@ internal static class ProcessDigest {
 	/// <summary>
 	/// A short content checksum of the graph: 12 hex characters of SHA-256 over the compact JSON of everything
 	/// except the version-family facts and tracing state, a timer start's live scheduler state (<c>timer.scheduled</c>),
-	/// the schema's own name and UId, every member named <c>uid</c> and the <c>ModifiedInSchemaUId</c> stamp inside a value stored as text (element
-	/// and parameter identities), the diagram layout, and the culture-resolved text clio reports as its own members
+	/// the schema's own name and UId, every member named <c>uid</c> (element and parameter identities), the
+	/// <c>ModifiedInSchemaUId</c> stamp inside a value stored as text, the diagram layout, and the
+	/// culture-resolved text clio reports as its own members
 	/// (captions, descriptions, flow labels, display values, result captions, page and email texts - see
 	/// <c>LocalizedMembers</c>). A constant inside an element parameter's <c>value</c> is still hashed as read.
 	/// </summary>
@@ -558,9 +560,9 @@ internal static class ProcessDigest {
 	private const string ProvenanceStampMember = "ModifiedInSchemaUId";
 
 	// The stamp sits in JSON nested as text one or more levels deep, so its quotes come escaped any number of times.
-	private static readonly System.Text.RegularExpressions.Regex ProvenanceStamp = new(
+	private static readonly Regex ProvenanceStamp = new(
 		@"(ModifiedInSchemaUId\\*""\s*:\s*\\*"")[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",
-		System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+		RegexOptions.CultureInvariant,
 		TimeSpan.FromSeconds(1));
 
 	// A match that runs out of time leaves the text as read: an unchanged digest beats a failed describe.
@@ -568,7 +570,7 @@ internal static class ProcessDigest {
 		try {
 			return ProvenanceStamp.Replace(text, "$1");
 		}
-		catch (System.Text.RegularExpressions.RegexMatchTimeoutException) {
+		catch (RegexMatchTimeoutException) {
 			return text;
 		}
 	}
