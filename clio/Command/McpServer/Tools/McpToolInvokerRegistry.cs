@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
 using System.Security.Claims;
@@ -71,6 +72,14 @@ public interface IMcpToolInvokerRegistry {
 	/// <returns><c>true</c> when the tool is retry-safe; otherwise <c>false</c> (including unknown).</returns>
 	bool IsRetrySafe(string toolName);
 
+	/// <summary>
+	/// Reads the named tool's description without building the tool.
+	/// </summary>
+	/// <param name="toolName">The MCP tool name.</param>
+	/// <param name="description">The declared description (empty when the tool declares none), or empty for an unknown tool.</param>
+	/// <returns><c>true</c> when the tool is registered; otherwise <c>false</c>.</returns>
+	bool TryGetDescription(string toolName, out string description);
+
 	/// <summary>All registered MCP tool names, in discovery order.</summary>
 	IReadOnlyCollection<string> ToolNames { get; }
 }
@@ -82,11 +91,13 @@ public interface IMcpToolInvokerRegistry {
 /// tools are SDK-built, invoking one reuses the SDK's argument binding and per-call DI instantiation —
 /// the executor reaches the real tool method exactly as a direct <c>tools/call</c> would.
 /// </summary>
+/// <remarks>
+/// The constructor reads names, hints and descriptions from the method's attributes only; a tool, and with it its
+/// input schema, is built on the first <see cref="TryGetTool"/> for its name. Building every schema up front took
+/// more than half of the time of a worker process, which serves a single call (ENG-111106).
+/// </remarks>
 public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
-	private readonly Dictionary<string, McpServerTool> _tools;
-	private readonly Dictionary<string, bool> _destructive;
-	private readonly Dictionary<string, bool> _readOnly;
-	private readonly Dictionary<string, bool> _retrySafe;
+	private readonly Dictionary<string, ToolEntry> _tools;
 
 	/// <summary>
 	/// Builds the registry over the executing assembly using the supplied feature predicate and MCP
@@ -120,29 +131,31 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 		IServiceProvider serviceProvider,
 		Assembly assembly,
 		IFeatureToggleService featureToggleService,
+		JsonSerializerOptions serializerOptions)
+		: this(serviceProvider, GetEnabledToolTypes(assembly, featureToggleService), serializerOptions) {
+	}
+
+	/// <summary>Builds the registry over an explicit set of tool types.</summary>
+	/// <param name="serviceProvider">The provider used to construct tool-type instances per call.</param>
+	/// <param name="toolTypes">The <c>[McpServerToolType]</c> classes whose tool methods to register.</param>
+	/// <param name="serializerOptions">Serializer options governing tool argument marshalling.</param>
+	/// <exception cref="ArgumentNullException">When any required argument is <c>null</c>.</exception>
+	internal McpToolInvokerRegistry(
+		IServiceProvider serviceProvider,
+		IEnumerable<Type> toolTypes,
 		JsonSerializerOptions serializerOptions) {
 		ArgumentNullException.ThrowIfNull(serviceProvider);
-		ArgumentNullException.ThrowIfNull(assembly);
-		ArgumentNullException.ThrowIfNull(featureToggleService);
+		ArgumentNullException.ThrowIfNull(toolTypes);
 		ArgumentNullException.ThrowIfNull(serializerOptions);
 
-		_tools = new Dictionary<string, McpServerTool>(StringComparer.OrdinalIgnoreCase);
-		_destructive = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-		_readOnly = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-		_retrySafe = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-
-		// Mirror the SDK's WithTools discovery (feature-enabled [McpServerToolType] classes, all their
-		// [McpServerTool]-attributed instance/static methods), but always over the FULL enabled catalog
-		// — never the lazy subset — so the long tail stays invokable even while hidden from tools/list.
-		Type[] enabledToolTypes = McpFeatureToggleFilter.GetEnabledTypes(
-			assembly, typeof(McpServerToolTypeAttribute), featureToggleService.IsEnabled);
+		_tools = new Dictionary<string, ToolEntry>(StringComparer.OrdinalIgnoreCase);
 
 		McpServerToolCreateOptions createOptions = CreateToolOptions(serviceProvider, serializerOptions);
 
-		foreach (Type toolType in enabledToolTypes) {
+		foreach (Type toolType in toolTypes) {
 			foreach (MethodInfo method in EnumerateToolMethods(toolType)) {
-				McpServerTool tool = CreateTool(method, toolType, serviceProvider, createOptions);
-				string toolName = tool.ProtocolTool.Name;
+				ToolEntry entry = CreateEntry(method, () => CreateTool(method, toolType, serviceProvider, createOptions));
+				string toolName = entry.Name;
 				if (string.IsNullOrWhiteSpace(toolName)) {
 					continue;
 				}
@@ -159,15 +172,37 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 						"Tool names must be unique; represent a renamed/legacy name as an entry in " +
 						$"{nameof(IMcpToolCompatibilityCatalog)} instead of a second [McpServerTool] method.");
 				}
-				_tools[toolName] = tool;
-				_destructive[toolName] = tool.ProtocolTool.Annotations?.DestructiveHint ?? true;
-				// Unspecified readOnlyHint defaults to false (write-capable) per the MCP contract, which is
-				// also the fail-closed direction for the durable-invocation gate.
-				_readOnly[toolName] = tool.ProtocolTool.Annotations?.ReadOnlyHint ?? false;
-				_retrySafe[toolName] = McpReadDeadlineGate.IsRetrySafe(toolName, tool.ProtocolTool.Annotations);
+				_tools[toolName] = entry;
 			}
 		}
 	}
+
+	/// <summary>How many tools have been built so far, for tests that guard against building the catalog up front.</summary>
+	internal int BuiltToolCount => _tools.Values.Count(entry => entry.Tool.IsValueCreated);
+
+	// Mirror the SDK's WithTools discovery (feature-enabled [McpServerToolType] classes, all their
+	// [McpServerTool]-attributed instance/static methods), but always over the FULL enabled catalog
+	// — never the lazy subset — so the long tail stays invokable even while hidden from tools/list.
+	private static Type[] GetEnabledToolTypes(Assembly assembly, IFeatureToggleService featureToggleService) {
+		ArgumentNullException.ThrowIfNull(assembly);
+		ArgumentNullException.ThrowIfNull(featureToggleService);
+		return McpFeatureToggleFilter.GetEnabledTypes(
+			assembly, typeof(McpServerToolTypeAttribute), featureToggleService.IsEnabled);
+	}
+
+	// An unspecified hint reads from the attribute as its MCP default: destructive, and not read-only. Both are the
+	// fail-closed direction for the gates that ask.
+	private static ToolEntry CreateEntry(MethodInfo method, Func<McpServerTool> createTool) {
+		McpServerToolAttribute declaration = method.GetCustomAttribute<McpServerToolAttribute>();
+		Lazy<McpServerTool> tool = new(createTool);
+		// Only the SDK knows the name it derives for a method that declares none, so that tool is built now.
+		string name = declaration.Name ?? tool.Value.ProtocolTool.Name;
+		string description = method.GetCustomAttribute<DescriptionAttribute>()?.Description ?? string.Empty;
+		return new ToolEntry(name, description, declaration.ReadOnly, declaration.Destructive, tool);
+	}
+
+	private sealed record ToolEntry(
+		string Name, string Description, bool IsReadOnly, bool IsDestructive, Lazy<McpServerTool> Tool);
 
 	// Static tool methods need no target; instance methods are constructed per call from the request's
 	// service provider (falling back to the registry's root provider), exactly as the SDK's WithTools
@@ -248,40 +283,42 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 
 	/// <inheritdoc />
 	public bool TryGetTool(string toolName, out McpServerTool tool) {
-		if (string.IsNullOrWhiteSpace(toolName)) {
-			tool = null;
-			return false;
-		}
-		return _tools.TryGetValue(toolName.Trim(), out tool);
-	}
-
-	/// <inheritdoc />
-	public bool IsDestructive(string toolName) {
-		if (string.IsNullOrWhiteSpace(toolName)) {
-			// No tool to classify safely → fail closed.
+		if (TryGetEntry(toolName, out ToolEntry entry)) {
+			tool = entry.Tool.Value;
 			return true;
 		}
-		// Unknown tool → fail closed so the safe surface refuses it.
-		return !_destructive.TryGetValue(toolName.Trim(), out bool isDestructive) || isDestructive;
+		tool = null;
+		return false;
 	}
 
 	/// <inheritdoc />
-	public bool IsReadOnly(string toolName) {
-		if (string.IsNullOrWhiteSpace(toolName)) {
-			// No tool to classify safely → fail closed (treat as write-capable).
-			return false;
-		}
-		// Unknown tool → fail closed so the caller gates it rather than running it unchecked.
-		return _readOnly.TryGetValue(toolName.Trim(), out bool isReadOnly) && isReadOnly;
-	}
+	// Unknown tool → fail closed so the safe surface refuses it.
+	public bool IsDestructive(string toolName) =>
+		!TryGetEntry(toolName, out ToolEntry entry) || entry.IsDestructive;
 
 	/// <inheritdoc />
-	public bool IsRetrySafe(string toolName) {
+	// Unknown tool → fail closed so the caller gates it rather than running it unchecked.
+	public bool IsReadOnly(string toolName) =>
+		TryGetEntry(toolName, out ToolEntry entry) && entry.IsReadOnly;
+
+	/// <inheritdoc />
+	// Unknown tool → fail closed so it is never bounded on the assumption it is safe to abandon.
+	public bool IsRetrySafe(string toolName) =>
+		TryGetEntry(toolName, out ToolEntry entry)
+		&& McpReadDeadlineGate.IsRetrySafe(entry.Name, entry.IsReadOnly, entry.IsDestructive);
+
+	/// <inheritdoc />
+	public bool TryGetDescription(string toolName, out string description) {
+		bool found = TryGetEntry(toolName, out ToolEntry entry);
+		description = found ? entry.Description : string.Empty;
+		return found;
+	}
+
+	private bool TryGetEntry(string toolName, out ToolEntry entry) {
 		if (string.IsNullOrWhiteSpace(toolName)) {
-			// No tool to classify → fail closed (not retry-safe).
+			entry = null;
 			return false;
 		}
-		// Unknown tool → fail closed so it is never bounded on the assumption it is safe to abandon.
-		return _retrySafe.TryGetValue(toolName.Trim(), out bool isRetrySafe) && isRetrySafe;
+		return _tools.TryGetValue(toolName.Trim(), out entry);
 	}
 }

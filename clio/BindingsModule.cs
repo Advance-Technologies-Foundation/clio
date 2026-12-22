@@ -175,9 +175,9 @@ public class BindingsModule {
 				.WithCallToolHandler(static (request, cancellationToken) =>
 					request.Services.GetRequiredService<Command.McpServer.IMcpDurableCallToolHandler>()
 						.HandleAsync(request, cancellationToken));
-			// The invoker registry's constructor reflects every enabled [McpServerToolType] and
-			// SDK-builds the full tool map (~165 methods) — far too expensive to rebuild per call, which
-			// the assembly-scan transient registration would do (and the unmatched-name path resolves it
+			// The invoker registry's constructor reflects every enabled [McpServerToolType] (~165 methods), and
+			// it keeps each tool it has built. The assembly-scan transient registration would repeat the scan
+			// and lose the built tools on every call (and the unmatched-name path resolves it
 			// twice: handler + executor). Pin both the registry and the compatibility catalog as
 			// singletons for the host's lifetime; the tool surface is fixed at process start anyway
 			// (tools/list is registered once), so a singleton also makes feature-flag reads consistent
@@ -186,7 +186,7 @@ public class BindingsModule {
 			// interface-scan inside RegisterInto (they implement Clio.* interfaces). These AddSingleton
 			// calls win only because RegisterInto ran earlier (line above) — last-registration-wins. If the
 			// scan were ever moved after this block, the lifetime would silently revert to transient and
-			// rebuild the ~165-tool map on every unmatched-name call. Keep this block after RegisterInto.
+			// rescan the ~165 tool methods on every unmatched-name call. Keep this block after RegisterInto.
 			services.AddSingleton<Command.McpServer.Tools.IMcpToolInvokerRegistry,
 				Command.McpServer.Tools.McpToolInvokerRegistry>();
 			services.AddSingleton<Command.McpServer.IMcpToolCompatibilityCatalog,
