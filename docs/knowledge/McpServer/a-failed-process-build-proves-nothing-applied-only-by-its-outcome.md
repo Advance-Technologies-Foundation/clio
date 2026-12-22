@@ -19,12 +19,12 @@ draft). `failed-leftover`, `unknown`, `created`, a word clio does not know and a
 `SiteResponseCapture.RecordRefusalThatLeftNothing` mark the call `side-effect: none`, and only for the declared sole
 write sent once, not re-sent and not redirected.
 
-**Why it is this way** — the platform commits a schema save before it runs its after-save handlers, so a save can
-throw with the process already stored, and the in-memory schema manager does not know it. The builder's sentence
-"nothing was left behind." came from that manager and could be wrong; `outcome` comes from a database read. clio
-cannot check it on its own: BuildProcess has no dry run (`BuildProcessRequest` has no `ValidateOnly`), and the limits
-it refuses on are checked only on the site. A site cannot answer with an older package: clio refuses the command
-before the call when the site's CrtProcessBuilder is older than the bundled one (`BundledPackageConvergence`).
+**Why it is this way** — the builder's sentence "nothing was left behind." came from the platform's schema manager,
+which works in memory and may not know a stored process, for example after a concurrent refresh, so it could be wrong
+(found by reading the code, not reproduced); `outcome` comes from a database read. clio cannot check it on its own:
+BuildProcess has no dry run (`BuildProcessRequest` has no `ValidateOnly`), and the limits it refuses on are checked
+only on the site. A site cannot answer with an older package: clio refuses the command before the call when the site's
+CrtProcessBuilder is older than the bundled one (`BundledPackageConvergence`).
 
 **What breaks if you ignore it** — reading the message again would tell the AI Accelerator author that nothing was
 applied while a process exists: a retry then fails with "already exists", or a person deletes the wrong thing. In
