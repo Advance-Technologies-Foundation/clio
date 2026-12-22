@@ -21,6 +21,8 @@
 #            Empty means the parameter's default (the full suite) applies.
 #   TEST_SELECTION_MODE (optional) - "full" or "subset", recorded in the build comment so a
 #            subset run is distinguishable from a full one on the TeamCity side.
+#   CANCEL_SUPERSEDED_BUILDS (optional) - "true" also stops the builds this script queued earlier for
+#            older commits of the same pull request, once a build for HEAD_SHA is in place.
 #
 # Step outputs:
 #   runner - the runner this attempt ran on, so the gate job can name it.
@@ -117,13 +119,16 @@ Write-Host "Preflight passed: $env:TC_URL answered as TeamCity."
 # would silently let a push be reported by an older build. The commit travels in the
 # build comment (BranchNameClio carries only the branch), so that is what is compared.
 # workflow_dispatch has no commit, and falls back to matching the branch.
-$branchFields = 'build(id,webUrl,state,comment(text),properties(property(name,value)))'
+$branchFields = 'build(id,webUrl,state,comment(text),canceledInfo(timestamp),properties(property(name,value)))'
 $lookups = @(
   "$env:TC_URL/app/rest/buildQueue?locator=buildType:$($env:BUILD_TYPE),count:100&fields=$branchFields",
   "$env:TC_URL/app/rest/builds?locator=buildType:$($env:BUILD_TYPE),running:true,count:50&fields=$branchFields"
 )
 $matchesThisRun = {
   param($candidate)
+  # A build that is being cancelled stays in the running list while it cleans up, but it will never report
+  # a result, so it cannot stand in for the one this run has to queue (a push back to an earlier commit).
+  if ($null -ne $candidate.canceledInfo) { return $false }
   $branchProperty = @($candidate.properties.property) | Where-Object { $_.name -eq 'BranchNameClio' }
   if ($null -eq $branchProperty -or $branchProperty.value -ne $env:HEAD_REF) { return $false }
   if ([string]::IsNullOrWhiteSpace($env:HEAD_SHA)) { return $true }
@@ -131,15 +136,58 @@ $matchesThisRun = {
   if ($null -ne $candidate.comment) { $commentText = [string]$candidate.comment.text }
   return $commentText.Contains($env:HEAD_SHA)
 }
+$activeBuilds = @()
 foreach ($lookupUri in $lookups) {
   $found = Invoke-RestMethod -Method Get -Uri $lookupUri -Headers $authHeaders -TimeoutSec 60
-  foreach ($existingBuild in @($found.build)) {
-    if (& $matchesThisRun $existingBuild) {
-      Write-Host "A build for this commit on $env:HEAD_REF is already $($existingBuild.state) (#$($existingBuild.id)): $($existingBuild.webUrl)"
-      Write-Host 'Not queueing a second one.'
-      Set-QueuedOutput 'true'
-      exit 0
+  $activeBuilds += @($found.build | Where-Object { $null -ne $_ })
+}
+
+# Stops the builds of older commits of this pull request. Called only once a build for HEAD_SHA exists, so
+# a failed queue request never leaves the pull request without any build. Best effort on purpose: the check
+# this run is responsible for is already queued, so a refused cancellation is a warning, not a red check.
+function Stop-SupersededBuilds {
+  if ($env:CANCEL_SUPERSEDED_BUILDS -ne 'true') { return }
+  try {
+    $superseded = @(& (Join-Path $PSScriptRoot 'Select-SupersededTeamCityBuild.ps1') -Builds $activeBuilds `
+      -PullRequestNumber $env:PR_NUMBER -HeadRef $env:HEAD_REF -HeadSha $env:HEAD_SHA `
+      -RunAttempt $env:GITHUB_RUN_ATTEMPT)
+  }
+  catch {
+    Write-Host "::warning::Could not select the superseded TeamCity builds: $($_.Exception.Message)"
+    return
+  }
+  $cancelBody = @{ comment = "Superseded by $env:HEAD_SHA"; readdIntoQueue = $false } | ConvertTo-Json
+  foreach ($build in $superseded) {
+    # A queued build can start between the lookup and this request, and it then lives under /builds.
+    $endpoints = if ($build.state -eq 'queued') { @('buildQueue', 'builds') } else { @('builds') }
+    $failure = $null
+    foreach ($endpoint in $endpoints) {
+      try {
+        $null = Invoke-RestMethod -Method Post -Uri "$env:TC_URL/app/rest/$endpoint/id:$($build.id)" `
+          -Headers $authHeaders -ContentType 'application/json' -Body $cancelBody -TimeoutSec 60
+        $failure = $null
+        break
+      }
+      catch {
+        $failure = $_.Exception.Message
+      }
     }
+    if ($null -eq $failure) {
+      Write-Host "Cancelled superseded build #$($build.id) (was $($build.state)): $($build.webUrl)"
+    }
+    else {
+      Write-Host "::warning::Could not cancel superseded TeamCity build #$($build.id): $failure"
+    }
+  }
+}
+
+foreach ($existingBuild in $activeBuilds) {
+  if (& $matchesThisRun $existingBuild) {
+    Write-Host "A build for this commit on $env:HEAD_REF is already $($existingBuild.state) (#$($existingBuild.id)): $($existingBuild.webUrl)"
+    Write-Host 'Not queueing a second one.'
+    Set-QueuedOutput 'true'
+    Stop-SupersededBuilds
+    exit 0
   }
 }
 
@@ -204,3 +252,4 @@ Set-QueuedOutput 'true'
 Write-Host "Queued TeamCity build #$($response.id) on BranchNameClio=$env:HEAD_REF"
 Write-Host "Build: $($response.webUrl)"
 Write-Host "TeamCity's Commit Status Publisher will post the result onto the PR head commit."
+Stop-SupersededBuilds
