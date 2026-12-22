@@ -66,6 +66,13 @@ internal static class E2ETimingProbe {
 
 	private static readonly ConcurrentDictionary<string, (int Count, long Milliseconds)> ToolCalls = new();
 
+	private static readonly ConcurrentDictionary<string, int> ServerIdentities = new();
+
+	/// <summary>Records which server answered the <c>initialize</c> handshake of a session.</summary>
+	/// <param name="identity">Server name and version.</param>
+	public static void RecordServerIdentity(string identity) =>
+		ServerIdentities.AddOrUpdate(identity, 1, (_, count) => count + 1);
+
 	/// <summary>
 	/// Renders the collected counters as a human-readable block plus TeamCity build statistics, so the
 	/// numbers are both visible in the build log and comparable across builds.
@@ -81,6 +88,9 @@ internal static class E2ETimingProbe {
 		long sessionDisposeMilliseconds = Interlocked.Read(ref _sessionDisposeMilliseconds);
 		StringBuilder report = new();
 		report.AppendLine("[e2e-timing] fixed arrange cost of this run");
+		foreach ((string identity, int count) in ServerIdentities.OrderByDescending(entry => entry.Value)) {
+			report.AppendLine($"[e2e-timing]   server under test: {identity} (sessions={count})");
+		}
 		report.AppendLine(Line("mcp server starts", sessionStarts, sessionStartMilliseconds));
 		report.AppendLine(Line("mcp server disposals", sessionDisposals, sessionDisposeMilliseconds));
 		long cliTotal = 0;

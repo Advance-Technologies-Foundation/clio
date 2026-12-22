@@ -21,6 +21,15 @@ internal sealed class McpE2ESettings {
 
 	public string? ClioProcessPath { get; set; }
 
+	/// <summary>Executable that replaces the stdio MCP server only; see <see cref="Mcp.ExternalMcpServer"/>.</summary>
+	public string? McpServerProcessPath { get; set; }
+
+	/// <summary>Zip with the replacement MCP server; see <see cref="Mcp.ExternalMcpServer"/>.</summary>
+	public string? McpServerArchiveUrl { get; set; }
+
+	/// <summary>Expected SHA-256 of <see cref="McpServerArchiveUrl"/>.</summary>
+	public string? McpServerArchiveSha256 { get; set; }
+
 	public Dictionary<string, string?> ProcessEnvironmentVariables { get; set; } = new();
 
 	/// <summary>

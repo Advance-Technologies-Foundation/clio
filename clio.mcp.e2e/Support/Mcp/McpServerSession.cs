@@ -64,7 +64,7 @@ internal sealed class McpServerSession : IAsyncDisposable {
 		CancellationToken cancellationToken,
 		Action<string>? standardErrorLines = null) {
 		SuppressCuratedKnowledgeBootstrap(settings);
-		ClioProcessDescriptor process = ClioExecutableResolver.Resolve(settings);
+		ClioProcessDescriptor process = ExternalMcpServer.Substitute(ClioExecutableResolver.Resolve(settings));
 		StdioClientTransport transport = new(new StdioClientTransportOptions {
 			Command = process.Command,
 			Arguments = [.. process.Arguments],
@@ -102,6 +102,7 @@ internal sealed class McpServerSession : IAsyncDisposable {
 			NullLoggerFactory.Instance,
 			cancellationToken);
 		E2ETimingProbe.RecordSessionStart(Stopwatch.GetElapsedTime(startedAt));
+		E2ETimingProbe.RecordServerIdentity($"{client.ServerInfo.Name} {client.ServerInfo.Version}");
 
 		return new McpServerSession(client, transport);
 	}

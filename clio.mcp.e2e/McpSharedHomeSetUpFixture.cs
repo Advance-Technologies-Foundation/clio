@@ -89,6 +89,8 @@ public sealed class McpSharedHomeSetUpFixture {
 		// Completing the MCP initialize handshake proves the child booted, which is when it resolves
 		// settings and performs the one-time create/migrate write against the shared home.
 		await using McpServerSession session = await McpServerSession.StartAsync(settings, startupCts.Token);
+		// After the clio session above: only clio migrates the shared settings, so it must be the one to boot first.
+		await ExternalMcpServer.PrepareAsync(settings, startupCts.Token);
 	}
 
 	[OneTimeTearDown]

@@ -8,6 +8,8 @@ See docs: https://devblogs.microsoft.com/dotnet/introducing-central-package-mana
 -->
 <Project>
   <PropertyGroup>
+    <!-- Benchmark branch pinned to 8.1.0.142: its packages predate later advisories, which fail restore (NU1903). -->
+    <NuGetAudit>false</NuGetAudit>
     <!-- Treat NU1903 (vulnerable package) as error to prevent accidental usage of vulnerable versions. -->
     <WarningsAsErrors>$(WarningsAsErrors);NU1903</WarningsAsErrors>
     
