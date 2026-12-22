@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
@@ -245,14 +246,14 @@ public sealed class McpToolInvokerRegistryTests {
 	// Two deliberately colliding tool types for the duplicate-name guard test below. They live in the
 	// TEST assembly, so the production catalog stays collision-free while the guard is still provable.
 	[McpServerToolType]
-	private static class DuplicateNameToolTypeA {
+	internal static class DuplicateNameToolTypeA {
 		[McpServerTool(Name = "zz-duplicate-name-tool", Destructive = false)]
 		[System.ComponentModel.Description("First declaration of a deliberately duplicated tool name.")]
 		public static string RunA() => "a";
 	}
 
 	[McpServerToolType]
-	private static class DuplicateNameToolTypeB {
+	internal static class DuplicateNameToolTypeB {
 		[McpServerTool(Name = "zz-duplicate-name-tool", Destructive = false)]
 		[System.ComponentModel.Description("Second declaration of a deliberately duplicated tool name.")]
 		public static string RunB() => "b";
@@ -359,5 +360,145 @@ public sealed class McpToolInvokerRegistryTests {
 		// Assert
 		result.Should().BeTrue(
 			because: "an unknown tool must be treated as destructive so the safe surface refuses it");
+	}
+
+	[McpServerToolType]
+	private static class UnannotatedToolType {
+		public const string ToolName = "zz-unannotated-tool";
+
+		[McpServerTool(Name = ToolName)]
+		public static string Run() => "ok";
+	}
+
+	[McpServerToolType]
+	private static class UnnamedToolType {
+		[McpServerTool]
+		public static string RunWithoutDeclaredName() => "ok";
+	}
+
+	private static McpToolInvokerRegistry BuildRegistryOver(params Type[] toolTypes) =>
+		new(Substitute.For<IServiceProvider>(), toolTypes, JsonSerializerOptions.Default);
+
+	[Test]
+	[Category("Unit")]
+	[Description("Answers names, hints and descriptions for the whole production catalog without building one tool: building all of them took about half of a worker process's time (ENG-111106).")]
+	public void MetadataQueries_ShouldBuildNoTool_OverFullCatalog() {
+		// Arrange
+		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
+
+		// Act
+		foreach (string toolName in registry.ToolNames) {
+			registry.IsDestructive(toolName);
+			registry.IsReadOnly(toolName);
+			registry.IsRetrySafe(toolName);
+			registry.TryGetDescription(toolName, out _);
+		}
+
+		// Assert
+		registry.ToolNames.Should().NotBeEmpty(because: "the production catalog contains MCP tools");
+		registry.BuiltToolCount.Should().Be(0,
+			because: "the attributes answer these questions, and a tool that declares no Name would have to be built to learn it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Builds only the requested tool and hands the same instance to every thread that asks for it.")]
+	public void TryGetTool_ShouldShareOneBuiltTool_WhenRequestedConcurrently() {
+		// Arrange
+		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
+		McpServerTool[] resolved = new McpServerTool[16];
+
+		// Act
+		Parallel.For(0, resolved.Length, index => {
+			registry.TryGetTool(ODataReadTool.ToolName, out resolved[index]);
+		});
+
+		// Assert
+		resolved.Should().NotContainNulls(because: "every caller asked for a registered tool");
+		resolved.Distinct().Should().ContainSingle(because: "all callers share one built tool");
+		registry.BuiltToolCount.Should().Be(1, because: "no other tool was requested");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The name, hints and description read from the attributes equal the ones the SDK publishes for every production tool.")]
+	public void MetadataQueries_ShouldMatchTheSdkBuiltTool_OverFullCatalog() {
+		// Arrange
+		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
+
+		// Act
+		var mismatches = registry.ToolNames
+			.Select(name => {
+				registry.TryGetTool(name, out McpServerTool tool);
+				registry.TryGetDescription(name, out string description);
+				Tool published = tool.ProtocolTool;
+				return (
+					Declared: (name, registry.IsReadOnly(name), registry.IsDestructive(name), registry.IsRetrySafe(name), description),
+					Published: (published.Name, published.Annotations?.ReadOnlyHint ?? false,
+						published.Annotations?.DestructiveHint ?? true,
+						McpReadDeadlineGate.IsRetrySafe(published.Name, published.Annotations),
+						published.Description ?? string.Empty));
+			})
+			.Where(pair => pair.Declared != pair.Published)
+			.ToArray();
+
+		// Assert
+		mismatches.Should().BeEmpty(
+			because: "the gates and the index must answer what the client sees in the tool's own annotations");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A tool that declares no hint is treated as destructive, write-capable and not retry-safe, and the SDK publishes no hint for it.")]
+	public void MetadataQueries_ShouldFailClosed_WhenToolDeclaresNoHints() {
+		// Arrange
+		McpToolInvokerRegistry registry = BuildRegistryOver(typeof(UnannotatedToolType));
+
+		// Act
+		bool isDestructive = registry.IsDestructive(UnannotatedToolType.ToolName);
+		bool isReadOnly = registry.IsReadOnly(UnannotatedToolType.ToolName);
+		bool isRetrySafe = registry.IsRetrySafe(UnannotatedToolType.ToolName);
+		bool hasDescription = registry.TryGetDescription(UnannotatedToolType.ToolName, out string description);
+		registry.TryGetTool(UnannotatedToolType.ToolName, out McpServerTool tool);
+
+		// Assert
+		isDestructive.Should().BeTrue(because: "an undeclared destructive hint means destructive");
+		isReadOnly.Should().BeFalse(because: "an undeclared read-only hint means write-capable");
+		isRetrySafe.Should().BeFalse(because: "a possibly destructive tool is never safe to retry");
+		hasDescription.Should().BeTrue(because: "the tool is registered even though it declares no description");
+		description.Should().BeEmpty(because: "the tool declares no description");
+		(tool.ProtocolTool.Annotations?.DestructiveHint).Should().BeNull(
+			because: "the fixture must stay a tool without hints for this test to mean anything");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Registers a tool whose attribute declares no Name under the name the SDK derives for it.")]
+	public void ToolNames_ShouldUseTheSdkDerivedName_WhenToolDeclaresNoName() {
+		// Arrange
+		McpToolInvokerRegistry registry = BuildRegistryOver(typeof(UnnamedToolType));
+
+		// Act
+		string toolName = registry.ToolNames.Single();
+		registry.TryGetTool(toolName, out McpServerTool tool);
+
+		// Assert
+		toolName.Should().NotBeNullOrWhiteSpace(because: "the SDK derives a name from the method");
+		tool.ProtocolTool.Name.Should().Be(toolName, because: "clio-run must reach the tool by the name clients see");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Reports an unknown tool as a miss with an empty description.")]
+	public void TryGetDescription_ShouldReturnMiss_WhenToolIsUnknown() {
+		// Arrange
+		McpToolInvokerRegistry registry = BuildRegistryOver(typeof(UnannotatedToolType));
+
+		// Act
+		bool found = registry.TryGetDescription("definitely-not-a-tool", out string description);
+
+		// Assert
+		found.Should().BeFalse(because: "no such tool is registered");
+		description.Should().BeEmpty(because: "an unknown tool has no description");
 	}
 }
