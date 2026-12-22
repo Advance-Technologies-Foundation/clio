@@ -15,7 +15,7 @@ namespace Clio.Tests.Command;
 /// <summary>
 /// APD-21135: whose saved layout of a list a page write leaves broken ("Column not found") or on the columns it
 /// replaced. The saved-settings shapes are the ones read from <c>SysProfileData</c> on a local Creatio on 20 Dec 2026;
-/// the rules are the ones the same stand's Freedom UI bundle applies. The page is a rehearsal's request list
+/// the rules are the ones the same stand's Freedom UI bundle applies. The page is a rehearsal's order list
 /// before and after its 0.00 fix, from the Accelerator project's page snapshots.
 /// </summary>
 [TestFixture]
@@ -25,40 +25,40 @@ public sealed class SavedListSettingsTests {
 
 	private const string SelectUrl = "http://sandbox/0/DataService/json/SyncReply/SelectQuery";
 
-	private static readonly ObjectColumns TradeRequestColumns = new(new HashSet<string>(StringComparer.Ordinal) {
-		"Id", "UsrName", "UsrBestBid", "UsrEquity", "UsrLeasingAgent", "CreatedOn"
+	private static readonly ObjectColumns OrderColumns = new(new HashSet<string>(StringComparer.Ordinal) {
+		"Id", "UsrName", "UsrAmount", "UsrDiscount", "UsrResponsible", "CreatedOn"
 	});
 
-	// The rehearsal of 20 Dec 2026: before the 0.00 fix the list showed the object's columns PDS_UsrBestBid
-	// and PDS_UsrEquity; the fix replaced them on the list with page attributes UsrBestBidShown and UsrEquityShown.
-	// The page still declares PDS_UsrBestBid and PDS_UsrEquity as row attributes.
+	// The rehearsal of 20 Dec 2026: before the 0.00 fix the list showed the object's columns PDS_UsrAmount
+	// and PDS_UsrDiscount; the fix replaced them on the list with page attributes UsrAmountShown and UsrDiscountShown.
+	// The page still declares PDS_UsrAmount and PDS_UsrDiscount as row attributes.
 	private static PageBundleInfo PageBefore() => Page(
 		"""
 		{"id":"1","code":"PDS_UsrName","path":"UsrName"},
-		{"id":"2","code":"PDS_UsrBestBid","path":"UsrBestBid"},
-		{"id":"3","code":"PDS_UsrEquity","path":"UsrEquity"},
-		{"id":"4","code":"PDS_UsrLeasingAgent","path":"UsrLeasingAgent"}
+		{"id":"2","code":"PDS_UsrAmount","path":"UsrAmount"},
+		{"id":"3","code":"PDS_UsrDiscount","path":"UsrDiscount"},
+		{"id":"4","code":"PDS_UsrResponsible","path":"UsrResponsible"}
 		""",
 		"""
 		"PDS_UsrName":{"modelConfig":{"path":"PDS.UsrName"}},
-		"PDS_UsrBestBid":{"modelConfig":{"path":"PDS.UsrBestBid"}},
-		"PDS_UsrEquity":{"modelConfig":{"path":"PDS.UsrEquity"}},
-		"PDS_UsrLeasingAgent":{"modelConfig":{"path":"PDS.UsrLeasingAgent"}}
+		"PDS_UsrAmount":{"modelConfig":{"path":"PDS.UsrAmount"}},
+		"PDS_UsrDiscount":{"modelConfig":{"path":"PDS.UsrDiscount"}},
+		"PDS_UsrResponsible":{"modelConfig":{"path":"PDS.UsrResponsible"}}
 		""");
 
 	private static PageBundleInfo PageAfter() => Page(
 		"""
 		{"id":"1","code":"PDS_UsrName","caption":"Name"},
-		{"id":"2","code":"UsrBestBidShown","caption":"Best bid"},
-		{"id":"3","code":"UsrEquityShown","caption":"Equity"},
-		{"id":"4","code":"PDS_UsrLeasingAgent","caption":"Leasing agent"}
+		{"id":"2","code":"UsrAmountShown","caption":"Amount"},
+		{"id":"3","code":"UsrDiscountShown","caption":"Discount"},
+		{"id":"4","code":"PDS_UsrResponsible","caption":"Responsible"}
 		""",
 		"""
 		"PDS_UsrName":{"modelConfig":{"path":"PDS.UsrName"}},
-		"PDS_UsrBestBid":{"modelConfig":{"path":"PDS.UsrBestBid"}},
-		"PDS_UsrEquity":{"modelConfig":{"path":"PDS.UsrEquity"}},
-		"UsrBestBidShown":{},"UsrEquityShown":{},
-		"PDS_UsrLeasingAgent":{"modelConfig":{"path":"PDS.UsrLeasingAgent"}}
+		"PDS_UsrAmount":{"modelConfig":{"path":"PDS.UsrAmount"}},
+		"PDS_UsrDiscount":{"modelConfig":{"path":"PDS.UsrDiscount"}},
+		"UsrAmountShown":{},"UsrDiscountShown":{},
+		"PDS_UsrResponsible":{"modelConfig":{"path":"PDS.UsrResponsible"}}
 		""");
 
 	private static PageBundleInfo Page(string columns, string itemAttributes) => new() {
@@ -75,7 +75,7 @@ public sealed class SavedListSettingsTests {
 			}}},"ItemsSorting":{}}}
 			""")!.AsObject(),
 		ModelConfig = JsonNode.Parse("""
-			{"dataSources":{"PDS":{"type":"crt.EntityDataSource","config":{"entitySchemaName":"UsrTradeRequest"}}}}
+			{"dataSources":{"PDS":{"type":"crt.EntityDataSource","config":{"entitySchemaName":"UsrOrder"}}}}
 			""")!.AsObject()
 	};
 
@@ -84,9 +84,9 @@ public sealed class SavedListSettingsTests {
 	private const string SupervisorBeforeTheFix = """
 		{"name":"","schema":{"viewConfigDiff":[{"operation":"merge","name":"DataTable","values":{"columns":[
 		  {"id":"1","code":"PDS_UsrName","path":"UsrName","width":200},
-		  {"id":"2","code":"PDS_UsrBestBid","path":"UsrBestBid","width":120},
-		  {"id":"4","code":"PDS_UsrLeasingAgent","path":"UsrLeasingAgent","width":150}]}}],
-		 "viewModelConfig":{"attributes":{"ItemsSorting":{"value":[{"direction":"desc","columnName":"UsrBestBid"}]}}},
+		  {"id":"2","code":"PDS_UsrAmount","path":"UsrAmount","width":120},
+		  {"id":"4","code":"PDS_UsrResponsible","path":"UsrResponsible","width":150}]}}],
+		 "viewModelConfig":{"attributes":{"ItemsSorting":{"value":[{"direction":"desc","columnName":"UsrAmount"}]}}},
 		 "modelConfig":{}}}
 		""";
 
@@ -98,7 +98,7 @@ public sealed class SavedListSettingsTests {
 		  "columns":[
 		   {"modelMetadata":{"name":"Id","path":"Id"}},
 		   {"viewMetadata":{"id":"1","code":"PDS_UsrName"},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
-		   {"viewMetadata":{"id":"3","code":"PDS_UsrEquity"},"modelMetadata":{"type":"default","path":"UsrEquity","name":"UsrEquity"}}]}}}}],
+		   {"viewMetadata":{"id":"3","code":"PDS_UsrDiscount"},"modelMetadata":{"type":"default","path":"UsrDiscount","name":"UsrDiscount"}}]}}}}],
 		 "viewModelConfig":{},"modelConfig":{}}}
 		""";
 
@@ -116,7 +116,7 @@ public sealed class SavedListSettingsTests {
 
 	private static SavedListSettingsReport Analyze(params SavedPageSettingsRow[] rows) =>
 		SavedListSettingsAnalyzer.Analyze(new SavedPageSettingsRead(rows, null), PageBefore(), null, PageAfter(),
-			_ => TradeRequestColumns);
+			_ => OrderColumns);
 
 	// The older shape with the owner's own row attributes in its saved view model, as a saved lookup list keeps them
 	// (Schema__BaseLookupPageTemplate__Tag on the local stand, 21 Dec 2026).
@@ -134,7 +134,7 @@ public sealed class SavedListSettingsTests {
 		""";
 
 	[Test]
-	[Description("The rehearsal's case: Supervisor's layout, saved before the 0.00 fix, keeps PDS_UsrBestBid, which the fix replaced on the list with UsrBestBidShown. The page still builds that column, so it is not broken: Supervisor keeps the old column and misses the new one.")]
+	[Description("The rehearsal's case: Supervisor's layout, saved before the 0.00 fix, keeps PDS_UsrAmount, which the fix replaced on the list with UsrAmountShown. The page still builds that column, so it is not broken: Supervisor keeps the old column and misses the new one.")]
 	public void Analyze_ShouldPutTheRehearsalReplaceInReplaced() {
 		// Act
 		SavedListSettingsReport report = Analyze(new SavedPageSettingsRow("Supervisor", false, SupervisorBeforeTheFix));
@@ -142,10 +142,10 @@ public sealed class SavedListSettingsTests {
 		// Assert
 		report.Should().NotBeNull(because: "Supervisor's layout keeps a column this save took off the list");
 		report.Replaced.Should().ContainSingle(because: "one owner and one list are affected").Which.Should().BeEquivalentTo(
-			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrBestBid"]),
+			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrAmount"]),
 			because: "the column was on the list before this save and is not after it");
 		report.Broken.Should().BeNull(
-			because: "the page still declares PDS_UsrBestBid as a row attribute and UsrBestBid is still a column of the object");
+			because: "the page still declares PDS_UsrAmount as a row attribute and UsrAmount is still a column of the object");
 		report.Note.Should().Be(string.Join(" ", SavedListSettingsAnalyzer.ReplacedNote,
 			SavedListSettingsAnalyzer.FixNote, SavedListSettingsAnalyzer.NobodyChangedNote),
 			because: "a report with only replaced owners explains replaced, the fix and that nothing was changed");
@@ -164,9 +164,9 @@ public sealed class SavedListSettingsTests {
 		SavedListSettingsReport report = Analyze(new SavedPageSettingsRow("All employees", true, AllEmployeesBeforeTheFix));
 
 		// Assert
-		report.Replaced.Should().ContainSingle(because: "the role's defaults keep PDS_UsrEquity, which this save replaced")
+		report.Replaced.Should().ContainSingle(because: "the role's defaults keep PDS_UsrDiscount, which this save replaced")
 			.Which.Should().BeEquivalentTo(
-				new SavedListSettingsOwner("All employees", "role", "DataTable", ["PDS_UsrEquity"]),
+				new SavedListSettingsOwner("All employees", "role", "DataTable", ["PDS_UsrDiscount"]),
 				because: "a role is named as a role, with the replaced column's code");
 		report.Broken.Should().BeNull(because: "Id is the primary column the stand saves without a code, not a list column");
 	}
@@ -183,12 +183,12 @@ public sealed class SavedListSettingsTests {
 	}
 
 	[Test]
-	[Description("An aggregated column a user added (\"Number of activities\") is saved on a backward reference, [Activity:UsrTradeRequest].Id, which the browser builds; it is in neither list, even though no object column is named [Activity:UsrTradeRequest].")]
+	[Description("An aggregated column a user added (\"Number of activities\") is saved on a backward reference, [Activity:UsrOrder].Id, which the browser builds; it is in neither list, even though no object column is named [Activity:UsrOrder].")]
 	public void Analyze_ShouldNameNobody_ForAnAggregatedColumnAUserAdded() {
 		// Arrange
 		string layout = DesignSettings("""
 			{"viewMetadata":{"id":"9","code":"NumberOfActivities"},
-			 "modelMetadata":{"type":"aggregation","name":"NumberOfActivities","path":"[Activity:UsrTradeRequest].Id",
+			 "modelMetadata":{"type":"aggregation","name":"NumberOfActivities","path":"[Activity:UsrOrder].Id",
 			  "aggregationConfig":{"aggregationFunction":"Count"}}}
 			""");
 
@@ -205,7 +205,7 @@ public sealed class SavedListSettingsTests {
 		// Arrange
 		string layout = DesignSettings(
 			"""{"viewMetadata":{"id":"7","code":"PDS_UsrOldPrice"},"modelMetadata":{"type":"default","path":"UsrOldPrice","name":"UsrOldPrice"}}""",
-			"""{"viewMetadata":{"id":"8","code":"UsrBidText"}}""",
+			"""{"viewMetadata":{"id":"8","code":"UsrAmountText"}}""",
 			UserAddedCreatedOn);
 
 		// Act
@@ -213,9 +213,9 @@ public sealed class SavedListSettingsTests {
 
 		// Assert
 		report.Broken.Should().ContainSingle(because: "one owner and one list are affected").Which.Should().BeEquivalentTo(
-			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrOldPrice", "UsrBidText"]),
+			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrOldPrice", "UsrAmountText"]),
 			options => options.WithStrictOrdering(),
-			because: "UsrOldPrice is no longer an object column and UsrBidText has no row attribute, while CreatedOn is built from its path");
+			because: "UsrOldPrice is no longer an object column and UsrAmountText has no row attribute, while CreatedOn is built from its path");
 		report.Replaced.Should().BeNull(because: "neither column was on the list before this save");
 		report.Note.Should().Be(string.Join(" ", SavedListSettingsAnalyzer.BrokenNote,
 			SavedListSettingsAnalyzer.FixNote, SavedListSettingsAnalyzer.NobodyChangedNote),
@@ -234,8 +234,8 @@ public sealed class SavedListSettingsTests {
 	public void Analyze_ShouldPutAnOlderShapeColumnThePageNoLongerDeclaresInBroken() {
 		// Arrange
 		string layout = SupervisorBeforeTheFix.Replace(
-			"""{"id":"4","code":"PDS_UsrLeasingAgent","path":"UsrLeasingAgent","width":150}""",
-			"""{"id":"4","code":"PDS_UsrLeasingAgent","path":"UsrLeasingAgent","width":150},{"id":"9","code":"PDS_CreatedOn","path":"CreatedOn","width":90}""");
+			"""{"id":"4","code":"PDS_UsrResponsible","path":"UsrResponsible","width":150}""",
+			"""{"id":"4","code":"PDS_UsrResponsible","path":"UsrResponsible","width":150},{"id":"9","code":"PDS_CreatedOn","path":"CreatedOn","width":90}""");
 
 		// Act
 		SavedListSettingsReport report = Analyze(new SavedPageSettingsRow("Supervisor", false, layout));
@@ -245,8 +245,8 @@ public sealed class SavedListSettingsTests {
 			.Which.Should().BeEquivalentTo(
 				new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_CreatedOn"]),
 				because: "the page declares no PDS_CreatedOn and the older shape's own path builds none, although CreatedOn is an object column");
-		report.Replaced.Should().ContainSingle(because: "the same layout still keeps the replaced PDS_UsrBestBid")
-			.Which.Columns.Should().Equal(["PDS_UsrBestBid"], because: "broken and replaced are told apart per column");
+		report.Replaced.Should().ContainSingle(because: "the same layout still keeps the replaced PDS_UsrAmount")
+			.Which.Columns.Should().Equal(["PDS_UsrAmount"], because: "broken and replaced are told apart per column");
 	}
 
 	[Test]
@@ -295,7 +295,7 @@ public sealed class SavedListSettingsTests {
 
 		// Act
 		SavedListSettingsReport known = SavedListSettingsAnalyzer.Analyze(read, PageBefore(), null, PageAfter(),
-			_ => TradeRequestColumns);
+			_ => OrderColumns);
 		SavedListSettingsReport unknown = SavedListSettingsAnalyzer.Analyze(read, PageBefore(), null, PageAfter(),
 			_ => null);
 
@@ -316,14 +316,14 @@ public sealed class SavedListSettingsTests {
 
 		// Assert
 		report.Replaced.Should().ContainSingle(because: "one owner is named once per list")
-			.Which.Columns.Should().Equal(["PDS_UsrEquity", "PDS_UsrBestBid"], because: "both rows' columns are merged");
+			.Which.Columns.Should().Equal(["PDS_UsrDiscount", "PDS_UsrAmount"], because: "both rows' columns are merged");
 	}
 
 	[Test]
 	[Description("Saved layouts that match the page, unreadable rows and a list that is gone from the page give no report.")]
 	public void Analyze_ShouldReportNothing_WhenNoSavedLayoutIsBrokenOrReplaced() {
 		// Arrange
-		string current = DesignSettings("""{"viewMetadata":{"id":"2","code":"UsrBestBidShown"}}""");
+		string current = DesignSettings("""{"viewMetadata":{"id":"2","code":"UsrAmountShown"}}""");
 		string goneList = SupervisorBeforeTheFix.Replace("\"name\":\"DataTable\"", "\"name\":\"OldBidsList\"")
 			.Replace("\"ItemsSorting\"", "\"OldBidsSorting\"");
 
@@ -345,7 +345,7 @@ public sealed class SavedListSettingsTests {
 		// Arrange
 		string layout = DesignSettings(
 			"""{"viewMetadata":{"id":"7","code":"PDS_UsrOldPrice"},"modelMetadata":{"type":"default","path":"UsrOldPrice","name":"UsrOldPrice"}}""",
-			"""{"viewMetadata":{"id":"8","code":"UsrBidText"}}""");
+			"""{"viewMetadata":{"id":"8","code":"UsrAmountText"}}""");
 
 		// Act
 		SavedListSettingsReport report = SavedListSettingsAnalyzer.Analyze(
@@ -354,7 +354,7 @@ public sealed class SavedListSettingsTests {
 
 		// Assert
 		report.Broken.Should().ContainSingle(because: "one owner has a column the list cannot show")
-			.Which.Columns.Should().Equal(["UsrBidText"],
+			.Which.Columns.Should().Equal(["UsrAmountText"],
 				because: "a column without a row attribute is broken whatever the object has, and one with its own path is not judged");
 	}
 
@@ -362,21 +362,21 @@ public sealed class SavedListSettingsTests {
 	[Description("Review of 71c6919: without the page as it was before the save, a report that names somebody says why the comparison was skipped, and a check that would name nobody gives no report.")]
 	public void Analyze_ShouldSayWhy_WhenThePageBeforeTheSaveIsUnknown() {
 		// Arrange
-		string brokenLayout = DesignSettings("""{"viewMetadata":{"id":"8","code":"UsrBidText"}}""");
+		string brokenLayout = DesignSettings("""{"viewMetadata":{"id":"8","code":"UsrAmountText"}}""");
 
 		// Act
 		SavedListSettingsReport nobody = SavedListSettingsAnalyzer.Analyze(
 			new SavedPageSettingsRead([new SavedPageSettingsRow("Supervisor", false, SupervisorBeforeTheFix)], null),
-			null, "timeout", PageAfter(), _ => TradeRequestColumns);
+			null, "timeout", PageAfter(), _ => OrderColumns);
 		SavedListSettingsReport somebody = SavedListSettingsAnalyzer.Analyze(
 			new SavedPageSettingsRead([new SavedPageSettingsRow("Supervisor", false, brokenLayout)], null),
-			null, "timeout", PageAfter(), _ => TradeRequestColumns);
+			null, "timeout", PageAfter(), _ => OrderColumns);
 
 		// Assert
 		nobody.Should().BeNull(
 			because: "the answer has no saved-list-settings field when it would name nobody; the probe puts the reason in warnings");
 		somebody.Broken.Should().ContainSingle(because: "a broken column is found without the page before the save")
-			.Which.Columns.Should().Equal(["UsrBidText"], because: "UsrBidText has no row attribute");
+			.Which.Columns.Should().Equal(["UsrAmountText"], because: "UsrAmountText has no row attribute");
 		somebody.Replaced.Should().BeNull(because: "replaced needs the page before the save");
 		somebody.Note.Should().Be(string.Join(" ", SavedListSettingsAnalyzer.BrokenNote, SavedListSettingsAnalyzer.FixNote,
 			NotComparedTimeout, SavedListSettingsAnalyzer.NobodyChangedNote),
@@ -397,10 +397,10 @@ public sealed class SavedListSettingsTests {
 
 		// Act
 		SavedListSettingsReport replacedReport = SavedListSettingsAnalyzer.Analyze(replaced, PageBefore(), null,
-			PageAfter(), _ => TradeRequestColumns);
+			PageAfter(), _ => OrderColumns);
 		SavedListSettingsReport uncheckedReport = SavedListSettingsAnalyzer.Analyze(uncheckedOwner, null, null, null, _ => null);
 		SavedListSettingsOutcome nobodyOutcome = SavedListSettingsProbe.After(
-			SavedListSettingsProbe.Before(() => nobody, PageBefore), PageAfter, _ => TradeRequestColumns);
+			SavedListSettingsProbe.Before(() => nobody, PageBefore), PageAfter, _ => OrderColumns);
 
 		// Assert
 		replacedReport.Note.Should().Contain(SavedListSettingsAnalyzer.TruncatedNote,
@@ -465,7 +465,7 @@ public sealed class SavedListSettingsTests {
 				""");
 
 		// Act
-		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrTradeRequest_ListPage");
+		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrOrder_ListPage");
 
 		// Assert
 		read.ObjectDataFailure.Should().BeNull(because: "the site answered the select with ObjectData");
@@ -479,7 +479,7 @@ public sealed class SavedListSettingsTests {
 		read.IsTruncated.Should().BeFalse(because: "every row was read");
 		string body = (string)client.ReceivedCalls().Single().GetArguments()[1];
 		body.Should().Contain("\"SysProfileData\"", because: "the saved settings live in SysProfileData")
-			.And.Contain("Schema__UsrTradeRequest_ListPage", because: "Freedom UI keys them by Schema__ and the page name")
+			.And.Contain("Schema__UsrOrder_ListPage", because: "Freedom UI keys them by Schema__ and the page name")
 			.And.Contain("\"ObjectData\"", because: "the saved diff is what gets compared");
 	}
 
@@ -496,7 +496,7 @@ public sealed class SavedListSettingsTests {
 			.Returns("""{"success":true,"rows":[{"SysUserName":"Supervisor","SysUserType":4}]}""");
 
 		// Act
-		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrTradeRequest_ListPage");
+		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrOrder_ListPage");
 
 		// Assert
 		read.Rows.Should().Equal([new SavedPageSettingsRow("Supervisor", false, null)],
@@ -517,7 +517,7 @@ public sealed class SavedListSettingsTests {
 			.Returns($"{{\"success\":true,\"rows\":[{rows}]}}");
 
 		// Act
-		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrTradeRequest_ListPage");
+		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrOrder_ListPage");
 
 		// Assert
 		read.IsTruncated.Should().Be(truncated, because: "a cut-off read must never pass for a complete one");
@@ -547,11 +547,11 @@ public sealed class SavedListSettingsTests {
 		SavedListSettingsCheck check = SavedListSettingsProbe.Before(
 			() => new SavedPageSettingsRead([new SavedPageSettingsRow("Supervisor", false, SupervisorBeforeTheFix)], null),
 			PageBefore);
-		SavedListSettingsOutcome outcome = SavedListSettingsProbe.After(check, PageAfter, _ => TradeRequestColumns);
+		SavedListSettingsOutcome outcome = SavedListSettingsProbe.After(check, PageAfter, _ => OrderColumns);
 
 		// Assert
 		outcome.Report.Replaced.Should().ContainSingle(because: "Supervisor keeps the replaced column")
-			.Which.Columns.Should().Equal(["PDS_UsrBestBid"], because: "it was on the list before the save and is not after it");
+			.Which.Columns.Should().Equal(["PDS_UsrAmount"], because: "it was on the list before the save and is not after it");
 		outcome.Warning.Should().BeNull(because: "every read worked");
 	}
 
@@ -566,12 +566,12 @@ public sealed class SavedListSettingsTests {
 		SavedListSettingsOutcome failedRead = SavedListSettingsProbe.After(
 			SavedListSettingsProbe.Before(() => throw new InvalidOperationException("401 for http://u:secret@sandbox"),
 				PageBefore),
-			PageAfter, _ => TradeRequestColumns);
+			PageAfter, _ => OrderColumns);
 		SavedListSettingsOutcome unreadAfter = SavedListSettingsProbe.After(
-			SavedListSettingsProbe.Before(() => supervisor, PageBefore), () => null, _ => TradeRequestColumns);
+			SavedListSettingsProbe.Before(() => supervisor, PageBefore), () => null, _ => OrderColumns);
 		SavedListSettingsOutcome unreadBefore = SavedListSettingsProbe.After(
 			SavedListSettingsProbe.Before(() => supervisor, () => throw new InvalidOperationException("timeout")),
-			PageAfter, _ => TradeRequestColumns);
+			PageAfter, _ => OrderColumns);
 
 		// Assert
 		failedRead.Report.Should().BeNull(because: "a check whose select failed names nobody");

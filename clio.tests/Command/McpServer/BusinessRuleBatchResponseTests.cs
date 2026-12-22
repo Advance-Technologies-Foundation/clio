@@ -75,7 +75,7 @@ public sealed class BusinessRuleBatchResponseTests {
 	public void From_Should_Answer_Zero_Unverified_When_The_Only_Rule_Was_Refused_Before_The_Save() {
 		// Act
 		string json = JsonSerializer.Serialize(BusinessRuleBatchResponse.From(
-			[new BusinessRuleBatchItemResult("", false, null, "rule.caption is required.")], "create", "UsrTradeRequest"));
+			[new BusinessRuleBatchItemResult("", false, null, "rule.caption is required.")], "create", "UsrOrder"));
 
 		// Assert
 		json.Should().StartWith("{\"succeeded\":0,\"failed\":1,\"unverified\":0,",
