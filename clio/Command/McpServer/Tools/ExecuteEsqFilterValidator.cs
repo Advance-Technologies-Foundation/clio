@@ -99,7 +99,7 @@ internal static class ExecuteEsqFilterValidator {
 	internal static string? Validate(JsonElement query, out IReadOnlyList<string> warnings) {
 		warnings = [];
 		if (query.ValueKind != JsonValueKind.Object
-			|| !TryGetMember(query, "filters", out JsonElement filters)
+			|| !EsqFilterMembers.TryGet(query, "filters", out JsonElement filters)
 			|| filters.ValueKind == JsonValueKind.Null) {
 			return null;
 		}
@@ -116,13 +116,13 @@ internal static class ExecuteEsqFilterValidator {
 		if (filter.ValueKind != JsonValueKind.Object) {
 			return $"'{path}' must be a filter object, not {JsonKindDescription.Of(filter)}.";
 		}
-		if (TryGetMember(filter, EsqFilterMembers.IsEnabled, out JsonElement enabled) && IsFalse(enabled)) {
+		if (EsqFilterMembers.IsDisabled(filter)) {
 			// The server skips a disabled filter entirely, so its shape cannot break the query.
 			return null;
 		}
-		bool hasItems = TryGetMember(filter, EsqFilterMembers.Items, out JsonElement items) && items.ValueKind != JsonValueKind.Null;
-		bool looksLikeComparison = TryGetMember(filter, EsqFilterMembers.LeftExpression, out _);
-		if (!TryGetMember(filter, EsqFilterMembers.FilterType, out JsonElement kindElement) || kindElement.ValueKind == JsonValueKind.Null) {
+		bool hasItems = EsqFilterMembers.TryGet(filter, EsqFilterMembers.Items, out JsonElement items) && items.ValueKind != JsonValueKind.Null;
+		bool looksLikeComparison = EsqFilterMembers.TryGet(filter, EsqFilterMembers.LeftExpression, out _);
+		if (!EsqFilterMembers.TryGet(filter, EsqFilterMembers.FilterType, out JsonElement kindElement) || kindElement.ValueKind == JsonValueKind.Null) {
 			return $"'{path}' has no 'filterType'; {MissingKindAdvice(hasItems, looksLikeComparison)}";
 		}
 		if (!TryReadKind(kindElement, out int kind)) {
@@ -184,7 +184,7 @@ internal static class ExecuteEsqFilterValidator {
 	// A group is built from its items only (CreateFilterGroupFilter), so comparison members next to them are dropped.
 	private static string? IgnoredComparisonWarning(JsonElement group, string path) {
 		List<string> carried = ComparisonMembers
-			.Where(member => TryGetMember(group, member, out JsonElement value) && CarriesComparison(value))
+			.Where(member => EsqFilterMembers.TryGet(group, member, out JsonElement value) && CarriesComparison(value))
 			.ToList();
 		if (carried.Count == 0) {
 			return null;
@@ -217,19 +217,19 @@ internal static class ExecuteEsqFilterValidator {
 
 	private static string? CheckLeaf(JsonElement filter, int kind, string path, List<string> warnings) {
 		List<string> missing = RequiredMembers[kind]
-			.Where(member => !TryGetMember(filter, member, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+			.Where(member => !EsqFilterMembers.TryGet(filter, member, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
 			.Select(member => $"'{member}'")
 			.ToList();
 		if (missing.Count > 0) {
 			return $"'{path}' is a filter of kind {kind} but has no {string.Join(", ", missing)}.";
 		}
 		if (EsqFilterKinds.Leaves.GetValueOrDefault(kind) is { TakesRightExpressions: true }
-			&& TryGetMember(filter, EsqFilterMembers.RightExpressions, out JsonElement right)
+			&& EsqFilterMembers.TryGet(filter, EsqFilterMembers.RightExpressions, out JsonElement right)
 			&& !EsqFilterKinds.IsNonEmptyArray(right)) {
 			return $"'{path}.rightExpressions' must be a non-empty array of expressions, not {JsonKindDescription.Of(right)}.";
 		}
 		if ((kind is EsqFilterCodes.ExistsFilter or SegmentFilter)
-			&& TryGetMember(filter, EsqFilterMembers.SubFilters, out JsonElement subFilters)
+			&& EsqFilterMembers.TryGet(filter, EsqFilterMembers.SubFilters, out JsonElement subFilters)
 			&& subFilters.ValueKind != JsonValueKind.Null) {
 			return CheckFilter(subFilters, $"{path}.subFilters", warnings);
 		}
@@ -253,27 +253,6 @@ internal static class ExecuteEsqFilterValidator {
 	}
 
 	private static bool IsKnownKind(int kind) => kind == FilterGroup || RequiredMembers.ContainsKey(kind);
-
-	// A disabled filter is skipped by the server; text and 0 are read as false too, so the check never refuses a
-	// filter a lenient binder would skip.
-	private static bool IsFalse(JsonElement value) => value.ValueKind switch {
-		JsonValueKind.False => true,
-		JsonValueKind.String => bool.TryParse(value.GetString(), out bool flag) && !flag,
-		JsonValueKind.Number => value.TryGetInt32(out int number) && number == 0,
-		_ => false
-	};
-
-	// Case-insensitive, and the LAST match wins, as a last-wins reader keeps a member sent twice.
-	private static bool TryGetMember(JsonElement element, string name, out JsonElement value) {
-		bool found = false;
-		value = default;
-		foreach (JsonProperty property in element.EnumerateObject()
-					.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))) {
-			value = property.Value;
-			found = true;
-		}
-		return found;
-	}
 
 	private static string Render(JsonElement value) => value.ValueKind switch {
 		// Capped like a key: a JSON number cannot forge a line, but its length is the caller's.

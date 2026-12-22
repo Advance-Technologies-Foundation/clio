@@ -84,6 +84,26 @@ public sealed class EsqFilterSemanticValidatorTests {
 			because: "the backward link column must exist on the child schema");
 	}
 
+	[TestCase("", TestName = "Column expression without expressionType")]
+	[TestCase("\"expressionType\": \"0\", ", TestName = "Column expression with expressionType written as text")]
+	[Description("A left expression whose expressionType is missing or written as text is still read as a column, so a column that does not resolve is reported.")]
+	public void Validate_Should_Check_A_Column_Whose_ExpressionType_Is_Missing_Or_Text(string expressionType) {
+		// Arrange
+		EsqFilterGroupNode group = Read($$"""
+			{ "filterType": 6, "logicalOperation": 0, "items": {
+				"typo": { "filterType": 2, "comparisonType": 2, "leftExpression": { {{expressionType}}"columnPath": "Nmae" } }
+			} }
+			""");
+
+		// Act
+		EsqFilterFindings findings = CreateValidator().Validate(group, "Account");
+
+		// Assert
+		findings.Errors.Should().ContainSingle(because: "the server's binder reads such an expression as a schema column")
+			.Which.Should().Contain("'Nmae' was not found on schema 'Account'",
+				because: "the column is checked as for any column expression");
+	}
+
 	[Test]
 	[Description("Operator/type, macro/type, lookup and boolean value mismatches are reported as errors.")]
 	public void Validate_Should_Report_Values_That_Do_Not_Fit_The_Column() {

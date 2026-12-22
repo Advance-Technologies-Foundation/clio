@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 
@@ -9,7 +10,8 @@ internal sealed record EsqFilterRead(EsqFilterGroupNode? Group, IReadOnlyList<Es
 // A node the runtime cannot build is named in ShapeErrors: a group item or subFilters that is not an object, a group
 // item with no filterType or with a whole-number filterType that is no filter kind, a leaf that lacks what its kind
 // needs (EsqFilterKinds). Disabled nodes, and subFilters outside an exists filter or a sub-query, are skipped: the
-// runtime ignores them.
+// runtime ignores them. Members are read as leniently as the server's binder may read them (EsqFilterMembers.TryGet),
+// and a required expression needs only to be an object.
 internal static class EsqFilterReader {
 
 	private static readonly string[] SingleRightExpressionMembers = [
@@ -23,7 +25,7 @@ internal static class EsqFilterReader {
 	}
 
 	private static EsqFilterGroupNode? ReadGroup(JsonElement element, string path, List<EsqFilterShapeError> errors) {
-		if (element.ValueKind != JsonValueKind.Object || IsDisabled(element)) {
+		if (element.ValueKind != JsonValueKind.Object || EsqFilterMembers.IsDisabled(element)) {
 			return null;
 		}
 		JsonElement items = ReadMember(element, EsqFilterMembers.Items);
@@ -47,7 +49,7 @@ internal static class EsqFilterReader {
 			errors.Add(new EsqFilterShapeError(path, $"a filter needs to be an object, got {JsonKindDescription.Of(element)}"));
 			return null;
 		}
-		if (IsDisabled(element)) {
+		if (EsqFilterMembers.IsDisabled(element)) {
 			return null;
 		}
 		JsonElement filterTypeValue = ReadMember(element, EsqFilterMembers.FilterType);
@@ -57,7 +59,7 @@ internal static class EsqFilterReader {
 		}
 		int? filterType = ReadInt(element, EsqFilterMembers.FilterType);
 		if (filterType is null) {
-			// "4" or 4.0 is left alone: System.Text.Json reads no Int32 from it, but the JavaScript runtime may read a kind.
+			// "4" or 4.0 is left alone: System.Text.Json reads no Int32 from it, but the server's binder may read a kind.
 			return null;
 		}
 		if (filterType is not (>= EsqFilterCodes.CompareFilter and <= EsqFilterCodes.SegmentFilter)) {
@@ -92,12 +94,11 @@ internal static class EsqFilterReader {
 	private static EsqExpressionNode? ReadExpressionMember(JsonElement leaf, string member, string path,
 		EsqFilterKind? kind, List<EsqFilterShapeError> errors) {
 		JsonElement value = ReadMember(leaf, member);
-		EsqExpressionNode? node = ReadExpression(value, $"{path}.{member}", errors);
-		if (node is null && kind is not null && kind.RequiredExpressions.Contains(member)) {
+		if (value.ValueKind != JsonValueKind.Object && kind is not null && kind.RequiredExpressions.Contains(member)) {
 			errors.Add(new EsqFilterShapeError(path,
-				$"{kind.Label} needs '{member}' as an expression object, got {DescribeExpression(value)}"));
+				$"{kind.Label} needs '{member}' as an expression object, got {JsonKindDescription.Of(value)}"));
 		}
-		return node;
+		return ReadExpression(value, $"{path}.{member}", errors);
 	}
 
 	private static List<EsqExpressionNode> ReadRightExpressions(JsonElement leaf, string path, EsqFilterKind? kind,
@@ -114,7 +115,7 @@ internal static class EsqFilterReader {
 				index++;
 			}
 		}
-		if (kind is { TakesRightExpressions: true } && DescribeBrokenRightExpressions(values, nodes.Count) is { } got) {
+		if (kind is { TakesRightExpressions: true } && DescribeBrokenRightExpressions(values) is { } got) {
 			errors.Add(new EsqFilterShapeError(path,
 				$"{kind.Label} needs 'rightExpressions' as a non-empty array of expressions, got {got}"));
 		}
@@ -125,7 +126,7 @@ internal static class EsqFilterReader {
 		if (element.ValueKind != JsonValueKind.Object) {
 			return null;
 		}
-		int? expressionType = ReadInt(element, "expressionType");
+		int? expressionType = ReadExpressionType(element);
 		if (expressionType is null) {
 			return null;
 		}
@@ -155,25 +156,30 @@ internal static class EsqFilterReader {
 		return ReadGroup(subFilters, $"{path}.subFilters", errors);
 	}
 
-	private static string? DescribeBrokenRightExpressions(JsonElement values, int expressionCount) {
+	private static string? DescribeBrokenRightExpressions(JsonElement values) {
 		if (!EsqFilterKinds.IsNonEmptyArray(values)) {
 			return JsonKindDescription.Of(values);
 		}
-		return values.GetArrayLength() == expressionCount
+		return values.EnumerateArray().All(value => value.ValueKind == JsonValueKind.Object)
 			? null
 			: "an array holding a value that is not an expression object";
 	}
 
-	private static string DescribeExpression(JsonElement value) =>
-		value.ValueKind == JsonValueKind.Object
-			? "an object without a numeric 'expressionType'"
-			: JsonKindDescription.Of(value);
-
-	private static bool IsDisabled(JsonElement element) =>
-		ReadMember(element, EsqFilterMembers.IsEnabled).ValueKind == JsonValueKind.False;
+	// As the binder may read it: a missing expressionType stays at its default, a schema column, so the column is still
+	// checked; one written as text is read as its number.
+	private static int? ReadExpressionType(JsonElement expression) {
+		JsonElement value = ReadMember(expression, "expressionType");
+		return value.ValueKind switch {
+			JsonValueKind.Undefined => EsqFilterCodes.SchemaColumnExpression,
+			JsonValueKind.String => int.TryParse(value.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+				? number
+				: null,
+			_ => ReadInt(expression, "expressionType")
+		};
+	}
 
 	private static JsonElement ReadMember(JsonElement element, string name) =>
-		element.TryGetProperty(name, out JsonElement value) ? value : default;
+		EsqFilterMembers.TryGet(element, name, out JsonElement value) ? value : default;
 
 	private static int? ReadInt(JsonElement element, string property) =>
 		ReadMember(element, property) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt32(out int number)

@@ -1,20 +1,21 @@
 ---
-description: A widget's stored In filter (filterType 4) whose rightExpressions is a keyed map saves fine and the metric silently shows 0; DataService SelectQuery fails on the same tree
+description: A widget's stored In filter (filterType 4) whose rightExpressions is a keyed map saves fine, but the widget sends the stored tree to DataService SelectQuery as is, and the server cannot build it
 applies-to:
   - clio/Command/Filters/EsqFilterReader.cs
   - clio/Command/Filters/EsqFilterTree.cs
   - clio/Command/McpServer/Tools/ExecuteEsqFilterValidator.cs
 ticket: ENG-110748
-date: 2026-12-21
+date: 2026-12-22
 ---
 
 **What is true** — Creatio saves a page body without looking at the ESQ filter trees stored in widget
-configs. A `crt.IndicatorWidget` whose In leaf (`filterType: 4`) carries `rightExpressions` as a keyed map
-(`{"c1": {...}}`, the shape of a group's `items`) renders **0**, with no error in the page, the browser or the
-save response. The same filter group sent to DataService `SelectQuery` directly fails with
+configs. At run time the page sends a widget's `providing.filters.filter` to DataService `SelectQuery` as is:
+creatio-ui only casts it (`entity-schema-query-utils.ts`, `_createCustomFilter`) and adds it to the query's
+root group; devkit `FilterParser` does not read it. So the server's binder and `QueryExtension` decide what
+builds, as for clio's `execute-esq`. An In leaf (`filterType: 4`) whose `rightExpressions` is a keyed map
+(`{"c1": {...}}`, the shape of a group's `items`) fails there with
 `ArgumentNullOrEmptyException: Value for argument "RightExpressions" must be specified`; with an array it
-returns the real count. So the two consumers of one stored tree disagree, and only the widget path is silent.
-clio's `execute-esq` refuses the keyed map before the call (`ExecuteEsqFilterValidator`).
+returns the real count. ENG-110748 reports the metric showing 0.
 
 **Why it is this way** — the designer always writes `rightExpressions` as an array: every one of the 87 In
 leaves among the 112 real stored filters in `clio.tests/Command/Filters/Fixtures/stored-esq-filters.json`
@@ -23,5 +24,7 @@ does, so nothing on the platform guards another shape. Agents that write filters
 
 **What breaks if you ignore it** — loosening the In rule (`TakesRightExpressions` in `EsqFilterKinds`, checked by
 `EsqFilterReader`) or letting the reader skip a leaf without a shape error brings back pages that save with
-`success: true` and show 0. Tightening a rule beyond what the designer writes blocks designer-saved
-pages: the corpus test `Read_Should_Accept_Every_Stored_Filter_From_Product_Packages` is the guard, keep it green.
+`success: true` and a metric that is wrong. Tightening a rule beyond what the server's binder may read blocks
+working pages: the reader reads members as leniently as `execute-esq` does (`EsqFilterMembers.TryGet` and
+`IsDisabled`), and the corpus test `Read_Should_Accept_Every_Stored_Filter_From_Product_Packages` guards
+designer-saved filters, keep it green.

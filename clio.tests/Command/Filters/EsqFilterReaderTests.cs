@@ -147,10 +147,14 @@ public sealed class EsqFilterReaderTests {
 
 	[TestCase("{ \"filterType\": 4, \"isEnabled\": false, " + Left + ", \"rightExpressions\": {} }",
 		TestName = "Disabled leaf")]
+	[TestCase("{ \"filterType\": 4, \"isEnabled\": \"false\", " + Left + ", \"rightExpressions\": {} }",
+		TestName = "Leaf disabled with text")]
+	[TestCase("{ \"filterType\": 4, \"isEnabled\": 0, " + Left + ", \"rightExpressions\": {} }",
+		TestName = "Leaf disabled with 0")]
 	[TestCase("{ \"filterType\": 5, \"comparisonType\": 15, " + Left + ", \"subFilters\": { \"filterType\": 6, \"isEnabled\": false, "
 		+ "\"items\": { \"Inner\": { \"filterType\": 4, " + Left + ", \"rightExpressions\": [] } } } }",
 		TestName = "Disabled subFilters group")]
-	[Description("A disabled leaf or group is not checked: the runtime ignores it.")]
+	[Description("A disabled leaf or group is not checked: the server skips it, and its binder may read isEnabled written as text or 0 as false.")]
 	public void Read_Should_Skip_What_Is_Disabled(string filter) {
 		// Act
 		IReadOnlyList<string> errors = ReadShapeErrors(filter);
@@ -174,14 +178,59 @@ public sealed class EsqFilterReaderTests {
 
 	[TestCase("\"4\"", TestName = "filterType written as text")]
 	[TestCase("4.0", TestName = "filterType written as a decimal")]
-	[Description("A filterType that is not a whole JSON number is not reported: the JavaScript runtime may still read it as a kind.")]
-	public void Read_Should_Not_Report_A_FilterType_The_Runtime_May_Still_Read(string filterType) {
+	[Description("A filterType that is not a whole JSON number is not reported: the server's binder may still read it as a kind.")]
+	public void Read_Should_Not_Report_A_FilterType_The_Server_May_Still_Read(string filterType) {
 		// Act
 		IReadOnlyList<string> errors = ReadShapeErrors(
 			"{ \"filterType\": " + filterType + ", \"comparisonType\": 3, " + Left + ", \"rightExpression\": " + Parameter + " }");
 
 		// Assert
-		errors.Should().BeEmpty(because: "refusing a filter the runtime may build would block a working page");
+		errors.Should().BeEmpty(because: "refusing a filter the server may build would block a working page");
+	}
+
+	[Test]
+	[Description("Members are read in any case, as the server's binder may read them, so a broken filter written in another case is still reported for what it is.")]
+	public void Read_Should_Read_Members_In_Any_Case() {
+		// Arrange
+		string leaf = "{ \"FilterType\": 4, \"ComparisonType\": 3, \"LeftExpression\": { \"expressionType\": 0, \"columnPath\": \"Priority\" }, "
+			+ "\"RightExpressions\": {} }";
+
+		// Act
+		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+
+		// Assert
+		errors.Should().ContainSingle(because: "the keyed map is read through the capitalized member names")
+			.Which.Should().Be("filter.items.Leaf: an in filter (filterType 4) needs 'rightExpressions' as a non-empty array of expressions, got an object",
+				because: "FilterType and RightExpressions are the same members as filterType and rightExpressions");
+	}
+
+	[Test]
+	[Description("A working filter whose members are written in another case is not refused for its casing.")]
+	public void Read_Should_Accept_A_Working_Filter_With_Members_In_Another_Case() {
+		// Arrange
+		string leaf = "{ \"FilterType\": 4, \"ComparisonType\": 3, \"LeftExpression\": { \"expressionType\": 0, \"columnPath\": \"Priority\" }, "
+			+ "\"RightExpressions\": [" + Parameter + "] }";
+
+		// Act
+		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+
+		// Assert
+		errors.Should().BeEmpty(because: "the server gets the stored filter as is, and the casing of a member does not decide whether it builds");
+	}
+
+	[TestCase("{ \"filterType\": 2, \"comparisonType\": 1, \"leftExpression\": { \"columnPath\": \"Priority\" } }",
+		TestName = "Expression without expressionType")]
+	[TestCase("{ \"filterType\": 2, \"comparisonType\": 1, \"leftExpression\": { \"expressionType\": \"0\", \"columnPath\": \"Priority\" } }",
+		TestName = "Expression with expressionType written as text")]
+	[TestCase("{ \"filterType\": 4, \"comparisonType\": 3, " + Left + ", \"rightExpressions\": [{ \"expressionType\": \"2\", \"parameter\": { \"value\": 1 } }] }",
+		TestName = "In filter value with expressionType written as text")]
+	[Description("A required expression is only required to be an object: an expressionType that is missing or written as text is not refused, since the server's binder may still read it.")]
+	public void Read_Should_Not_Refuse_An_Expression_The_Server_May_Read(string filter) {
+		// Act
+		IReadOnlyList<string> errors = ReadShapeErrors(filter);
+
+		// Assert
+		errors.Should().BeEmpty(because: "refusing a filter the server may build would block a working page");
 	}
 
 	[Test]

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -63,6 +64,27 @@ internal static class EsqFilterMembers {
 	internal const string RightLessExpression = "rightLessExpression";
 	internal const string RightGreaterExpression = "rightGreaterExpression";
 	internal const string RightExpressions = "rightExpressions";
+
+	// Read as a lenient DataService binder may: a member in any case, the last one when sent twice; isEnabled as false,
+	// "false" or 0.
+	internal static bool TryGet(JsonElement element, string name, out JsonElement value) {
+		bool found = false;
+		value = default;
+		foreach (JsonProperty property in element.EnumerateObject()
+					.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))) {
+			value = property.Value;
+			found = true;
+		}
+		return found;
+	}
+
+	internal static bool IsDisabled(JsonElement filter) =>
+		TryGet(filter, IsEnabled, out JsonElement enabled) && enabled.ValueKind switch {
+			JsonValueKind.False => true,
+			JsonValueKind.String => bool.TryParse(enabled.GetString(), out bool flag) && !flag,
+			JsonValueKind.Number => enabled.TryGetInt32(out int number) && number == 0,
+			_ => false
+		};
 }
 
 internal sealed record EsqFilterKind(int FilterType, string Name, IReadOnlyList<string> RequiredExpressions,
