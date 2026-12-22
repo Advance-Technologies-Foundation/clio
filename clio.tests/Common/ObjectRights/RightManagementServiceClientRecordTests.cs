@@ -68,6 +68,10 @@ public class RightManagementServiceClientRecordTests {
 
 	private JsonElement Saved() => JsonDocument.Parse(_savedPayload).RootElement.GetProperty("administratedObject");
 
+	// The switches a call that changes none of them sends.
+	private static ObjectPermissionSwitches SwitchesOf(ObjectRightsInfo info) =>
+		new(info.AdministratedByOperations, info.AdministratedByColumns ?? false, info.AdministratedByRecords);
+
 	[Test]
 	[Description("The read projects the switch, the schema UId and every rule — both ids and names, the three levels and the manager flag; a stored level outside 0..2 is kept as is so the planner can refuse it.")]
 	public void GetObjectRights_ShouldProjectRecordLayer() {
@@ -114,7 +118,7 @@ public class RightManagementServiceClientRecordTests {
 			RecordRightLevel.NotSet, RecordRightLevel.NotSet, true);
 
 		// Act
-		ObjectRightsSaveResult result = _client.Save(info.Snapshot,
+		ObjectRightsSaveResult result = _client.Save(info.Snapshot, SwitchesOf(info),
 			new DefaultRecordRightsState(true, new[] { kept, changed, added }), new CreatioRequestOptions());
 
 		// Assert
@@ -144,13 +148,33 @@ public class RightManagementServiceClientRecordTests {
 		ObjectRightsInfo info = Read();
 
 		// Act
-		_client.Save(info.Snapshot, info.RecordState with { AdministratedByRecords = true }, new CreatioRequestOptions());
+		_client.Save(info.Snapshot, SwitchesOf(info) with { Records = true },
+			info.RecordState with { AdministratedByRecords = true }, new CreatioRequestOptions());
 
 		// Assert
 		JsonElement saved = Saved();
 		saved.GetProperty("administratedByRecords").GetBoolean().Should().BeTrue(because: "the switch is planned on");
 		saved.GetProperty("entitySchemaRecordDefRights").ValueKind.Should().Be(JsonValueKind.Null,
 			because: "the rules did not change, so the replace-whole-list save must not touch them");
+	}
+
+	[Test]
+	[Description("A record save sends the three switches it is given, not those in the object as it was read: the platform applies each one.")]
+	public void SaveRecords_ShouldSendTheGivenSwitches_WhenTheReadListsOthers([Values] bool operations,
+		[Values] bool columns, [Values] bool records) {
+		// Arrange
+		ObjectIs(!records, RuleJson(External, AllEmployees, 1, 1, 1));
+		ObjectRightsInfo info = Read();
+
+		// Act
+		_client.Save(info.Snapshot, new ObjectPermissionSwitches(operations, columns, records), info.RecordState,
+			new CreatioRequestOptions());
+
+		// Assert
+		JsonElement saved = Saved();
+		new[] { "administratedByOperations", "administratedByColumns", "administratedByRecords" }
+			.Select(field => saved.GetProperty(field).GetBoolean()).Should().Equal(new[] { operations, columns, records },
+				because: "a switch sent back as read could turn permissions on or off");
 	}
 
 	[Test]
@@ -161,7 +185,7 @@ public class RightManagementServiceClientRecordTests {
 		ObjectRightsInfo info = Read();
 
 		// Act
-		_client.Save(info.Snapshot, info.RecordState with { AdministratedByRecords = true },
+		_client.Save(info.Snapshot, SwitchesOf(info), info.RecordState with { AdministratedByRecords = true },
 			new CreatioRequestOptions { MaxAttempts = 3 });
 
 		// Assert
@@ -176,7 +200,7 @@ public class RightManagementServiceClientRecordTests {
 		ObjectRightsInfo info = Read();
 
 		// Act
-		_client.Save(info.Snapshot, info.RecordState with { AdministratedByRecords = false }, new CreatioRequestOptions());
+		_client.Save(info.Snapshot, SwitchesOf(info), info.RecordState with { AdministratedByRecords = false }, new CreatioRequestOptions());
 
 		// Assert
 		Saved().GetProperty("recordRightsDenied").GetBoolean().Should().BeTrue(because: "the legacy field is sent back as read");
@@ -194,7 +218,7 @@ public class RightManagementServiceClientRecordTests {
 			RecordRightLevel.NotSet, RecordRightLevel.NotSet, false);
 
 		// Act
-		_client.Save(info.Snapshot, new DefaultRecordRightsState(true, new[] { changed, added }), new CreatioRequestOptions());
+		_client.Save(info.Snapshot, SwitchesOf(info), new DefaultRecordRightsState(true, new[] { changed, added }), new CreatioRequestOptions());
 
 		// Assert
 		JsonElement[] rules = Saved().GetProperty("entitySchemaRecordDefRights").EnumerateArray().ToArray();
@@ -215,7 +239,7 @@ public class RightManagementServiceClientRecordTests {
 		ObjectRightsInfo info = Read();
 
 		// Act
-		_client.Save(info.Snapshot, new DefaultRecordRightsState(true, Array.Empty<DefaultRecordRule>()),
+		_client.Save(info.Snapshot, SwitchesOf(info), new DefaultRecordRightsState(true, Array.Empty<DefaultRecordRule>()),
 			new CreatioRequestOptions());
 
 		// Assert

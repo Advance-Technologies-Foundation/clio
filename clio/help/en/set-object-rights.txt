@@ -253,9 +253,10 @@ NOTES
     takes none. If no lock folder can be used (the user's data folder, then the temp folder), the write
     goes on without the lease and warns: the read under it below still guards. Under the lease the object is read again: if any of its three switches (column,
     operation, record permissions), its schema UId or an operation row changed since the plan read it, nothing
-    is saved; otherwise the save goes out from that fresh read, so it sends the switches as they are.
-    A switch the call does not change that differs on the read-back was changed by another client after
-    the save: that is a warning after the call's own result.
+    is saved; otherwise the save goes out from that fresh read. The switches the call does not change go
+    out with the values the object runs with right before the save (the rights service can list another
+    value); if those cannot be read, nothing is saved. If one differs after the save, another client or
+    a publish of the object may have changed it: the command warns about it after its own result.
 
     The grantee must exist in SysAdminUnit; an unknown id fails before anything is written.
 

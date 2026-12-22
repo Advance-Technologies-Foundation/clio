@@ -173,13 +173,25 @@ public sealed record ObjectRightsRowDifference(
 }
 
 /// <summary>
-/// The three permission switches of an object as a column save sends them. The platform applies each one it is sent, so
-/// the two the save does not change must be the values the object runs with.
+/// The three permission switches of an object as a save sends them. The platform applies each one it is sent, so those
+/// the save does not change must be the values the object runs with.
 /// </summary>
 /// <param name="Operations">"Use operation permissions".</param>
 /// <param name="Columns">"Use column permissions".</param>
 /// <param name="Records">"Use record permissions".</param>
 public sealed record ObjectPermissionSwitches(bool Operations, bool Columns, bool Records);
+
+/// <summary>One of the three permission switches of an object.</summary>
+public enum ObjectPermissionSwitch {
+	/// <summary>"Use operation permissions".</summary>
+	Operations,
+
+	/// <summary>"Use column permissions".</summary>
+	Columns,
+
+	/// <summary>"Use record permissions".</summary>
+	Records
+}
 
 /// <summary>
 /// The object exactly as <c>GetAdministratedObject</c> returned it. It is opaque outside the service client: a save

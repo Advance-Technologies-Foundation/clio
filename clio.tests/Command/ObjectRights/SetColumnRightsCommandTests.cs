@@ -129,9 +129,8 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 	private void RunsWith(RuntimeEntitySchemaResult beforeSave, params RuntimeEntitySchemaResult[] afterSave) =>
 		_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>()).Returns(beforeSave, afterSave);
 
-	private static RuntimeEntitySchemaResult Running(bool? operations, bool? records) =>
-		new(SchemaUId, "UsrHoliday", Guid.Empty, null, null, [], AdministratedByOperations: operations,
-			AdministratedByRecords: records);
+	private static RuntimeEntitySchemaResult Running(bool? operations, bool? records, bool? columns = true) =>
+		ObjectRightsBinderStub.Running(operations, columns, records);
 
 	private static IReadOnlyList<object[]> Calls(object substitute, string method) =>
 		ReceivedCallLog.CallsTo(substitute, method);
@@ -482,7 +481,9 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 		// Assert
 		exitCode.Should().Be(0, because: "the call's own change landed as planned");
 		_warnings.Should().ContainSingle(line => line.Contains("after the save, operation permissions are ON (were OFF)")
-			&& line.Contains("another client changed them after the save"), because: "the moved switch is a separate warning");
+			&& line.Contains("This call did not change them: it sent them as they were right before the save.")
+			&& line.Contains("Another client or a publish of the object may have changed them since."),
+			because: "the moved switch is a separate warning");
 		_errors.Should().BeEmpty(because: "it is not this call's partial change");
 	}
 
@@ -858,8 +859,9 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 	}
 
 	[TestCase("failed", "The connection was closed")]
-	[TestCase("operations", "does not contain both")]
-	[TestCase("records", "does not contain both")]
+	[TestCase("operations", "does not contain all three")]
+	[TestCase("columns", "does not contain all three")]
+	[TestCase("records", "does not contain all three")]
 	[Description("When the switches the object runs with cannot be read right before the save, nothing is sent and the error says why.")]
 	public void Execute_ShouldNotSave_WhenTheRunningSwitchesCannotBeRead(string missing, string reason) {
 		// Arrange
@@ -868,7 +870,8 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 			_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>())
 				.Returns(_ => throw new WebException("The connection was closed"));
 		} else {
-			RunsWith(Running(missing == "operations" ? null : true, missing == "records" ? null : true));
+			RunsWith(Running(missing == "operations" ? null : true, missing == "records" ? null : true,
+				missing == "columns" ? null : true));
 		}
 
 		// Act
@@ -876,7 +879,7 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 
 		// Assert
 		exitCode.Should().Be(1, because: "a save with a guessed switch could turn permissions on or off");
-		_errors.Should().ContainSingle(line => line.Contains("operation and record permission switches")
+		_errors.Should().ContainSingle(line => line.Contains("the current permission switches of")
 			&& line.Contains(reason) && line.Contains("nothing was changed"), because: "the refusal names what was not read");
 		_sent.Should().BeFalse(because: "nothing is written");
 	}

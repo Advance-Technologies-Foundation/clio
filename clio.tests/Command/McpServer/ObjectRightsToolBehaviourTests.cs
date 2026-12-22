@@ -50,7 +50,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_logger.When(l => l.ClearMessages()).Do(_ => messages.Clear());
 		_writer = Substitute.For<IObjectRightsWriter>();
 		// null is a successful save (a substitute would otherwise return an empty string, which is an error).
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(ObjectRightsSaveResult.Saved);
 		_reader = Substitute.For<IObjectRightsReader>();
 		_connected = Substitute.For<IConnectedObjectsResolver>();
@@ -76,7 +76,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	private SetObjectRightsCommand SetCommand() =>
-		new(_reader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
+		new(_reader, Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.RunningObject(), _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
 			_binder ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
 			_unboundRoles ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(),
@@ -103,7 +103,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	private static T Bind<T>(string json) =>
 		JsonSerializer.Deserialize<T>(json, Clio.BindingsModule.CreateMcpSerializerOptions())!;
 
-	private void NothingSaved() => _writer.DidNotReceiveWithAnyArgs().Save(default, default, default);
+	private void NothingSaved() => _writer.DidNotReceiveWithAnyArgs().Save(default, default, default, default);
 
 	[TestCase("revok")]
 	[TestCase("operation")]
@@ -257,7 +257,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_capturedSet.Preview.Should().BeFalse(because: "a call without preview applies the change");
 		_capturedSet.Confirm.Should().BeTrue(because: "MCP cannot prompt; the host approval of the call is the confirmation");
 		_capturedSet.Package.Should().BeNull(because: "an omitted package leaves the choice to the object's own package");
-		_writer.ReceivedWithAnyArgs(1).Save(default, default, default);
+		_writer.ReceivedWithAnyArgs(1).Save(default, default, default, default);
 	}
 
 	[Test]
@@ -327,7 +327,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		// Assert
 		response.Success.Should().BeTrue(because: $"the switch went off as planned. Error: {response.Error}");
 		response.Output.Should().Contain("operation permissions turned OFF", because: "the result names the switch");
-		_writer.Received(1).Save(Arg.Any<ObjectRightsSnapshot>(),
+		_writer.Received(1).Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(),
 			Arg.Is<ObjectRightsState>(state => !state.AdministratedByOperations && state.Roles.Count == 1),
 			Arg.Any<CreatioRequestOptions>());
 	}
@@ -635,6 +635,6 @@ public sealed class ObjectRightsToolBehaviourTests {
 			.And.Contain("The request was cancelled after the call had started writing, so it could not be stopped");
 		response.SiteChange.Should().Be("unknown", because: "the work could not be stopped");
 		response.PackageBinding.Should().Be("unknown", because: "the work could not be stopped");
-		_writer.ReceivedWithAnyArgs(1).Save(default, default, default);
+		_writer.ReceivedWithAnyArgs(1).Save(default, default, default, default);
 	}
 }

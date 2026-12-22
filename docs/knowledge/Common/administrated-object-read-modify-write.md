@@ -35,6 +35,9 @@ native `RightManagementService.svc` (`GetAdministratedObject`, `SaveAdministrate
    The record save of `set-default-record-rights` (ENG-100406) is the mirror image: it sends
    `entitySchemaOperationsRights: null`, and sends `entitySchemaRecordDefRights` in FULL only when the rules change —
    that collection is replaced whole on save (see `default-record-rules-save-replaces-the-whole-list`).
+   The three switches have no such "leave untouched": each one sent is applied, and the read can list a wrong value, so
+   every switch the call does not change is sent as the object runs with it (see
+   [`a-new-replacing-layer-takes-permission-switches-from-package-dependencies`](../platform/a-new-replacing-layer-takes-permission-switches-from-package-dependencies.md)).
 4. **The save is sent exactly once.** A row the plan adds is sent without an `id` (the server assigns it), and
    `Creatio.Client` re-sends a request after ANY exception, a timeout included, up to `maxAttempts`. A save the server
    committed but answered too late would then be sent again, and the server takes an id-less row as a new one, so it could add the row a second time (inferred from both halves, not reproduced on a stand). So the save goes with

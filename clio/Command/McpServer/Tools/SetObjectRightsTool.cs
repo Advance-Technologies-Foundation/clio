@@ -35,8 +35,9 @@ public sealed class SetObjectRightsTool(
 	// The call is bounded as if it ran in a worker killed at the default budget (120 s,
 	// McpWorkerCallDispatcher.DefaultBudget). Today it runs in the server process (it is in no McpWorkerCohort list,
 	// and as a destructive tool the read-response deadline does not cut it off), so these limits are clio's own.
-	// A call without the switch makes up to six requests in sequence: the grantee lookup, the SysSchema lookup, the
-	// read, the external-role lookup (a move or a removal only), the save and the read-back. So each request gets one
+	// A call without the switch makes up to nine requests in sequence: the grantee lookup, the SysSchema lookup, the
+	// read, the external-role lookup (a move or a removal only), the read again and the running switches right before
+	// the save, the save, the read-back and the running switches after it. So each request gets one
 	// attempt of at most 25 s, all of them share a 100 s limit, and the save is sent only while 50 s are left for it and
 	// the read-back. A save that gets no answer is then still read back and reported as "may still be applied".
 	// The package binding adds reads before the save (the schema's package and the rights bindings, under the call's

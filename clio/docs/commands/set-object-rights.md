@@ -312,8 +312,9 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   folder, then the temp folder), the write goes on without the lease and warns: the read under it still guards.
 - Under the lease the object is read again: if any of its three switches (column, operation, record permissions), its
   schema UId or an operation row changed since the plan read it, nothing is saved; otherwise the save goes out from that fresh
-  read, so it sends the switches as they are. A switch the call does not change that differs on the read-back was
-  changed by another client after the save: that is a warning after the call's own result.
+  read. The switches the call does not change go out with the values the object runs with right before the save (the
+  rights service can list another value); if those cannot be read, nothing is saved. If one differs after the save,
+  another client or a publish of the object may have changed it: the command warns about it after its own result.
 - Backed by `RightManagementService.svc/GetAdministratedObject` + `SaveAdministratedObject` (a
   read-modify-write). The untouched record, column and entity-operation collections are sent as null.
 - The output and the exit code come from the planned change and the read-back, compared row by row (grantee,

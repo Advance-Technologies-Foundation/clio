@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using CommandLine;
 
@@ -98,6 +99,7 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 	private const string CommandName = "set-default-record-rights";
 
 	private readonly IObjectRightsReader _reader;
+	private readonly IRuntimeEntitySchemaReader _runtimeSchemaReader;
 	private readonly IDefaultRecordRightsWriter _writer;
 	private readonly IDefaultRecordRightsPlanner _planner;
 	private readonly IGranteeLookup _unitLookup;
@@ -108,12 +110,15 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 
 	/// <summary>Creates the command.</summary>
 	[System.Diagnostics.CodeAnalysis.SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
-		Justification = "The command composes independent DI collaborators (reader, writer, planner, unit lookup, record "
-			+ "counter, write lease, console, logger); grouping them would hide the injected contract.")]
-	public SetDefaultRecordRightsCommand(IObjectRightsReader reader, IDefaultRecordRightsWriter writer,
-		IDefaultRecordRightsPlanner planner, IGranteeLookup unitLookup, IObjectRecordCounter recordCounter,
+		Justification = "The command composes independent DI collaborators (reader, runtime schema reader, writer, "
+			+ "planner, unit lookup, record counter, write lease, console, logger); grouping them would hide the "
+			+ "injected contract.")]
+	public SetDefaultRecordRightsCommand(IObjectRightsReader reader, IRuntimeEntitySchemaReader runtimeSchemaReader,
+		IDefaultRecordRightsWriter writer, IDefaultRecordRightsPlanner planner, IGranteeLookup unitLookup,
+		IObjectRecordCounter recordCounter,
 		IAdministratedObjectWriteLease lease, IInteractiveConsole console, ILogger logger) {
 		_reader = reader;
+		_runtimeSchemaReader = runtimeSchemaReader;
 		_writer = writer;
 		_planner = planner;
 		_unitLookup = unitLookup;
@@ -182,23 +187,28 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 		using IDisposable lease = held;
 		if (!ObjectRightsCommandInput.TryReadFresh(_reader, schemaName, $"'{schemaName}'", before,
 				"the default record rules", fresh => fresh.RecordState.RulesDifferFrom(before.RecordState), requestOptions,
-				_logger, out ObjectRightsInfo fresh)) {
+				_logger, out ObjectRightsInfo fresh)
+			|| !ObjectRightsCommandInput.TryReadSwitchesToSend(_runtimeSchemaReader, schemaName, $"'{schemaName}'",
+				requestOptions, _logger, out ObjectPermissionSwitches running)) {
 			return 1;
 		}
+		bool turnsSwitch = request.EnableRecordPermissions || request.DisableRecordPermissions;
+		ObjectPermissionSwitches switches = turnsSwitch
+			? running with { Records = request.EnableRecordPermissions }
+			: running;
 		if (!ObjectRightsCommandInput.HasTimeToSave(requestOptions, schemaName, _logger)) {
 			return 1;
 		}
-		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, plan.After, requestOptions);
+		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, switches, plan.After, requestOptions);
 		// After a failed save the read-back is one attempt as well, so on MCP the answer still arrives within the budget.
-		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName,
-			save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 });
+		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
+		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
 		// The call's own result first — a failed save is never hidden behind it; a switch the call does not change that
 		// moved after the save is a separate warning.
 		int result = save.Succeeded ? ReportSaved(change, facts, actual) : ReportFailedSave(change, facts, save, actual);
-		string movedAfterSave = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(fresh, actual,
-			operations: true, records: false, columns: true);
-		if (movedAfterSave is not null) {
-			_logger.WriteWarning($"Warning: '{schemaName}': {movedAfterSave}");
+		if (actual.IsRead) {
+			ObjectRightsCommandInput.WarnIfOtherSwitchesMoved(_runtimeSchemaReader, schemaName, $"'{schemaName}'", switches,
+				turnsSwitch ? ObjectPermissionSwitch.Records : null, readBackOptions, _logger);
 		}
 		return result;
 	}

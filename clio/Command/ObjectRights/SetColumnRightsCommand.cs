@@ -254,7 +254,9 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		using IDisposable lease = held;
 		// The object and its rows are read once more right before the save: a switch or a row another client changed
 		// since the plan would otherwise be overwritten with what was read then. The save goes out from this fresh read.
-		if (!TryReadFresh(schemaName, label, before, stored, plan, requestOptions, out ObjectRightsInfo fresh)) {
+		if (!TryReadFresh(schemaName, label, before, stored, plan, requestOptions, out ObjectRightsInfo fresh)
+			|| !ObjectRightsCommandInput.TryReadSwitchesToSend(_runtimeSchemaReader, schemaName, label, requestOptions,
+				_logger, out ObjectPermissionSwitches running)) {
 			return 1;
 		}
 		// Time is reserved for the save and one read-back request; a read-back the limit then cuts short reports the save
@@ -263,8 +265,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 				"the save and its read-back need", "nothing was changed", _logger)) {
 			return 1;
 		}
-		ObjectPermissionSwitches switches = new(fresh.AdministratedByOperations, plan.SwitchAfter,
-			fresh.AdministratedByRecords);
+		ObjectPermissionSwitches switches = running with { Columns = plan.SwitchAfter };
 		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, switches, plan.SaveList, requestOptions);
 		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
 		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
@@ -287,26 +288,11 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		ReadBack readBack = new(fresh, actual, actualStored, actualStoredError);
 		int result = save.Succeeded ? ReportSaved(change, facts, readBack) : ReportFailedSave(change, save, readBack);
 		// The call's own result first; a switch it does not change that moved after the save is a separate warning.
-		WarnIfOtherSwitchesMoved(schemaName, label, fresh, actual, readBackOptions);
+		if (actual.IsRead) {
+			ObjectRightsCommandInput.WarnIfOtherSwitchesMoved(_runtimeSchemaReader, schemaName, label, switches,
+				ObjectPermissionSwitch.Columns, readBackOptions, _logger);
+		}
 		return result;
-	}
-
-	private void WarnIfOtherSwitchesMoved(string schemaName, string label, ObjectRightsInfo sent, ObjectRightsInfo actual,
-		CreatioRequestOptions requestOptions) {
-		if (!actual.IsRead) {
-			return;
-		}
-		if (!ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, schemaName, actual, requestOptions,
-				out ObjectRightsInfo running, out string error)) {
-			_logger.WriteWarning($"Warning: {label}: the operation and record permission switches could not be read back "
-				+ $"({error}), so whether another client changed them after the save was not checked.");
-			return;
-		}
-		string moved = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(sent, running, operations: true,
-			records: true, columns: false);
-		if (moved is not null) {
-			_logger.WriteWarning($"Warning: {label}: {moved}");
-		}
 	}
 
 	// What the plan was read from: the stored rows, counted, and the stored columns no longer in the schema, which the
@@ -420,7 +406,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 
 	// The object and its rows read again right before the save; a switch, the schema UId or — for a save that names
 	// columns — a stored row that changed since the plan refuses the save. A disable sends no list, so its rows are not
-	// compared. The object comes back with the operation and record switches it runs with, which the save sends.
+	// compared.
 	private bool TryReadFresh(string schemaName, string label, ObjectRightsInfo before,
 		IReadOnlyList<ColumnRights> stored, ColumnRightsPlan plan, CreatioRequestOptions requestOptions,
 		out ObjectRightsInfo fresh) {
@@ -445,12 +431,6 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		if (changed.Count > 0) {
 			_logger.WriteError($"Error: {label} changed after the call read it ({string.Join("; ", changed)}): another "
 				+ "client changed the object. Nothing was changed: re-run the call to plan on the object as it is now.");
-			return false;
-		}
-		if (!ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, schemaName, fresh, requestOptions,
-				out fresh, out string runningError)) {
-			_logger.WriteError($"Error: the current operation and record permission switches of {label} could not be read: "
-				+ $"{runningError}. A save sends them too, so nothing was changed.");
 			return false;
 		}
 		return true;

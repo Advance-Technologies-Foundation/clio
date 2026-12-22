@@ -101,8 +101,8 @@ read back**, counted:
   hold its expected rows; a column the list leaves out, the default row), and the error says whether nothing was
   applied or the change was **partially applied**;
 - the operation and record switches go out with the values the object runs with right before the save (the rights
-  service can list another value), so one that differs on the read-back was changed by another client **after** the
-  save: a **warning** after the call's own result;
+  service can list another value), so one that differs on the read-back may have been changed **after** the save by
+  another client or by a publish of the object: a **warning** after the call's own result;
 - after a disable (no list), a changed stored row is only a **warning**: another client may have changed it.
 
 ### No package binding

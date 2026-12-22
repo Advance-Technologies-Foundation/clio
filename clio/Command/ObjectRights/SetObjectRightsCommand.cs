@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using CommandLine;
 
@@ -181,6 +182,7 @@ public sealed class ObjectRightsWriteGate(System.Threading.CancellationToken can
 public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	private readonly IObjectRightsReader _reader;
+	private readonly IRuntimeEntitySchemaReader _runtimeSchemaReader;
 	private readonly IObjectRightsWriter _writer;
 	private readonly IObjectRightsPlanner _planner;
 	private readonly IGranteeLookup _granteeLookup;
@@ -194,16 +196,18 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	/// <summary>Creates the command.</summary>
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
-		Justification = "The command composes independent DI collaborators (reader, writer, planner, grantee lookup, "
-			+ "read-back verifier, package binder, unbound-role finder, write lease, switch store, console, logger); "
-			+ "grouping them into a parameter object "
+		Justification = "The command composes independent DI collaborators (reader, runtime schema reader, writer, "
+			+ "planner, grantee lookup, read-back verifier, package binder, unbound-role finder, write lease, switch "
+			+ "store, console, logger); grouping them into a parameter object "
 			+ "would hide the injected contract without changing behaviour.")]
-	public SetObjectRightsCommand(IObjectRightsReader reader, IObjectRightsWriter writer, IObjectRightsPlanner planner,
-		IGranteeLookup granteeLookup, IObjectRightsReadBackVerifier readBackVerifier, IObjectRightsPackageBinder binder,
+	public SetObjectRightsCommand(IObjectRightsReader reader, IRuntimeEntitySchemaReader runtimeSchemaReader,
+		IObjectRightsWriter writer, IObjectRightsPlanner planner, IGranteeLookup granteeLookup,
+		IObjectRightsReadBackVerifier readBackVerifier, IObjectRightsPackageBinder binder,
 		IUnboundRoleFinder unboundRoles, IAdministratedObjectWriteLease lease,
 		IOperationPermissionsSwitchStore switchStore, IInteractiveConsole console,
 		ILogger logger) {
 		_reader = reader;
+		_runtimeSchemaReader = runtimeSchemaReader;
 		_writer = writer;
 		_planner = planner;
 		_granteeLookup = granteeLookup;
@@ -324,9 +328,14 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		using IDisposable lease = held;
 		if (!ObjectRightsCommandInput.TryReadFresh(_reader, schemaName, change.Label, before, "the operation rows",
-				fresh => !fresh.State.SameAs(before.State), requestOptions, _logger, out ObjectRightsInfo fresh)) {
+				fresh => !fresh.State.SameAs(before.State), requestOptions, _logger, out ObjectRightsInfo fresh)
+			|| !ObjectRightsCommandInput.TryReadSwitchesToSend(_runtimeSchemaReader, schemaName, change.Label,
+				requestOptions, _logger, out ObjectPermissionSwitches running)) {
 			return 1;
 		}
+		ObjectPermissionSwitches switches = TurnsSwitch(change)
+			? running with { Operations = SwitchValue(change) }
+			: running;
 		// A call that turns the switch also saves the schema and publishes, so it starts only while the call's time
 		// limit leaves room for those requests too; otherwise nothing is sent.
 		if (TurnsSwitch(change)
@@ -341,10 +350,10 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		options.Report.SiteChange = ObjectRightsSiteChange.Unknown;
 		ObjectRightsSaveResult save = plan.RowSources is not null
-			? _writer.SaveRows(fresh.Snapshot, plan.After, plan.RowSources, requestOptions)
+			? _writer.SaveRows(fresh.Snapshot, switches, plan.After, plan.RowSources, requestOptions)
 			: plan.RewritesAllRows
-				? _writer.SaveRowLayout(fresh.Snapshot, plan.After, requestOptions)
-				: _writer.Save(fresh.Snapshot, plan.After, requestOptions);
+				? _writer.SaveRowLayout(fresh.Snapshot, switches, plan.After, requestOptions)
+				: _writer.Save(fresh.Snapshot, switches, plan.After, requestOptions);
 		// The rows are saved first; only then is the switch stored, so a refused row save leaves the schema untouched.
 		// SaveAdministratedObject changes the switch only in the running application, so the read-back below would
 		// otherwise read the stored value the save never wrote.
@@ -355,8 +364,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		// After a failed save the read-back is one attempt as well: the object is checked once, and on MCP the answer
 		// still arrives within the call's budget.
-		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName,
-			save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 });
+		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
+		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
 		int saved = save.Succeeded
 			? ReportSaved(change, facts, actual)
 			: ReportFailedSave(change, facts, save, actual);
@@ -367,10 +376,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		// The call's own result and the binding come first; a switch it does not change that moved after the save is a
 		// separate warning.
-		string movedAfterSave = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(fresh, actual,
-			operations: false, records: true, columns: true);
-		if (movedAfterSave is not null) {
-			_logger.WriteWarning($"Warning: {change.Label}: {movedAfterSave}");
+		if (actual.IsRead) {
+			ObjectRightsCommandInput.WarnIfOtherSwitchesMoved(_runtimeSchemaReader, schemaName, change.Label, switches,
+				TurnsSwitch(change) ? ObjectPermissionSwitch.Operations : null, readBackOptions, _logger);
 		}
 		return result;
 	}

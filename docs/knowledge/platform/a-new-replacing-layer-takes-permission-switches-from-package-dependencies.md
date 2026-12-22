@@ -6,6 +6,8 @@ applies-to:
   - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaCreator.cs
   - clio/Common/EntitySchema/RuntimeEntitySchemaReader.cs
   - clio/Command/ObjectRights/SetColumnRightsCommand.cs
+  - clio/Command/ObjectRights/SetObjectRightsCommand.cs
+  - clio/Command/ObjectRights/SetDefaultRecordRightsCommand.cs
   - clio/Command/ObjectRights/ObjectRightsCommandInput.cs
 ticket: APD-21535
 date: 2026-12-22
@@ -39,6 +41,6 @@ lose access, or switched off, so everyone gains it. The save reports success and
 the package already holds is different: its values are its own and must be sent back unchanged.
 
 `SaveAdministratedObject` has the same trap: it carries all three switches and can apply each one it is sent, so a save
-of column rows that sends the rights service's answer back can switch operation or record permissions.
-`set-column-rights` sends the running values of those two and compares running values after the save, because a
-comparison of two rights-service reads cannot see the change.
+that sends the rights service's answer back can switch a permission layer nobody named. `set-object-rights`,
+`set-default-record-rights` and `set-column-rights` send the running value of every switch they do not change and
+compare running values after the save, because a comparison of two rights-service reads cannot see the change.
