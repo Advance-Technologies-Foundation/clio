@@ -153,7 +153,7 @@ function Stop-SupersededBuilds {
       -RunAttempt $env:GITHUB_RUN_ATTEMPT)
   }
   catch {
-    Write-Host "::warning::Could not select the superseded TeamCity builds: $($_.Exception.Message)"
+    Write-Output "::warning::Could not select the superseded TeamCity builds: $($_.Exception.Message)"
     return
   }
   $cancelBody = @{ comment = "Superseded by $env:HEAD_SHA"; readdIntoQueue = $false } | ConvertTo-Json
@@ -173,10 +173,10 @@ function Stop-SupersededBuilds {
       }
     }
     if ($null -eq $failure) {
-      Write-Host "Cancelled superseded build #$($build.id) (was $($build.state)): $($build.webUrl)"
+      Write-Output "Cancelled superseded build #$($build.id) (was $($build.state)): $($build.webUrl)"
     }
     else {
-      Write-Host "::warning::Could not cancel superseded TeamCity build #$($build.id): $failure"
+      Write-Output "::warning::Could not cancel superseded TeamCity build #$($build.id): $failure"
     }
   }
 }
