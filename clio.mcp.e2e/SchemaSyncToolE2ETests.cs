@@ -85,25 +85,30 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Category("McpE2E.Manual")]
+	[Explicit("Publishes on an exclusively owned disposable Creatio instance.")]
 	[Description("The first column a package adds to a Base object creates a replacing schema with the permission switches the object has on the site.")]
 	[AllureTag(ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName)]
 	[AllureName("modify-entity-schema-column keeps the object's permission switches in a new replacing schema")]
 	public async Task ModifyEntitySchemaColumn_ShouldKeepPermissionSwitches_WhenItCreatesAReplacingSchema() {
 		// Arrange
+		TeamCityRunGuard.IgnoreIfRunningUnderTeamCityOrGitHubActions("Requires an exclusive disposable instance.");
+		// The fixture shares one package, so this object must be one that no other test here replaces.
+		const string schemaName = "City";
 		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
 		CancellationToken token = context.CancellationTokenSource.Token;
 		await AddBaseDependencyAsync(context, token);
 		EntitySchemaPropertiesInfo baseLayer = await GetSchemaPropertiesAsync(context.Session,
-			context.EnvironmentName!, "Base", "Account", token);
+			context.EnvironmentName!, "Base", schemaName, token);
 		EntitySchemaPropertiesInfo runtimeBefore = await GetSchemaPropertiesAsync(context.Session,
-			context.EnvironmentName!, packageName: null, "Account", token);
+			context.EnvironmentName!, packageName: null, schemaName, token);
 
 		// Act
 		CallToolResult added = await context.Session.CallToolAsync(
 			ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
 			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName, ["package-name"] = context.PackageName,
-				["schema-name"] = "Account", ["action"] = "add", ["type"] = "Text",
+				["schema-name"] = schemaName, ["action"] = "add", ["type"] = "Text",
 				["column-name"] = "UsrNote" + Guid.NewGuid().ToString("N")[..8],
 				["title-localizations"] = BuildLocalizations("Note")
 			} }, token);
@@ -112,7 +117,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		AllureApi.Step("Verify the column was added", () => McpCommandExecutionParser.Extract(added).ExitCode.Should()
 			.Be(0, because: "a package may add a column to an object of a package it depends on"));
 		EntitySchemaPropertiesInfo replacement = await GetSchemaPropertiesAsync(context.Session,
-			context.EnvironmentName!, context.PackageName!, "Account", token);
+			context.EnvironmentName!, context.PackageName!, schemaName, token);
 		AssertPermissionSwitchesKept(replacement, runtimeBefore, baseLayer);
 	}
 

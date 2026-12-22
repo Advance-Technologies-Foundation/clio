@@ -9,6 +9,7 @@ using Clio.Command;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Command.Localization;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.Responses;
 using Clio.Package;
 using FluentAssertions;
@@ -268,7 +269,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	private void SetupPackagesWithALayer(params string[] packages) =>
-		_findEntitySchemaCommand.FindSchemas(Arg.Any<FindEntitySchemaOptions>())
+		_findEntitySchemaCommand.FindSchemas(Arg.Any<FindEntitySchemaOptions>(), Arg.Any<int>())
 			.Returns(Array.ConvertAll(packages,
 				package => new EntitySchemaSearchResult("UsrVehicle", package, "Maintainer", "BaseEntity")));
 
@@ -543,14 +544,16 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_logger.Received().WriteWarning(Arg.Is<string>(text => text.Contains("cross-package column-name")));
 	}
 
-	[Test]
+	[TestCase(typeof(RuntimeEntitySchemaNotFoundException))]
+	[TestCase(typeof(InvalidOperationException))]
 	[Description("Says NOTHING when the schema simply has no compiled form yet: that is an ordinary state for a schema created moments earlier, and one warning per add on an otherwise correct batch would train the reader to ignore the channel.")]
-	public void ModifyColumn_AddsColumnSilently_WhenTheSchemaHasNoRuntimeFormYet() {
-		// Arrange — InvalidOperationException is the reader's own "no runtime schema came back" signal
+	public void ModifyColumn_AddsColumnSilently_WhenTheSchemaHasNoRuntimeFormYet(Type answer) {
+		// Arrange — both are the reader's own "no runtime schema came back" signals
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
 		SetupLoadedSchema();
 		_runtimeEntitySchemaReader.GetByName("UsrVehicle")
-			.Returns(_ => throw new InvalidOperationException("Runtime schema 'UsrVehicle' was not returned by Creatio."));
+			.Returns(_ => throw (Exception)Activator.CreateInstance(answer,
+				"Runtime schema 'UsrVehicle' was not returned by Creatio."));
 		var options = new ModifyEntitySchemaColumnOptions {
 			Package = "UsrPkg",
 			SchemaName = "UsrVehicle",

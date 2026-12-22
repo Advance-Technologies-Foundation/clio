@@ -1442,20 +1442,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or EntitySchemaDesignerException;
 	}
 
-	// The reader raises InvalidOperationException for "no runtime schema came back" — an ordinary state for a schema
-	// that has never been compiled, so it must not be announced on every add of an otherwise correct batch.
+	// The reader raises RuntimeEntitySchemaNotFoundException, or InvalidOperationException itself, for "no runtime
+	// schema came back" — an ordinary state for a schema that has never been compiled, so it must not be announced on
+	// every add of an otherwise correct batch.
 	//
-	// EXACT type, not `is`: System.Net.WebException DERIVES from InvalidOperationException, so an `is` test would
+	// EXACT InvalidOperationException, not `is`: System.Net.WebException DERIVES from it, so an `is` test would
 	// classify a DNS, TLS or connection-reset failure as "this schema has no compiled form" and swallow the one
-	// warning that would have explained why the check was skipped. The reader throws the base type itself and never
-	// a subclass, so equality is both sufficient and the only safe discriminator here. (Found by the transport-fault
-	// test below, which is why it enumerates WebException explicitly.)
+	// warning that would have explained why the check was skipped. (Found by the transport-fault test below, which is
+	// why it enumerates WebException explicitly.)
 	private static bool IsSchemaNotAvailableFault(Exception exception) {
 		if (exception is AggregateException aggregate) {
 			ReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
 			return inner.Count > 0 && inner.All(IsSchemaNotAvailableFault);
 		}
-		return exception.GetType() == typeof(InvalidOperationException);
+		return exception is RuntimeEntitySchemaNotFoundException
+			|| exception.GetType() == typeof(InvalidOperationException);
 	}
 
 	/// <summary>

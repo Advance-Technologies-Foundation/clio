@@ -704,6 +704,29 @@ public sealed class RuntimeEntitySchemaReaderTests {
 			10000, 1, 1);
 	}
 
+	[TestCase("""{"success":false,"errorInfo":{"errorCode":"ItemNotFoundException","message":"not found"}}""",
+		typeof(RuntimeEntitySchemaNotFoundException))]
+	[TestCase("""{"success":true}""", typeof(RuntimeEntitySchemaNotFoundException))]
+	[TestCase("""{"success":false,"errorInfo":{"errorCode":"SecurityException","message":"refused"}}""",
+		typeof(InvalidOperationException))]
+	[TestCase("""{"success":false,"errorInfo":{"message":"failed"}}""", typeof(InvalidOperationException))]
+	[Category("Unit")]
+	[Description("An object the site does not hold gets an exception of its own, so a caller can wait for it; any other refusal keeps the general one.")]
+	public void GetByName_ShouldTellAMissingObjectFromARefusal(string response, Type expected) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(default, default, default, default, default)
+			.ReturnsForAnyArgs(response);
+		RuntimeEntitySchemaReader reader = new(applicationClient, Substitute.For<IServiceUrlBuilder>());
+
+		// Act
+		Action act = () => reader.GetByName("UsrVehicle");
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "no schema came back")
+			.Which.Should().BeOfType(expected, because: "only a missing object can appear by waiting");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Fails clearly when Creatio does not return a successful runtime schema payload for the requested schema name.")]

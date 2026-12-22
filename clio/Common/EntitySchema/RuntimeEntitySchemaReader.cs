@@ -218,6 +218,9 @@ internal sealed class RuntimeEntitySchemaReader(
 			schemaName, requestTimeoutMilliseconds);
 	}
 
+	// The name of the exception the service throws when the schema manager does not hold the schema.
+	private const string SchemaNotFoundErrorCode = "ItemNotFoundException";
+
 	private static RuntimeEntitySchemaPayloadDto ReadPayload<TRequest>(IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder, TRequest request, string schemaLabel, int requestTimeoutMilliseconds) {
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.RuntimeEntitySchemaRequest);
@@ -226,11 +229,13 @@ internal sealed class RuntimeEntitySchemaReader(
 		RuntimeEntitySchemaResponseDto? response = JsonSerializer.Deserialize<RuntimeEntitySchemaResponseDto>(
 			responseJson,
 			RuntimeEntitySchemaJson.Options);
-		if (response?.Success != true || response.Schema is null) {
-			throw new InvalidOperationException(
-				response?.ErrorInfo?.Message ?? $"Runtime schema '{schemaLabel}' was not returned by Creatio.");
+		if (response?.Success == true && response.Schema is not null) {
+			return response.Schema;
 		}
-		return response.Schema;
+		string message = response?.ErrorInfo?.Message ?? $"Runtime schema '{schemaLabel}' was not returned by Creatio.";
+		throw response?.ErrorInfo is null || response.ErrorInfo.ErrorCode == SchemaNotFoundErrorCode
+			? new RuntimeEntitySchemaNotFoundException(message)
+			: new InvalidOperationException(message);
 	}
 
 	/// <summary>
@@ -384,7 +389,7 @@ internal sealed class RuntimeEntitySchemaReader(
 	private sealed record RuntimeEntitySchemaByUIdRequestDto(
 		[property: System.Text.Json.Serialization.JsonPropertyName("uId")] Guid UId);
 
-	private sealed record RuntimeEntitySchemaErrorInfoDto(string? Message);
+	private sealed record RuntimeEntitySchemaErrorInfoDto(string? Message, string? ErrorCode);
 
 	private sealed record RuntimeEntitySchemaPayloadDto(
 		RuntimeEntitySchemaColumnsDto? Columns,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using Clio.Command;
@@ -43,7 +44,7 @@ internal sealed class ReplacingLayerPermissionSwitchesTests : BaseClioModuleTest
 	}
 
 	private void LayersAreIn(params string[] packages) => _finder
-		.FindSchemas(Arg.Is<FindEntitySchemaOptions>(query => query.SchemaName == SchemaName))
+		.FindSchemas(Arg.Is<FindEntitySchemaOptions>(query => query.SchemaName == SchemaName), Options.TimeOut)
 		.Returns(Array.ConvertAll(packages,
 			package => new EntitySchemaSearchResult(SchemaName, package, "Maintainer", "BaseEntity")));
 
@@ -119,12 +120,13 @@ internal sealed class ReplacingLayerPermissionSwitchesTests : BaseClioModuleTest
 		yield return new TestCaseData(new InvalidOperationException("the read failed")).SetArgDisplayNames("refused");
 		yield return new TestCaseData(new AggregateException(new HttpRequestException("the read failed")))
 			.SetArgDisplayNames("transport");
+		yield return new TestCaseData(new WebException("the read failed")).SetArgDisplayNames("connection");
 		yield return new TestCaseData(new JsonException("the read failed")).SetArgDisplayNames("not JSON");
 		yield return new TestCaseData(new TimeoutException("the read failed")).SetArgDisplayNames("timeout");
 	}
 
 	[TestCaseSource(nameof(ReadFailures))]
-	[Description("When the running object cannot be read, the call stops with an error that says nothing was saved, and the layer keeps no half-applied values.")]
+	[Description("When the running object cannot be read, the call stops after one read with an error that says nothing was saved, and the layer keeps no half-applied values.")]
 	public void ApplyWhenNew_ShouldStop_WhenTheRunningObjectCannotBeRead(Exception failure) {
 		// Arrange
 		_reader.GetByName(SchemaName, Options.TimeOut).Throws(failure);
@@ -138,6 +140,8 @@ internal sealed class ReplacingLayerPermissionSwitchesTests : BaseClioModuleTest
 			.WithMessage($"Nothing was saved: the current permission switches of object '{SchemaName}'*the read failed",
 				because: "the caller must learn that nothing was saved, for which object, and why");
 		SwitchesOf(layer).Should().Be((true, false, true), because: "a failed read changes nothing");
+		_reader.ReceivedCalls().Should().ContainSingle(because: "only a missing object is worth another read");
+		_retryDelay.ReceivedCalls().Should().BeEmpty(because: "this failure does not pass by waiting");
 	}
 
 	[TestCase(null, true, true)]
@@ -165,7 +169,7 @@ internal sealed class ReplacingLayerPermissionSwitchesTests : BaseClioModuleTest
 		// Arrange
 		RuntimeEntitySchemaResult published = Runtime(true, false, true);
 		_reader.GetByName(SchemaName, Options.TimeOut).Returns(
-			_ => throw new InvalidOperationException("not returned"), _ => published);
+			_ => throw new RuntimeEntitySchemaNotFoundException("not found"), _ => published);
 		EntityDesignSchemaDto layer = Layer(false, true, false);
 
 		// Act
@@ -180,7 +184,7 @@ internal sealed class ReplacingLayerPermissionSwitchesTests : BaseClioModuleTest
 	[Description("An object that stays missing at run time stops the call after a bounded number of reads.")]
 	public void ApplyWhenNew_ShouldGiveUp_WhenTheObjectStaysMissingAtRunTime() {
 		// Arrange
-		_reader.GetByName(SchemaName, Options.TimeOut).Throws(new InvalidOperationException("not returned"));
+		_reader.GetByName(SchemaName, Options.TimeOut).Throws(new RuntimeEntitySchemaNotFoundException("not found"));
 
 		// Act
 		Action act = () => _switches.ApplyWhenNew(Layer(true, false, true), PackageName, Options);
@@ -212,7 +216,7 @@ internal sealed class ReplacingLayerPermissionSwitchesTests : BaseClioModuleTest
 	[Description("When clio cannot tell whether the package holds the layer, the call stops the same way and does not read the running object.")]
 	public void ApplyWhenNew_ShouldStop_WhenTheLayersCannotBeRead() {
 		// Arrange
-		_finder.FindSchemas(Arg.Any<FindEntitySchemaOptions>())
+		_finder.FindSchemas(Arg.Any<FindEntitySchemaOptions>(), Arg.Any<int>())
 			.Throws(new InvalidOperationException("the read failed"));
 
 		// Act

@@ -22,7 +22,7 @@ internal interface IReplacingLayerPermissionSwitches {
 	/// </summary>
 	/// <param name="schema">The design schema about to be saved.</param>
 	/// <param name="packageName">The package the schema is saved into.</param>
-	/// <param name="options">Remote environment options; their timeout bounds the runtime read.</param>
+	/// <param name="options">Remote environment options; their timeout bounds each request.</param>
 	/// <exception cref="EntitySchemaDesignerException">A read failed for a reason other than a rejected sign-in; the
 	/// schema is not changed.</exception>
 	void ApplyWhenNew(EntityDesignSchemaDto schema, string packageName, RemoteCommandOptions options);
@@ -31,7 +31,7 @@ internal interface IReplacingLayerPermissionSwitches {
 	/// Sets the switches of <paramref name="schema"/>, a replacing layer the caller knows to be new.
 	/// </summary>
 	/// <param name="schema">The design schema about to be saved.</param>
-	/// <param name="options">Remote environment options; their timeout bounds each attempt to read.</param>
+	/// <param name="options">Remote environment options; their timeout bounds each request.</param>
 	/// <exception cref="EntitySchemaDesignerException">The read failed for a reason other than a rejected sign-in, or its
 	/// answer lacks a switch; the schema is not changed.</exception>
 	void Apply(EntityDesignSchemaDto schema, RemoteCommandOptions options);
@@ -47,7 +47,7 @@ internal sealed class ReplacingLayerPermissionSwitches(FindEntitySchemaCommand f
 	/// <inheritdoc />
 	public void ApplyWhenNew(EntityDesignSchemaDto schema, string packageName, RemoteCommandOptions options) {
 		if (schema.ExtendParent && !Read($"the packages that hold object '{schema.Name}'",
-			() => PackageHoldsLayer(schema.Name, packageName))) {
+			() => PackageHoldsLayer(schema.Name, packageName, options))) {
 			Apply(schema, options);
 		}
 	}
@@ -59,25 +59,25 @@ internal sealed class ReplacingLayerPermissionSwitches(FindEntitySchemaCommand f
 			() => SwitchesOf(ReadRuntimeSchema(schema.Name, options)));
 	}
 
-	private bool PackageHoldsLayer(string schemaName, string packageName) {
-		IReadOnlyList<EntitySchemaSearchResult> layers =
-			findEntitySchemaCommand.FindSchemas(new FindEntitySchemaOptions { SchemaName = schemaName });
+	private bool PackageHoldsLayer(string schemaName, string packageName, RemoteCommandOptions options) {
+		IReadOnlyList<EntitySchemaSearchResult> layers = findEntitySchemaCommand.FindSchemas(
+			new FindEntitySchemaOptions { SchemaName = schemaName }, options.TimeOut);
 		return layers.Count > 0
 			? layers.Any(layer => string.Equals(layer.PackageName, packageName, StringComparison.OrdinalIgnoreCase))
 			: throw new InvalidOperationException("The site listed no package that holds it.");
 	}
 
-	// An object published moments ago reads as missing until the schema manager finishes refreshing it. Transport and
-	// markup failures are InvalidOperationException subclasses or other types: they are not an answer and propagate.
+	// An object published moments ago reads as missing until the schema manager finishes refreshing it. Any other failure
+	// would not pass by waiting.
 	private RuntimeEntitySchemaResult ReadRuntimeSchema(string schemaName, RemoteCommandOptions options) {
-		for (int attempt = 1; ; attempt++) {
+		for (int attempt = 1; attempt < RuntimeReadAttemptCount; attempt++) {
 			try {
 				return runtimeEntitySchemaReader.GetByName(schemaName, options.TimeOut);
-			} catch (InvalidOperationException exception) when (attempt < RuntimeReadAttemptCount
-				&& exception.GetType() == typeof(InvalidOperationException)) {
+			} catch (RuntimeEntitySchemaNotFoundException) {
 				retryDelay.Wait(RuntimeReadRetryInterval);
 			}
 		}
+		return runtimeEntitySchemaReader.GetByName(schemaName, options.TimeOut);
 	}
 
 	private static (bool Operations, bool Columns, bool Records) SwitchesOf(RuntimeEntitySchemaResult runtime) =>
