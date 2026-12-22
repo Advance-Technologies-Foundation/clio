@@ -17,6 +17,9 @@ public sealed class WidgetFilterValidatorTests {
 
 	private static readonly Guid PackageUId = Guid.Parse("11111111-2222-3333-4444-555555555555");
 
+	private const string KeyedInLeafMembers = "\"leftExpression\": { \"expressionType\": 0, \"columnPath\": \"Name\" }, "
+		+ "\"rightExpressions\": { \"c1\": { \"expressionType\": 2, \"parameter\": { \"dataValueType\": 1, \"value\": \"Acme\" } } }";
+
 	private static string Body(string filterColumn, string rootSchemaName = "Account") =>
 		"""
 		define("UsrPage", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ {
@@ -53,7 +56,7 @@ public sealed class WidgetFilterValidatorTests {
 				new EntitySchemaColumnDto { UId = Guid.NewGuid(), Name = "Name", DataValueType = 1 }
 			]
 		});
-		return new WidgetFilterValidator(schemas);
+		return new WidgetFilterValidator(new EsqFilterSemanticValidatorFactory(schemas));
 	}
 
 	[Test]
@@ -103,7 +106,7 @@ public sealed class WidgetFilterValidatorTests {
 	public void Validate_Should_Check_Only_The_Shape_Without_A_Package() {
 		// Arrange
 		IEntityBusinessRuleSchemaProvider schemas = Substitute.For<IEntityBusinessRuleSchemaProvider>();
-		WidgetFilterValidator validator = new(schemas);
+		WidgetFilterValidator validator = new(new EsqFilterSemanticValidatorFactory(schemas));
 		string broken = Body("Nmae").Replace(
 			"\"filterType\": 2, \"comparisonType\": 2,",
 			"\"filterType\": 4, \"comparisonType\": 3, \"rightExpressions\": [],");
@@ -131,6 +134,47 @@ public sealed class WidgetFilterValidatorTests {
 		report.Errors.Should().HaveCount(11, because: "twelve broken leaves in two widgets give ten listed errors and one count line");
 		report.Errors[^1].Should().Be("2 more stored filters with a broken shape are not listed.",
 			because: "the agent learns that more leaves need the same fix");
+	}
+
+	[Test]
+	[Description("Broken leaves the page already stores unchanged are listed at most ten times as warnings, with one warning counting the rest, and block nothing.")]
+	public void Validate_Should_List_At_Most_Ten_Unchanged_Shape_Warnings_Per_Page() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string brokenLeaves = string.Join(", ", Enumerable.Range(1, 6).Select(index =>
+			$"\"L{index}\": {{ \"filterType\": 4, \"comparisonType\": 3, {KeyedInLeafMembers} }}"));
+		string body = BodyWithTwoIndicators(brokenLeaves);
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(body, packageUId: null, persistedBody: body);
+
+		// Assert
+		report.Errors.Should().BeEmpty(because: "broken leaves someone else left must not block an unrelated edit");
+		report.Warnings.Should().HaveCount(11, because: "twelve broken leaves in two widgets give ten listed warnings and one count line");
+		report.Warnings.Should().AllSatisfy(warning => warning.Should().StartWith("Already on the page, not changed by this save: ",
+			because: "the agent learns it did not cause any of them"));
+		report.Warnings[^1].Should().Be("Already on the page, not changed by this save: 2 more stored filters with a broken shape are not listed.",
+			because: "the agent learns that more stored leaves have the same problem");
+	}
+
+	[Test]
+	[Description("A new filter with both a misspelled column and an in filter with a keyed map reports both errors: the column error first, then the shape error.")]
+	public void Validate_Should_Report_Column_And_Shape_Errors_Of_One_Filter() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string body = Body("Nmae").Replace("\"a\": {",
+			$"\"b\": {{ \"filterType\": 4, \"comparisonType\": 3, {KeyedInLeafMembers} }}, \"a\": {{");
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(body, PackageUId);
+
+		// Assert
+		report.Errors.Should().HaveCount(2, because: "the misspelled column and the keyed map are separate mistakes");
+		report.Errors[0].Should().Contain("'Nmae' was not found on schema 'Account'",
+			because: "column errors are reported as each filter is checked");
+		report.Errors[1].Should().Be("Indicator.values.config.data.providing.filters.filter.items.b: an in filter (filterType 4) "
+			+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
+			because: "shape errors of the whole page are listed after the column errors, under one cap");
 	}
 
 	[Test]

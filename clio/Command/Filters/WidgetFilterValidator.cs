@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
-using Clio.Command.BusinessRules;
-using Clio.Command.BusinessRules.Filters.Schema;
 
 namespace Clio.Command.Filters;
 
@@ -24,7 +22,7 @@ public interface IWidgetFilterValidator {
 	PageWidgetFilterReport Validate(string body, Guid? packageUId, string? persistedBody = null);
 }
 
-internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider entitySchemaProvider) : IWidgetFilterValidator {
+internal sealed class WidgetFilterValidator(IEsqFilterSemanticValidatorFactory semanticValidatorFactory) : IWidgetFilterValidator {
 
 	private const string UnchangedPrefix = "Already on the page, not changed by this save: ";
 
@@ -42,7 +40,7 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 			: (WidgetFilterLocator.Locate(persistedBody) ?? [])
 				.Select(filter => (filter.Path, Canonical(filter.Group)))
 				.ToHashSet();
-		EsqFilterSemanticValidator? validator = packageUId is { } package ? CreateSemanticValidator(package) : null;
+		EsqFilterSemanticValidator? validator = packageUId is { } package ? semanticValidatorFactory.Create(package) : null;
 		ReportBuilder report = new();
 		List<EsqFilterShapeError> shapeErrors = [];
 		List<EsqFilterShapeError> unchangedShapeErrors = [];
@@ -57,12 +55,6 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 		report.AddErrors(EsqFilterShapeError.ToCappedMessages(shapeErrors));
 		report.AddUnchangedWarnings(EsqFilterShapeError.ToCappedMessages(unchangedShapeErrors));
 		return report.Build();
-	}
-
-	private EsqFilterSemanticValidator CreateSemanticValidator(Guid packageUId) {
-		FilterSchemaProvider schemaProvider = new(entitySchemaProvider);
-		schemaProvider.Initialize(packageUId);
-		return new EsqFilterSemanticValidator(schemaProvider);
 	}
 
 	private static void CheckColumns(PageWidgetFilter filter, EsqFilterGroupNode? group, EsqFilterSemanticValidator validator,

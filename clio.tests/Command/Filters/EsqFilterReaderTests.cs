@@ -16,10 +16,12 @@ public sealed class EsqFilterReaderTests {
 	private const string Left = "\"leftExpression\": { \"expressionType\": 0, \"columnPath\": \"Priority\" }";
 	private const string Parameter = "{ \"expressionType\": 2, \"parameter\": { \"dataValueType\": 10, \"value\": \"ae6c95b8-0000-0000-0000-000000000001\" } }";
 
-	private static IReadOnlyList<string> ReadShapeErrors(string filter) {
-		using JsonDocument group = JsonDocument.Parse(
-			"{ \"filterType\": 6, \"logicalOperation\": 0, \"items\": { \"Leaf\": " + filter + " } }");
-		return EsqFilterShapeError.ToCappedMessages(EsqFilterReader.Read(group.RootElement, "filter").ShapeErrors);
+	private static string InGroup(string leaf) =>
+		"{ \"filterType\": 6, \"logicalOperation\": 0, \"items\": { \"Leaf\": " + leaf + " } }";
+
+	private static IReadOnlyList<string> ReadShapeErrors(string group) {
+		using JsonDocument document = JsonDocument.Parse(group);
+		return EsqFilterShapeError.ToCappedMessages(EsqFilterReader.Read(document.RootElement, "filter").ShapeErrors);
 	}
 
 	[TestCase("{ \"c1\": " + Parameter + " }", "an object", TestName = "In filter with a keyed map of values")]
@@ -31,9 +33,10 @@ public sealed class EsqFilterReaderTests {
 	public void Read_Should_Report_An_In_Filter_Without_An_Array_Of_Values(string rightExpressions, string got) {
 		// Arrange
 		string leaf = "{ \"filterType\": 4, \"comparisonType\": 3, " + Left + ", \"rightExpressions\": " + rightExpressions + " }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().ContainSingle(because: "the runtime cannot build this filter, though the page saves")
@@ -46,9 +49,10 @@ public sealed class EsqFilterReaderTests {
 	public void Read_Should_Report_An_In_Filter_Without_Values() {
 		// Arrange
 		string leaf = "{ \"filterType\": 4, \"comparisonType\": 3, " + Left + " }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().ContainSingle(because: "the runtime cannot build an in filter without rightExpressions")
@@ -60,9 +64,10 @@ public sealed class EsqFilterReaderTests {
 	public void Read_Should_Accept_An_In_Filter_With_An_Array_Of_Values() {
 		// Arrange
 		string leaf = "{ \"filterType\": 4, \"comparisonType\": 3, " + Left + ", \"rightExpressions\": [" + Parameter + "] }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().BeEmpty(because: "this is the shape the runtime builds");
@@ -89,8 +94,11 @@ public sealed class EsqFilterReaderTests {
 		"'subFilters' needs to be a filter group, got an empty array", TestName = "Exists filter with subFilters that is not a group")]
 	[Description("Every node the runtime cannot build is reported: a leaf that lacks an expression its filterType needs, a group whose items are not a map, an item that is not an object, a filter with no filterType or an unknown one, and subFilters that is not a group.")]
 	public void Read_Should_Report_A_Node_The_Runtime_Cannot_Build(string filter, string expected) {
+		// Arrange
+		string group = InGroup(filter);
+
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(filter);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().ContainSingle(because: "the runtime cannot build this node")
@@ -103,9 +111,10 @@ public sealed class EsqFilterReaderTests {
 		// Arrange
 		string leaf = "{ \"filterType\": 5, \"comparisonType\": 15, \"leftExpression\": { \"expressionType\": 0, \"columnPath\": \"[Activity:Account].Id\" }, "
 			+ "\"subFilters\": { \"filterType\": 6, \"items\": { \"Inner\": { \"filterType\": 4, " + Left + ", \"rightExpressions\": {} } } } }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().ContainSingle(because: "the runtime builds an exists filter's subFilters too")
@@ -119,9 +128,10 @@ public sealed class EsqFilterReaderTests {
 		string leaf = "{ \"filterType\": 1, \"comparisonType\": 7, \"leftExpression\": { \"expressionType\": 3, "
 			+ "\"columnPath\": \"[Activity:Account].Id\", \"functionType\": 2, \"aggregationType\": 1, \"subFilters\": { "
 			+ "\"filterType\": 6, \"items\": { \"Inner\": { \"filterType\": 4, " + Left + " } } } }, \"rightExpression\": " + Parameter + " }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().ContainSingle(because: "the runtime builds a sub-query's subFilters too")
@@ -134,10 +144,10 @@ public sealed class EsqFilterReaderTests {
 	public void Read_Should_List_At_Most_Ten_Errors() {
 		// Arrange
 		string items = string.Join(", ", Enumerable.Range(1, 12).Select(index => $"\"L{index}\": {{ \"filterType\": 2 }}"));
-		using JsonDocument group = JsonDocument.Parse("{ \"filterType\": 6, \"items\": { " + items + " } }");
+		string group = "{ \"filterType\": 6, \"items\": { " + items + " } }";
 
 		// Act
-		IReadOnlyList<string> errors = EsqFilterShapeError.ToCappedMessages(EsqFilterReader.Read(group.RootElement, "filter").ShapeErrors);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().HaveCount(11, because: "ten leaves are listed and one line counts the rest");
@@ -156,8 +166,11 @@ public sealed class EsqFilterReaderTests {
 		TestName = "Disabled subFilters group")]
 	[Description("A disabled leaf or group is not checked: the server skips it, and its binder may read isEnabled written as text or 0 as false.")]
 	public void Read_Should_Skip_What_Is_Disabled(string filter) {
+		// Arrange
+		string group = InGroup(filter);
+
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(filter);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().BeEmpty(because: "a disabled filter cannot change the widget's number");
@@ -169,8 +182,11 @@ public sealed class EsqFilterReaderTests {
 		+ "\"subFilters\": {} } }", TestName = "Column expression with stray subFilters")]
 	[Description("subFilters the runtime does not read - next to a compare filter or on a column expression - are not checked.")]
 	public void Read_Should_Ignore_SubFilters_The_Runtime_Does_Not_Read(string filter) {
+		// Arrange
+		string group = InGroup(filter);
+
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(filter);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().BeEmpty(because: "only an exists filter and a sub-query build their subFilters");
@@ -180,9 +196,12 @@ public sealed class EsqFilterReaderTests {
 	[TestCase("4.0", TestName = "filterType written as a decimal")]
 	[Description("A filterType that is not a whole JSON number is not reported: the server's binder may still read it as a kind.")]
 	public void Read_Should_Not_Report_A_FilterType_The_Server_May_Still_Read(string filterType) {
-		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(
+		// Arrange
+		string group = InGroup(
 			"{ \"filterType\": " + filterType + ", \"comparisonType\": 3, " + Left + ", \"rightExpression\": " + Parameter + " }");
+
+		// Act
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().BeEmpty(because: "refusing a filter the server may build would block a working page");
@@ -194,9 +213,10 @@ public sealed class EsqFilterReaderTests {
 		// Arrange
 		string leaf = "{ \"FilterType\": 4, \"ComparisonType\": 3, \"LeftExpression\": { \"expressionType\": 0, \"columnPath\": \"Priority\" }, "
 			+ "\"RightExpressions\": {} }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().ContainSingle(because: "the keyed map is read through the capitalized member names")
@@ -210,9 +230,10 @@ public sealed class EsqFilterReaderTests {
 		// Arrange
 		string leaf = "{ \"FilterType\": 4, \"ComparisonType\": 3, \"LeftExpression\": { \"expressionType\": 0, \"columnPath\": \"Priority\" }, "
 			+ "\"RightExpressions\": [" + Parameter + "] }";
+		string group = InGroup(leaf);
 
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(leaf);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().BeEmpty(because: "the server gets the stored filter as is, and the casing of a member does not decide whether it builds");
@@ -226,8 +247,11 @@ public sealed class EsqFilterReaderTests {
 		TestName = "In filter value with expressionType written as text")]
 	[Description("A required expression is only required to be an object: an expressionType that is missing or written as text is not refused, since the server's binder may still read it.")]
 	public void Read_Should_Not_Refuse_An_Expression_The_Server_May_Read(string filter) {
+		// Arrange
+		string group = InGroup(filter);
+
 		// Act
-		IReadOnlyList<string> errors = ReadShapeErrors(filter);
+		IReadOnlyList<string> errors = ReadShapeErrors(group);
 
 		// Assert
 		errors.Should().BeEmpty(because: "refusing a filter the server may build would block a working page");

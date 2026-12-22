@@ -104,6 +104,28 @@ public sealed class EsqFilterSemanticValidatorTests {
 				because: "the column is checked as for any column expression");
 	}
 
+	[TestCase("\"filterType\": 1, \"rightExpression\": { \"parameter\": { \"dataValueType\": 1, \"value\": \"Acme\" } }",
+		TestName = "Compare filter whose value has no expressionType")]
+	[TestCase("\"filterType\": 4, \"rightExpressions\": [{ \"parameter\": { \"dataValueType\": 1, \"value\": \"Acme\" } }]",
+		TestName = "In filter whose value has no expressionType")]
+	[Description("A value written without expressionType is reported neither as a broken shape nor as a broken column, so a stored filter written that way keeps saving.")]
+	public void Validate_Should_Not_Report_A_Right_Expression_Without_ExpressionType(string leafMembers) {
+		// Arrange
+		using JsonDocument document = JsonDocument.Parse($$"""
+			{ "filterType": 6, "logicalOperation": 0, "items": {
+				"value": { {{leafMembers}}, "comparisonType": 3, "leftExpression": { "expressionType": 0, "columnPath": "IsActive" } }
+			} }
+			""");
+
+		// Act
+		EsqFilterRead read = EsqFilterReader.Read(document.RootElement, "filter");
+		EsqFilterFindings findings = CreateValidator().Validate(read.Group!, "Account");
+
+		// Assert
+		read.ShapeErrors.Should().BeEmpty(because: "a required expression only needs to be an object");
+		findings.Errors.Should().BeEmpty(because: "the text is not checked against the boolean column as a value, since the server's binder may read it otherwise");
+	}
+
 	[Test]
 	[Description("Operator/type, macro/type, lookup and boolean value mismatches are reported as errors.")]
 	public void Validate_Should_Report_Values_That_Do_Not_Fit_The_Column() {
