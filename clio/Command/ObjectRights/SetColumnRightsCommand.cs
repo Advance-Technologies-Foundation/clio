@@ -261,8 +261,8 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		}
 		// Time is reserved for the save and one read-back request; a read-back the limit then cuts short reports the save
 		// as saved but NOT verified, a failure, rather than refusing a save that had room.
-		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, 2, schemaName, "save",
-				"the save and its read-back need", "nothing was changed", _logger)) {
+		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, schemaName,
+				new TimedStep("save", "the save and its read-back need", Requests: 2), () => "nothing was changed", _logger)) {
 			return 1;
 		}
 		ObjectPermissionSwitches switches = running with { Columns = plan.SwitchAfter };

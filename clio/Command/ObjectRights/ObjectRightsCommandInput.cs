@@ -25,6 +25,13 @@ internal enum ConfirmDecision {
 internal sealed record ConfirmRequest(string CommandName, string What, string Summary, IEnumerable<string> Facts,
 	string Cancelled, bool HasPreview = true);
 
+/// <summary>A one-shot write that is sent only while the call's deadline still covers it.</summary>
+/// <param name="Name">The step, for the message: <c>save</c>, <c>launch</c>.</param>
+/// <param name="Needs">What needs the time, for the message: <c>the launch needs</c>.</param>
+/// <param name="Requests">How many requests the step makes.</param>
+/// <param name="Extra">Time the step needs beyond its requests, such as a publish.</param>
+internal sealed record TimedStep(string Name, string Needs, int Requests, TimeSpan Extra = default);
+
 /// <summary>
 /// What a name the caller passed resolved to. <see cref="ByCode"/> is the read of the object with that code — not found
 /// when no object has it, <see langword="null"/> when the name is not a schema identifier; <see cref="TitleMatches"/> are
@@ -257,41 +264,33 @@ internal static class ObjectRightsCommandInput {
 	/// <param name="logger">Where the refusal is written.</param>
 	/// <returns><see langword="true"/> when the save may be sent.</returns>
 	internal static bool HasTimeToSave(CreatioRequestOptions requestOptions, string schemaName, ILogger logger) =>
-		HasTimeFor(requestOptions, 2, schemaName, "save", "the save and the read-back need", "nothing was changed",
-			logger);
+		HasTimeFor(requestOptions, schemaName, new TimedStep("save", "the save and the read-back need", Requests: 2),
+			() => "nothing was changed", logger);
 
 	/// <summary>
-	/// Whether the call's deadline leaves time for <paramref name="requests"/> more requests of at most one timeout
-	/// each. A one-shot write started later could still be in flight when the caller's deadline ends the call, and its
+	/// Whether the call's deadline leaves time for the requests of <paramref name="step"/>, of at most one timeout each.
+	/// A one-shot write started later could still be in flight when the caller's deadline ends the call, and its
 	/// outcome would then be unknown, so it is refused before anything is sent.
 	/// </summary>
 	/// <param name="requestOptions">The call's request options.</param>
-	/// <param name="requests">How many requests the step makes.</param>
 	/// <param name="schemaName">The object, for the message.</param>
-	/// <param name="step">The step that is not sent: <c>save</c>, <c>launch</c>.</param>
-	/// <param name="needs">What needs the time, for the message: <c>the launch needs</c>.</param>
-	/// <param name="outcome">What the refusal leaves: <c>nothing was changed</c>.</param>
+	/// <param name="step">The step to send.</param>
+	/// <param name="outcome">Says what the refusal leaves: <c>nothing was changed</c>. It runs only on a refusal, so it
+	/// may read the site.</param>
 	/// <param name="logger">Where the refusal is written.</param>
-	/// <param name="extra">Time the step needs beyond its requests, such as a publish.</param>
 	/// <returns><see langword="true"/> when the step may be sent.</returns>
-	internal static bool HasTimeFor(CreatioRequestOptions requestOptions, int requests, string schemaName, string step,
-		string needs, string outcome, ILogger logger, TimeSpan extra = default) =>
-		HasTimeFor(requestOptions, requests, schemaName, step, needs, () => outcome, logger, extra);
-
-	/// <inheritdoc cref="HasTimeFor(CreatioRequestOptions, int, string, string, string, string, ILogger, TimeSpan)"/>
-	/// <remarks><paramref name="outcome"/> runs only on a refusal, so it may read the site.</remarks>
-	internal static bool HasTimeFor(CreatioRequestOptions requestOptions, int requests, string schemaName, string step,
-		string needs, Func<string> outcome, ILogger logger, TimeSpan extra = default) {
+	internal static bool HasTimeFor(CreatioRequestOptions requestOptions, string schemaName, TimedStep step,
+		Func<string> outcome, ILogger logger) {
 		if (requestOptions.Deadline is not { } deadline) {
 			return true;
 		}
-		TimeSpan needed = TimeSpan.FromMilliseconds((double)requests * requestOptions.TimeOut) + extra;
+		TimeSpan needed = TimeSpan.FromMilliseconds((double)step.Requests * requestOptions.TimeOut) + step.Extra;
 		if (deadline.Remaining >= needed) {
 			return true;
 		}
-		logger.WriteError($"Error: '{schemaName}': the reads before the {step} took most of the call's time limit "
-			+ $"of {deadline.Budget.TotalSeconds:0} s: {deadline.Remaining.TotalSeconds:0} s are left, and {needs} "
-			+ $"up to {needed.TotalSeconds:0} s. The {step} was not sent — {outcome()}. Re-run the call.");
+		logger.WriteError($"Error: '{schemaName}': the reads before the {step.Name} took most of the call's time limit "
+			+ $"of {deadline.Budget.TotalSeconds:0} s: {deadline.Remaining.TotalSeconds:0} s are left, and {step.Needs} "
+			+ $"up to {needed.TotalSeconds:0} s. The {step.Name} was not sent — {outcome()}. Re-run the call.");
 		return false;
 	}
 

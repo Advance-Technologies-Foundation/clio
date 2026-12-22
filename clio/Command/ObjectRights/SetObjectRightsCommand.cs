@@ -339,9 +339,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		// A call that turns the switch also saves the schema and publishes, so it starts only while the call's time
 		// limit leaves room for those requests too; otherwise nothing is sent.
 		if (TurnsSwitch(change)
-				? !ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchWriteRequests, change.SchemaName, "save",
-					"the save, the schema save of the switch, its publish and the read-backs need", "nothing was changed",
-					_logger, OperationPermissionsSwitchStore.PublishCost)
+				? !ObjectRightsCommandInput.HasTimeFor(requestOptions, change.SchemaName,
+					new TimedStep("save", "the save, the schema save of the switch, its publish and the read-backs need",
+						SwitchWriteRequests, OperationPermissionsSwitchStore.PublishCost), () => "nothing was changed", _logger)
 				: !ObjectRightsCommandInput.HasTimeToSave(requestOptions, change.SchemaName, _logger)) {
 			return 1;
 		}
@@ -1154,10 +1154,10 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				+ $"application may already treat the object as {treatedAs}. {reload}"
 			: "";
 		string RunningNow() => rowsSent ? DescribeRunningSwitch(change.SchemaName, value, requestOptions) : "";
-		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchStoreRequests, change.SchemaName,
-				"schema save of the switch", "the schema save, its publish and the read-backs need",
-				() => $"the switch was not stored.{RunningNow()} The rows are not bound", _logger,
-				OperationPermissionsSwitchStore.PublishCost)) {
+		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, change.SchemaName,
+				new TimedStep("schema save of the switch", "the schema save, its publish and the read-backs need",
+					SwitchStoreRequests, OperationPermissionsSwitchStore.PublishCost),
+				() => $"the switch was not stored.{RunningNow()} The rows are not bound", _logger)) {
 			return 1;
 		}
 		OperationPermissionsSwitchResult result = _switchStore.Write(change.SchemaName, target.PackageName,
