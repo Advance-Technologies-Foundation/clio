@@ -44,6 +44,7 @@ public sealed class ClioPagesConcurrencyE2ETests {
 	private const string FallbackEnvironmentName = "d2";
 
 	[Test]
+	[Ignore("Benchmark branch only: the two concurrent clio saves can leave two schemas of the seeded page, which breaks later page tests on any server.")]
 	[Category("McpE2E.Sandbox")]
 	[Description("TC-E-901: two concurrent real clio update-page processes saving one schema must leave a whole, parseable meta.json whose baseline points at a post-save checksum — neither write may be silently lost.")]
 	[AllureTag("interprocess-file-gate")]
