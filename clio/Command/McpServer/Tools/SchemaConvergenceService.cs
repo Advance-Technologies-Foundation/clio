@@ -138,26 +138,9 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, message);
 		}
 
-		// A replacement layer may hold a title the site copied from its parent, so only a plain create is compared.
-		bool comparesTitle = !target.ExtendParent && target.RequestedTitleLocalizations is { Count: > 0 };
-		if (target.IsDBView.HasValue || comparesTitle) {
-			GetEntitySchemaPropertiesOptions options = new() {
-				Environment = target.EnvironmentName,
-				Package = target.PackageName,
-				SchemaName = target.SchemaName
-			};
-			EntitySchemaPropertiesInfo? properties = ReadPackageProperties(options, mustRead: target.IsDBView.HasValue);
-			string? titleError = comparesTitle && properties is not null
-				? DescribeTitleChange(target.SchemaName, target.RequestedTitleLocalizations!, properties!.TitleLocalizations)
-				: null;
-			if (titleError != null) {
-				return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, titleError);
-			}
-			if (target.IsDBView.HasValue && properties!.DbView != target.IsDBView.Value) {
-				return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName,
-					$"Error: schema '{target.SchemaName}' has a different is-db-view value. " +
-					"Use set-entity-schema-properties to explicitly change its storage kind.");
-			}
+		string? propertyConflict = DescribePropertyConflict(target);
+		if (propertyConflict is not null) {
+			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, propertyConflict);
 		}
 		if (target.ExtendParent && !string.Equals(existing.ParentSchemaName, target.SchemaName, StringComparison.OrdinalIgnoreCase)) {
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName,
@@ -179,6 +162,34 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 		}
 
 		return PlanColumns(target, existing, requestedColumns);
+	}
+
+	/// <summary>Returns the error for a title or is-db-view value that differs from the existing schema, or null.</summary>
+	private string? DescribePropertyConflict(SchemaConvergenceTarget target) {
+		// A replacement layer may hold a title the site copied from its parent, so only a plain create is compared.
+		bool comparesTitle = !target.ExtendParent && target.RequestedTitleLocalizations is { Count: > 0 };
+		if (!target.IsDBView.HasValue && !comparesTitle) {
+			return null;
+		}
+		GetEntitySchemaPropertiesOptions options = new() {
+			Environment = target.EnvironmentName,
+			Package = target.PackageName,
+			SchemaName = target.SchemaName
+		};
+		EntitySchemaPropertiesInfo? properties = ReadPackageProperties(options, mustRead: target.IsDBView.HasValue);
+		if (properties is null) {
+			return null;
+		}
+		string? titleError = comparesTitle
+			? DescribeTitleChange(target.SchemaName, target.RequestedTitleLocalizations, properties.TitleLocalizations)
+			: null;
+		if (titleError is not null) {
+			return titleError;
+		}
+		return target.IsDBView.HasValue && properties.DbView != target.IsDBView.Value
+			? $"Error: schema '{target.SchemaName}' has a different is-db-view value. "
+				+ "Use set-entity-schema-properties to explicitly change its storage kind."
+			: null;
 	}
 
 	private EntitySchemaSearchResult? FindExistingSchema(SchemaConvergenceTarget target) {
