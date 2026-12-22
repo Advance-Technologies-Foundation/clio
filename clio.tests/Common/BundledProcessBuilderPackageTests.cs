@@ -182,6 +182,12 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.293 carries over 1.6.6.290 is the build outcome and the formula display text: a failed build
+	/// says in <c>outcome</c> what it left on the site, read from the database after a failed save; and a formula
+	/// mapping stores the formula itself as the value's display text, so a new version of the process does not show
+	/// the text of the constant the formula replaced. 1.6.6.291 and 1.6.6.292 kept the compile-marker stamp of
+	/// 1.6.6.290 and were not bundled. BuildProcess gains one response member and no operation or guard moves, so the
+	/// two security counts stay. The create, modify and modify-as-new-version floor stays at 1.6.6.290.</para>
 	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
 	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
 	/// signal names that differ only in letter case all read the waiting count of the one group the database

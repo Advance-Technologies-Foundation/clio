@@ -1009,7 +1009,7 @@ public sealed class CreateBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildGatewayDescriptorWithCondition(processName, condition)
 		});
-		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.292");
+		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.293");
 
 		try {
 			// Assert
@@ -1043,7 +1043,7 @@ public sealed class CreateBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildDescriptor(processName)
 		});
-		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.292");
+		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.293");
 
 		try {
 			if (LogText(callResult).Contains($"Process '{processName}' created", StringComparison.Ordinal)) {
