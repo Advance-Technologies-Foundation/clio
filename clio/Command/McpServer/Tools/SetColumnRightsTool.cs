@@ -26,7 +26,7 @@ public sealed class SetColumnRightsTool(
 
 	internal const string ToolName = "set-column-rights";
 
-	// The worker is killed at its budget (120 s by default). A write makes up to thirteen requests in sequence (grantee,
+	// The worker is killed at its budget (120 s by default). A write makes up to fifteen requests in sequence (grantee,
 	// SysSchema lookup, read, storage count and rows, schema columns, a read by column UId when turning column
 	// permissions on or, for a removal, whether the grantee is external, the object, its rows and its running switches
 	// right before the save, the save, and the read-back of the object, of storage, counted, and of the running
