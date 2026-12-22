@@ -1,0 +1,42 @@
+name: CodeQL
+
+on:
+  # No `branches:` filter on purpose: a PR stacked on a feature base must be analysed too.
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    # Weekly scan of master (Mondays 06:00 UTC) to catch newly published queries
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      # Upload SARIF results to code scanning. Read-only on fork PRs, where the analysis still
+      # runs and needs no secrets.
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [csharp, javascript-typescript, python, actions]
+    steps:
+      # SHA-pinned, not tag-pinned: this job carries a `security-events: write` token.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          # No build: C# is analysed from source, so the job does not depend on the solution compiling.
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

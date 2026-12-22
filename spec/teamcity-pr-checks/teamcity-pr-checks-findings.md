@@ -139,12 +139,14 @@ the GitHub App authenticates TeamCity→GitHub (status posting).
    GitHub App connection **TeamCity ATF**, `api.github.com`); validated against PR #651.
 2. **GitHub secret `TEAMCITY_TOKEN`** — **DONE**. Least-privilege token `clio-pr-trigger`
    (scope: Run build + View project + Comment build + Reorder builds in queue on ATF, which is what
-   the build comment and `moveToTop` need; deliberately cannot cancel/stop builds), added as the
-   repo secret `TEAMCITY_TOKEN`.
-3. **Cost control (concurrent full-Creatio deploys)** — **DONE**. GitHub `concurrency` only de-dupes
-   the sub-second trigger runs (the token can't cancel builds), so concurrency is bounded on the
-   TeamCity side: `Team_Atf_ClioMcpE2eTests` → `maximumNumberOfBuilds = 1` (serializes deploys,
-   prevents shared-stand corruption).
+   the build comment and `moveToTop` need), added as the repo secret `TEAMCITY_TOKEN`. Since
+   2026-12-22 the trigger also needs Stop build / remove from queue, to stop builds of superseded
+   commits.
+3. **Cost control (concurrent full-Creatio deploys)** — GitHub `concurrency` only de-dupes the
+   sub-second trigger runs. Builds of older commits of the same PR are stopped by
+   `queue-teamcity-build.ps1` (`CANCEL_SUPERSEDED_BUILDS`). The former `maximumNumberOfBuilds = 1` is
+   no longer set on `Team_Atf_ClioMcpE2eTests`: each build deploys its own stand, so builds of
+   different PRs run in parallel.
 4. **Repo Actions setting (fork security, to confirm by a repo admin):** the in-file job `if:`
    (same-repo PRs + manual only) is defense-in-depth; the authoritative control is **Settings →
    Actions → General → "Require approval for all external contributors"**. Neither author nor
