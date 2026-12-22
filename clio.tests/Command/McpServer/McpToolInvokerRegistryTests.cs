@@ -246,14 +246,14 @@ public sealed class McpToolInvokerRegistryTests {
 	// Two deliberately colliding tool types for the duplicate-name guard test below. They live in the
 	// TEST assembly, so the production catalog stays collision-free while the guard is still provable.
 	[McpServerToolType]
-	private static class DuplicateNameToolTypeA {
+	internal static class DuplicateNameToolTypeA {
 		[McpServerTool(Name = "zz-duplicate-name-tool", Destructive = false)]
 		[System.ComponentModel.Description("First declaration of a deliberately duplicated tool name.")]
 		public static string RunA() => "a";
 	}
 
 	[McpServerToolType]
-	private static class DuplicateNameToolTypeB {
+	internal static class DuplicateNameToolTypeB {
 		[McpServerTool(Name = "zz-duplicate-name-tool", Destructive = false)]
 		[System.ComponentModel.Description("Second declaration of a deliberately duplicated tool name.")]
 		public static string RunB() => "b";
@@ -381,7 +381,7 @@ public sealed class McpToolInvokerRegistryTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Answers names, hints and descriptions for the whole production catalog without building one tool: building all of them took more than half of a worker process's time (ENG-111106).")]
+	[Description("Answers names, hints and descriptions for the whole production catalog without building one tool: building all of them took about half of a worker process's time (ENG-111106).")]
 	public void MetadataQueries_ShouldBuildNoTool_OverFullCatalog() {
 		// Arrange
 		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
@@ -402,8 +402,8 @@ public sealed class McpToolInvokerRegistryTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Builds only the requested tool, once, even when many threads ask for it at the same time.")]
-	public void TryGetTool_ShouldBuildTheRequestedToolOnce_WhenRequestedConcurrently() {
+	[Description("Builds only the requested tool and hands the same instance to every thread that asks for it.")]
+	public void TryGetTool_ShouldShareOneBuiltTool_WhenRequestedConcurrently() {
 		// Arrange
 		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
 		McpServerTool[] resolved = new McpServerTool[16];

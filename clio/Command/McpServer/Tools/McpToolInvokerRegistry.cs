@@ -29,6 +29,10 @@ public interface IMcpToolInvokerRegistry {
 	/// <summary>
 	/// Attempts to resolve the invokable <see cref="McpServerTool"/> for an MCP tool name.
 	/// </summary>
+	/// <remarks>
+	/// The first call for a name builds the tool and its input schema; a failure to build it is thrown on every
+	/// call for that name. To learn only a name, hint or description, use the other members: they build nothing.
+	/// </remarks>
 	/// <param name="toolName">The MCP tool name (the same name advertised in full-mode <c>tools/list</c>).</param>
 	/// <param name="tool">The resolved tool when the lookup hits; otherwise <c>null</c>.</param>
 	/// <returns><c>true</c> when a registered tool matches; otherwise <c>false</c> (no throw on miss).</returns>
@@ -94,7 +98,7 @@ public interface IMcpToolInvokerRegistry {
 /// <remarks>
 /// The constructor reads names, hints and descriptions from the method's attributes only; a tool, and with it its
 /// input schema, is built on the first <see cref="TryGetTool"/> for its name. Building every schema up front took
-/// more than half of the time of a worker process, which serves a single call (ENG-111106).
+/// about half of the time of a per-call worker process, which needs a single tool (ENG-111106).
 /// </remarks>
 public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 	private readonly Dictionary<string, ToolEntry> _tools;

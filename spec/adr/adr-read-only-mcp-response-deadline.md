@@ -112,8 +112,8 @@ authority, used by all dispatch paths below so the classification can never drif
    `Destructive=true`, so the outer call is never filter-wrapped — no double-wrapping.
 4. **Durable-handler wiring (raw-name fallback).** `McpDurableCallToolHandler` dispatches unadvertised
    tool names invoked by RAW name (not via clio-run). It bounds `executor.InvokeResolvedAsync` on the
-   same `IMcpToolInvokerRegistry.IsRetrySafe(name)` (new; mirrors the existing `_destructive` map built
-   from `ProtocolTool.Annotations`). Destructive unmatched tools already return `confirmation-required`
+   same `IMcpToolInvokerRegistry.IsRetrySafe(name)` (new; answered from the tool's
+   `[McpServerTool]` hints, as `IsDestructive` is). Destructive unmatched tools already return `confirmation-required`
    without executing, so they are untouched.
 
 On the clio-run / durable paths the wrapped `DispatchAsync` retargets the shared `RequestContext` and

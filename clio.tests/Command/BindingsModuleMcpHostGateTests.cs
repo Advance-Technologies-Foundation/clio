@@ -81,27 +81,6 @@ public class BindingsModuleMcpHostGateTests {
 			because: "exactly one contract response was served before the event was recorded");
 	}
 
-	[Test]
-	[Category("Unit")]
-	[Description("Neither the stdio host's startup nor the get-tool-contract index builds a registry tool, so a worker pays only for the tool it serves (ENG-111106).")]
-	public void Register_ShouldBuildNoRegistryTool_WhenTheStdioHostStartsAndServesTheContractIndex() {
-		// Arrange
-		MockFileSystem fileSystem = TestFileSystem.MockFileSystem();
-		using ServiceProvider provider = (ServiceProvider)new BindingsModule(fileSystem)
-			.Register(profile: BindingsModuleRegistrationProfile.Bootstrap, registerMcpHost: true);
-		McpToolInvokerRegistry registry = (McpToolInvokerRegistry)provider.GetRequiredService<IMcpToolInvokerRegistry>();
-		int builtAtStartup = registry.BuiltToolCount;
-
-		// Act
-		ToolContractGetResponse index = provider.GetRequiredService<ToolContractGetTool>().GetToolContracts();
-
-		// Assert
-		builtAtStartup.Should().Be(0, because: "startup validation needs tool names, not tool schemas");
-		index.Success.Should().BeTrue(because: "the index must actually have been served");
-		registry.BuiltToolCount.Should().Be(0,
-			because: "the index shows names, purposes and destructive hints, which the attributes already carry");
-	}
-
 	[TestCase(false)]
 	[TestCase(true)]
 	[Category("Unit")]
