@@ -21,5 +21,5 @@ for every key the derived schema does not set; an empty value is "not set" for t
 
 **What breaks if you ignore it** — a "clear the stale display text" fix that writes `string.Empty`
 passes every unit test (they model no parent) and works on a process with no versions, and still leaves
-every new version showing the old text. CrtProcessBuilder 1.6.6.286 therefore stores a formula itself
+every new version showing the old text. CrtProcessBuilder 1.6.6.293 therefore stores a formula itself
 as its display value; the same applies to any other path that wants to clear display text on a version.

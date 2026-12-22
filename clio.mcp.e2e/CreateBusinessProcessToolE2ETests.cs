@@ -1047,13 +1047,22 @@ public sealed class CreateBusinessProcessToolE2ETests {
 
 		try {
 			if (LogText(callResult).Contains($"Process '{processName}' created", StringComparison.Ordinal)) {
-				Assert.Ignore($"'{context.EnvironmentName}' has no SchemaNamePrefix, so its save refuses no name.");
+				string reason = $"'{context.EnvironmentName}' has no SchemaNamePrefix, so its save refuses no name.";
+				if (TestConfiguration.Load().RequireProcessBuilder) {
+					Assert.Fail(reason + " The process-designer lane needs one: no other test there gets a refusal from "
+						+ "inside the save.");
+				}
+				Assert.Ignore(reason);
 			}
 
 			// Assert
 			ShouldBeRefused(callResult, "the platform saves no object whose code lacks the site's prefix");
-			LogText(callResult).Should().Contain("must start with",
-				because: "the refusal is the platform's own, raised inside the save");
+			string log = LogText(callResult);
+			log.Should().Contain("must start with", because: "the refusal is the platform's own, raised inside the save");
+			log.Should().Contain("Nothing was left behind.",
+				because: "the builder adds this only after a save it attempted, once it has read the database");
+			log.Should().NotContain("Nothing was saved.",
+				because: "that is the builder's answer to a request it refuses before the save");
 			ShouldSayNothingWasApplied(callResult);
 			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",
 				because: "the answer says nothing was applied, so the process must not exist");
