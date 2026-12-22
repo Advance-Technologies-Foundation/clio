@@ -84,6 +84,61 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		});
 	}
 
+	[Test]
+	[Description("The first column a package adds to a Base object creates a replacing schema with the permission switches the object has on the site.")]
+	[AllureTag(ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName)]
+	[AllureName("modify-entity-schema-column keeps the object's permission switches in a new replacing schema")]
+	public async Task ModifyEntitySchemaColumn_ShouldKeepPermissionSwitches_WhenItCreatesAReplacingSchema() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
+		CancellationToken token = context.CancellationTokenSource.Token;
+		await AddBaseDependencyAsync(context, token);
+		EntitySchemaPropertiesInfo baseLayer = await GetSchemaPropertiesAsync(context.Session,
+			context.EnvironmentName!, "Base", "Account", token);
+		EntitySchemaPropertiesInfo runtimeBefore = await GetSchemaPropertiesAsync(context.Session,
+			context.EnvironmentName!, packageName: null, "Account", token);
+
+		// Act
+		CallToolResult added = await context.Session.CallToolAsync(
+			ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
+			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName, ["package-name"] = context.PackageName,
+				["schema-name"] = "Account", ["action"] = "add", ["type"] = "Text",
+				["column-name"] = "UsrNote" + Guid.NewGuid().ToString("N")[..8],
+				["title-localizations"] = BuildLocalizations("Note")
+			} }, token);
+
+		// Assert
+		AllureApi.Step("Verify the column was added", () => McpCommandExecutionParser.Extract(added).ExitCode.Should()
+			.Be(0, because: "a package may add a column to an object of a package it depends on"));
+		EntitySchemaPropertiesInfo replacement = await GetSchemaPropertiesAsync(context.Session,
+			context.EnvironmentName!, context.PackageName!, "Account", token);
+		AssertPermissionSwitchesKept(replacement, runtimeBefore, baseLayer);
+	}
+
+	private static async Task AddBaseDependencyAsync(ArrangeContext context, CancellationToken token) {
+		CallToolResult dependency = await context.Session.CallToolAsync(AddPackageDependencyToolName,
+			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName, ["package-name"] = context.PackageName,
+				["dependencies"] = new[] { new { name = "Base" } }
+			} }, token);
+		AllureApi.Step("Verify Base dependency", () => McpCommandExecutionParser.Extract(dependency).ExitCode.Should()
+			.Be(0, because: "the new package must be able to replace a Base schema"));
+	}
+
+	// When the Base layer and the running object agree, the check passes whatever clio saved, so the run says which it was.
+	private static void AssertPermissionSwitchesKept(EntitySchemaPropertiesInfo replacement,
+		EntitySchemaPropertiesInfo runtimeBefore, EntitySchemaPropertiesInfo baseLayer) {
+		TestContext.Out.WriteLine($"Operation, column, record switches of {runtimeBefore.Name}: Base layer "
+			+ $"{PermissionSwitches(baseLayer)}, running object {PermissionSwitches(runtimeBefore)}.");
+		AllureApi.Step("Verify replacement permission switches", () => PermissionSwitches(replacement).Should()
+			.Be(PermissionSwitches(runtimeBefore),
+				because: "a new replacing layer must not turn the object's permissions on or off"));
+	}
+
+	private static (bool Operations, bool Columns, bool Records) PermissionSwitches(EntitySchemaPropertiesInfo schema) =>
+		(schema.AdministratedByOperations, schema.AdministratedByColumns, schema.AdministratedByRecords);
+
 	[TestCase("Contact", false, false)]
 	[TestCase("Account", true, true)]
 	[Description("Creates and replays a replacing entity schema with inferred or explicit parent, preserving the base package.")]
@@ -93,15 +148,11 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		// Arrange
 		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
 		CancellationToken token = context.CancellationTokenSource.Token;
-		CallToolResult dependency = await context.Session.CallToolAsync(AddPackageDependencyToolName,
-			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
-				["environment-name"] = context.EnvironmentName, ["package-name"] = context.PackageName,
-				["dependencies"] = new[] { new { name = "Base" } }
-			} }, token);
-		AllureApi.Step("Verify Base dependency", () => McpCommandExecutionParser.Extract(dependency).ExitCode.Should()
-			.Be(0, because: "the new package must be able to replace a Base schema"));
+		await AddBaseDependencyAsync(context, token);
 		EntitySchemaPropertiesInfo before = await GetSchemaPropertiesAsync(context.Session,
 			context.EnvironmentName!, "Base", schemaName, token);
+		EntitySchemaPropertiesInfo runtimeBefore = await GetSchemaPropertiesAsync(context.Session,
+			context.EnvironmentName!, packageName: null, schemaName, token);
 		string columnName = "UsrReplacement" + Guid.NewGuid().ToString("N")[..8];
 		Dictionary<string, object?> operation = new() {
 			["type"] = "create-entity", ["schema-name"] = schemaName, ["extend-parent"] = true,
@@ -149,6 +200,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 			.BeTrue(because: "the saved schema must extend its same-name parent"));
 		AllureApi.Step("Verify replacement parent", () => replacement.ParentSchemaName.Should()
 			.Be(schemaName, because: "the native same-name parent must persist"));
+		AssertPermissionSwitchesKept(replacement, runtimeBefore, before);
 		AllureApi.Step("Verify replacement column", () => replacement.Columns.Should()
 			.ContainSingle(column => column.Name == columnName && column.Source == "own" && column.Type == "Lookup",
 				because: "the requested lookup must persist on the replacing layer"));
@@ -1651,7 +1703,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	private static async Task<EntitySchemaPropertiesInfo> GetSchemaPropertiesAsync(
 		McpServerSession session,
 		string environmentName,
-		string packageName,
+		string? packageName,
 		string schemaName,
 		CancellationToken cancellationToken) {
 		IList<McpClientTool> tools = await session.ListToolsAsync(cancellationToken);

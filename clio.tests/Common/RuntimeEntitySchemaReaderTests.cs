@@ -10,6 +10,31 @@ namespace Clio.Tests.Common;
 
 [TestFixture]
 public sealed class RuntimeEntitySchemaReaderTests {
+	[TestCase("\"administratedByOperations\": true,", true, null, null)]
+	[TestCase("\"administratedByColumns\": true,", null, true, null)]
+	[TestCase("\"administratedByRecords\": true,", null, null, true)]
+	[TestCase("\"administratedByOperations\": false, \"administratedByColumns\": false, \"administratedByRecords\": false,",
+		false, false, false)]
+	[Category("Unit")]
+	[Description("Reads each permission switch from its own field, and reports a switch the answer lacks as unknown, not as off.")]
+	public void GetByName_ShouldTellAMissingSwitchFromOneThatIsOff(string switches, bool? operations, bool? columns,
+		bool? records) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+				Arg.Any<int>())
+			.Returns("{ \"success\": true, \"schema\": { " + switches
+				+ " \"uId\": \"11111111-1111-1111-1111-111111111111\", \"name\": \"Contact\" } }");
+		RuntimeEntitySchemaReader reader = new(applicationClient, Substitute.For<IServiceUrlBuilder>());
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("Contact");
+
+		// Assert
+		(result.AdministratedByOperations, result.AdministratedByColumns, result.AdministratedByRecords).Should()
+			.Be((operations, columns, records), because: "a missing switch read as off could be saved as off");
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	[Category("Unit")]

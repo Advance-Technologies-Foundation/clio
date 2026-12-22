@@ -87,6 +87,28 @@ public class RightManagementServiceClientColumnSaveTests {
 		saved["entityOperationGrantees"].Should().BeNull(because: "entity operations are left alone");
 	}
 
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	[Description("Turning column permissions on sends the operation and record switches exactly as they were read.")]
+	public void Save_ShouldSendTheOtherSwitchesAsRead_WhenColumnPermissionsAreTurnedOn(bool operations, bool records) {
+		// Arrange
+		Post(GetUrl).Returns("{\"success\":true,\"administratedObject\":{\"name\":\"UsrHoliday\","
+			+ $"\"administratedByOperations\":{(operations ? "true" : "false")},\"entitySchemaOperationsRights\":[],"
+			+ $"\"administratedByRecords\":{(records ? "true" : "false")},\"entitySchemaRecordDefRights\":[],"
+			+ "\"administratedByColumns\":false,\"entitySchemaColumnsRights\":[]}}");
+
+		// Act
+		_client.Save(Snapshot(), true, [], new CreatioRequestOptions());
+
+		// Assert
+		JsonObject saved = Saved();
+		saved["administratedByColumns"]!.GetValue<bool>().Should().BeTrue(because: "the planned switch is sent");
+		saved["administratedByOperations"]!.GetValue<bool>().Should().Be(operations, because: "it is sent as read");
+		saved["administratedByRecords"]!.GetValue<bool>().Should().Be(records, because: "it is sent as read");
+	}
+
 	[Test]
 	[Description("No list is sent as null, which leaves every stored row alone; an empty list is sent as [], which gives every column the default row.")]
 	public void Save_ShouldSendNullOrEmpty_WhenTheListIsNullOrEmpty() {
