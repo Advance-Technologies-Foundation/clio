@@ -47,6 +47,19 @@ public sealed class WidgetFilterValidatorTests {
 		});
 		""".Replace("__ITEMS__", filterItems);
 
+	private static string PredefinedFilterBody(string rootMember, string leaves) =>
+		"""
+		define("UsrPage", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ {
+			return {
+				viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/,
+				viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[
+					{ "operation": "merge", "path": ["attributes"], "values": { "Grid_PredefinedFilter": { "value": {
+						"filterType": 6, "logicalOperation": 0, __ROOT__ "items": { __LEAVES__ } } } } }
+				]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/
+			};
+		});
+		""".Replace("__ROOT__", rootMember).Replace("__LEAVES__", leaves);
+
 	private static WidgetFilterValidator CreateValidator() {
 		IEntityBusinessRuleSchemaProvider schemas = Substitute.For<IEntityBusinessRuleSchemaProvider>();
 		schemas.GetSchema("Account", PackageUId).Returns(new EntityDesignSchemaDto {
@@ -237,5 +250,59 @@ public sealed class WidgetFilterValidatorTests {
 		report.Errors.Should().BeEmpty(because: "the syntax gates own the verdict on a broken body");
 		report.Warnings.Should().ContainSingle(because: "silently checking nothing would read as a pass")
 			.Which.Should().Contain("not readable JSON");
+	}
+
+	[Test]
+	[Description("A list's predefined filter is checked like a widget filter: an in filter with a keyed map there blocks the save and names the filter's path.")]
+	public void Validate_Should_Reject_A_Keyed_In_Filter_In_A_List_Predefined_Filter() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string body = PredefinedFilterBody("\"rootSchemaName\": \"Account\",",
+			$"\"Leaf\": {{ \"filterType\": 4, \"comparisonType\": 3, {KeyedInLeafMembers} }}");
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(body, PackageUId);
+
+		// Assert
+		report.Errors.Should().Equal(
+			["viewModelConfigDiff[0].values.Grid_PredefinedFilter.value.items.Leaf: an in filter (filterType 4) needs "
+				+ "'rightExpressions' as a non-empty array of expressions, got an object"],
+			because: "the list sends the filter to the server as is, and the server cannot build a keyed map");
+	}
+
+	[Test]
+	[Description("A list's predefined filter with a rootSchemaName has its columns checked against that schema.")]
+	public void Validate_Should_Check_The_Columns_Of_A_List_Predefined_Filter() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string body = PredefinedFilterBody("\"rootSchemaName\": \"Account\",",
+			"\"Leaf\": { \"filterType\": 2, \"comparisonType\": 2, \"leftExpression\": { \"expressionType\": 0, \"columnPath\": \"Nmae\" } }");
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(body, PackageUId);
+
+		// Assert
+		report.Errors.Should().ContainSingle(because: "the misspelled column is the only mistake")
+			.Which.Should().Contain("'Nmae' was not found on schema 'Account'", because: "the group names the schema it runs against");
+	}
+
+	[TestCase("", TestName = "Group without rootSchemaName")]
+	[TestCase("\"rootSchemaName\": \"\",", TestName = "Group with a blank rootSchemaName")]
+	[Description("A filter group that names no schema has only its shape checked, so a column cannot be judged against a guessed schema.")]
+	public void Validate_Should_Check_Only_The_Shape_Of_A_Filter_Group_Without_A_Root(string rootMember) {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string body = PredefinedFilterBody(rootMember,
+			"\"Column\": { \"filterType\": 2, \"comparisonType\": 2, \"leftExpression\": { \"expressionType\": 0, \"columnPath\": \"Nmae\" } }, "
+			+ $"\"Keyed\": {{ \"filterType\": 4, \"comparisonType\": 3, {KeyedInLeafMembers} }}");
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(body, PackageUId);
+
+		// Assert
+		report.Errors.Should().ContainSingle(because: "only the keyed map is a mistake the shape shows")
+			.Which.Should().StartWith("viewModelConfigDiff[0].values.Grid_PredefinedFilter.value.items.Keyed:",
+				because: "the error names the leaf to fix");
+		report.Warnings.Should().BeEmpty(because: "a group that names no schema has no schema to conflict with");
 	}
 }

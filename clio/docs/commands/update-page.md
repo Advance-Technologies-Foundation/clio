@@ -272,8 +272,10 @@ name instead of trying to edit a non-existent local `insert`.
   have to repeat keys an earlier save registered. This guards the metric/chart-widget-title case (a title such as
   `#ResourceString(IndicatorWidget_<slug>_title)#` is registered only when you pass it in `--resources`;
   otherwise it renders raw as `$Resources.Strings.IndicatorWidget_<slug>_title`).
-- **Stored ESQ filters must be buildable** (web). In a widget's `filters.filter`, a funnel's `filters` and an
-  `aggregationConfig.filter`, including the `subFilters` of exists filters and sub-queries, every enabled leaf
+- **Stored ESQ filters must be buildable** (web). In a widget's `filters.filter`, a funnel's `filters`, an
+  `aggregationConfig.filter` and any other filter group of the page (`filterType` 6 with an `items` map and a
+  `logicalOperation`, such as a list's `_PredefinedFilter` value), including the `subFilters` of exists filters and
+  sub-queries, every enabled leaf
   must carry the expressions its `filterType` needs: compare (1) `leftExpression` and `rightExpression`; is-null
   (2) and exists (5) `leftExpression`; between (3) `leftExpression`, `rightLessExpression` and
   `rightGreaterExpression`; in (4) `leftExpression` and `rightExpressions` as a non-empty **array** of
@@ -281,7 +283,8 @@ name instead of trying to edit a non-existent local `insert`.
   with a `filterType` from 1 to 7, and `subFilters` must be a filter group. The page would save, but the runtime
   cannot build such a filter (an in filter with a keyed map makes the metric show 0, with only a brief generic error toast), so the save
   is **rejected** with the filter's path. A filter the page already stores unchanged only warns, so it does not
-  block an unrelated edit.
+  block an unrelated edit. The columns of a filter group are checked against a widget's `schemaName`, or
+  else the group's `rootSchemaName`; a group that names neither has only its shape checked.
   MCP `validate-page` checks the same shapes but has no stored page to compare with, so it reports every such
   filter as an error.
 - **A placement that names a parent must name its slot** (web and mobile, also with `validate: false`).

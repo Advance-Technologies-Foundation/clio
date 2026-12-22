@@ -1152,6 +1152,28 @@ public sealed class ValidatePageToolTests {
 	}
 
 	[Test]
+	[Description("ENG-110748: a list's predefined filter is checked like a widget filter, so an in filter with a keyed map there fails validation and the error names its path.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldRejectInFilter_InAListPredefinedFilter() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+		string body = ValidWebBody.Replace("[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{\"Grid_PredefinedFilter\":{\"value\":"
+			+ "{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{\"PriorityIsCritical\":"
+			+ "{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ "\"rightExpressions\":{\"c1\":" + CriticalPriority + "}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Valid.Should().BeFalse(because: "the list would send a filter the server cannot build");
+		response.Validation.Errors.Should().Contain(
+			"viewModelConfigDiff[0].values.Grid_PredefinedFilter.value.items.PriorityIsCritical: an in filter (filterType 4) "
+				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
+			because: "the error names the leaf and the shape that works");
+	}
+
+	[Test]
 	[Description("Broken filter leaves across all widgets of a body are listed at most ten times, with one line counting the rest, so the response does not grow with the number of widgets.")]
 	public async System.Threading.Tasks.Task ValidatePage_ShouldListAtMostTenFilterShapeErrors_AcrossWidgets() {
 		// Arrange

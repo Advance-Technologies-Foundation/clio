@@ -57,6 +57,7 @@ internal static class EsqFilterCodes {
 internal static class EsqFilterMembers {
 	internal const string FilterType = "filterType";
 	internal const string Items = "items";
+	internal const string LogicalOperation = "logicalOperation";
 	internal const string IsEnabled = "isEnabled";
 	internal const string SubFilters = "subFilters";
 	internal const string LeftExpression = "leftExpression";

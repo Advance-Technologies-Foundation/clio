@@ -122,7 +122,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 
 		// Assert
 		result.Should().BeTrue(because: "a dry run reports instead of refusing: " + response.Error);
-		response.Warnings.Should().Contain("Widget filter would block the save: " + FilterError,
+		response.Warnings.Should().Contain("Stored filter would block the save: " + FilterError,
 			because: "the dry run must say that the real save would be rejected and why");
 	}
 
@@ -147,7 +147,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 		dryRunResult.Should().BeTrue(because: "a dry run reports instead of refusing: " + dryRunResponse.Error);
 		dryRunResponse.Warnings.Should().Contain(UnchangedWarning,
 			because: "the dry run must report exactly what the save reports");
-		dryRunResponse.Warnings.Should().NotContain(w => w.StartsWith("Widget filter would block the save"),
+		dryRunResponse.Warnings.Should().NotContain(w => w.StartsWith("Stored filter would block the save"),
 			because: "the save does not block on a filter the page already holds, so the dry run must not say it would");
 	}
 
@@ -167,7 +167,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 		// Assert
 		saveResult.Should().BeFalse(because: "a broken filter the save introduces is refused");
 		dryRunResult.Should().BeTrue(because: "a dry run reports instead of refusing: " + dryRunResponse.Error);
-		dryRunResponse.Warnings.Should().Contain("Widget filter would block the save: " + FilterError,
+		dryRunResponse.Warnings.Should().Contain("Stored filter would block the save: " + FilterError,
 			because: "the dry run must announce the refusal the save makes");
 	}
 

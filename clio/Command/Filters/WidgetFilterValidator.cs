@@ -10,7 +10,7 @@ public sealed record PageWidgetFilterReport(IReadOnlyList<string> Errors, IReadO
 	internal static readonly PageWidgetFilterReport Empty = new([], []);
 }
 
-/// <summary>Validates a page's stored widget ESQ filters: their shape (ENG-110748) and their columns against the
+/// <summary>Validates a page's stored ESQ filters: their shape (ENG-110748) and their columns against the
 /// environment's entity schemas (ENG-95270).</summary>
 public interface IWidgetFilterValidator {
 	/// <param name="body">Freedom UI page body (web) about to be saved.</param>
@@ -64,10 +64,10 @@ internal sealed class WidgetFilterValidator(IEsqFilterSemanticValidatorFactory s
 			report.AddWarning($"{filter.Path}: not checked, its rootSchemaName '{groupRoot}' differs from the data source's schemaName '{filter.RootSchemaName}'.");
 			return;
 		}
-		if (group is null) {
+		if (group is null || filter.RootSchemaName is not { } root) {
 			return;
 		}
-		EsqFilterFindings findings = validator.Validate(group, filter.RootSchemaName);
+		EsqFilterFindings findings = validator.Validate(group, root);
 		if (isUnchanged) {
 			report.AddUnchangedWarnings(findings.Errors);
 		} else {

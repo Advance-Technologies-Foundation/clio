@@ -127,6 +127,33 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 				.Should().Be(!isArray, because: "a keyed map makes the metric show 0, while an array is the shape the server builds"));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("ENG-110748: the real MCP transport checks a list's predefined filter like a widget filter: a keyed rightExpressions is rejected, an array passes")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page rejects a list predefined in filter without an array of values")]
+	[AllureDescription("A viewModelConfigDiff merge that sets Grid_PredefinedFilter to a filter group whose in filter has rightExpressions as an object fails with an error naming the leaf; the array shape passes the check.")]
+	public async Task PageValidateTool_ShouldRejectInFilter_InAListPredefinedFilter(bool isArray) {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		const string critical = "{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
+		string rightExpressions = isArray ? $"[{critical}]" : $"{{\"c1\":{critical}}}";
+		string body = ValidPageBody.Replace("/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{"
+			+ "\"Grid_PredefinedFilter\":{\"value\":{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\","
+			+ "\"items\":{\"PriorityIsCritical\":{\"filterType\":4,\"comparisonType\":3,"
+			+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ $"\"rightExpressions\":{rightExpressions}}}}}}}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate a list predefined filter through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify only the keyed map is rejected, at the leaf's path", () =>
+			(response.Validation.Errors ?? []).Any(e => e.Contains(
+				"Grid_PredefinedFilter.value.items.PriorityIsCritical: an in filter (filterType 4) needs 'rightExpressions' as a non-empty array"))
+				.Should().Be(!isArray, because: "the list sends the filter to the server as is, and the server cannot build a keyed map"));
+	}
+
 	[Test]
 	[Description("A page that calls an imported client module from its handler remains valid through real MCP")]
 	[AllureTag(ToolName)]

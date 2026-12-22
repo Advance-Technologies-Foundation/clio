@@ -592,7 +592,7 @@
 
 		private static IReadOnlyList<string> WidgetFilterWarningsForDryRun(PageWidgetFilterReport report) =>
 			[
-				.. report.Errors.Select(error => $"Widget filter would block the save: {error}"),
+				.. report.Errors.Select(error => $"Stored filter would block the save: {error}"),
 				.. report.Warnings
 			];
 
@@ -767,7 +767,7 @@
 			if (prepared.WidgetFilterReport.Errors.Count > 0) {
 				response = new PageUpdateResponse {
 					Success = false,
-					Error = "Widget filter validation failed: " + string.Join(Environment.NewLine, prepared.WidgetFilterReport.Errors),
+					Error = "Stored filter validation failed: " + string.Join(Environment.NewLine, prepared.WidgetFilterReport.Errors),
 					Warnings = CombineWarnings(
 						BuildProjectedLossWarnings(prepared.Projection), prepared.DowngradeWarnings, prepared.InertWarnings,
 						prepared.ConfigMergeReport.Warnings, prepared.WidgetFilterReport.Warnings)

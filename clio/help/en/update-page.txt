@@ -204,8 +204,10 @@ DESCRIPTION
       of the same page does NOT have to repeat every key that an earlier save
       registered. --resources is additions/overrides on top of what is persisted.
     - Rejected on web pages: a stored ESQ filter (widget filters.filter,
-      funnel filters, aggregationConfig.filter, and the subFilters of exists
-      filters and sub-queries) the runtime cannot build: a group whose items
+      funnel filters, aggregationConfig.filter, any other filter group -
+      filterType 6 with an items map and a logicalOperation, such as a list's
+      _PredefinedFilter value - and the subFilters of exists filters and
+      sub-queries) the runtime cannot build: a group whose items
       is not a map of filter objects, each with a filterType from 1 to 7;
       subFilters that is not a filter group; or a leaf without the
       expressions its filterType needs - compare (1) leftExpression and
