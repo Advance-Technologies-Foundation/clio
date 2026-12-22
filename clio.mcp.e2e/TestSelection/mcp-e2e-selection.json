@@ -125,6 +125,7 @@
     "Directory.Packages.props",
     ".github/workflows/teamcity-mcp-e2e.yml",
     ".github/scripts/queue-teamcity-build.ps1",
+    ".github/scripts/Select-SupersededTeamCityBuild.ps1",
     ".github/scripts/Select-McpE2eTestFilter.ps1"
   ],
   "_fullRunPaths": [
@@ -163,6 +164,7 @@
     "Directory.Packages.props",
     ".github/workflows/teamcity-mcp-e2e.yml",
     ".github/scripts/queue-teamcity-build.ps1",
+    ".github/scripts/Select-SupersededTeamCityBuild.ps1",
     ".github/scripts/Select-McpE2eTestFilter.ps1"
   ],
   "_toolsWithoutFixtures": [
