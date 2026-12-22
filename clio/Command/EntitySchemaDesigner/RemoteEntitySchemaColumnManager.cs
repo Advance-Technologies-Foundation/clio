@@ -83,6 +83,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	private readonly IEntitySchemaDependencyResolver _dependencyResolver;
 	private readonly IEntitySchemaPublisher _entitySchemaPublisher;
 	private readonly IInheritedLookupOverride _inheritedLookupOverride;
+	private readonly IReplacingLayerPermissionSwitches _replacingLayerPermissionSwitches;
 	private readonly ILogger _logger;
 
 	public RemoteEntitySchemaColumnManager(IApplicationPackageListProvider applicationPackageListProvider,
@@ -100,6 +101,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		_captionCultureResolver = columnResolvers.CaptionCultureResolver;
 		_cultureAvailabilityGuard = columnResolvers.CultureAvailabilityGuard;
 		_inheritedLookupOverride = columnResolvers.InheritedLookupOverride;
+		_replacingLayerPermissionSwitches = columnResolvers.ReplacingLayerPermissionSwitches;
 		_dependencyResolver = dependencyResolver;
 		_entitySchemaPublisher = entitySchemaPublisher;
 		_logger = logger;
@@ -154,7 +156,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 
 	/// <summary>
 	/// Persists an in-memory design schema through the full designer pipeline and returns the reloaded schema.
-	/// Runs <c>SaveSchema</c> → <c>SaveSchemaDbStructure</c> → publish + OData rebuild → runtime availability
+	/// Gives a new replacing layer the object's runtime permission switches
+	/// (<see cref="IReplacingLayerPermissionSwitches"/>), then
+	/// runs <c>SaveSchema</c> → <c>SaveSchemaDbStructure</c> → publish + OData rebuild → runtime availability
 	/// check, then reloads the design item so callers can verify the persisted result. Shared by the column
 	/// mutation path (<see cref="ModifyColumns"/>) and the schema-property setter
 	/// (<see cref="SetSchemaProperties"/>) so both write paths persist and publish identically.
@@ -166,6 +170,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// <returns>The design schema reloaded after a successful save and publish.</returns>
 	private EntityDesignSchemaDto SaveAndReloadSchema(EntityDesignSchemaDto schema, PackageInfo package,
 		RemoteCommandOptions options, string publishReason, ODataContractImpact impact) {
+		_replacingLayerPermissionSwitches.ApplyWhenNew(schema, package.Descriptor.Name, options);
 		SaveDesignItemDesignerResponse saveResponse = _entitySchemaDesignerClient.SaveSchema(schema, options);
 		Guid schemaUId = saveResponse.SchemaUId != Guid.Empty ? saveResponse.SchemaUId : schema.UId;
 		if (schemaUId == Guid.Empty) {
@@ -727,9 +732,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			Virtual: runtimeSchema.IsVirtual,
 			UseRecordDeactivation: null,
 			ShowInAdvancedMode: runtimeSchema.ShowInAdvancedMode,
-			AdministratedByOperations: runtimeSchema.AdministratedByOperations,
-			AdministratedByColumns: runtimeSchema.AdministratedByColumns,
-			AdministratedByRecords: runtimeSchema.AdministratedByRecords,
+			AdministratedByOperations: runtimeSchema.AdministratedByOperations ?? false,
+			AdministratedByColumns: runtimeSchema.AdministratedByColumns ?? false,
+			AdministratedByRecords: runtimeSchema.AdministratedByRecords ?? false,
 			UseDenyRecordRights: null,
 			UseLiveEditing: options.ResolveEffectiveLiveEditing
 				? ResolveEffectiveUseLiveEditing(runtimeSchema.UId, options)
@@ -1437,20 +1442,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or EntitySchemaDesignerException;
 	}
 
-	// The reader raises InvalidOperationException for "no runtime schema came back" — an ordinary state for a schema
-	// that has never been compiled, so it must not be announced on every add of an otherwise correct batch.
+	// The reader raises RuntimeEntitySchemaNotFoundException, or InvalidOperationException itself, for "no runtime
+	// schema came back" — an ordinary state for a schema that has never been compiled, so it must not be announced on
+	// every add of an otherwise correct batch.
 	//
-	// EXACT type, not `is`: System.Net.WebException DERIVES from InvalidOperationException, so an `is` test would
+	// EXACT InvalidOperationException, not `is`: System.Net.WebException DERIVES from it, so an `is` test would
 	// classify a DNS, TLS or connection-reset failure as "this schema has no compiled form" and swallow the one
-	// warning that would have explained why the check was skipped. The reader throws the base type itself and never
-	// a subclass, so equality is both sufficient and the only safe discriminator here. (Found by the transport-fault
-	// test below, which is why it enumerates WebException explicitly.)
+	// warning that would have explained why the check was skipped. (Found by the transport-fault test below, which is
+	// why it enumerates WebException explicitly.)
 	private static bool IsSchemaNotAvailableFault(Exception exception) {
 		if (exception is AggregateException aggregate) {
 			ReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
 			return inner.Count > 0 && inner.All(IsSchemaNotAvailableFault);
 		}
-		return exception.GetType() == typeof(InvalidOperationException);
+		return exception is RuntimeEntitySchemaNotFoundException
+			|| exception.GetType() == typeof(InvalidOperationException);
 	}
 
 	/// <summary>
@@ -2050,14 +2056,15 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 }
 
 /// <summary>
-/// Groups column-metadata resolution services injected into <see cref="RemoteEntitySchemaColumnManager"/>.
+/// Groups the services that resolve the metadata <see cref="RemoteEntitySchemaColumnManager"/> writes.
 /// </summary>
 internal sealed record EntitySchemaColumnResolvers(
 	IEntitySchemaDefaultValueSourceResolver DefaultValueSourceResolver,
 	ILookupDefaultDisplayValueResolver LookupDisplayValueResolver,
 	IEntitySchemaCaptionCultureResolver CaptionCultureResolver,
 	ICultureAvailabilityGuard CultureAvailabilityGuard,
-	IInheritedLookupOverride InheritedLookupOverride);
+	IInheritedLookupOverride InheritedLookupOverride,
+	IReplacingLayerPermissionSwitches ReplacingLayerPermissionSwitches);
 
 internal enum EntitySchemaColumnAction
 {

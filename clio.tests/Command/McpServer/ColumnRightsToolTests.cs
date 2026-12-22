@@ -8,6 +8,7 @@ using Clio.Command.EntitySchemaDesigner;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using FluentAssertions;
 using ModelContextProtocol.Server;
@@ -236,7 +237,7 @@ public sealed class SetColumnRightsToolTests {
 
 	private SetColumnRightsCommand Command() => new(_reader, _storage, _writer, new ColumnRightsPlanner(),
 		new ColumnRightsReadBackVerifier(), Substitute.For<IAdministratedObjectWriteLease>(), _granteeLookup, _columnManager,
-		Substitute.For<IInteractiveConsole>(), _logger);
+		Substitute.For<IRuntimeEntitySchemaReader>(), Substitute.For<IInteractiveConsole>(), _logger);
 
 	private SetColumnRightsTool Tool() => new(Command(), _logger, _resolver);
 
