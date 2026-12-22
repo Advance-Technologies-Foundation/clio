@@ -1109,6 +1109,9 @@ public sealed class SchemaSyncTool(
 					// captured currentPlan by BuildCollisionResult, keeping one contract shape for every collision.
 					return CollisionExitCode;
 				}
+				if (currentPlan.Warning is not null) {
+					logger.WriteWarning(currentPlan.Warning);
+				}
 				return ApplyConvergencePlan(currentPlan, op, args, parentSchemaName, extendParent, operationName, titleLocalizations);
 			}, retryBudget);
 

@@ -106,6 +106,28 @@ public sealed class SchemaConvergenceServiceTests {
 		// Assert
 		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
 			because: "the title check must not turn a replay that used to succeed into a failure");
+		plan.Warning.Should().Contain("read failed").And.Contain("set-entity-schema-properties",
+			because: "the caller must learn that the title was not compared and how to rename the schema");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: a transient network fault on the title read propagates, so sync-schemas retries the classify instead of dropping the title check.")]
+	public void Classify_ShouldRethrow_WhenTheTitleReadFailsTransiently() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties());
+		properties.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(_ => throw new TimeoutException("timed out"));
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		Action act = () => service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Trade request" }
+		});
+		// Assert
+		act.Should().Throw<TimeoutException>(
+			because: "the retry of the whole classify can still read the title and catch the rename");
 	}
 
 	[Test]

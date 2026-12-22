@@ -55,12 +55,14 @@ public sealed record SchemaConvergenceTarget(
 /// <param name="ColumnsToModify">The redirects of inherited lookups the request overrides; the reconcile write path applies them (via <c>UpdateEntitySchemaCommand</c>) alongside <see cref="ColumnsToAdd"/>. An existing column of another type is never among them: it is a collision.</param>
 /// <param name="CollisionPackageName">The owning package of the colliding schema; set only when <see cref="Outcome"/> is <see cref="SchemaConvergenceOutcome.Collision"/>, and null when only columns collide.</param>
 /// <param name="Error">A user-friendly <c>Error: {message}</c> string; set only when <see cref="Outcome"/> is <see cref="SchemaConvergenceOutcome.Collision"/>.</param>
+/// <param name="Warning">Set when the title could not be compared, so the caller learns that a new title may not have been applied.</param>
 public sealed record SchemaConvergencePlan(
 	SchemaConvergenceOutcome Outcome,
 	IReadOnlyList<CreateEntitySchemaColumnArgs> ColumnsToAdd,
 	IReadOnlyList<UpdateEntitySchemaOperationArgs> ColumnsToModify,
 	string? CollisionPackageName,
-	string? Error);
+	string? Error,
+	string? Warning = null);
 
 /// <summary>
 /// Reads the current server state of a target schema and computes the convergence delta for a
@@ -138,7 +140,7 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, message);
 		}
 
-		string? propertyConflict = DescribePropertyConflict(target);
+		string? propertyConflict = DescribePropertyConflict(target, out string? titleWarning);
 		if (propertyConflict is not null) {
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, propertyConflict);
 		}
@@ -161,11 +163,12 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, message);
 		}
 
-		return PlanColumns(target, existing, requestedColumns);
+		return PlanColumns(target, existing, requestedColumns) with { Warning = titleWarning };
 	}
 
 	/// <summary>Returns the error for a title or is-db-view value that differs from the existing schema, or null.</summary>
-	private string? DescribePropertyConflict(SchemaConvergenceTarget target) {
+	private string? DescribePropertyConflict(SchemaConvergenceTarget target, out string? titleWarning) {
+		titleWarning = null;
 		// A replacement layer may hold a title the site copied from its parent, so only a plain create is compared.
 		bool comparesTitle = !target.ExtendParent && target.RequestedTitleLocalizations is { Count: > 0 };
 		if (!target.IsDBView.HasValue && !comparesTitle) {
@@ -176,7 +179,8 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			Package = target.PackageName,
 			SchemaName = target.SchemaName
 		};
-		EntitySchemaPropertiesInfo? properties = ReadPackageProperties(options, mustRead: target.IsDBView.HasValue);
+		EntitySchemaPropertiesInfo? properties = ReadPackageProperties(options, mustRead: target.IsDBView.HasValue,
+			out titleWarning);
 		if (properties is null) {
 			return null;
 		}
@@ -216,11 +220,18 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 	}
 
 	// The title check alone must not turn a replay that used to succeed into a failure, so a read made only for it
-	// is skipped when it fails; the is-db-view check still needs it.
-	private EntitySchemaPropertiesInfo? ReadPackageProperties(GetEntitySchemaPropertiesOptions options, bool mustRead) {
+	// is skipped with a warning when it fails; the is-db-view check still needs it. A transient network fault is
+	// rethrown: the tool retries the whole classify, and the next read can still catch the title change.
+	private EntitySchemaPropertiesInfo? ReadPackageProperties(GetEntitySchemaPropertiesOptions options, bool mustRead,
+		out string? titleWarning) {
+		titleWarning = null;
 		try {
 			return commandResolver.Resolve<GetEntitySchemaPropertiesCommand>(options).GetSchemaProperties(options);
-		} catch (Exception) when (!mustRead) {
+		} catch (Exception ex) when (!mustRead && !McpExceptionPolicy.IsUnrecoverable(ex)
+			&& !TransientNetworkFailureClassifier.IsTransient(ex)) {
+			titleWarning = $"The stored title of the existing schema '{options.SchemaName}' could not be read "
+				+ $"({ex.Message}), so it was not compared with the requested title. A create never renames an existing "
+				+ "schema: check the title with get-entity-schema-properties and rename it with set-entity-schema-properties.";
 			return null;
 		}
 	}

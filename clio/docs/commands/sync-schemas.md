@@ -438,7 +438,8 @@ carries a `collision-info` object naming the owning package. It is raised when:
   included). A create converges the columns of an existing schema and never renames it, so the title
   would otherwise be dropped while the operation reports `already-satisfied`. Rename with
   `set-entity-schema-properties`. Other cultures are not compared, because the site can store the
-  parent schema's title in them.
+  parent schema's title in them. If the stored title cannot be read, the operation still converges the
+  columns and its `messages` carry a warning that the title was not compared.
 
 `create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
 they name a column that is already present with a **different** type. They are never turned into a
