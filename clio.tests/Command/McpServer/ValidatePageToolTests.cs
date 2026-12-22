@@ -1142,7 +1142,7 @@ public sealed class ValidatePageToolTests {
 			new PageValidateArgs(Body: BodyWithIndicatorInFilter("[" + CriticalPriority + "]")));
 
 		// Assert
-		keyed.Valid.Should().BeFalse(because: "the saved metric would show 0 with no error");
+		keyed.Valid.Should().BeFalse(because: "the saved metric would show 0");
 		keyed.Validation.Errors.Should().Contain(
 			"OpenCritical.values.config.data.providing.filters.filter.items.PriorityIsCritical: an in filter (filterType 4) "
 				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",

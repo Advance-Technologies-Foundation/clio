@@ -279,7 +279,7 @@ name instead of trying to edit a non-existent local `insert`.
   `rightGreaterExpression`; in (4) `leftExpression` and `rightExpressions` as a non-empty **array** of
   expressions, not a keyed map like a group's `items`. A group needs `items` as a map of filter objects, each
   with a `filterType` from 1 to 7, and `subFilters` must be a filter group. The page would save, but the runtime
-  cannot build such a filter (an in filter with a keyed map makes the widget show 0, with no error), so the save
+  cannot build such a filter (an in filter with a keyed map makes the metric show 0, with only a brief generic error toast), so the save
   is **rejected** with the filter's path. A filter the page already stores unchanged only warns, so it does not
   block an unrelated edit.
   MCP `validate-page` checks the same shapes but has no stored page to compare with, so it reports every such

@@ -213,9 +213,9 @@ DESCRIPTION
       leftExpression, rightLessExpression and rightGreaterExpression; in (4)
       leftExpression and rightExpressions as a non-empty ARRAY, not a keyed
       map. Such a page saves, but an in filter with a keyed map, for one,
-      makes the widget show 0 with no error. A filter the page already stores
-      unchanged only warns; MCP validate-page has no stored page to compare
-      with and reports it as an error.
+      makes the metric show 0, with only a brief generic error toast. A
+      filter the page already stores unchanged only warns; MCP validate-page
+      has no stored page to compare with and reports it as an error.
     - Rejected on web and mobile pages, also with validate=false: an "insert"
       or "move" that names a parentName but no propertyName. The differ places
       the element into the parent's propertyName slot (usually "items");

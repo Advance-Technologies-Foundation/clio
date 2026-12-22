@@ -124,7 +124,7 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 		AllureApi.Step("Verify only the keyed map is rejected, at the leaf's path", () =>
 			(response.Validation.Errors ?? []).Any(e => e.Contains(
 				"filters.filter.items.PriorityIsCritical: an in filter (filterType 4) needs 'rightExpressions' as a non-empty array"))
-				.Should().Be(!isArray, because: "a keyed map makes the metric show 0 with no error, while an array is the shape the runtime builds"));
+				.Should().Be(!isArray, because: "a keyed map makes the metric show 0, while an array is the shape the server builds"));
 	}
 
 	[Test]

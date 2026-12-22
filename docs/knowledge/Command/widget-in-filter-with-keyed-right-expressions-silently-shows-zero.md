@@ -15,7 +15,10 @@ root group; devkit `FilterParser` does not read it. So the server's binder and `
 builds, as for clio's `execute-esq`. An In leaf (`filterType: 4`) whose `rightExpressions` is a keyed map
 (`{"c1": {...}}`, the shape of a group's `items`) fails there with
 `ArgumentNullOrEmptyException: Value for argument "RightExpressions" must be specified`; with an array it
-returns the real count. ENG-110748 reports the metric showing 0.
+returns the real count. On the page the metric then shows 0; the only signs are a brief generic toast,
+"Error occurred during the query execution", which does not name the widget, and a console error (checked on a
+10.3 stand). The same stand check showed the server reads members in any case, `isEnabled: "false"` as
+disabled, and a missing or text `expressionType` as a schema column.
 
 **Why it is this way** — the designer always writes `rightExpressions` as an array: every one of the 87 In
 leaves among the 112 real stored filters in `clio.tests/Command/Filters/Fixtures/stored-esq-filters.json`

@@ -89,7 +89,7 @@ public sealed class WidgetFilterValidatorTests {
 		PageWidgetFilterReport untouched = validator.Validate(broken, PackageUId, persistedBody: broken);
 
 		// Assert
-		introduced.Errors.Should().ContainSingle(because: "an in filter with a keyed map makes the widget show 0 with no error")
+		introduced.Errors.Should().ContainSingle(because: "an in filter with a keyed map makes the metric show 0")
 			.Which.Should().Be("Indicator.values.config.data.providing.filters.filter.items.a: an in filter (filterType 4) "
 				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
 				because: "the error names the leaf and the shape that works");
