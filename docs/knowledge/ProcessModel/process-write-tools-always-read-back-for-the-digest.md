@@ -66,7 +66,10 @@ inside clio is cheaper than the agent's full describe plus its spill handling. T
 list ignore `position`/`size`/`geometry` because the server re-derives the layout on every structural edit, and ignore
 the version-family facts because they change when a sibling is saved. They ignore a timer start's `timer.scheduled`
 (ENG-91849) for the same reason as `tracing`: it is read from the platform scheduler, and it moves on every fire and
-when the process is enabled or another version is activated while the schema does not.
+when the process is enabled or another version is activated while the schema does not. Both also blank the
+`ModifiedInSchemaUId` stamp inside a value stored as text, such as the values list of a Modify data element (APD-21215):
+"Save new version" re-stamps it with the new version's UId, so an untouched element would be reported as changed. The
+price: a change of that stamp alone is not reported.
 
 **What breaks if you ignore it** — measuring the threshold in graph characters lets a quote-heavy graph spill
 again. A unit test that asserts `Received(1).Describe` on modify now sees two calls (before without version
