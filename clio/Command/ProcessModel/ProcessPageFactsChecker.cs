@@ -94,18 +94,27 @@ public sealed class ProcessPageFactsChecker(IToolCommandResolver commandResolver
 	#region Methods: Private
 
 	/// <summary>
-	/// The refusal for the first button name the page does not carry, or <c>null</c>. Names that are present but
-	/// not candidates are appended to <paramref name="warnings"/>.
+	/// The refusal for the first button name the page does not carry, or <c>null</c>. Menu items, and names that
+	/// are present but not candidates, are appended to <paramref name="warnings"/>.
 	/// </summary>
 	private static string CheckButtonNames(string pageName, List<string> names, PageFacts facts,
 			List<string> warnings) {
 		foreach (string name in names) {
 			// Ordinal on both tests: the name is stored verbatim and the run time matches the tag composed from
 			// it, so a case-only difference is a button the page cannot raise.
+			if (facts.MenuItems.Contains(name, StringComparer.Ordinal)) {
+				// Reported and not refused: a process that already names a menu item next to a working button
+				// completes through that button, and its next edit must not be blocked.
+				warnings.Add($"'{name}' on page '{pageName}' is a menu item, not a button. A menu item never "
+					+ "completes a process step, although the process designer offers it, so the step waits after "
+					+ "the item is pressed. Name a button from get-process-page-facts instead, or make this "
+					+ "action a separate button on the page.");
+				continue;
+			}
 			if (!facts.AllButtons.Contains(name, StringComparer.Ordinal)) {
 				// Absent from the page ENTIRELY. This one is always broken — no handler can ever raise it — so it
 				// is refused rather than reported.
-				return BuildButtonRefusal(pageName, name, facts.AllButtons);
+				return BuildButtonRefusal(pageName, name, facts);
 			}
 			if (!facts.ButtonCandidates.Contains(name, StringComparer.Ordinal)) {
 				// Present, but outside the candidate set. NOT refused: the candidate rule admits a button whose
@@ -164,12 +173,14 @@ public sealed class ProcessPageFactsChecker(IToolCommandResolver commandResolver
 	}
 
 	/// <summary>A page's names in the sets a descriptor entry has to be tested against.</summary>
-	/// <param name="AllButtons">Every button on the page, candidate or not.</param>
+	/// <param name="AllButtons">Every button on the page, candidate or not. Menu items are not among them.</param>
+	/// <param name="MenuItems">The items of the page's button menus; none of them completes a step.</param>
 	/// <param name="ButtonCandidates">The buttons that may complete the page.</param>
 	/// <param name="AllDataSourceNames">Every data source the page declares; <c>null</c> when unreadable.</param>
 	/// <param name="OfferedDataSources">Page-scoped entity sources, name to entity schema name.</param>
 	private sealed record PageFacts(
 		IReadOnlyCollection<string> AllButtons,
+		IReadOnlyCollection<string> MenuItems,
 		IReadOnlyCollection<string> ButtonCandidates,
 		IReadOnlyCollection<string> AllDataSourceNames,
 		IReadOnlyDictionary<string, string> OfferedDataSources);
@@ -192,7 +203,8 @@ public sealed class ProcessPageFactsChecker(IToolCommandResolver commandResolver
 					offered[dataSource.Name] = dataSource.EntitySchemaName;
 				}
 			}
-			return new PageFacts(Names(allButtons), Names(response.CompletingButtonCandidates),
+			return new PageFacts(Names(allButtons.Where(button => !button.IsMenuItem)),
+				Names(allButtons.Where(button => button.IsMenuItem)), Names(response.CompletingButtonCandidates),
 				allDataSourceNames, offered);
 		} catch (Exception) {
 			// Reading the facts is a courtesy, never a new failure mode: whatever stopped it also stops the
@@ -267,11 +279,14 @@ public sealed class ProcessPageFactsChecker(IToolCommandResolver commandResolver
 		}
 	}
 
-	private static string BuildButtonRefusal(string pageName, string unknown,
-			IReadOnlyCollection<string> allButtons) {
-		string available = allButtons.Count == 0
-			? "that page reports no buttons at all"
-			: "the page carries: " + string.Join(", ", allButtons.Select(name => $"'{name}'"));
+	private static string BuildButtonRefusal(string pageName, string unknown, PageFacts facts) {
+		string available = facts switch {
+			{ AllButtons.Count: > 0 } =>
+				"the page carries: " + string.Join(", ", facts.AllButtons.Select(name => $"'{name}'")),
+			{ MenuItems.Count: > 0 } =>
+				"that page has menu items only, and a menu item never completes a process step: add a separate button",
+			_ => "that page reports no buttons at all"
+		};
 		return $"Page '{pageName}' has no button named '{unknown}'. A completing button is stored as the tag "
 			+ "'<name>_clicked' and the run time matches the pressed button against it, so a name the page does "
 			+ "not carry builds and saves green and then leaves the step waiting forever. Read the page's "

@@ -48,6 +48,21 @@ public sealed class ProcessPageButton {
 	[JsonProperty("requests")]
 	[JsonPropertyName("requests")]
 	public List<string> Requests { get; set; }
+
+	/// <summary>
+	/// Gets or sets a value indicating whether the entry is an item of a button's menu rather than a button. The
+	/// shell completes a process step only from a <c>crt.Button</c>, so a menu item never completes one. Internal
+	/// to clio: menu items are not reported as candidates, so the value is not part of the response.
+	/// </summary>
+	[JsonIgnore]
+	internal bool IsMenuItem => MenuItemType is not null;
+
+	/// <summary>
+	/// Gets or sets the type of the menu entry (<c>crt.MenuItem</c> when the page names none), or <c>null</c> for a
+	/// button.
+	/// </summary>
+	[JsonIgnore]
+	internal string MenuItemType { get; set; }
 }
 
 /// <summary>
@@ -88,7 +103,8 @@ public sealed class ProcessPageFactsResponse {
 
 	/// <summary>
 	/// Gets or sets the buttons eligible to complete the page. A button is eligible when its click handler issues
-	/// one of the page-completing requests, or when it declares no requests at all.
+	/// one of the page-completing requests, or when it declares no requests at all. An item of a button's menu is
+	/// never eligible.
 	/// </summary>
 	[DataMember(Name = "completingButtonCandidates")]
 	[JsonProperty("completingButtonCandidates")]
@@ -108,9 +124,10 @@ public sealed class ProcessPageFactsResponse {
 	public string Error { get; set; }
 
 	/// <summary>
-	/// Gets or sets caveats about a SUCCESSFUL read — null when there are none. Today the one case: the page
+	/// Gets or sets caveats about a SUCCESSFUL read — null when there are none. Two cases: the page
 	/// passed the Freedom-UI guard but yielded no completing-button candidates, which is ambiguous between "the
-	/// page has no buttons" and "the bundle's shape was not recognised", and must not read as a clean answer.
+	/// page has no buttons" and "the bundle's shape was not recognised", and must not read as a clean answer; and
+	/// the page has menu items that look like completing buttons but never complete a process step.
 	/// </summary>
 	[DataMember(Name = "warnings")]
 	[JsonProperty("warnings")]
@@ -139,6 +156,7 @@ public static class ProcessPageFactsProjection {
 	private const string EntityDataSourceType = "crt.EntityDataSource";
 	private const string PageScope = "page";
 	private const string MenuClickMode = "menu";
+	private const string DefaultMenuItemType = "crt.MenuItem";
 	private const string ClickedEvent = "clicked";
 	private const string DefaultCulture = "en-US";
 
@@ -150,12 +168,17 @@ public static class ProcessPageFactsProjection {
 		"crt.SaveRecordRequest", "crt.ClosePageRequest", "crt.CancelRecordChangesRequest"
 	];
 
+	/// <summary>Menu entries a user cannot press, so nobody takes them for a completing button.</summary>
+	private static readonly string[] StaticMenuEntryTypes = ["crt.MenuLabel", "crt.MenuDivider"];
+
 	#endregion
 
 	#region Methods: Public
 
 	/// <summary>
-	/// Projects a merged page bundle into the process-page facts.
+	/// Projects a merged page bundle into the process-page facts. The buttons include the items of button menus,
+	/// marked with <see cref="ProcessPageButton.IsMenuItem"/>, so a caller can tell a name the page does not carry
+	/// from a name that belongs to a menu item.
 	/// </summary>
 	/// <param name="bundle">The merged page bundle (as produced for <c>get-page</c>'s <c>bundle.json</c>).</param>
 	/// <param name="culture">Culture used to resolve resource-backed captions; defaults to <c>en-US</c>.</param>
@@ -200,17 +223,35 @@ public static class ProcessPageFactsProjection {
 
 	/// <summary>
 	/// Whether a button is eligible to complete the page: its handler issues one of the completing requests, or it
-	/// declares no requests at all.
+	/// declares no requests at all. A menu item is never eligible, whatever its handler issues: at run time the
+	/// shell looks for the configured buttons among the page's <c>crt.Button</c> elements only and skips the rest
+	/// without an error. The process designer still offers menu items (APD-3952), so this is a deliberate
+	/// difference from it.
 	/// </summary>
 	public static bool IsCompletingCandidate(ProcessPageButton button) {
 		ArgumentNullException.ThrowIfNull(button);
-		return button.Requests is null or { Count: 0 }
-			|| button.Requests.Any(request => CompletingRequests.Contains(request, StringComparer.Ordinal));
+		return !button.IsMenuItem && HasCompletingHandler(button);
+	}
+
+	/// <summary>
+	/// Whether an entry is a menu item that would be a completing candidate if it were a button. These are the
+	/// ones a caller could mistake for a completing button, so they are named in a warning. Labels and dividers of a
+	/// menu cannot be pressed and are not among them.
+	/// </summary>
+	public static bool IsMenuItemThatLooksCompleting(ProcessPageButton button) {
+		ArgumentNullException.ThrowIfNull(button);
+		return button.IsMenuItem
+			&& !StaticMenuEntryTypes.Contains(button.MenuItemType, StringComparer.Ordinal)
+			&& HasCompletingHandler(button);
 	}
 
 	#endregion
 
 	#region Methods: Private
+
+	private static bool HasCompletingHandler(ProcessPageButton button) =>
+		button.Requests is null or { Count: 0 }
+			|| button.Requests.Any(request => CompletingRequests.Contains(request, StringComparer.Ordinal));
 
 	/// <summary>
 	/// Collapses buttons that share a NAME, preferring the most informative entry rather than blindly the first:
@@ -243,14 +284,18 @@ public static class ProcessPageFactsProjection {
 
 	/// <summary>
 	/// How informative a duplicated button entry is: a completing candidate outranks a non-candidate, and among
-	/// candidates one that names its requests outranks one with none. First occurrence wins ties.
+	/// candidates one that names its requests outranks one with none. A menu item ranks below every button, so it
+	/// never hides a button of the same name. First occurrence wins ties.
 	/// </summary>
 	private static int Rank(ProcessPageButton button) =>
-		(IsCompletingCandidate(button) ? 2 : 0) + (button.Requests is { Count: > 0 } ? 1 : 0);
+		button.IsMenuItem
+			? -1
+			: (IsCompletingCandidate(button) ? 2 : 0) + (button.Requests is { Count: > 0 } ? 1 : 0);
 
 	/// <summary>
 	/// Walks the merged view config for <c>crt.Button</c> nodes. A menu button contributes one entry per leaf menu
-	/// item rather than one for itself, because it is the item the user presses that completes the page.
+	/// item rather than one for itself: pressing the button only opens the menu. The items are marked as menu
+	/// items, because they do not complete a process step either.
 	/// </summary>
 	private static void CollectButtons(JToken node, JObject strings, string culture,
 		List<ProcessPageButton> collected) {
@@ -290,7 +335,8 @@ public static class ProcessPageFactsProjection {
 
 	/// <summary>
 	/// Appends a menu's leaf items, carrying the caption path down as <c>"parent | item"</c> exactly as the
-	/// designer composes it.
+	/// designer composes it. Every named entry is kept, whatever its type, so a name the page carries is never
+	/// reported as missing from it.
 	/// </summary>
 	private static void AppendMenuItems(JToken menuItems, JObject strings, string culture, string parentCaption,
 		List<ProcessPageButton> collected) {
@@ -308,7 +354,9 @@ public static class ProcessPageFactsProjection {
 			}
 			string name = menuItem["name"]?.Value<string>();
 			if (!string.IsNullOrWhiteSpace(name)) {
-				collected.Add(BuildButton(name, caption, menuItem[ClickedEvent]));
+				ProcessPageButton entry = BuildButton(name, caption, menuItem[ClickedEvent]);
+				entry.MenuItemType = menuItem["type"]?.Value<string>() ?? DefaultMenuItemType;
+				collected.Add(entry);
 			}
 		}
 	}

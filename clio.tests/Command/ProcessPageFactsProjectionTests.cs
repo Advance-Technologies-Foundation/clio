@@ -168,8 +168,8 @@ public class ProcessPageFactsProjectionTests {
 	}
 
 	[Test]
-	[Description("A menu button contributes one entry per LEAF menu item, with the caption path carried down — it is the item the user presses that completes the page, not the menu itself.")]
-	public void Project_ShouldExpandMenuButtonIntoLeafItems() {
+	[Description("A menu button contributes one entry per LEAF menu item, marked as a menu item, with the caption path carried down. None of them is a completing candidate, whatever its handler issues: the shell completes a step only from a button.")]
+	public void Project_ShouldExpandMenuButtonIntoMenuItems_ThatAreNotCandidates() {
 		// Arrange
 		JObject bundle = Bundle(viewConfig: """
 			[{ "type": "crt.Button", "name": "ActionsButton", "caption": "Actions", "clickMode": "menu",
@@ -190,6 +190,62 @@ public class ProcessPageFactsProjectionTests {
 			because: "the caption path walks parent to leaf, the composition the designer's card stores");
 		buttons.Should().NotContain(button => button.Name == "ActionsButton",
 			because: "the menu itself is not pressable in the sense that completes the page");
+		buttons.Should().OnlyContain(button => button.IsMenuItem,
+			because: "a caller has to tell a menu item from a button to explain why it cannot be chosen");
+		buttons.Should().NotContain(button => ProcessPageFactsProjection.IsCompletingCandidate(button),
+			because: "a step that relies on a menu item waits forever, even when the item saves the page");
+		buttons.Should().OnlyContain(button => ProcessPageFactsProjection.IsMenuItemThatLooksCompleting(button),
+			because: "both items issue a completing request, so a caller could take them for completing buttons");
+	}
+
+	[Test]
+	[Description("Every named menu entry is kept as a menu item, so its name is never reported as missing from the page. Labels and dividers cannot be pressed, so they do not look like completing buttons; an entry of a custom type or of no type does.")]
+	public void Project_ShouldKeepEveryNamedMenuEntry_AndTellThePressableOnes() {
+		// Arrange
+		JObject bundle = Bundle(viewConfig: """
+			[{ "type": "crt.Button", "name": "ActionsButton", "caption": "Actions", "clickMode": "menu",
+				"menuItems": [
+					{ "type": "crt.MenuLabel", "name": "DecisionLabel", "caption": "Decision" },
+					{ "type": "crt.MenuItem", "name": "ApproveItem", "caption": "Approve" },
+					{ "type": "crt.MenuDivider", "name": "Divider" },
+					{ "type": "usr.CustomItem", "name": "CustomItem", "caption": "Custom" },
+					{ "name": "RejectItem", "caption": "Reject" } ] }]
+			""");
+
+		// Act
+		(List<ProcessPageButton> buttons, _) = ProcessPageFactsProjection.Project(bundle);
+
+		// Assert
+		buttons.Select(button => button.Name).Should().Equal(
+			["DecisionLabel", "ApproveItem", "Divider", "CustomItem", "RejectItem"],
+			because: "the page does carry these names");
+		buttons.Should().OnlyContain(button => button.IsMenuItem, because: "none of them is a button");
+		buttons.Where(ProcessPageFactsProjection.IsMenuItemThatLooksCompleting).Select(button => button.Name)
+			.Should().Equal(["ApproveItem", "CustomItem", "RejectItem"],
+				because: "only the entries a user can press are worth a warning");
+	}
+
+	[Test]
+	[Description("A menu item never hides a button of the same name, in either order: the button is the one that can complete the step. It issues a non-completing request here, so nothing but its being a button puts it first.")]
+	[TestCase(true)]
+	[TestCase(false)]
+	public void Project_ShouldKeepTheButton_WhenAMenuItemHasTheSameName(bool menuFirst) {
+		// Arrange
+		const string menu = """
+			{ "type": "crt.Button", "name": "ActionsButton", "clickMode": "menu", "menuItems": [
+				{ "type": "crt.MenuItem", "name": "SaveButton", "clicked": { "request": "crt.SaveRecordRequest" } } ] }
+			""";
+		const string button = """
+			{ "type": "crt.Button", "name": "SaveButton", "clicked": { "request": "crt.PrintRequest" } }
+			""";
+		JObject bundle = Bundle(viewConfig: menuFirst ? $"[{menu},{button}]" : $"[{button},{menu}]");
+
+		// Act
+		(List<ProcessPageButton> buttons, _) = ProcessPageFactsProjection.Project(bundle);
+
+		// Assert
+		buttons.Should().ContainSingle(because: "a name is reported once")
+			.Which.IsMenuItem.Should().BeFalse(because: "the page does have a button of this name");
 	}
 
 	[Test]

@@ -52,7 +52,7 @@ still a decision the caller makes — the element requires at least one.
 ## Selection rules
 
 These mirror the process designer's own rules, transcribed from the shipped designer bundle and verified against a
-designer-built element:
+designer-built element. Menu items are the one deliberate difference:
 
 - A **button** is a candidate when its click handler issues `crt.SaveRecordRequest`, `crt.ClosePageRequest` or
   `crt.CancelRecordChangesRequest` — or when it declares no requests at all (a custom button that only runs code
@@ -64,8 +64,10 @@ designer-built element:
 - The **caption culture** falls back per caption: the requested `--culture`, then `en-US`, then the first
   language the page's resources carry. A culture the page does not have yields English captions with no error —
   check before storing them into a localized process.
-- A **menu** button contributes one entry per leaf menu item, not one for itself, with the caption path joined as
-  `"Actions | Approve | ApproveItem"`.
+- A **menu** button and its **menu items** are never candidates. The process designer offers menu items, but the
+  application completes a process step only from a button, so a step that relies on a menu item waits forever. Menu
+  items that look like completing buttons are named in `warnings` with their caption path, for example
+  `"Actions | Approve | ApproveItem"`. To complete the step with such an action, make it a separate button on the page.
 - The **caption** is the page button's resolved caption and its element name joined with `" | "`, which is exactly
   what the designer stores on the element.
 - A **data source** is reported only when its scope is `page` and its type is `crt.EntityDataSource`. The
@@ -77,7 +79,8 @@ designer-built element:
 - Fails for any page that is not a Freedom UI **web** page — a Classic UI page (which completes through the
   buttons its own page designer marks as completing the process step) and a mobile page alike. The error says so
   rather than reporting an empty candidate list.
-- A successful read can still carry a `warnings` entry when no completing-button candidate was found: that state
+- A successful read can carry a `warnings` entry that names the menu items left out of the candidates.
+- A successful read can also carry a `warnings` entry when no completing-button candidate was found: that state
   is ambiguous between "the page genuinely has no buttons" and "the merged bundle's shape was not recognised", so
   it is flagged instead of returned as a clean empty list — an element built without a completing button can
   never finish at run time.
