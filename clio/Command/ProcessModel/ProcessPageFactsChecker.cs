@@ -106,8 +106,7 @@ public sealed class ProcessPageFactsChecker(IToolCommandResolver commandResolver
 				// Reported and not refused: a process that already names a menu item next to a working button
 				// completes through that button, and its next edit must not be blocked.
 				warnings.Add($"'{name}' on page '{pageName}' is a menu item, not a button. A menu item never "
-					+ "completes a process step, although the process designer offers it, so the step waits after "
-					+ "the item is pressed. Name a button from get-process-page-facts instead, or make this "
+					+ "completes a process step, so the step waits after the item is pressed. Name a button from get-process-page-facts instead, or make this "
 					+ "action a separate button on the page.");
 				continue;
 			}

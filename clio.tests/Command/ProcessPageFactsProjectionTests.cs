@@ -249,6 +249,30 @@ public class ProcessPageFactsProjectionTests {
 	}
 
 	[Test]
+	[Description("A split button has its own click action and a menu beside it, so it contributes itself as a button and its items as menu items. A shipped page keeps 'save a new version' in such a menu, and its name must not be reported as missing from the page.")]
+	[TestCase("\"clickMode\": \"default\",")]
+	[TestCase("")]
+	public void Project_ShouldReportASplitButtonAndItsMenuItems(string clickMode) {
+		// Arrange
+		JObject bundle = Bundle(viewConfig: $$"""
+			[{ "type": "crt.Button", "name": "SaveButton", "caption": "Save", {{clickMode}}
+				"clicked": { "request": "crt.SaveRecordRequest" },
+				"menuItems": [ { "type": "crt.MenuItem", "name": "SaveNewVersionItem", "caption": "New version",
+					"clicked": { "request": "crt.SaveRecordRequest" } } ] }]
+			""");
+
+		// Act
+		(List<ProcessPageButton> buttons, _) = ProcessPageFactsProjection.Project(bundle);
+
+		// Assert
+		buttons.Where(ProcessPageFactsProjection.IsCompletingCandidate).Select(button => button.Name)
+			.Should().Equal(["SaveButton"], because: "the button itself saves the page and completes the step");
+		buttons.Where(ProcessPageFactsProjection.IsMenuItemThatLooksCompleting).Select(button => button.Caption)
+			.Should().Equal(["Save | New version | SaveNewVersionItem"],
+				because: "the item saves the page too, so a caller has to be told that it does not complete the step");
+	}
+
+	[Test]
 	[Description("A nested menu carries the whole caption path down to the leaf.")]
 	public void Project_ShouldCarryCaptionPathThroughNestedMenus() {
 		// Arrange

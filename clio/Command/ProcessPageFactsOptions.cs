@@ -164,10 +164,10 @@ public class ProcessPageFactsCommand : Command<ProcessPageFactsOptions> {
 		if (menuItems.Count > 0) {
 			warnings.Add($"Page '{schemaName}' has menu items that look like completing buttons: "
 				+ $"{string.Join(", ", menuItems.Select(item => $"'{item.Caption}'"))}. A menu item never completes "
-				+ "a process step, although the process designer offers it, so they are not listed as candidates. "
+				+ "a process step, even where the process designer offers it, so they are not listed as candidates. "
 				+ (candidateCount > 0
 					? "To let the user complete the step with such an action, make it a separate button on the page."
-					: "The page has no other candidate, and an element without a completing button can never finish "
+					: "The page has no completing-button candidate, and an element without a completing button can never finish "
 						+ "at run time: add a separate button for the action to the page first."));
 		} else if (candidateCount == 0) {
 			// An empty candidate list on a page that PASSED the web-page guard is ambiguous — the page may

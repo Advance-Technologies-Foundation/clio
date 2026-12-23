@@ -23,7 +23,7 @@ DESCRIPTION
     issues crt.SaveRecordRequest, crt.ClosePageRequest or crt.CancelRecordChangesRequest, or when it declares no
     requests at all. Buttons sharing a NAME are collapsed into one entry (a real page can carry the same button
     in two containers), keeping the most informative copy. Items of a button menu are never candidates: the
-    process designer offers them, but a menu item never completes a process step. A 'warnings' entry names the
+    process designer offers some, but a menu item never completes a process step. A 'warnings' entry names the
     ones that look like completing buttons. Caption resolution falls back per caption:
     the requested culture, then en-US, then the first language the page's resources carry — a culture the page
     does not have yields en-US captions with no error.

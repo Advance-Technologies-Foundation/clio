@@ -52,7 +52,7 @@ public sealed class ProcessPageFactsContractToolE2ETests : McpContractFixtureBas
 		string? description = contracts.Tools!.Single(definition => definition.Name == ToolName).Description;
 		description.Should().Contain("a menu item never completes a process step",
 			because: "the process designer offers menu items, so a caller needs the reason for the difference");
-		description.Should().Contain("'warnings' names them",
+		description.Should().Contain("'warnings' names the ones that look like completing buttons",
 			because: "the caller has to know where to look for the actions that were left out");
 	}
 }

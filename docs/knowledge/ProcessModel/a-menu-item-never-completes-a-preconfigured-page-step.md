@@ -10,7 +10,7 @@ date: 2026-12-23
 
 **What is true** - at run time the application looks for the configured completing buttons among the page's
 `crt.Button` elements only. A configured name that belongs to a `crt.MenuItem` is skipped without an error. The
-process designer still lists menu items in the step's card (APD-3952). Known from the source of the application, not
+process designer still lists the items of a menu button in the step's card (APD-3952). Known from the source of the application, not
 measured on a stand.
 
 **Why it is this way** - `ProcessPageFactsProjection` follows the designer's rules for buttons, and menu items are the

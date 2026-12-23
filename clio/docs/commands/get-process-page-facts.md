@@ -64,7 +64,8 @@ designer-built element. Menu items are the one deliberate difference:
 - The **caption culture** falls back per caption: the requested `--culture`, then `en-US`, then the first
   language the page's resources carry. A culture the page does not have yields English captions with no error —
   check before storing them into a localized process.
-- A **menu** button and its **menu items** are never candidates. The process designer offers menu items, but the
+- **Menu items** are never candidates, and neither is a button that only opens its menu. A split button, which has
+  its own click action and a menu beside it, can be one. The process designer offers some menu items, but the
   application completes a process step only from a button, so a step that relies on a menu item waits forever. Menu
   items that look like completing buttons are named in `warnings` with their caption path, for example
   `"Actions | Approve | ApproveItem"`. To complete the step with such an action, make it a separate button on the page.

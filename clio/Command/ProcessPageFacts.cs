@@ -225,8 +225,8 @@ public static class ProcessPageFactsProjection {
 	/// Whether a button is eligible to complete the page: its handler issues one of the completing requests, or it
 	/// declares no requests at all. A menu item is never eligible, whatever its handler issues: at run time the
 	/// shell looks for the configured buttons among the page's <c>crt.Button</c> elements only and skips the rest
-	/// without an error. The process designer still offers menu items (APD-3952), so this is a deliberate
-	/// difference from it.
+	/// without an error. The process designer still offers the items of a menu button (APD-3952), so this is a
+	/// deliberate difference from it.
 	/// </summary>
 	public static bool IsCompletingCandidate(ProcessPageButton button) {
 		ArgumentNullException.ThrowIfNull(button);
@@ -294,8 +294,9 @@ public static class ProcessPageFactsProjection {
 
 	/// <summary>
 	/// Walks the merged view config for <c>crt.Button</c> nodes. A menu button contributes one entry per leaf menu
-	/// item rather than one for itself: pressing the button only opens the menu. The items are marked as menu
-	/// items, because they do not complete a process step either.
+	/// item rather than one for itself: pressing the button only opens the menu. A split button, which has its own
+	/// click action and a menu beside it, contributes both. The items are marked as menu items, because they do not
+	/// complete a process step.
 	/// </summary>
 	private static void CollectButtons(JToken node, JObject strings, string culture,
 		List<ProcessPageButton> collected) {
@@ -318,25 +319,26 @@ public static class ProcessPageFactsProjection {
 		}
 	}
 
-	/// <summary>Appends a button node's entries, expanding a menu button into its leaf items.</summary>
+	/// <summary>
+	/// Appends a button node's entries: the button itself, unless pressing it only opens a menu, and the leaf items
+	/// of its menu.
+	/// </summary>
 	private static void AppendButton(JObject element, JObject strings, string culture,
 		List<ProcessPageButton> collected) {
 		string caption = ResolveCaption(element["caption"], strings, culture);
-		if (string.Equals(element["clickMode"]?.Value<string>(), MenuClickMode, StringComparison.Ordinal)) {
-			AppendMenuItems(element["menuItems"], strings, culture, caption, collected);
-			return;
-		}
 		string name = element["name"]?.Value<string>();
-		if (string.IsNullOrWhiteSpace(name)) {
-			return;
+		bool onlyOpensMenu =
+			string.Equals(element["clickMode"]?.Value<string>(), MenuClickMode, StringComparison.Ordinal);
+		if (!onlyOpensMenu && !string.IsNullOrWhiteSpace(name)) {
+			collected.Add(BuildButton(name, caption, element[ClickedEvent]));
 		}
-		collected.Add(BuildButton(name, caption, element[ClickedEvent]));
+		AppendMenuItems(element["menuItems"], strings, culture, caption, collected);
 	}
 
 	/// <summary>
 	/// Appends a menu's leaf items, carrying the caption path down as <c>"parent | item"</c> exactly as the
-	/// designer composes it. Every named entry is kept, whatever its type, so a name the page carries is never
-	/// reported as missing from it.
+	/// designer composes it. Every named leaf entry is kept, whatever its type, so its name is never reported as
+	/// missing from the page. An entry that only opens a submenu is left out: it issues no request.
 	/// </summary>
 	private static void AppendMenuItems(JToken menuItems, JObject strings, string culture, string parentCaption,
 		List<ProcessPageButton> collected) {
