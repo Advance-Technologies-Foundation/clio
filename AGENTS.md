@@ -49,6 +49,12 @@ Read-only name→UId schema resolution is the exception: looking up a schema's U
 DataService ESQ by convention across clio, not ClioGate. (Trade-off: the caller needs DataService
 read access to the schema tables — accepted for consistency.)
 
+The paged scan of process and case metadata (`ProcessMetadataScan`) is the second exception: it reads `SysSchema` and
+the joined `SysPackage` columns through DataService, so the searches built on it work on a site without any clio
+package. The reasons and the accepted limit are in
+[spec/adr/adr-find-process-page-usages.md](spec/adr/adr-find-process-page-usages.md). A new command that only
+searches process or case metadata reuses that scan instead of adding a ClioGate endpoint.
+
 ## ClioGate URL pattern
 
 All ClioGate methods are served at:

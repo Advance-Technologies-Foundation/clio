@@ -35,5 +35,13 @@ Rejected:
 - a cliogate endpoint: the default platform configuration restricts `SysSchema` and `SysPackage` for DataService writes,
   not reads, and `CanManageSolution` passes the read restriction. The endpoint would have to require that same operation,
   so it opens the search to nobody new, and it needs a new cliogate on every site. Accepted limit: rows that record
-  rights on `SysSchema` hide are missing without a notice, so the texts speak of what the user can see. If that or the
-  speed on a large site becomes a real problem, move the whole shared scan, not this command alone.
+  rights on `SysSchema` hide are missing without a notice, so the texts speak of what the user can see.
+- a CrtProcessBuilder endpoint: changing a found process needs that package, but the search comes first and tells whether
+  anything has to change. Its install compiles on the site and restarts it, and the scan is shared with two searches
+  that do not need the package.
+
+When to look at this again: the scan is too slow on a large site (not measured yet), or a site really hides schemas by
+record rights. Then move the selection of the schemas to CrtProcessBuilder for every caller of the shared scan and keep
+the DataService path for a site without the package. On the server, select the candidates by the UIds sought in the stored
+metadata with a direct query, and open only those through the schema manager: it loads one schema at a time, builds its
+whole object model and usually keeps it in memory, so loading every schema through it is the expensive way.
