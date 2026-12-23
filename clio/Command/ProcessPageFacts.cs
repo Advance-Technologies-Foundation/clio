@@ -287,10 +287,12 @@ public static class ProcessPageFactsProjection {
 	/// candidates one that names its requests outranks one with none. A menu item ranks below every button, so it
 	/// never hides a button of the same name. First occurrence wins ties.
 	/// </summary>
-	private static int Rank(ProcessPageButton button) =>
-		button.IsMenuItem
-			? -1
-			: (IsCompletingCandidate(button) ? 2 : 0) + (button.Requests is { Count: > 0 } ? 1 : 0);
+	private static int Rank(ProcessPageButton button) {
+		if (button.IsMenuItem) {
+			return -1;
+		}
+		return (IsCompletingCandidate(button) ? 2 : 0) + (button.Requests is { Count: > 0 } ? 1 : 0);
+	}
 
 	/// <summary>
 	/// Walks the merged view config for <c>crt.Button</c> nodes. A menu button contributes one entry per leaf menu

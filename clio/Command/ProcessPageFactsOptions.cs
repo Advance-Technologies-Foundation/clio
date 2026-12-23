@@ -146,18 +146,19 @@ public class ProcessPageFactsCommand : Command<ProcessPageFactsOptions> {
 		allDataSourceNames = declaredDataSourceNames;
 		List<ProcessPageButton> candidates =
 			buttons.Where(ProcessPageFactsProjection.IsCompletingCandidate).ToList();
+		List<string> warnings = BuildWarnings(options.SchemaName, candidates.Count,
+			buttons.Where(ProcessPageFactsProjection.IsMenuItemThatLooksCompleting).ToList());
 		response = new ProcessPageFactsResponse {
 			Success = true,
 			SchemaName = page.Page?.SchemaName ?? options.SchemaName,
 			CompletingButtonCandidates = candidates,
 			DataSources = dataSources,
-			Warnings = BuildWarnings(options.SchemaName, candidates.Count,
-				buttons.Where(ProcessPageFactsProjection.IsMenuItemThatLooksCompleting).ToList())
+			Warnings = warnings.Count == 0 ? null : warnings
 		};
 		return true;
 	}
 
-	/// <summary>The caveats about a successful read, or <c>null</c> when there are none.</summary>
+	/// <summary>The caveats about a successful read; empty when there are none.</summary>
 	private static List<string> BuildWarnings(string schemaName, int candidateCount,
 			List<ProcessPageButton> menuItems) {
 		List<string> warnings = [];
@@ -179,7 +180,7 @@ public class ProcessPageFactsCommand : Command<ProcessPageFactsOptions> {
 				+ "page designer before building a Pre-configured page element on it, because an element "
 				+ "without a completing button can never finish at run time.");
 		}
-		return warnings.Count == 0 ? null : warnings;
+		return warnings;
 	}
 
 	/// <summary>
