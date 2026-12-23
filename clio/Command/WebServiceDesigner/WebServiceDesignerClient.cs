@@ -81,12 +81,12 @@ public sealed class WebServiceDesignerClient(IApplicationClient applicationClien
 	/// <inheritdoc />
 	public IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0,
-		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal) =>
-		rowReader.Select(rootSchemaName, columns, equalFilters, rowCount, rowsOffset, orderColumn, comparison);
+		string orderColumn = null, RowReadOptions options = null) =>
+		rowReader.Select(rootSchemaName, columns, equalFilters, rowCount, rowsOffset, orderColumn, options);
 
 	/// <inheritdoc />
-	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName) =>
-		rowReader.Query(query, rootSchemaName);
+	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName, RequestDeadline deadline = null) =>
+		rowReader.Query(query, rootSchemaName, deadline);
 
 	public ServiceSchemaDto ReadSchema(Guid uId, Guid packageUId) {
 		SchemaReadResponse response = EnsureSucceeded(PostAndDeserialize<SchemaReadResponse>(
