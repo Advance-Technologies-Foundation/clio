@@ -242,6 +242,11 @@ public sealed class ApplicationCreateTool(
 							optionalTemplateData,
 							args.WithMobilePages),
 							reportStage);
+					// CreateApp's template stores its Name column with copying off (APD-20255). The column manager
+					// is bound to the environment, so it is resolved for this call's tenant like the settings above.
+					reportStage("switching on column copying");
+					created = _commandResolver.Resolve<ICreatedAppColumnCopying>(options)
+						.SwitchOnCopying(created, optionalTemplateData, options);
 					return (forge, created);
 				}),
 				cancellationToken).ConfigureAwait(false);

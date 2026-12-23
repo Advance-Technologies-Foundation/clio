@@ -88,6 +88,7 @@ public sealed class ApplicationCreateToolPassthroughTests {
 			Substitute.For<IRetryDelay>(),
 			Substitute.For<IODataBuildGate>(),
 			NavigationCacheResetterSubstitute.Succeeding());
+		_commandResolver.PassCreatedAppThroughColumnCopying();
 		_tool = new ApplicationCreateTool(
 			Substitute.For<ILogger>(), _commandResolver, createService, _enrichmentService);
 	}

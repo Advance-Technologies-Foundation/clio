@@ -42,6 +42,15 @@ for the primary section, which leaves the starter pages of the unused canonical
 entity behind. --app-section-description sets the description of the primary
 section and can be used on its own.
 
+The Creatio template stores the Name column of the new entity with copying off,
+so a copied record would come out without a name. After the application is
+created, clio switches copying on for the new entity's own columns, as Creatio
+does for a column it creates itself. The primary column and an auto-numbered
+(Sequence) column stay as they are, and an existing entity named with
+--entity-schema-name is not changed. If that step fails, the application stays
+created and the output carries a warning; switch copying on with
+`modify-entity-schema-column --action modify --cloneable true`.
+
 ## Synopsis
 
 ```bash
