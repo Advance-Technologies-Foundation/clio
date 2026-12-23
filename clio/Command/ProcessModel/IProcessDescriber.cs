@@ -658,7 +658,7 @@ public sealed class DescribedElement {
 	[JsonPropertyName("parameters")]
 	public List<DescribedParameter> Parameters { get; set; }
 
-	/// <summary>For a signal start element: the record-event trigger (entity + change type). Null otherwise.</summary>
+	/// <summary>For a signal start element: the record event (entity + change type) or the custom signal's name. Null otherwise.</summary>
 	[JsonPropertyName("signal")]
 	public DescribedSignal Signal { get; set; }
 
@@ -1900,8 +1900,19 @@ public sealed class DescribedConnection {
 	public string Expression { get; set; }
 }
 
-/// <summary>The record-event trigger of a signal start element (what starts the process).</summary>
+/// <summary>
+/// The trigger of a signal start element (what starts the process): a record event, or a custom signal by
+/// <see cref="Name"/>.
+/// </summary>
 public sealed class DescribedSignal {
+	/// <summary>
+	/// The custom signal the element waits for. Null for a record event and on a server that does not report it.
+	/// Read-only: a create or modify <c>signal</c> block that names a custom signal is refused.
+	/// </summary>
+	[JsonPropertyName("name")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string Name { get; set; }
+
 	/// <summary>Triggering entity (object) name.</summary>
 	[JsonPropertyName("entity")]
 	public string Entity { get; set; }
