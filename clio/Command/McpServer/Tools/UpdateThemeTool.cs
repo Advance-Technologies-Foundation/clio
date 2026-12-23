@@ -44,7 +44,7 @@ public class UpdateThemeTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false),
-	 Description("Update a custom Creatio theme or its background on a registered environment via the native ThemeService " +
+	 Description("Updates a custom theme. Changes the theme or its background on a registered environment via the native ThemeService " +
 		"(full overwrite by id without a background argument; the package cannot be changed). Requires Creatio " + ThemeServiceRequirement.MinVersion +
 		" or later on the target environment. Only inline CSS content is accepted. " +
 		"A background argument is at most one of background-image-id (an image from upload-image) or background-color; " +

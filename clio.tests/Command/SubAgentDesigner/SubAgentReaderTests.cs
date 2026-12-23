@@ -146,7 +146,7 @@ public sealed class SubAgentReaderTests {
 				+ "calls it").And.Contain("Freedom UI pages", because: "the scan does not cover pages and code");
 		_reader.DidNotReceive().Select("SysLocalizableValue", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
-			Arg.Any<RowFilterComparison>());
+			Arg.Any<RowReadOptions>());
 	}
 
 	[Test]
@@ -275,7 +275,7 @@ public sealed class SubAgentReaderTests {
 		product.Inputs.Should().BeEmpty(because: "a Sub-agent without parameters lists none");
 		_reader.Received(2).Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
-			Arg.Any<RowFilterComparison>());
+			Arg.Any<RowReadOptions>());
 	}
 
 	[TestCase("адрес", null, null, new[] { "UsrAddressSplitter" })]

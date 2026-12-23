@@ -122,7 +122,8 @@ internal class HelpArtifactConsistencyTests {
 		string[] verbs = [
 			"get-classic-list-columns",
 			"get-classic-page-sources",
-			"list-entity-client-schemas"
+			"list-entity-client-schemas",
+			"find-process-page-usages"
 		];
 		CommandHelpCatalog catalog = new();
 

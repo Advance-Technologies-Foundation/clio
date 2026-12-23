@@ -412,7 +412,7 @@ public sealed class SubAgentDesignerTests {
 		result.Notices.Should().BeNull(because: "the rights check answers for the user, so nothing needs their attention");
 		_reader.DidNotReceive().Select("SysAdminOperation", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
-			Arg.Any<RowFilterComparison>());
+			Arg.Any<RowReadOptions>());
 	}
 
 	[Test]
