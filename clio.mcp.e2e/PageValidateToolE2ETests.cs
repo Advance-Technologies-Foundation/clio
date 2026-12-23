@@ -100,6 +100,84 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 				because: "the rule is a warning and never rejects the body"));
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("ENG-110748: the real MCP transport rejects a metric whose in filter carries rightExpressions as a keyed map, and accepts the array shape")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page rejects an in filter without an array of values")]
+	[AllureDescription("An inserted crt.IndicatorWidget whose in filter has rightExpressions as an object fails with an error naming the leaf; the same filter with an array passes the check.")]
+	public async Task PageValidateTool_ShouldRejectInFilter_WhenRightExpressionsIsNotAnArray(bool isArray) {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		const string critical = "{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
+		string rightExpressions = isArray ? $"[{critical}]" : $"{{\"c1\":{critical}}}";
+		string body = ValidPageBody.Replace("/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"insert\",\"name\":\"OpenCritical\",\"values\":{\"type\":\"crt.IndicatorWidget\","
+			+ "\"config\":{\"data\":{\"providing\":{\"schemaName\":\"Case\",\"filters\":{\"filter\":{\"filterType\":6,"
+			+ "\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{\"PriorityIsCritical\":{\"filterType\":4,"
+			+ "\"comparisonType\":3,\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ $"\"rightExpressions\":{rightExpressions}}}}}}}}}}}}}}}}}}}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate an indicator in filter through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify only the keyed map is rejected, at the leaf's path", () =>
+			(response.Validation.Errors ?? []).Any(e => e.Contains(
+				"filters.filter.items.PriorityIsCritical: an in filter (filterType 4) needs 'rightExpressions' as a non-empty array"))
+				.Should().Be(!isArray, because: "a keyed map makes the metric show 0, while an array is the shape the server builds"));
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("ENG-110748: the real MCP transport checks a list's predefined filter like a widget filter: a keyed rightExpressions is rejected, an array passes")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page rejects a list predefined in filter without an array of values")]
+	[AllureDescription("A viewModelConfigDiff merge that sets Grid_PredefinedFilter to a filter group whose in filter has rightExpressions as an object fails with an error naming the leaf; the array shape passes the check.")]
+	public async Task PageValidateTool_ShouldRejectInFilter_InAListPredefinedFilter(bool isArray) {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		const string critical = "{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
+		string rightExpressions = isArray ? $"[{critical}]" : $"{{\"c1\":{critical}}}";
+		string body = ValidPageBody.Replace("/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{"
+			+ "\"Grid_PredefinedFilter\":{\"value\":{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\","
+			+ "\"items\":{\"PriorityIsCritical\":{\"filterType\":4,\"comparisonType\":3,"
+			+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ $"\"rightExpressions\":{rightExpressions}}}}}}}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate a list predefined filter through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify only the keyed map is rejected, at the leaf's path", () =>
+			(response.Validation.Errors ?? []).Any(e => e.Contains(
+				"Grid_PredefinedFilter.value.items.PriorityIsCritical: an in filter (filterType 4) needs 'rightExpressions' as a non-empty array"))
+				.Should().Be(!isArray, because: "the list sends the filter to the server as is, and the server cannot build a keyed map"));
+	}
+
+	[Test]
+	[Description("ENG-110748: a model-diff merge that changes one value of an inherited filter passes over the real MCP transport")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page accepts a merge that changes part of an inherited filter")]
+	[AllureDescription("A viewModelConfigDiff merge whose aggregationConfig.filter names only a leaf's new rightExpression passes, because the page merges it deep over the filter it inherits.")]
+	public async Task PageValidateTool_ShouldAcceptAMerge_ThatChangesPartOfAnInheritedFilter() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		string body = ValidPageBody.Replace("/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{"
+			+ "\"OpenCases\":{\"modelConfig\":{\"aggregationConfig\":{\"filter\":{\"items\":{\"PriorityIsCritical\":{"
+			+ "\"rightExpression\":{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}"
+			+ "}}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate a partial filter merge through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify the partial filter is accepted", () => {
+			body.Should().Contain("PriorityIsCritical", because: "the filter must really be in the validated body");
+			(response.Validation.Errors ?? []).Should().NotContain(error => error.Contains("PriorityIsCritical"),
+				because: "refusing a partial merge would block a page that works");
+		});
+	}
+
 	[Test]
 	[Description("A page that calls an imported client module from its handler remains valid through real MCP")]
 	[AllureTag(ToolName)]

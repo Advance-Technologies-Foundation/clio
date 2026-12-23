@@ -831,6 +831,76 @@ public sealed class ToolContractGetToolTests {
 			because: "the process precondition must keep the Script-Task carve-out explicit so it cannot silently regress into a blanket 'never compile after a process' prohibition");
 	}
 
+	[TestCase("create-entity-business-rules", "short", new[] { "caption", "condition", "actions" })]
+	[TestCase("create-page-business-rules", "short", new[] { "caption", "condition", "actions" })]
+	[TestCase("update-entity-business-rules", "short", new[] { "caption", "condition", "actions", "name" })]
+	[TestCase("update-page-business-rules", "short", new[] { "caption", "condition", "actions", "name" })]
+	[TestCase("create-entity-business-rules", "full", new[] { "caption", "condition", "actions" })]
+	[TestCase("update-page-business-rules", "full", new[] { "caption", "condition", "actions", "name" })]
+	[Category("Unit")]
+	[Description("APD-21168: the four business-rule write contracts publish the keys every item of 'rules' must carry, with name only on the update tools, so a caller reads them from clio instead of keeping its own copy.")]
+	public void ToolContractGet_BusinessRuleWriteTools_Should_Publish_Rule_Item_Required_Keys(string toolName,
+		string detail, string[] expected) {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([toolName], detail));
+
+		// Assert
+		result.Success.Should().BeTrue(because: $"{toolName} must resolve to a curated contract");
+		result.Tools!.Single().InputSchema.Properties.Single(field => field.Name == "rules").ItemRequired.Should()
+			.BeEquivalentTo(expected, because: "the contract publishes the keys clio refuses a rule without");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21168: the published rule item keys come from the [Required] members of the bound item types, so a key added to or removed from the binding moves the contract with it.")]
+	public void ToolContractGet_RuleItemRequired_Should_Follow_The_Bound_Item_Types() {
+		// Arrange
+		ToolContractGetTool tool = new();
+		IReadOnlyList<string> entityKeys = ToolContractCatalog.RequiredJsonKeys(typeof(EntityBusinessRuleMcpContract));
+		IReadOnlyList<string> pageKeys = ToolContractCatalog.RequiredJsonKeys(typeof(PageBusinessRuleMcpContract));
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			CreateEntityBusinessRuleTool.BusinessRuleCreateToolName,
+			CreatePageBusinessRuleTool.BusinessRuleCreateToolName
+		], ToolContractShortForm.FullDetail));
+
+		// Assert
+		result.Tools!.Single(entry => entry.Name == CreateEntityBusinessRuleTool.BusinessRuleCreateToolName)
+			.InputSchema.Properties.Single(field => field.Name == "rules").ItemRequired.Should()
+			.Equal(entityKeys, because: "the entity create contract is read from the entity rule item type");
+		result.Tools!.Single(entry => entry.Name == CreatePageBusinessRuleTool.BusinessRuleCreateToolName)
+			.InputSchema.Properties.Single(field => field.Name == "rules").ItemRequired.Should()
+			.Equal(pageKeys, because: "the page create contract is read from the page rule item type");
+		entityKeys.Should().NotContain(ToolContractCatalog.BusinessRuleUpdateMatchKey,
+			because: "name is shared with create, so only the update contracts add it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21168: the rule item keys are serialized as item-required on the rules field, and a field without such keys carries no item-required key at all.")]
+	public void ToolContractGet_ItemRequired_Should_Serialize_Only_When_Published() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs(
+			[CreateEntityBusinessRuleTool.BusinessRuleCreateToolName], ToolContractShortForm.FullDetail));
+		JsonElement properties = JsonSerializer.SerializeToElement(result.Tools!.Single().InputSchema)
+			.GetProperty("properties");
+
+		// Assert
+		JsonElement rules = properties.EnumerateArray().Single(field => field.GetProperty("name").GetString() == "rules");
+		rules.GetProperty("item-required").EnumerateArray().Select(key => key.GetString()).Should()
+			.Equal(["caption", "condition", "actions"], because: "the wire shape carries the keys under item-required");
+		properties.EnumerateArray().Where(field => field.GetProperty("name").GetString() != "rules")
+			.Where(field => field.TryGetProperty("item-required", out JsonElement _)).Should().BeEmpty(
+				because: "a field with no published item keys must not carry an empty or null item-required");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("The default create-page-business-rules contract lookup keeps the rejected condition attributes whole, so an agent that does not ask for detail=full still learns what the page validator rejects.")]
