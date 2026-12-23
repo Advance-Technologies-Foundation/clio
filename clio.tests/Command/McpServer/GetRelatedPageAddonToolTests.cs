@@ -101,6 +101,24 @@ public sealed class GetRelatedPageAddonToolTests {
 	}
 
 	[Test]
+	[Description("Publishes the preview page of both related-page tools under the documented MCP field names.")]
+	public void RelatedPageResponses_ShouldUseDocumentedPreviewFieldNames_WhenSerializedForMcp() {
+		// Arrange
+		GetRelatedPageAddonResponse read = new() { PreviewPageSchemaUId = "preview-uid", PreviewPageSchemaName = "UsrPreview" };
+		CreateRelatedPageAddonResponse written = new() { PreviewPageSchemaUId = "preview-uid" };
+
+		// Act
+		string readJson = System.Text.Json.JsonSerializer.Serialize(read);
+		string writtenJson = System.Text.Json.JsonSerializer.Serialize(written);
+
+		// Assert
+		readJson.Should().Contain("\"previewPageSchemaUId\":\"preview-uid\"").And.Contain("\"previewPageSchemaName\":\"UsrPreview\"",
+			because: "MCP callers read the binding by these names");
+		writtenJson.Should().Contain("\"previewPageSchemaUId\":\"preview-uid\"",
+			because: "the write reports the binding under the same name as the read");
+	}
+
+	[Test]
 	[Description("Resolves the command for the requested environment, maps the args onto the options, and returns the resolved command's read response.")]
 	public void GetRelatedPageAddon_ShouldResolveCommandAndReturnResponse_WhenEnvironmentProvided() {
 		// Act

@@ -123,8 +123,8 @@ PREVIEW PAGE
     To change only the preview page, read the pages with get-related-page-addon and send the full set back
     through the MCP tool: the pages you do not send are removed. The scalar CLI always needs a page option.
 
-    The card needs at least one bound page: while the page set is empty, Creatio does not show the preview
-    page, although the binding stays stored.
+    An object without a section needs at least one bound page: while its page set is empty, Creatio does not
+    return the preview page at runtime, although the binding stays stored.
 
     The page must exist; an unknown page fails the command and writes nothing. clio does not check that
     the page is based on BasePreviewPageTemplate. For a page replaced in a package, clio stores the UId
