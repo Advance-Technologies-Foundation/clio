@@ -33,7 +33,6 @@ public abstract class DataBindingDbFixtureBase : McpContractFixtureBase {
 	protected const string ODataCreateToolName = ODataCreateTool.ToolName;
 	protected const string CreateEntitySchemaToolName = CreateEntitySchemaTool.CreateEntitySchemaToolName;
 	protected const string ODataReadToolName = ODataReadTool.ToolName;
-	protected const string ODataUpdateToolName = ODataUpdateTool.ToolName;
 
 	private protected static void AssertOutputDoesNotContain(CommandExecutionActResult actResult, string unexpected,
 		string because) {
