@@ -79,6 +79,15 @@ environment without an explicit user gesture and disposable target confirmation.
 | `make test-module MODULE=Command` | Targeted test for one module (fast, < 10 s) |
 | `make test-filter FILTER="..."` | Custom `--filter` expression |
 
+After changing Unix file permissions, path confinement, or browser pipe handling, run the Unix suite
+locally on macOS with the .NET 10 SDK and Chrome or Chromium installed.
+
+```bash
+bash .github/scripts/test-unix-file-mode.sh
+```
+
+GitHub Actions runs the same command on Ubuntu as part of the required Unit Tests check.
+
 **Smart regression testing** — before committing, run only the tests for the modules you changed.
 The module-to-source mapping is in [AGENTS.md](AGENTS.md#smart-regression-testing-policy).
 
