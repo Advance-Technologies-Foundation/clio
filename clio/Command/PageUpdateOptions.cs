@@ -365,7 +365,7 @@
 		/// <param name="pageLayerInspector">Finds the page's replacing layers for the package-choice check
 		/// (<see cref="PageUpdateOptions.EnforcePackageChoice"/>). Optional only for hand-built test constructions;
 		/// DI always supplies it. Without it the check does not run.</param>
-		/// <param name="widgetFilterValidator">Optional: without it widget filters are not checked.</param>
+		/// <param name="widgetFilterValidator">Optional: without it the page's stored filters are not checked.</param>
 		/// <param name="replacingParentGuard">Checks the replaced layer of a guarded create (ENG-109662). DI always
 		/// supplies it; without it a guarded create is refused rather than let through unchecked.</param>
 		[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
@@ -562,18 +562,18 @@
 			return true;
 		}
 
-		// ENG-95270: needs the environment, so it runs on the save path rather than in validate-page. A check that
-		// could not run is a warning, never the reason a save is refused.
+		// ENG-95270: the column check needs the environment, so it runs on the save path; validate-page runs only the
+		// shape check. A check that could not run is a warning, never the reason a save is refused.
 		private PageWidgetFilterReport ValidateWidgetFilters(
 			PageUpdateOptions options, EditableSchemaContext context, string bodyToWrite, string? persistedBody = null) {
-			if (!options.Validate || _widgetFilterValidator is null || context.SchemaType == PageSchemaType.Mobile
-				|| !Guid.TryParse(context.DesignPackageUId, out Guid packageUId)) {
+			if (!options.Validate || _widgetFilterValidator is null || context.SchemaType == PageSchemaType.Mobile) {
 				return PageWidgetFilterReport.Empty;
 			}
+			Guid? packageUId = Guid.TryParse(context.DesignPackageUId, out Guid designPackageUId) ? designPackageUId : null;
 			try {
 				return _widgetFilterValidator.Validate(bodyToWrite, packageUId, persistedBody);
 			} catch (Exception ex) {
-				return new PageWidgetFilterReport([], [$"Widget filters were not checked against the entity schemas: {ex.Message}"]);
+				return new PageWidgetFilterReport([], [$"Stored filters were not checked against the entity schemas: {ex.Message}"]);
 			}
 		}
 
@@ -592,7 +592,7 @@
 
 		private static IReadOnlyList<string> WidgetFilterWarningsForDryRun(PageWidgetFilterReport report) =>
 			[
-				.. report.Errors.Select(error => $"Widget filter would block the save: {error}"),
+				.. report.Errors.Select(error => $"Stored filter would block the save: {error}"),
 				.. report.Warnings
 			];
 
@@ -767,7 +767,7 @@
 			if (prepared.WidgetFilterReport.Errors.Count > 0) {
 				response = new PageUpdateResponse {
 					Success = false,
-					Error = "Widget filter validation failed: " + string.Join(Environment.NewLine, prepared.WidgetFilterReport.Errors),
+					Error = "Stored filter validation failed: " + string.Join(Environment.NewLine, prepared.WidgetFilterReport.Errors),
 					Warnings = CombineWarnings(
 						BuildProjectedLossWarnings(prepared.Projection), prepared.DowngradeWarnings, prepared.InertWarnings,
 						prepared.ConfigMergeReport.Warnings, prepared.WidgetFilterReport.Warnings)

@@ -225,7 +225,9 @@ public sealed class ExecuteEsqFilterValidationTests {
 	[TestCase("{\"filterType\":3,\"comparisonType\":0,\"leftExpression\":" + Left + ",\"rightLessExpression\":" + Right + "}",
 		"'query.filters' is a filter of kind 3 but has no 'rightGreaterExpression'")]
 	[TestCase("{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":" + Left + ",\"rightExpressions\":" + Right + "}",
-		"'query.filters.rightExpressions' must be an array of expressions, not an object")]
+		"'query.filters.rightExpressions' must be a non-empty array of expressions, not an object")]
+	[TestCase("{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":" + Left + ",\"rightExpressions\":[]}",
+		"'query.filters.rightExpressions' must be a non-empty array of expressions, not an empty array")]
 	[TestCase("{\"filterType\":2,\"isNull\":true}", "'query.filters' is a filter of kind 2 but has no 'leftExpression'")]
 	[TestCase("{\"filterType\":7,\"comparisonType\":15}", "'query.filters' is a filter of kind 7 but has no 'segmentFilterOptions'")]
 	[TestCase("{\"filterType\":6,\"items\":{\"hasActivity\":{\"filterType\":5,\"comparisonType\":15,"
@@ -234,7 +236,7 @@ public sealed class ExecuteEsqFilterValidationTests {
 	[TestCase("{\"filterType\":6,\"items\":{\"empty\":null}}",
 		"'query.filters.items.empty' must be a filter object, not null")]
 	[Category("Unit")]
-	[Description("Refuses a between, in, is-null, segment or exists filter that lacks a member its kind needs, and a null item inside a group's items, naming the path and what is missing or wrong.")]
+	[Description("Refuses a between, in, is-null, segment or exists filter that lacks a member its kind needs, an in filter whose value list is not a non-empty array, and a null item inside a group's items, naming the path and what is missing or wrong.")]
 	public void Execute_ShouldRefuseAFilterMissingAMemberItsKindNeeds(string filters, string expected) {
 		// Arrange
 		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
