@@ -448,7 +448,8 @@ without parsing the `Created row: <id> (Name=…)` messages. The messages are un
 `failed` means the seed failed and did not report that row, so it may or may not be on the site. Read
 the table before resubmitting (see [Seed Data Replay Contract](#seed-data-replay-contract)). When a
 seed fails only on a translation after inserting its rows, those rows are still `created`. Other
-operations carry no `rows`.
+operations carry no `rows`, and neither does an inline seed that was skipped because its schema
+already existed: that seed did not run, and the `resume-plan` carries it as a `seed-data` operation.
 
 ### Collision failure
 

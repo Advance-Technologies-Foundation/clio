@@ -2272,13 +2272,14 @@ public sealed class SchemaSyncOperationResult {
 	public SchemaSyncCollisionInfo? CollisionInfo { get; init; }
 
 	/// <summary>
-	/// For a <c>seed-data</c> result: one entry per requested seed row, in request order, so a caller joins each
-	/// row to its record id without parsing the <c>Created row:</c> messages, which stay as they were (APD-20579).
-	/// Absent on every other operation.
+	/// For a <c>seed-data</c> result whose seed ran: one entry per requested seed row, in request order, so a caller
+	/// joins each row to its record id without parsing the <c>Created row:</c> messages, which stay as they were
+	/// (APD-20579). Absent on every other operation, on a refused one, and on an inline seed that was skipped
+	/// because its schema already existed (that seed did not run; see the resume plan).
 	/// </summary>
 	[JsonPropertyName("rows")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[System.ComponentModel.Description("seed-data only: per requested seed row, in order: index (position in seed-rows), id (the record id; null when failed), outcome (created, skipped-existing: bound to the existing record with that Name or Id, or failed: not reported, so it may or may not be on the site; read before resubmitting).")]
+	[System.ComponentModel.Description("Seed-data that ran: per seed row, in order: index, id (null if failed), outcome: created, skipped-existing (bound to the record with that Name or Id) or failed (not reported; may be on the site, read before resubmitting).")]
 	public IReadOnlyList<SchemaSyncSeededRow>? Rows { get; set; }
 }
 
@@ -2290,7 +2291,8 @@ public sealed class SchemaSyncOperationResult {
 /// <param name="Outcome"><see cref="Created"/>, <see cref="SkippedExisting"/> or <see cref="Failed"/>.</param>
 public sealed record SchemaSyncSeededRow(
 	[property: JsonPropertyName("index")] int Index,
-	[property: JsonPropertyName("id")] string? Id,
+	// Always written, null included: the MCP serializer leaves out null values, and a caller joins by these keys.
+	[property: JsonPropertyName("id"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Id,
 	[property: JsonPropertyName("outcome")] string Outcome) {
 
 	/// <summary>The row was inserted as a new record.</summary>

@@ -2446,7 +2446,8 @@ public sealed class DataBindingDbException(string errorCode, string message, Exc
 
 	/// <summary>
 	/// The rows this call created or bound to an existing record before it failed, each with its position in the
-	/// request; empty when the call failed before it had handled every row.
+	/// request. Set only by the translation failures, which come after every row was handled; empty for any other
+	/// failure, even one after the rows were inserted.
 	/// </summary>
 	public IReadOnlyList<DataBindingCreatedRow> ProcessedRows { get; } = processedRows ?? [];
 }

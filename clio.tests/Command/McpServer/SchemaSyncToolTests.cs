@@ -219,7 +219,7 @@ public sealed class SchemaSyncToolTests {
 
 		// Act
 		SchemaSyncResponse response = await tool.SchemaSync(SeedArgs("New", "Open", "Done"));
-		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1]);
+		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1], BindingsModule.CreateMcpSerializerOptions());
 
 		// Assert
 		response.Success.Should().BeTrue(because: "the create and the seed succeeded");
@@ -228,7 +228,7 @@ public sealed class SchemaSyncToolTests {
 			because: "each requested row is joined to its record id by its position in seed-rows, not by parsing text");
 		GetMessageValues(response.Results[1]).Should().Contain($"Created row: {NewId} (Name=New)",
 			because: "the message text stays as it was for callers that still read it");
-		JsonSerializer.SerializeToElement(response.Results[0]).TryGetProperty("rows", out _).Should().BeFalse(
+		JsonSerializer.SerializeToElement(response.Results[0], BindingsModule.CreateMcpSerializerOptions()).TryGetProperty("rows", out _).Should().BeFalse(
 			because: "only a seed-data result carries rows");
 	}
 
@@ -246,7 +246,7 @@ public sealed class SchemaSyncToolTests {
 
 		// Act
 		SchemaSyncResponse response = await tool.SchemaSync(SeedArgs("New", "Open"));
-		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1]);
+		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1], BindingsModule.CreateMcpSerializerOptions());
 
 		// Assert
 		response.Success.Should().BeFalse(because: "the seed failed");
@@ -271,7 +271,7 @@ public sealed class SchemaSyncToolTests {
 
 		// Act
 		SchemaSyncResponse response = await tool.SchemaSync(SeedArgs("New"));
-		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1]);
+		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1], BindingsModule.CreateMcpSerializerOptions());
 
 		// Assert
 		seedResult.GetProperty("rows").GetRawText().Should().Be(
