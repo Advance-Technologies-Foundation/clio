@@ -57,7 +57,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 			new PageDesignerHierarchySchema { UId = Uid, Name = "UsrPage", PackageUId = PackageUId, SchemaType = 9 }
 		]);
 		_filterValidator = Substitute.For<IWidgetFilterValidator>();
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string?>()).Returns(PageWidgetFilterReport.Empty);
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>()).Returns(PageWidgetFilterReport.Empty);
 		ServiceCollection services = new();
 		services.AddSingleton(_client).AddSingleton(urls).AddSingleton(hierarchy)
 			.AddSingleton(Substitute.For<ILogger>()).AddSingleton(Substitute.For<IPageBaselineGuard>())
@@ -76,7 +76,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 	[Description("A widget filter error blocks the save, names the filter location, and nothing is written.")]
 	public void TryUpdatePage_ShouldRejectSave_WhenWidgetFilterDoesNotFitTheSchema() {
 		// Arrange
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string?>())
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>())
 			.Returns(new PageWidgetFilterReport([FilterError], ["another leaf could not be verified"]));
 		PageUpdateOptions options = new() { SchemaName = "UsrPage", Mode = "replace", Body = Body };
 
@@ -94,10 +94,27 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 	}
 
 	[Test]
+	[Description("ENG-110748: a save into an explicit target schema, whose design package is unknown, still runs the filter check without a package, so a broken filter shape still blocks it.")]
+	public void TryUpdatePage_ShouldCheckWidgetFilters_WhenDesignPackageIsUnknown() {
+		// Arrange
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Is<Guid?>(package => package == null), Arg.Any<string?>())
+			.Returns(new PageWidgetFilterReport([FilterError], []));
+		PageUpdateOptions options = new() { SchemaName = "UsrPage", Mode = "replace", Body = Body, TargetSchemaUId = Uid };
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the filter shape needs no package, so the explicit target does not bypass it");
+		response.Error.Should().Contain(FilterError, because: "the caller must learn which filter leaf is wrong");
+		_filterValidator.Received(1).Validate(Arg.Any<string>(), Arg.Is<Guid?>(package => package == null), Arg.Any<string?>());
+	}
+
+	[Test]
 	[Description("On a dry run the same filter error is a warning: a dry run says what would happen instead of refusing.")]
 	public void TryUpdatePage_ShouldWarnOnDryRun_WhenWidgetFilterDoesNotFitTheSchema() {
 		// Arrange
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string?>()).Returns(new PageWidgetFilterReport([FilterError], []));
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>()).Returns(new PageWidgetFilterReport([FilterError], []));
 		PageUpdateOptions options = new() { SchemaName = "UsrPage", Mode = "replace", DryRun = true, Body = Body };
 
 		// Act
@@ -105,7 +122,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 
 		// Assert
 		result.Should().BeTrue(because: "a dry run reports instead of refusing: " + response.Error);
-		response.Warnings.Should().Contain("Widget filter would block the save: " + FilterError,
+		response.Warnings.Should().Contain("Stored filter would block the save: " + FilterError,
 			because: "the dry run must say that the real save would be rejected and why");
 	}
 
@@ -130,7 +147,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 		dryRunResult.Should().BeTrue(because: "a dry run reports instead of refusing: " + dryRunResponse.Error);
 		dryRunResponse.Warnings.Should().Contain(UnchangedWarning,
 			because: "the dry run must report exactly what the save reports");
-		dryRunResponse.Warnings.Should().NotContain(w => w.StartsWith("Widget filter would block the save"),
+		dryRunResponse.Warnings.Should().NotContain(w => w.StartsWith("Stored filter would block the save"),
 			because: "the save does not block on a filter the page already holds, so the dry run must not say it would");
 	}
 
@@ -138,7 +155,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 	[Description("A broken filter the stored page does not hold still blocks: the dry run says so and the save is refused.")]
 	public void TryUpdatePage_DryRunShouldMatchSave_WhenBrokenFilterIsNew() {
 		// Arrange
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string?>())
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>())
 			.Returns(new PageWidgetFilterReport([FilterError], []));
 		PageUpdateOptions dryRun = new() { SchemaName = "UsrPage", Mode = "replace", DryRun = true, Body = Body };
 		PageUpdateOptions save = new() { SchemaName = "UsrPage", Mode = "replace", Body = Body };
@@ -150,7 +167,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 		// Assert
 		saveResult.Should().BeFalse(because: "a broken filter the save introduces is refused");
 		dryRunResult.Should().BeTrue(because: "a dry run reports instead of refusing: " + dryRunResponse.Error);
-		dryRunResponse.Warnings.Should().Contain("Widget filter would block the save: " + FilterError,
+		dryRunResponse.Warnings.Should().Contain("Stored filter would block the save: " + FilterError,
 			because: "the dry run must announce the refusal the save makes");
 	}
 
@@ -172,9 +189,9 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 
 	// Mirrors WidgetFilterValidator: a filter that is byte-for-byte in the stored body is reported as a warning.
 	private void StubValidatorSeeingStoredFilter() {
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Is<string?>(stored => stored == null))
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Is<string?>(stored => stored == null))
 			.Returns(new PageWidgetFilterReport([FilterError], []));
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Is<string?>(stored => stored != null))
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Is<string?>(stored => stored != null))
 			.Returns(new PageWidgetFilterReport([], [UnchangedWarning]));
 	}
 
@@ -182,7 +199,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 	[Description("A validator that throws (environment unavailable) only adds a warning; the save goes through.")]
 	public void TryUpdatePage_ShouldSave_WhenWidgetFilterCheckCannotRun() {
 		// Arrange
-		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string?>()).Returns(_ => throw new InvalidOperationException("timeout"));
+		_filterValidator.Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>()).Returns(_ => throw new InvalidOperationException("timeout"));
 		PageUpdateOptions options = new() { SchemaName = "UsrPage", Mode = "replace", Body = Body };
 
 		// Act
@@ -190,7 +207,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 
 		// Assert
 		result.Should().BeTrue(because: "an unavailable check must never be the reason a save is refused: " + response.Error);
-		response.Warnings.Should().Contain(w => w.Contains("Widget filters were not checked") && w.Contains("timeout"),
+		response.Warnings.Should().Contain(w => w.Contains("Stored filters were not checked") && w.Contains("timeout"),
 			because: "the caller is told the filters went unverified");
 	}
 
@@ -205,6 +222,6 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 
 		// Assert
 		result.Should().BeTrue(because: "the save itself is fine: " + response.Error);
-		_filterValidator.DidNotReceive().Validate(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string?>());
+		_filterValidator.DidNotReceive().Validate(Arg.Any<string>(), Arg.Any<Guid?>(), Arg.Any<string?>());
 	}
 }
