@@ -10,6 +10,31 @@ namespace Clio.Tests.Common;
 
 [TestFixture]
 public sealed class RuntimeEntitySchemaReaderTests {
+	[TestCase("\"administratedByOperations\": true,", true, null, null)]
+	[TestCase("\"administratedByColumns\": true,", null, true, null)]
+	[TestCase("\"administratedByRecords\": true,", null, null, true)]
+	[TestCase("\"administratedByOperations\": false, \"administratedByColumns\": false, \"administratedByRecords\": false,",
+		false, false, false)]
+	[Category("Unit")]
+	[Description("Reads each permission switch from its own field, and reports a switch the answer lacks as unknown, not as off.")]
+	public void GetByName_ShouldTellAMissingSwitchFromOneThatIsOff(string switches, bool? operations, bool? columns,
+		bool? records) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+				Arg.Any<int>())
+			.Returns("{ \"success\": true, \"schema\": { " + switches
+				+ " \"uId\": \"11111111-1111-1111-1111-111111111111\", \"name\": \"Contact\" } }");
+		RuntimeEntitySchemaReader reader = new(applicationClient, Substitute.For<IServiceUrlBuilder>());
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("Contact");
+
+		// Assert
+		(result.AdministratedByOperations, result.AdministratedByColumns, result.AdministratedByRecords).Should()
+			.Be((operations, columns, records), because: "a missing switch read as off could be saved as off");
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	[Category("Unit")]
@@ -677,6 +702,29 @@ public sealed class RuntimeEntitySchemaReaderTests {
 		client.Received(1).ExecutePostRequest("https://sandbox/runtime",
 			Arg.Is<string>(body => body.Contains("\"uId\":\"1bab9dcf-17d5-49f8-9536-8e0064f1dce0\"")),
 			10000, 1, 1);
+	}
+
+	[TestCase("""{"success":false,"errorInfo":{"errorCode":"ItemNotFoundException","message":"not found"}}""",
+		typeof(RuntimeEntitySchemaNotFoundException))]
+	[TestCase("""{"success":true}""", typeof(RuntimeEntitySchemaNotFoundException))]
+	[TestCase("""{"success":false,"errorInfo":{"errorCode":"SecurityException","message":"refused"}}""",
+		typeof(InvalidOperationException))]
+	[TestCase("""{"success":false,"errorInfo":{"message":"failed"}}""", typeof(InvalidOperationException))]
+	[Category("Unit")]
+	[Description("An object the site does not hold gets an exception of its own, so a caller can wait for it; any other refusal keeps the general one.")]
+	public void GetByName_ShouldTellAMissingObjectFromARefusal(string response, Type expected) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(default, default, default, default, default)
+			.ReturnsForAnyArgs(response);
+		RuntimeEntitySchemaReader reader = new(applicationClient, Substitute.For<IServiceUrlBuilder>());
+
+		// Act
+		Action act = () => reader.GetByName("UsrVehicle");
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "no schema came back")
+			.Which.Should().BeOfType(expected, because: "only a missing object can appear by waiting");
 	}
 
 	[Test]

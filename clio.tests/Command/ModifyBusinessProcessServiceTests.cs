@@ -528,7 +528,7 @@ public sealed class ModifyBusinessProcessServiceTests {
 	}
 
 	[Test]
-	[Description("APD-21134: an edit the platform refused for a name its formula engine does not know (the D&M rehearsal's TimeZoneInfo) carries the remedy after the platform's own sentence.")]
+	[Description("APD-21134: an edit the platform refused for a name its formula engine does not know (TimeZoneInfo in a rehearsal) carries the remedy after the platform's own sentence.")]
 	public void ModifyProcess_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
 		// Arrange
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();

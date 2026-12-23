@@ -410,7 +410,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("APD-21125: a rule whose title went into name and whose caption is missing is refused before the add-on save, the refusal says why, and the batch answer counts it as failed but not unverified and its diagnostic says not-attempted, so the caller knows the site has none of it. The D&M Leasing rehearsal made this call.")]
+	[Description("APD-21125: a rule whose title went into name and whose caption is missing is refused before the add-on save, the refusal says why, and the batch answer counts it as failed but not unverified and its diagnostic says not-attempted, so the caller knows the site has none of it. A rehearsal made this call.")]
 	[AllureTag(ToolName)]
 	[AllureName("Entity business-rule MCP tool refuses a rule without caption before the save and counts it not unverified")]
 	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Calls create-entity-business-rules for Contact with one rule that has name and no caption, then verifies the batch answer reports one failure, unverified 0, and an error that names caption and quotes the given name.")]

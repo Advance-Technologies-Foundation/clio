@@ -221,6 +221,10 @@ Applies batch column mutations to an existing entity schema.
 Supply either `update-operations` (for add/modify/remove) **or** `columns` (add-only shorthand). If both
 are present, `update-operations` wins.
 
+A new replacing schema (`create-entity` with `extend-parent`, or `update-entity` on an object the package does
+not hold yet) is saved with the operation, column and record permission switches the object has on the site now,
+so it does not turn permissions on or off. If they cannot be read, the operation fails and saves nothing.
+
 #### `seed-data`
 
 Inserts `seed-rows` into an existing schema as a standalone operation (as opposed to the inline

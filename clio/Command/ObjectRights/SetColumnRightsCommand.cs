@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using CommandLine;
 
@@ -116,18 +117,20 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 	private readonly IAdministratedObjectWriteLease _lease;
 	private readonly IGranteeLookup _granteeLookup;
 	private readonly IRemoteEntitySchemaColumnManager _columnManager;
+	private readonly IRuntimeEntitySchemaReader _runtimeSchemaReader;
 	private readonly IInteractiveConsole _console;
 	private readonly ILogger _logger;
 
 	/// <summary>Creates the command.</summary>
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 		Justification = "The command composes independent DI collaborators (rights reader, storage reader, writer, "
-			+ "planner, read-back verifier, write lease, grantee lookup, column reader, console, logger), as "
-			+ "set-object-rights does; grouping them would hide the injected contract without changing behaviour.")]
+			+ "planner, read-back verifier, write lease, grantee lookup, column reader, runtime schema reader, console, "
+			+ "logger), as set-object-rights does; grouping them would hide the injected contract without changing "
+			+ "behaviour.")]
 	public SetColumnRightsCommand(IObjectRightsReader reader, IColumnRightsStorageReader storage,
 		IColumnRightsWriter writer, IColumnRightsPlanner planner, IColumnRightsReadBackVerifier readBackVerifier,
 		IAdministratedObjectWriteLease lease, IGranteeLookup granteeLookup, IRemoteEntitySchemaColumnManager columnManager,
-		IInteractiveConsole console, ILogger logger) {
+		IRuntimeEntitySchemaReader runtimeSchemaReader, IInteractiveConsole console, ILogger logger) {
 		_reader = reader;
 		_storage = storage;
 		_writer = writer;
@@ -136,6 +139,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		_lease = lease;
 		_granteeLookup = granteeLookup;
 		_columnManager = columnManager;
+		_runtimeSchemaReader = runtimeSchemaReader;
 		_console = console;
 		_logger = logger;
 	}
@@ -259,7 +263,9 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 				"the save and its read-back need", "nothing was changed", _logger)) {
 			return 1;
 		}
-		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, plan.SwitchAfter, plan.SaveList, requestOptions);
+		ObjectPermissionSwitches switches = new(fresh.AdministratedByOperations, plan.SwitchAfter,
+			fresh.AdministratedByRecords);
+		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, switches, plan.SaveList, requestOptions);
 		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
 		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
 		IReadOnlyList<ColumnRights> actualStored = null;
@@ -281,12 +287,26 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		ReadBack readBack = new(fresh, actual, actualStored, actualStoredError);
 		int result = save.Succeeded ? ReportSaved(change, facts, readBack) : ReportFailedSave(change, save, readBack);
 		// The call's own result first; a switch it does not change that moved after the save is a separate warning.
-		string movedAfterSave = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(fresh, actual,
-			operations: true, records: true, columns: false);
-		if (movedAfterSave is not null) {
-			_logger.WriteWarning($"Warning: {label}: {movedAfterSave}");
-		}
+		WarnIfOtherSwitchesMoved(schemaName, label, fresh, actual, readBackOptions);
 		return result;
+	}
+
+	private void WarnIfOtherSwitchesMoved(string schemaName, string label, ObjectRightsInfo sent, ObjectRightsInfo actual,
+		CreatioRequestOptions requestOptions) {
+		if (!actual.IsRead) {
+			return;
+		}
+		if (!ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, schemaName, actual, requestOptions,
+				out ObjectRightsInfo running, out string error)) {
+			_logger.WriteWarning($"Warning: {label}: the operation and record permission switches could not be read back "
+				+ $"({error}), so whether another client changed them after the save was not checked.");
+			return;
+		}
+		string moved = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(sent, running, operations: true,
+			records: true, columns: false);
+		if (moved is not null) {
+			_logger.WriteWarning($"Warning: {label}: {moved}");
+		}
 	}
 
 	// What the plan was read from: the stored rows, counted, and the stored columns no longer in the schema, which the
@@ -400,7 +420,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 
 	// The object and its rows read again right before the save; a switch, the schema UId or — for a save that names
 	// columns — a stored row that changed since the plan refuses the save. A disable sends no list, so its rows are not
-	// compared.
+	// compared. The object comes back with the operation and record switches it runs with, which the save sends.
 	private bool TryReadFresh(string schemaName, string label, ObjectRightsInfo before,
 		IReadOnlyList<ColumnRights> stored, ColumnRightsPlan plan, CreatioRequestOptions requestOptions,
 		out ObjectRightsInfo fresh) {
@@ -425,6 +445,12 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		if (changed.Count > 0) {
 			_logger.WriteError($"Error: {label} changed after the call read it ({string.Join("; ", changed)}): another "
 				+ "client changed the object. Nothing was changed: re-run the call to plan on the object as it is now.");
+			return false;
+		}
+		if (!ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, schemaName, fresh, requestOptions,
+				out fresh, out string runningError)) {
+			_logger.WriteError($"Error: the current operation and record permission switches of {label} could not be read: "
+				+ $"{runningError}. A save sends them too, so nothing was changed.");
 			return false;
 		}
 		return true;
