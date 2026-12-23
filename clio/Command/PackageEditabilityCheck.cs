@@ -29,8 +29,9 @@ public sealed record PackageEditability(bool IsEditable, string Reason);
 public interface IPackageEditabilityCheck {
 
 	/// <summary>Reads the environment's <c>Maintainer</c> system setting through DataService.</summary>
+	/// <param name="requestOptions">The timeout and deadline of the read; <see langword="null"/> sets no limit.</param>
 	/// <returns>The setting value as stored, or <see langword="null"/> when it is not set.</returns>
-	string? ReadSystemMaintainer();
+	string? ReadSystemMaintainer(CreatioRequestOptions? requestOptions = null);
 
 	/// <summary>Decides whether a package is editable.</summary>
 	/// <param name="packageName">The package name, used in the reason.</param>
@@ -58,7 +59,7 @@ internal sealed class PackageEditabilityCheck(IApplicationClient applicationClie
 	internal const string MaintainerSettingCode = "Maintainer";
 
 	/// <inheritdoc />
-	public string? ReadSystemMaintainer() {
+	public string? ReadSystemMaintainer(CreatioRequestOptions? requestOptions = null) {
 		SettingValueResponse response = SelectQueryHelper.ExecuteSelectQuery<SettingValueResponse>(
 			applicationClient, serviceUrlBuilder,
 			SelectQueryHelper.BuildSelectQuery("SysSettingsValue",
@@ -67,7 +68,7 @@ internal sealed class PackageEditabilityCheck(IApplicationClient applicationClie
 					new SelectQueryHelper.SelectQueryFilterDefinition("SysSettings.Code", MaintainerSettingCode,
 						SelectQueryHelper.TextDataValueType)
 				],
-				rowCount: 2));
+				rowCount: 2), requestOptions);
 		return (response?.Rows ?? [])
 			.Select(row => row.TextValue)
 			.FirstOrDefault(value => !string.IsNullOrEmpty(value));

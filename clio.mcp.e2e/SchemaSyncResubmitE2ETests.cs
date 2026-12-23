@@ -53,11 +53,11 @@ public sealed class SchemaSyncResubmitE2ETests {
 			catch (ObjectDisposedException) { /* expected when the listener stops */ }
 			catch (SocketException) { /* expected when the listener stops */ }
 		});
-		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-sync-resubmit-e2e-{Guid.NewGuid():N}");
-		Directory.CreateDirectory(tempHome);
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME"] = tempHome;
+		// The suite shares one clio home, and its journal keeps the batches of every other sync-schemas test for a
+		// day; this test counts journal records, so it gets its own.
+		string tempHome = IsolatedClioHome.CreateAndRedirect(settings, "clio-sync-resubmit-e2e");
 		settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] = "1";
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			$$"""
@@ -75,6 +75,8 @@ public sealed class SchemaSyncResubmitE2ETests {
 			""",
 			settings.ClioProcessPath,
 			settings.ProcessEnvironmentVariables);
+		settingsOverride.AppSettingsPath.Should().StartWith(tempHome,
+			because: "the journal lies next to the settings file, and in the shared home it holds other tests' batches");
 		string journal = Path.Combine(Path.GetDirectoryName(settingsOverride.AppSettingsPath)!, "mcp",
 			"sync-schemas-batches");
 		using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(4));

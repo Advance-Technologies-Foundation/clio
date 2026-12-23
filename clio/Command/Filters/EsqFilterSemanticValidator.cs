@@ -198,7 +198,7 @@ internal sealed class EsqFilterSemanticValidator {
 			return resolution;
 		}
 		if (resolution.Unverifiable) {
-			findings.Warnings.Add($"Widget filters on this schema were not verified: {resolution.Error}");
+			findings.Warnings.Add($"Stored filters on this schema were not verified: {resolution.Error}");
 		} else {
 			findings.Errors.Add($"{path}: '{columnPath}' does not resolve on '{schemaName}': {resolution.Error}");
 		}
