@@ -65,9 +65,15 @@ public interface IRuntimeEntitySchemaReader {
 /// <param name="IsTrackChangesInDB">Whether DB change tracking is enabled for the schema.</param>
 /// <param name="IsVirtual">Whether the schema is virtual (not persisted to the database).</param>
 /// <param name="ShowInAdvancedMode">Whether the schema is shown only in advanced mode.</param>
-/// <param name="AdministratedByOperations">Whether the schema is administered by operations.</param>
-/// <param name="AdministratedByColumns">Whether the schema is administered by columns.</param>
-/// <param name="AdministratedByRecords">Whether the schema is administered by records.</param>
+/// <param name="AdministratedByOperations">
+/// Whether the schema is administered by operations, or <c>null</c> when the runtime payload does not say.
+/// </param>
+/// <param name="AdministratedByColumns">
+/// Whether the schema is administered by columns, or <c>null</c> when the runtime payload does not say.
+/// </param>
+/// <param name="AdministratedByRecords">
+/// Whether the schema is administered by records, or <c>null</c> when the runtime payload does not say.
+/// </param>
 /// <param name="PrimaryColorColumnName">
 /// Resolved color column name (the column Freedom UI colors records from), or <c>null</c> when the schema has none
 /// or the runtime payload does not expose it.
@@ -87,9 +93,9 @@ public sealed record RuntimeEntitySchemaResult(
 	bool IsTrackChangesInDB = false,
 	bool IsVirtual = false,
 	bool ShowInAdvancedMode = false,
-	bool AdministratedByOperations = false,
-	bool AdministratedByColumns = false,
-	bool AdministratedByRecords = false,
+	bool? AdministratedByOperations = null,
+	bool? AdministratedByColumns = null,
+	bool? AdministratedByRecords = null,
 	string? PrimaryColorColumnName = null
 );
 
@@ -212,6 +218,9 @@ internal sealed class RuntimeEntitySchemaReader(
 			schemaName, requestTimeoutMilliseconds);
 	}
 
+	// The name of the exception the service throws when the schema manager does not hold the schema.
+	private const string SchemaNotFoundErrorCode = "ItemNotFoundException";
+
 	private static RuntimeEntitySchemaPayloadDto ReadPayload<TRequest>(IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder, TRequest request, string schemaLabel, int requestTimeoutMilliseconds) {
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.RuntimeEntitySchemaRequest);
@@ -220,11 +229,13 @@ internal sealed class RuntimeEntitySchemaReader(
 		RuntimeEntitySchemaResponseDto? response = JsonSerializer.Deserialize<RuntimeEntitySchemaResponseDto>(
 			responseJson,
 			RuntimeEntitySchemaJson.Options);
-		if (response?.Success != true || response.Schema is null) {
-			throw new InvalidOperationException(
-				response?.ErrorInfo?.Message ?? $"Runtime schema '{schemaLabel}' was not returned by Creatio.");
+		if (response?.Success == true && response.Schema is not null) {
+			return response.Schema;
 		}
-		return response.Schema;
+		string message = response?.ErrorInfo?.Message ?? $"Runtime schema '{schemaLabel}' was not returned by Creatio.";
+		throw response?.ErrorInfo is null || response.ErrorInfo.ErrorCode == SchemaNotFoundErrorCode
+			? new RuntimeEntitySchemaNotFoundException(message)
+			: new InvalidOperationException(message);
 	}
 
 	/// <summary>
@@ -378,7 +389,7 @@ internal sealed class RuntimeEntitySchemaReader(
 	private sealed record RuntimeEntitySchemaByUIdRequestDto(
 		[property: System.Text.Json.Serialization.JsonPropertyName("uId")] Guid UId);
 
-	private sealed record RuntimeEntitySchemaErrorInfoDto(string? Message);
+	private sealed record RuntimeEntitySchemaErrorInfoDto(string? Message, string? ErrorCode);
 
 	private sealed record RuntimeEntitySchemaPayloadDto(
 		RuntimeEntitySchemaColumnsDto? Columns,
@@ -393,9 +404,9 @@ internal sealed class RuntimeEntitySchemaReader(
 		bool IsTrackChangesInDB,
 		bool IsVirtual,
 		bool ShowInAdvancedMode,
-		bool AdministratedByOperations,
-		bool AdministratedByColumns,
-		bool AdministratedByRecords,
+		bool? AdministratedByOperations,
+		bool? AdministratedByColumns,
+		bool? AdministratedByRecords,
 		string? PrimaryDisplayColumnName,
 		Guid? PrimaryDisplayColumnUId,
 		string? PrimaryColorColumnName = null,

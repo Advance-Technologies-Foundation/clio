@@ -28,6 +28,9 @@ date: 2026-11-17
 - **Enable with `null`** on an object with nothing stored leaves every column with no rows; **enable with `[]`** gives
   every column the default row.
 - The save answers `success: true` whatever it stores, so only a storage read-back proves a save.
+- **The save also carries the operation and record switches**, and this read can list wrong values for them
+  (`a-new-replacing-layer-takes-permission-switches-from-package-dependencies.md`), so they are sent as the object runs
+  with them.
 
 **Documented, not measured** — Creatio's "Column permissions" documentation (8.0 and 8.3 alike; the measured site runs
 configuration 10.1.0): the higher a row is in a column's list, the higher its priority, so a user in several roles gets
