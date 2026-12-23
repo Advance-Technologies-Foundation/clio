@@ -167,7 +167,10 @@ internal static class ProcessPageStepReader {
 			.OfType<JsonObject>()
 			.FirstOrDefault(parameter => string.Equals(Text(parameter[NameKey]), parameterName, StringComparison.Ordinal))
 			?[SourceValueKey] as JsonObject;
-		string value = Text(source?[ValueKey]);
+		if (source is null) {
+			return default;
+		}
+		string value = Text(source[ValueKey]);
 		if (string.IsNullOrWhiteSpace(value)) {
 			return default;
 		}

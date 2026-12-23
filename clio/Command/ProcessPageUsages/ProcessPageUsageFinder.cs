@@ -99,15 +99,17 @@ public sealed class ProcessPageUsageFinder(
 			: null;
 		Criteria criteria;
 		List<ListedSchema> listed;
+		int start;
+		ScanState scan;
 		try {
 			criteria = ReadCriteria(request, scanDeadline);
 			listed = ListSchemas(scanDeadline);
+			start = StartOf(request.ContinueFrom, listed);
+			scan = Scan(request, criteria, listed, start, scanDeadline);
 		} catch (Exception exception) when (exception is not (ArgumentException or OutOfMemoryException)
 			&& scanDeadline is { IsSpent: true }) {
 			throw TooSlow(scanDeadline, exception);
 		}
-		int start = StartOf(request.ContinueFrom, listed);
-		ScanState scan = Scan(request, criteria, listed, start, scanDeadline);
 		if (start == 0 && scan.Unreadable.Count == scan.LastPosition + 1) {
 			throw new InvalidOperationException($"The metadata of none of the {scan.Unreadable.Count} processes and cases "
 				+ "could be read, so nothing is known about them. Run the search as a user who may read the MetaData column "
@@ -213,7 +215,7 @@ public sealed class ProcessPageUsageFinder(
 		foreach ((string kind, string managerName, _) in Sources) {
 			IReadOnlyList<JsonObject> rows = reader.Select("SysSchema", ["Id", "UId", "Name"],
 				new Dictionary<string, string> { ["ManagerName"] = managerName }, orderColumn: "Id",
-				deadline: deadline);
+				options: new RowReadOptions(Deadline: deadline));
 			if (rows.Count == 0 && kind == ProcessKind) {
 				// Every site has processes, so an empty answer is a refused read.
 				throw new InvalidOperationException("The platform returned no business process at all, which means the "
@@ -259,10 +261,8 @@ public sealed class ProcessPageUsageFinder(
 	/// <summary>Scans one schema manager; true when it stopped early, with the last position covered in the state.</summary>
 	private bool ScanKind(ProcessPageUsageRequest request, Criteria criteria, List<ListedSchema> listed, ScanState scan,
 		PageClock clock, KindRange range, RequestDeadline deadline) {
-		var positions = new Dictionary<Guid, int>();
-		for (int i = range.First; i <= range.Last; i++) {
-			positions[listed[i].Id] = i;
-		}
+		Dictionary<Guid, int> positions = Enumerable.Range(range.First, range.Last - range.First + 1)
+			.ToDictionary(i => listed[i].Id);
 		var seen = new HashSet<Guid>();
 		bool ShouldStop() => clock.IsUp() || (request.Fits is not null && scan.StepCount >= StepsPerSizedReply);
 		int position = range.First - 1;
@@ -278,24 +278,16 @@ public sealed class ProcessPageUsageFinder(
 				}
 				return [];
 			}, range.ManagerName, range.First - range.ManagerStart, () => stopped = ShouldStop(), deadline);
-		} catch (Exception exception) when (exception is not OutOfMemoryException) {
-			if (position < scan.Start && deadline is { IsSpent: true }) {
-				throw TooSlow(deadline, exception);
-			}
-			if (position < scan.Start) {
-				throw;
-			}
+		} catch (Exception exception) when (exception is not OutOfMemoryException && position >= scan.Start) {
 			// What was read is worth more than the error: the reply ends here, and the next call repeats the failed page.
 			scan.Failure = exception.Message;
 			stopped = true;
 		}
 		int last = stopped ? position : range.Last;
-		for (int i = range.First; i <= last; i++) {
-			if (!seen.Contains(listed[i].Id)) {
-				scan.Unreadable.Add((i, new UnreadableProcessSchema(range.Kind, listed[i].Name, listed[i].UId,
-					"the site listed it but did not return it: it was deleted during the search, or it moved between pages")));
-			}
-		}
+		scan.Unreadable.AddRange(Enumerable.Range(range.First, last - range.First + 1)
+			.Where(i => !seen.Contains(listed[i].Id))
+			.Select(i => (i, new UnreadableProcessSchema(range.Kind, listed[i].Name, listed[i].UId,
+				"the site listed it but did not return it: it was deleted during the search, or it moved between pages"))));
 		// The scan does not ask after the last page of a manager, and the next manager may still have pages.
 		stopped = stopped || (last < listed.Count - 1 && ShouldStop());
 		if (stopped) {
@@ -341,7 +333,7 @@ public sealed class ProcessPageUsageFinder(
 		List<string> objects = UIds(steps.Select(step => step.Object));
 		Read(notices, "The names of the pages and objects could not be read, so the steps carry their UIds only", () => {
 			foreach (JsonObject row in SelectIn("SysSchema", ["UId", "Name"], "UId", [.. pages.Union(objects)], deadline)) {
-				lookups.Names[DataServiceRow.Id(row, "UId")] = DataServiceRow.Text(row, "Name");
+				lookups.SchemaNames[DataServiceRow.Id(row, "UId")] = DataServiceRow.Text(row, "Name");
 			}
 		});
 		Read(notices, "The page types could not be read, so page-ui-type is unknown", () => {
@@ -359,7 +351,8 @@ public sealed class ProcessPageUsageFinder(
 				}
 			});
 		}
-		(lookups.SystemMaintainer, lookups.MaintainerFailure) = editability.TryReadSystemMaintainer();
+		(lookups.SystemMaintainer, lookups.MaintainerFailure) = editability.TryReadSystemMaintainer(
+			deadline is null ? null : new CreatioRequestOptions { MaxAttempts = 1, Deadline = deadline });
 		if (lookups.MaintainerFailure is not null) {
 			notices.Add($"writable is null: {lookups.MaintainerFailure}.");
 		}
@@ -401,10 +394,12 @@ public sealed class ProcessPageUsageFinder(
 			step.Type.FixedPage is null ? lookups.PageTypeOf(step.Page.UId) : ClassicPage,
 			lookups.NameOf(step.Object.UId), step.Object.UId, step.RecordTypeUId, step.HasResultBranches);
 
-	private static string UiTypeOf(string schemaType) =>
-		string.Equals(schemaType, FreedomSchemaType, StringComparison.OrdinalIgnoreCase) ? FreedomPage
-		: ClassicSchemaTypes.Contains(schemaType ?? string.Empty) ? ClassicPage
-		: Unknown;
+	private static string UiTypeOf(string schemaType) {
+		if (string.Equals(schemaType, FreedomSchemaType, StringComparison.OrdinalIgnoreCase)) {
+			return FreedomPage;
+		}
+		return ClassicSchemaTypes.Contains(schemaType ?? string.Empty) ? ClassicPage : Unknown;
+	}
 
 	/// <summary>Reads the rows whose column has one of the values, a bounded number of values per query.</summary>
 	private List<JsonObject> SelectIn(string entity, string[] columns, string column, IReadOnlyList<string> values,
@@ -414,22 +409,20 @@ public sealed class ProcessPageUsageFinder(
 			var filters = new JsonObject {
 				["values"] = new JsonObject {
 					["filterType"] = 4, ["comparisonType"] = 3, ["isEnabled"] = true,
-					["leftExpression"] = new JsonObject { ["expressionType"] = 0, ["columnPath"] = column },
+					["leftExpression"] = Column(column),
 					["rightExpressions"] = new JsonArray([.. chunk.Select(value => Parameter(column, value))])
 				}
 			};
 			if (also is { } equal) {
 				filters["also"] = new JsonObject {
 					["filterType"] = 1, ["comparisonType"] = 3, ["isEnabled"] = true,
-					["leftExpression"] = new JsonObject { ["expressionType"] = 0, ["columnPath"] = equal.Column },
+					["leftExpression"] = Column(equal.Column),
 					["rightExpression"] = Parameter(equal.Column, equal.Value)
 				};
 			}
 			var items = new JsonObject();
 			foreach (string path in columns) {
-				items[DataServiceRow.ColumnAlias(path)] = new JsonObject {
-					["expression"] = new JsonObject { ["expressionType"] = 0, ["columnPath"] = path }
-				};
+				items[DataServiceRow.ColumnAlias(path)] = new JsonObject { ["expression"] = Column(path) };
 			}
 			rows.AddRange(reader.Query(new JsonObject {
 				["rootSchemaName"] = entity, ["operationType"] = 0, ["allColumns"] = false, ["rowCount"] = -1,
@@ -441,6 +434,8 @@ public sealed class ProcessPageUsageFinder(
 		}
 		return rows;
 	}
+
+	private static JsonObject Column(string path) => new() { ["expressionType"] = 0, ["columnPath"] = path };
 
 	private static JsonNode Parameter(string column, string value) => new JsonObject {
 		["expressionType"] = 2,
@@ -477,13 +472,13 @@ public sealed class ProcessPageUsageFinder(
 	}
 
 	private sealed class Lookups {
-		internal Dictionary<Guid, string> Names { get; } = [];
+		internal Dictionary<Guid, string> SchemaNames { get; } = [];
 		internal Dictionary<Guid, string> PageTypes { get; } = [];
 		internal Dictionary<Guid, (int? Version, bool? Active)> Versions { get; } = [];
 		internal string SystemMaintainer { get; set; }
 		internal string MaintainerFailure { get; set; }
 
-		internal string NameOf(Guid? uId) => uId is null ? null : Names.GetValueOrDefault(uId.Value);
+		internal string NameOf(Guid? uId) => uId is null ? null : SchemaNames.GetValueOrDefault(uId.Value);
 
 		internal string PageTypeOf(Guid? uId) => uId is null ? Unknown : PageTypes.GetValueOrDefault(uId.Value, Unknown);
 	}

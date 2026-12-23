@@ -176,6 +176,9 @@ internal class ListEntityClientSchemasCommand : Command<ListEntityClientSchemasO
 		_lookupDisplayValueResolver = lookupDisplayValueResolver;
 	}
 
+	private static string NullWhenEmpty(string uId) =>
+		string.IsNullOrWhiteSpace(uId) || uId == EmptyGuid ? null : uId;
+
 	/// <summary>
 	/// Resolves the entity's Classic UI page-role graph. Returns <c>true</c> with a populated
 	/// <paramref name="response"/> on success; <c>false</c> with <see cref="ListEntityClientSchemasResponse.Error"/>
@@ -249,7 +252,7 @@ internal class ListEntityClientSchemasCommand : Command<ListEntityClientSchemasO
 				return (
 					page: new MigrationEditPageInfo {
 						TypeColumnValue = r["TypeColumnValue"]?.ToString(),
-						TypeColumnUId = string.IsNullOrWhiteSpace(typeColumnUId) || typeColumnUId == EmptyGuid ? null : typeColumnUId,
+						TypeColumnUId = NullWhenEmpty(typeColumnUId),
 						CardSchema = cardName,
 						CardSchemaUId = cardUId,
 						Template = template,

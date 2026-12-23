@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json;
 using Clio.Command;
 using Clio.Common;
@@ -168,6 +169,25 @@ public sealed class PackageEditabilityCheckTests : BaseClioModuleTests {
 		_applicationClient.Received(1).ExecutePostRequest(SelectUrl,
 			Arg.Is<string>(body => body.Contains("SysSettingsValue") && body.Contains("Maintainer") && body.Contains("TextValue")),
 			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ReadSystemMaintainer cuts the request to the time its caller has left and sends nothing once that is spent.")]
+	public void ReadSystemMaintainer_Should_Stay_Within_The_Deadline() {
+		// Arrange
+		ArrangeSettingRows(Maintainer);
+		TimeSpan elapsed = TimeSpan.FromSeconds(50);
+		CreatioRequestOptions options = new() { MaxAttempts = 1, Deadline = new RequestDeadline(TimeSpan.FromSeconds(53), () => elapsed) };
+
+		// Act
+		string value = _check.ReadSystemMaintainer(options);
+		elapsed = TimeSpan.FromSeconds(53);
+		Action late = () => _check.ReadSystemMaintainer(options);
+
+		// Assert
+		value.Should().Be(Maintainer, because: "there was time left for the read");
+		late.Should().Throw<TimeoutException>(because: "the caller has no time left");
+		_applicationClient.Received(1).ExecutePostRequest(SelectUrl, Arg.Any<string>(), 3000, 1, Arg.Any<int>());
 	}
 
 	[Test]

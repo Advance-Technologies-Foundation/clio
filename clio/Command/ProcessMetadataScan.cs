@@ -60,12 +60,13 @@ internal static class ProcessMetadataScan {
 			selected.Insert(0, OrderColumn);
 		}
 		var filter = new Dictionary<string, string> { ["ManagerName"] = managerName };
+		RowReadOptions options = deadline is null ? null : new RowReadOptions(Deadline: deadline);
 		var matches = new List<T>();
 		int offset = startOffset;
 		int pageCount;
 		do {
 			IReadOnlyList<JsonObject> page = reader.Select("SysSchema", selected, filter, PageSize, offset, OrderColumn,
-				deadline: deadline);
+				options);
 			foreach (JsonObject row in page) {
 				matches.AddRange(matchRow(row));
 			}

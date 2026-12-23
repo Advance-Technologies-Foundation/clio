@@ -27,7 +27,7 @@ public sealed class ProcessPageUsageFinderTests {
 		_site = new FakeSchemaSite();
 		_time = new FakeTimeProvider();
 		_editability = Substitute.For<IPackageEditabilityCheck>();
-		_editability.ReadSystemMaintainer().Returns("Customer");
+		_editability.ReadSystemMaintainer(Arg.Any<CreatioRequestOptions>()).Returns("Customer");
 		_editability.Evaluate(default, default, default, default).ReturnsForAnyArgs(call =>
 			new PackageEditability(call.ArgAt<string>(1) == "Customer", string.Empty));
 		_sut = new ProcessPageUsageFinder(_site, _editability, _time);
@@ -418,6 +418,8 @@ public sealed class ProcessPageUsageFinderTests {
 
 		// Act
 		_sut.Find(ByPage() with { Budget = TimeSpan.FromSeconds(45) });
+		_editability.Received(1).ReadSystemMaintainer(Arg.Is<CreatioRequestOptions>(options =>
+			options.Deadline.Budget == TimeSpan.FromSeconds(53) && options.MaxAttempts == 1));
 		List<(string Entity, RequestDeadline Deadline)> limited = [.. _site.Deadlines];
 		_site.Deadlines.Clear();
 		_sut.Find(ByPage());

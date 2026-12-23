@@ -81,9 +81,8 @@ public sealed class WebServiceDesignerClient(IApplicationClient applicationClien
 	/// <inheritdoc />
 	public IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0,
-		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal,
-		RequestDeadline deadline = null) =>
-		rowReader.Select(rootSchemaName, columns, equalFilters, rowCount, rowsOffset, orderColumn, comparison, deadline);
+		string orderColumn = null, RowReadOptions options = null) =>
+		rowReader.Select(rootSchemaName, columns, equalFilters, rowCount, rowsOffset, orderColumn, options);
 
 	/// <inheritdoc />
 	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName, RequestDeadline deadline = null) =>

@@ -15,6 +15,14 @@ public enum RowFilterComparison {
 	Contains = 11
 }
 
+/// <summary>How <see cref="IDataServiceRowReader.Select"/> reads the rows.</summary>
+/// <param name="Comparison">How every filter compares; equality unless a caller needs a substring match.</param>
+/// <param name="Deadline">
+/// The time the caller's whole call may take; the request is cut to what is left of it. <see langword="null"/> for no limit.
+/// </param>
+public sealed record RowReadOptions(RowFilterComparison Comparison = RowFilterComparison.Equal,
+	RequestDeadline Deadline = null);
+
 /// <summary>
 /// Reads rows through DataService <c>SelectQuery</c>, the raw rows as JSON objects keyed by
 /// <see cref="DataServiceRow.ColumnAlias"/>. The one reader of the web service and Sub-agent tools, so the paged
@@ -31,14 +39,12 @@ public interface IDataServiceRowReader {
 	/// <param name="rowCount">The page size, or -1 for all rows.</param>
 	/// <param name="rowsOffset">Rows to skip.</param>
 	/// <param name="orderColumn">The column to sort by, needed for stable paging.</param>
-	/// <param name="comparison">How every filter compares; equality unless a caller needs a substring match.</param>
-	/// <param name="deadline">The time the caller's whole call may take; the request is cut to what is left of it.</param>
+	/// <param name="options">How the rows are read; <see langword="null"/> for the defaults.</param>
 	/// <returns>One JSON object per row.</returns>
 	/// <exception cref="InvalidOperationException">The platform refused the read; the message is redacted.</exception>
 	IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0,
-		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal,
-		RequestDeadline deadline = null);
+		string orderColumn = null, RowReadOptions options = null);
 
 	/// <summary>
 	/// Sends a whole <c>SelectQuery</c> body, for a filter <see cref="Select"/> cannot express, and re-sends it while
@@ -127,8 +133,8 @@ public sealed class DataServiceRowReader(IApplicationClient applicationClient, I
 	/// <inheritdoc />
 	public IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0,
-		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal,
-		RequestDeadline deadline = null) {
+		string orderColumn = null, RowReadOptions options = null) {
+		options ??= new RowReadOptions();
 		var items = new JsonObject();
 		foreach (string column in columns) {
 			var item = new JsonObject {
@@ -145,7 +151,7 @@ public sealed class DataServiceRowReader(IApplicationClient applicationClient, I
 			// A unique identifier is DataValueType 0; every other filter here is on text (1).
 			int dataValueType = IsGuidColumn(column) ? 0 : 1;
 			filters[column] = new JsonObject {
-				["filterType"] = 1, ["comparisonType"] = (int)comparison, ["isEnabled"] = true, ["dataValueType"] = dataValueType,
+				["filterType"] = 1, ["comparisonType"] = (int)options.Comparison, ["isEnabled"] = true, ["dataValueType"] = dataValueType,
 				["leftExpression"] = new JsonObject { ["expressionType"] = 0, ["columnPath"] = column },
 				["rightExpression"] = new JsonObject {
 					["expressionType"] = 2,
@@ -166,7 +172,7 @@ public sealed class DataServiceRowReader(IApplicationClient applicationClient, I
 				["isEnabled"] = true, ["items"] = filters
 			}
 		};
-		return Query(query, rootSchemaName, deadline);
+		return Query(query, rootSchemaName, options.Deadline);
 	}
 
 	/// <inheritdoc />

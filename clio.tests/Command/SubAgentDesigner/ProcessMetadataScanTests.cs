@@ -23,9 +23,9 @@ public sealed class ProcessMetadataScanTests {
 		IDataServiceRowReader reader = Substitute.For<IDataServiceRowReader>();
 		JsonObject[] full = Enumerable.Range(0, 50).Select(index => new JsonObject { ["Id"] = index.ToString() }).ToArray();
 		reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyDictionary<string, string>>(), 50, 0,
-			"Id", Arg.Any<RowFilterComparison>()).Returns(full);
+			"Id", Arg.Any<RowReadOptions>()).Returns(full);
 		reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyDictionary<string, string>>(), 50, 50,
-			"Id", Arg.Any<RowFilterComparison>()).Returns([new JsonObject { ["Id"] = "last" }]);
+			"Id", Arg.Any<RowReadOptions>()).Returns([new JsonObject { ["Id"] = "last" }]);
 
 		// Act
 		List<string> ids = ProcessMetadataScan.Scan<string>(reader, ["Name"], row => [row["Id"]!.ToString()]);
@@ -36,7 +36,7 @@ public sealed class ProcessMetadataScanTests {
 			Arg.Is<IReadOnlyList<string>>(columns => columns[0] == "Id" && columns.Contains("Name")),
 			Arg.Is<IReadOnlyDictionary<string, string>>(filter =>
 				filter["ManagerName"] == "ProcessSchemaManager" && filter.Count == 1),
-			50, Arg.Any<int>(), "Id", RowFilterComparison.Equal);
+			50, Arg.Any<int>(), "Id", null);
 	}
 
 	[Test]
@@ -57,10 +57,10 @@ public sealed class ProcessMetadataScanTests {
 		Received.InOrder(() => {
 			reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(),
 				Arg.Is<IReadOnlyDictionary<string, string>>(filter => filter["ManagerName"] == "DcmSchemaManager"), 50, 7, "Id",
-				RowFilterComparison.Equal);
+				null);
 			reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(),
 				Arg.Is<IReadOnlyDictionary<string, string>>(filter => filter["ManagerName"] == "DcmSchemaManager"), 50, 57, "Id",
-				RowFilterComparison.Equal);
+				null);
 		});
 	}
 

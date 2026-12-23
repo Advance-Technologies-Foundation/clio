@@ -77,10 +77,10 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 
 	public IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0, string orderColumn = null,
-		RowFilterComparison comparison = RowFilterComparison.Equal, RequestDeadline deadline = null) {
+		RowReadOptions options = null) {
 		Refuse(rootSchemaName);
 		bool isScan = columns.Contains("MetaData");
-		Deadlines.Add((isScan ? "MetaData" : rootSchemaName, deadline));
+		Deadlines.Add((isScan ? "MetaData" : rootSchemaName, options?.Deadline));
 		if (isScan) {
 			OnMetadataPage(rowsOffset);
 		} else {
