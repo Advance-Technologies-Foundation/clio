@@ -29,6 +29,9 @@ internal static class RelatedPageAddonMessages {
 	internal const string PreviewPageNotStored =
 		"The page set WAS saved, but the environment did not store the preview page: this Creatio version probably does "
 		+ "not support PreviewPageSchemaUId in the RelatedPage add-on.";
+	internal static string AnotherPreviewPageStored(string storedPreviewUId) =>
+		$"The page set WAS saved, but the environment still reports another preview page ({storedPreviewUId}): the "
+		+ "requested one was not bound.";
 	internal const string PreviewPageNotCleared =
 		"The page set WAS saved, but the environment still reports a preview page for the object: the binding was not removed.";
 

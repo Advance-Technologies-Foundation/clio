@@ -489,10 +489,11 @@ internal sealed class RelatedPageAddonService(
 		string storedPreviewUId;
 		try {
 			AddonSchemaDto stored = addonSchemaDesignerClient.GetSchema(addonRequest);
-			if (string.IsNullOrWhiteSpace(stored.MetaData)) {
+			// Not ParseMetadataObject: it reads unusable metadata as an empty object, which looks like "no preview page".
+			if (string.IsNullOrWhiteSpace(stored.MetaData) || JsonNode.Parse(stored.MetaData) is not JsonObject metadata) {
 				throw new InvalidOperationException("the environment returned the add-on without metadata");
 			}
-			storedPreviewUId = ReadPreviewPageSchemaUId(ParseMetadataObject(stored.MetaData));
+			storedPreviewUId = ReadPreviewPageSchemaUId(metadata);
 		} catch (Exception exception) {
 			string warning =
 				"The add-on was saved, but the preview page change could not be verified: " + exception.Message
@@ -503,11 +504,13 @@ internal sealed class RelatedPageAddonService(
 		if (storedPreviewUId == expectedPreviewUId) {
 			return (storedPreviewUId, null);
 		}
-		throw new InvalidOperationException(CombineWarnings(
-			expectedPreviewUId is null
-				? RelatedPageAddonMessages.PreviewPageNotCleared
-				: RelatedPageAddonMessages.PreviewPageNotStored,
-			saveWarning));
+		string error = RelatedPageAddonMessages.PreviewPageNotCleared;
+		if (expectedPreviewUId is not null) {
+			error = storedPreviewUId is null
+				? RelatedPageAddonMessages.PreviewPageNotStored
+				: RelatedPageAddonMessages.AnotherPreviewPageStored(storedPreviewUId);
+		}
+		throw new InvalidOperationException(CombineWarnings(error, saveWarning));
 	}
 
 	// The bound preview page in canonical form. The platform treats an empty GUID as "no preview", so does this.

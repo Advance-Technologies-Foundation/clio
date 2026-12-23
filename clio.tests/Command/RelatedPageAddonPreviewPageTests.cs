@@ -95,6 +95,10 @@ public sealed class RelatedPageAddonPreviewPageTests {
 			}
 			rows.Add(row);
 		}
+		int rowCount = JsonNode.Parse(query)!["rowCount"]?.GetValue<int>() ?? -1;
+		while (rowCount > 0 && rows.Count > rowCount) {
+			rows.RemoveAt(rows.Count - 1);
+		}
 		return new JsonObject { ["success"] = true, ["rows"] = rows }.ToJsonString();
 	}
 
@@ -361,8 +365,25 @@ public sealed class RelatedPageAddonPreviewPageTests {
 		Action act = () => _service.Create(Request(new RelatedPagePreviewSpec(PreviewName), DefaultPage()));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>().WithMessage("*did not store the preview page*build warning*",
+		act.Should().Throw<InvalidOperationException>().WithMessage($"*another preview page ({OldPreviewUId})*build warning*",
 			because: "another bound page is not the requested one, and the caller has no result to read the warning from");
+	}
+
+	[TestCase("")]
+	[TestCase("[]")]
+	[TestCase("{\"Pages\":[")]
+	[Description("Create warns, and does not claim a result, when the metadata read back after the save is unusable.")]
+	public void Create_ShouldWarn_WhenReadBackMetadataIsUnusable(string readBackMetadata) {
+		// Arrange
+		_serverSave = _ => readBackMetadata;
+
+		// Act
+		RelatedPageAddonResult result = _service.Create(Request(new RelatedPagePreviewSpec(PreviewName), DefaultPage()));
+
+		// Assert
+		result.PreviewPageSchemaUId.Should().BeNull(because: "the stored value is not known");
+		result.Warning.Should().Contain("could not be verified",
+			because: "unusable metadata proves neither that the page was bound nor that it was not");
 	}
 
 	[Test]

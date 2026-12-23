@@ -292,6 +292,41 @@ public sealed class CreateRelatedPageAddonToolE2ETests : McpContractFixtureBase 
 	}
 
 	[Test]
+	[Description("Refuses a mistyped preview page argument through the real MCP server instead of dropping it silently.")]
+	[AllureTag(ToolName)]
+	[AllureName("create-related-page-addon MCP tool refuses an unknown argument")]
+	[AllureDescription("Starts the real clio MCP server, calls create-related-page-addon with a mistyped preview page argument and an intentionally missing environment, and verifies the structured error names the argument, not the environment.")]
+	public async Task CreateRelatedPageAddon_Should_Refuse_Unknown_Argument() {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(TimeSpan.FromMinutes(3));
+		string invalidEnvironmentName = $"missing-unknown-argument-env-{Guid.NewGuid():N}";
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = invalidEnvironmentName,
+					["package-name"] = "Custom",
+					["entity-schema-name"] = "UsrOrder",
+					["pages"] = Array.Empty<object>(),
+					["preview-page-name"] = "UsrOrderPreviewPage"
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		CreateRelatedPageAddonResponse response =
+			EntitySchemaStructuredResultParser.Extract<CreateRelatedPageAddonResponse>(callResult);
+
+		// Assert
+		response.Success.Should().BeFalse(
+			because: "a dropped argument would replace the pages and report success without binding the preview page");
+		response.Error.Should().Contain("'preview-page-name'",
+			because: "the caller must see which argument is wrong");
+		response.Error.Should().NotContain(invalidEnvironmentName,
+			because: "the argument is refused before the environment is resolved");
+	}
+
+	[Test]
 	[Description("Rejects a pages array containing a null entry via create-related-page-addon before any remote calls.")]
 	[AllureTag(ToolName)]
 	[AllureName("create-related-page-addon MCP tool rejects a null pages entry")]
