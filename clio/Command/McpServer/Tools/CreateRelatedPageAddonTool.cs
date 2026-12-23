@@ -192,6 +192,6 @@ public sealed record RelatedPageArg(
 	string? RoleName = null,
 
 	[property: JsonPropertyName("page-schema-uid")]
-	[property: Description("Optional explicit page schema UId. Prefer this when replaying a get-related-page-addon result: it is used verbatim (page-schema-name is not resolved), so a page whose name no longer reverse-resolves still round-trips instead of being silently dropped. Omit to resolve by page-schema-name.")]
+	[property: Description("Optional explicit page schema UId. Prefer this when replaying a get-related-page-addon result: page-schema-name is not resolved, the UId of a replacing schema is stored as the page's root schema UId, and a UId that no schema has is stored as passed, so a page whose name no longer reverse-resolves still round-trips instead of being silently dropped. Omit to resolve by page-schema-name.")]
 	string? PageSchemaUId = null
 );

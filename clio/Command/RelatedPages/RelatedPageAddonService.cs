@@ -141,8 +141,7 @@ internal sealed class RelatedPageAddonService(
 	IServiceUrlBuilder serviceUrlBuilder,
 	IAddonSchemaDesignerClient addonSchemaDesignerClient,
 	IEntityAddonTargetResolver targetResolver,
-	IPageSchemaResolver pageSchemaResolver,
-	IRelatedPagePreviewResolver previewResolver,
+	IRelatedPageSchemaResolver pageSchemaResolver,
 	ILogger logger)
 	: IRelatedPageAddonService {
 
@@ -226,7 +225,7 @@ internal sealed class RelatedPageAddonService(
 				$"type-column-uid '{request.TypeColumnUId}' is not a valid GUID; it must be the entity column's u-id.");
 		}
 		// Each page needs a way to identify its page schema: a page-schema-name (resolved to a UId) OR an explicit
-		// page-schema-uid (used verbatim — the round-trip vehicle from get-related-page-addon, robust to a page whose
+		// page-schema-uid (the round-trip vehicle from get-related-page-addon, robust to a page whose
 		// name no longer reverse-resolves). Require at least one, and validate an explicit UId as a GUID up front
 		// (symmetric with the role / package / type-column UId guards).
 		foreach (RelatedPageSpec page in request.Pages) {
@@ -431,10 +430,10 @@ internal sealed class RelatedPageAddonService(
 			: ValidateTypeColumn(request.TypeColumnUId, entitySchema);
 
 		IReadOnlyDictionary<string, string> roleByName = ResolveRoleNames(request.Pages);
-		JsonArray pages = BuildPages(request.Pages, roleByName, packageId);
+		JsonArray pages = BuildPages(request.Pages, roleByName);
 		string requestedPreviewUId = request.Preview is null or { Clear: true }
 			? null
-			: previewResolver.ResolveRootSchemaUId(request.Preview);
+			: ResolvePreviewPageUId(request.Preview);
 
 		string addonName = AddonNameFor(request.SchemaType);
 		AddonGetRequestDto addonRequest = BuildAddonGetRequest(entitySchema, packageId, addonName);
@@ -779,15 +778,14 @@ internal sealed class RelatedPageAddonService(
 	/// </summary>
 	private JsonArray BuildPages(
 		IReadOnlyList<RelatedPageSpec> specs,
-		IReadOnlyDictionary<string, string> roleByName,
-		Guid packageId) {
-		IReadOnlyDictionary<string, string> pageUIdByName = ResolvePageSchemaUIds(specs, packageId);
+		IReadOnlyDictionary<string, string> roleByName) {
+		IReadOnlyDictionary<string, string> rootUIdByPage = ResolvePageSchemaUIds(specs);
 		var pages = new JsonArray();
 		foreach (RelatedPageSpec spec in specs) {
 			string role = ResolvePageRole(spec, roleByName);
 			pages.Add(new JsonObject {
 				["UId"] = Guid.NewGuid().ToString("D"),
-				["PageSchemaUId"] = ResolvePageUId(spec, pageUIdByName),
+				["PageSchemaUId"] = rootUIdByPage[PageKey(spec)],
 				["IsDefault"] = spec.IsDefault,
 				["IsSspDefault"] = spec.IsSspDefault,
 				[ActionsKey] = new JsonObject { ["Add"] = spec.IsAdd },
@@ -799,47 +797,36 @@ internal sealed class RelatedPageAddonService(
 	}
 
 	/// <summary>
-	/// Resolves every DISTINCT page-schema name to its effective <c>PageSchemaUId</c> once (case-insensitive), so a
-	/// page named by several specs — e.g. the same page used as both the default and the add page — is resolved a
-	/// single time rather than per entry. Resolution is package-aware and replacement-aware (via
-	/// <see cref="IPageSchemaResolver"/>): a page replaced across packages resolves to the variant effective from
-	/// the ADDON's package, not an arbitrary SysSchema row. Also validates each resolved UId as a GUID (symmetric
-	/// with the role/package/type-column UId guards).
+	/// Resolves every DISTINCT page of the request to the <c>PageSchemaUId</c> to store: the UId of the page's root
+	/// schema. A page named by several specs — e.g. the same page used as both the default and the add page — is
+	/// resolved a single time. An explicit <c>page-schema-uid</c> can belong to a replacing schema, so it is resolved
+	/// too; one that no schema has is stored as passed, so a configuration that points at a missing page still
+	/// round-trips from <c>get-related-page-addon</c>.
 	/// </summary>
-	private IReadOnlyDictionary<string, string> ResolvePageSchemaUIds(IReadOnlyList<RelatedPageSpec> specs, Guid packageId) {
+	private IReadOnlyDictionary<string, string> ResolvePageSchemaUIds(IReadOnlyList<RelatedPageSpec> specs) {
 		var resolved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		foreach (RelatedPageSpec spec in specs) {
-			// A spec with an explicit page-schema-uid is used verbatim (validated as a GUID in ValidateRequest), so
-			// only a spec WITHOUT one needs its name resolved. ValidateRequest already guaranteed name-or-uid, so a
-			// blank name here means the uid path is taken.
-			if (!string.IsNullOrWhiteSpace(spec.PageSchemaUId) || string.IsNullOrWhiteSpace(spec.PageSchemaName)) {
-				continue;
+			string page = PageKey(spec);
+			if (!resolved.ContainsKey(page)) {
+				resolved[page] = string.IsNullOrWhiteSpace(spec.PageSchemaUId)
+					? pageSchemaResolver.ResolveByName(page)
+					: pageSchemaResolver.FindByUId(page) ?? page;
 			}
-			string pageName = spec.PageSchemaName.Trim();
-			if (resolved.ContainsKey(pageName)) {
-				continue;
-			}
-			// Resolve the effective page in the ADDON's package context (package-first + replacement hierarchy),
-			// not a flat by-name lookup — element [0] of the hierarchy is the effective (current) schema.
-			string pageUId = pageSchemaResolver.ResolveHierarchy(pageName, packageId)[0].UId;
-			if (!Guid.TryParse(pageUId, out _)) {
-				throw new InvalidOperationException(
-					$"Resolved page '{pageName}' UId '{pageUId}' is not a valid GUID.");
-			}
-			resolved[pageName] = pageUId;
 		}
 		return resolved;
 	}
 
-	/// <summary>
-	/// The <c>PageSchemaUId</c> stored for a spec: an explicit <c>page-schema-uid</c> wins (the round-trip vehicle
-	/// from <c>get-related-page-addon</c>, which also survives a page whose name no longer resolves); otherwise the
-	/// UId resolved from <c>page-schema-name</c> via <see cref="ResolvePageSchemaUIds"/>.
-	/// </summary>
-	private static string ResolvePageUId(RelatedPageSpec spec, IReadOnlyDictionary<string, string> pageUIdByName) =>
-		!string.IsNullOrWhiteSpace(spec.PageSchemaUId)
-			? spec.PageSchemaUId.Trim()
-			: pageUIdByName[spec.PageSchemaName.Trim()];
+	// What identifies the page in a spec: the explicit UId wins over the name. ValidateRequest guarantees one of them.
+	private static string PageKey(RelatedPageSpec spec) =>
+		(string.IsNullOrWhiteSpace(spec.PageSchemaUId) ? spec.PageSchemaName : spec.PageSchemaUId).Trim();
+
+	// Unlike a row of the page set, a preview page that does not exist is an error: there is nothing to round-trip.
+	private string ResolvePreviewPageUId(RelatedPagePreviewSpec preview) =>
+		preview.SchemaUId is null
+			? pageSchemaResolver.ResolveByName(preview.SchemaName)
+			: pageSchemaResolver.FindByUId(preview.SchemaUId)
+				?? throw new InvalidOperationException(
+					$"Preview page '{preview.SchemaUId.Trim()}' cannot be resolved: schema not found.");
 
 	/// <summary>
 	/// Chooses the audience role UId stored on a page entry: an explicit role UId wins (already validated as a

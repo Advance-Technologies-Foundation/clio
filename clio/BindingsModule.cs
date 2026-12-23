@@ -537,7 +537,7 @@ public class BindingsModule {
 		services.AddTransient<ISchemaBundleStore, SchemaBundleStore>();
 		services.AddTransient<IPageSchemaResolver, PageSchemaResolver>();
 		services.AddTransient<IEntityAddonTargetResolver, EntityAddonTargetResolver>();
-		services.AddTransient<IRelatedPagePreviewResolver, RelatedPagePreviewResolver>();
+		services.AddTransient<IRelatedPageSchemaResolver, RelatedPageSchemaResolver>();
 		services.AddTransient<IRelatedPageAddonService, RelatedPageAddonService>();
 		services.AddTransient<IPageModalSizeService, PageModalSizeService>();
 		services.AddTransient<IAppearanceSettingsLayerLocator, AppearanceSettingsLayerLocator>();

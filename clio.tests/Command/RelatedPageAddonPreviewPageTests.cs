@@ -32,7 +32,6 @@ public sealed class RelatedPageAddonPreviewPageTests {
 
 	private IApplicationClient _applicationClient;
 	private IAddonSchemaDesignerClient _addonClient;
-	private IPageSchemaResolver _pageSchemaResolver;
 	private RelatedPageAddonService _service;
 	private string _storedMetadata;
 	private Func<string, string> _serverSave;
@@ -63,15 +62,10 @@ public sealed class RelatedPageAddonPreviewPageTests {
 				Success = true, Schema = new EntityDesignSchemaDto { UId = Guid.Parse(EntityUId), Name = "UsrOrder" }
 			});
 
-		_pageSchemaResolver = Substitute.For<IPageSchemaResolver>();
-		_pageSchemaResolver.ResolveHierarchy(Arg.Any<string>(), Arg.Any<Guid>())
-			.Returns(call => [new PageDesignerHierarchySchema { UId = PageUId, Name = call.Arg<string>() }]);
-
 		_service = new RelatedPageAddonService(applicationClient: _applicationClient, serviceUrlBuilder: urlBuilder,
 			addonSchemaDesignerClient: _addonClient,
 			targetResolver: new EntityAddonTargetResolver(_applicationClient, urlBuilder, entityClient),
-			pageSchemaResolver: _pageSchemaResolver,
-			previewResolver: new RelatedPagePreviewResolver(_applicationClient, urlBuilder),
+			pageSchemaResolver: new RelatedPageSchemaResolver(_applicationClient, urlBuilder),
 			logger: Substitute.For<ILogger>());
 	}
 
@@ -82,13 +76,15 @@ public sealed class RelatedPageAddonPreviewPageTests {
 		}
 	};
 
+	private static readonly PageRow FormPage = new(PageUId, "UsrOrderFormPage", ExtendParent: false);
+
 	private sealed record PageRow(string UId, string Name, bool ExtendParent);
 
 	// Answers a SysSchema query like the server: only the rows the filter names, only the columns it asks for.
 	private string SelectPageRows(string query) {
 		JsonObject columns = JsonNode.Parse(query)!["columns"]!["items"]!.AsObject();
 		var rows = new JsonArray();
-		foreach (PageRow page in _pageRows.Where(page => query.Contains($"\"{page.UId}\"") || query.Contains($"\"{page.Name}\""))) {
+		foreach (PageRow page in _pageRows.Append(FormPage).Where(page => query.Contains($"\"{page.UId}\"") || query.Contains($"\"{page.Name}\""))) {
 			JsonObject row = JsonSerializer.SerializeToNode(page)!.AsObject();
 			foreach (string column in row.Select(field => field.Key).Except(columns.Select(field => field.Key)).ToList()) {
 				row.Remove(column);
