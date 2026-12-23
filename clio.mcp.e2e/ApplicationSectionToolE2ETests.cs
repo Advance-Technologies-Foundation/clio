@@ -64,10 +64,9 @@ public sealed class ApplicationSectionToolE2ETests {
 		// Arrange
 		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-section-transport-e2e-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			"""
 			{
@@ -85,9 +84,11 @@ public sealed class ApplicationSectionToolE2ETests {
 			settings.ClioProcessPath,
 			settings.ProcessEnvironmentVariables);
 		using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromMinutes(3));
-		McpServerSession session = await GetOrStartSharedSessionAsync(settings, cancellationTokenSource.Token);
 
 		try {
+			// Its own session: only a server on this private home knows the unreachable environment.
+			await using McpServerSession session = await McpServerSession.StartAsync(settings, cancellationTokenSource.Token);
+
 			// Act
 			CallToolResult callResult = await session.CallToolAsync(
 				SectionCreateToolName,
@@ -148,10 +149,9 @@ public sealed class ApplicationSectionToolE2ETests {
 
 		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-section-deadline-e2e-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		// Fresh clio MCP process reads this at startup, so the static default picks up the 1s override.
 		settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] = "1";
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
@@ -175,9 +175,9 @@ public sealed class ApplicationSectionToolE2ETests {
 		// call is still slow — an unmet response deadline, or progress arriving during a long call.
 		// The fixture-wide session has its connection and login already warm, which lets the call
 		// finish before the condition under test can occur.
-		await using McpServerSession session = await McpServerSession.StartAsync(settings, cancellationTokenSource.Token);
-
 		try {
+			await using McpServerSession session = await McpServerSession.StartAsync(settings, cancellationTokenSource.Token);
+
 			// Act
 			CallToolResult callResult = await session.CallToolAsync(
 				SectionCreateToolName,
@@ -235,10 +235,9 @@ public sealed class ApplicationSectionToolE2ETests {
 		// through to a fast transport failure.
 		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-section-elicit-e2e-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] = "2";
 		TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			"""

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using Clio.Mcp.E2E;
 using Clio.Mcp.E2E.Support;
+using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Tests.Command;
 using Clio.Tests.Command.ProcessModel;
 using Clio.Tests.Common;
@@ -289,6 +290,35 @@ public sealed class McpFixturePolicyTests {
 			because: "the arrange step must hand its work to the gate; without that call the gate's own tests guard a seam nobody uses");
 		standTouchingCalls.Should().OnlyContain(call => !arrangeBody.Contains(call, StringComparison.Ordinal),
 			because: "a stand-touching call made by the arrange step itself would bypass the opt-in, and unlike the previous guard this one reads the method body with its comments stripped, so a comment can no longer satisfy it");
+	}
+
+	[TestCase("shared", true, Description = "The settings file of the shared home is refused")]
+	[TestCase("shared-copy", false, Description = "A home whose name only starts like the shared one is allowed")]
+	[TestCase("private", false, Description = "A fixture's own home is allowed")]
+	[Description("Pins the refusal that keeps an e2e fixture from replacing the settings file of the clio home the whole suite shares, which is what happens when it redirects only HOME or LOCALAPPDATA.")]
+	public void SettingsOverride_ShouldRefuseOnlyTheSharedClioHome(string home, bool refused) {
+		// Arrange
+		string root = Path.Combine(Path.GetTempPath(), "clio-shared-home-policy");
+		TestConfiguration.UseSharedClioHome(Path.Combine(root, "shared"));
+
+		try {
+			// Act
+			Action overwrite = () => TemporaryClioSettingsOverride.RefuseSharedClioHome(
+				Path.Combine(root, home, "appsettings.json"));
+
+			// Assert
+			if (refused) {
+				overwrite.Should().Throw<InvalidOperationException>(
+						because: "every other fixture resolves its environments from this file")
+					.WithMessage("*IsolatedClioHome*", because: "the author must learn how to give the test its own home");
+			}
+			else {
+				overwrite.Should().NotThrow(because: "no other fixture reads a settings file outside the shared home");
+			}
+		}
+		finally {
+			TestConfiguration.ClearSharedClioHome();
+		}
 	}
 
 	/// <summary>
