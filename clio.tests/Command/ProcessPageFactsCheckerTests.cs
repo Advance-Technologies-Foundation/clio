@@ -253,6 +253,24 @@ public class ProcessPageFactsCheckerTests {
 	}
 
 	[Test]
+	[Description("A block that names menu items only is refused: no button is left to complete the step, so it would wait forever. The refusal names the page's candidates, or asks for a button when the page has none.")]
+	[TestCase("SaveButton", "candidates: 'SaveButton'")]
+	[TestCase(null, "add a separate button")]
+	public void CheckPreconfiguredPages_ShouldRefuseABlockThatNamesOnlyMenuItems(string pageButton, string remedy) {
+		// Arrange
+		StubPageWithMenu(pageButton, "ApproveItem");
+
+		// Act
+		ProcessPageCheckResult result = _checker.CheckPreconfiguredPages(Env, BuildDescriptor(Page, "ApproveItem"));
+
+		// Assert
+		result.Error.Should().Contain("are all menu items: 'ApproveItem'",
+				because: "the caller has to know which names cannot complete the step")
+			.And.Contain(remedy, because: "the caller has to know what to do instead");
+		result.Warnings.Should().BeEmpty(because: "the refusal already says it");
+	}
+
+	[Test]
 	[Description("The refusal of an unknown name lists what may be named instead, so it must not list menu items.")]
 	public void CheckPreconfiguredPages_ShouldNotOfferMenuItems_WhenItRefusesAnUnknownName() {
 		// Arrange
