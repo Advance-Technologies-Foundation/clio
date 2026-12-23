@@ -101,8 +101,8 @@ read back**, counted:
   hold its expected rows; a column the list leaves out, the default row), and the error says whether nothing was
   applied or the change was **partially applied**;
 - an object that does not run with column permissions as planned **fails** the call; an operation or record switch
-  that differs from what the save sent was changed by another client or by a publish of the object: a **warning**
-  after the call's own result;
+  that differs from what the save sent may have been changed by another client or by a publish of the object: a
+  **warning** after the call's own result;
 - after a disable (no list), a changed stored row is only a **warning**: another client may have changed it.
 
 ### Switches the object runs with

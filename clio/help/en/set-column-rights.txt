@@ -94,7 +94,8 @@ DESCRIPTION
     turn. They are read for the plan and again right before the save: if they cannot be read, or one
     changed in between, nothing is saved. After the save they are read once more: if the object does not
     run with column permissions as planned, the call fails; an operation or record switch that differs
-    was changed by another client or by a publish of the object, a warning after the call's own result.
+    may have been changed by another client or by a publish of the object: a warning after the call's
+    own result.
 
     After a disable (no list), a changed stored row is only a warning: another client may have changed
     it.

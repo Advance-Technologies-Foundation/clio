@@ -319,8 +319,8 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   `--enable-operation-permissions`. A save sends the running values for every switch the call does not turn. They are read
   for the plan and again right before the save: if they cannot be read, or one changed in between, nothing is saved.
   After the save they are read once more: if the object does not run with operation permissions as planned, the call
-  fails; another switch that differs was changed by another client or by a publish of the object, and the command
-  warns about it after its own result.
+  fails; another switch that differs may have been changed by another client or by a publish of the object, and the
+  command warns about it after its own result.
 - Backed by `RightManagementService.svc/GetAdministratedObject` + `SaveAdministratedObject` (a
   read-modify-write). The untouched record, column and entity-operation collections are sent as null.
 - The output and the exit code come from the planned change and the read-back, compared row by row (grantee,

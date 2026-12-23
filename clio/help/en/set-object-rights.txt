@@ -261,8 +261,8 @@ NOTES
     switch the call does not turn. They are read for the plan and again right before the save: if they
     cannot be read, or one changed in between, nothing is saved. After the save they are read once more:
     if the object does not run with operation permissions as planned, the call fails; another switch
-    that differs was changed by another client or by a publish of the object, and the command warns
-    about it after its own result.
+    that differs may have been changed by another client or by a publish of the object, and the
+    command warns about it after its own result.
 
     The grantee must exist in SysAdminUnit; an unknown id fails before anything is written.
 
