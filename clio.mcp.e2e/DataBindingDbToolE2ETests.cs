@@ -241,7 +241,7 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 	[AllureTag(CreateDbToolName)]
 	[AllureTag(UpsertRowDbToolName)]
 	[AllureName("upsert-data-binding-row-db keeps the stored update-on-install mark")]
-	[AllureDescription("Creates a Lookup binding with one row through create-data-binding-db, marks its Name column 'update on install' in SysPackageSchemaDataColumn with odata-update (as the case tools do for a renamed stage value), upserts a second row with upsert-data-binding-row-db, and verifies with odata-read that the re-saved binding still marks Name and still keys on Id.")]
+	[AllureDescription("Creates a Lookup binding with one row and its Name column marked 'update on install' through create-data-binding-db with force-update-columns, verifies with odata-read that the mark is stored, upserts a second row with upsert-data-binding-row-db, and verifies with odata-read that the re-saved binding still marks Name and still keys on Id.")]
 	public async Task UpsertDataBindingRowDb_Should_Keep_Stored_Force_Update_Mark() {
 		// Arrange
 		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
@@ -254,25 +254,15 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 				["package-name"] = arrangeContext.PackageName,
 				["schema-name"] = "Lookup",
 				["binding-name"] = bindingName,
-				["rows"] = $"[{{\"values\":{{\"Name\":\"E2E force keep {arrangeContext.PackageName}\"}}}}]"
+				["rows"] = $"[{{\"values\":{{\"Name\":\"E2E force keep {arrangeContext.PackageName}\"}}}}]",
+				["force-update-columns"] = new[] { "Name" }
 			});
-		AssertCommandExitCode(createResult, 0, "the binding must exist before its column is marked");
+		AssertCommandExitCode(createResult, 0, "the binding with a marked Name column must exist before the upsert");
 		string registrationId = await ReadSingleIdAsync(arrangeContext, "SysPackageSchemaData", "Name", bindingName);
-		string nameColumnId = (await ReadBindingColumnAsync(arrangeContext, registrationId, "Name"))
-			.GetProperty("Id").GetString()!;
-		CommandExecutionActResult markResult = await ActCommandAsync(
-			arrangeContext,
-			ODataUpdateToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = arrangeContext.EnvironmentName,
-				["entity"] = "SysPackageSchemaDataColumn",
-				["id"] = nameColumnId,
-				["data"] = new Dictionary<string, object?> { ["IsForceUpdate"] = true },
-				["confirm"] = true
-			});
-		ODataWriteResponse markResponse = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(markResult.CallResult);
-		markResponse.Success.Should().BeTrue(
-			because: $"the Name column must be marked 'update on install' before the upsert. Error: {markResponse.Error}");
+		System.Text.Json.JsonElement storedNameColumn = await ReadBindingColumnAsync(arrangeContext, registrationId, "Name");
+		storedNameColumn.GetProperty("IsForceUpdate").GetBoolean().Should().BeTrue(
+			because: "the Name column must be stored as marked 'update on install' before the upsert");
+		string nameColumnId = storedNameColumn.GetProperty("Id").GetString()!;
 
 		// Act
 		CommandExecutionActResult upsertResult = await ActCommandAsync(
