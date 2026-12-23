@@ -18,10 +18,11 @@ internal static class EsqFilterReader {
 		EsqFilterMembers.RightExpression, EsqFilterMembers.RightLessExpression, EsqFilterMembers.RightGreaterExpression
 	];
 
-	internal static EsqFilterRead Read(JsonElement group, string path) {
+	// A partial group may leave out a member the page inherits, so a missing one is not an error there.
+	internal static EsqFilterRead Read(JsonElement group, string path, bool isPartial = false) {
 		List<EsqFilterShapeError> errors = [];
 		EsqFilterGroupNode? node = ReadGroup(group, path, errors);
-		return new EsqFilterRead(node, errors);
+		return new EsqFilterRead(node, isPartial ? errors.FindAll(error => !error.IsMissingMember) : errors);
 	}
 
 	private static EsqFilterGroupNode? ReadGroup(JsonElement element, string path, List<EsqFilterShapeError> errors) {
@@ -31,7 +32,7 @@ internal static class EsqFilterReader {
 		JsonElement items = ReadMember(element, EsqFilterMembers.Items);
 		if (items.ValueKind != JsonValueKind.Object) {
 			errors.Add(new EsqFilterShapeError(path,
-				$"a filter group needs 'items' as a map of named filters, got {JsonKindDescription.Of(items)}"));
+				$"a filter group needs 'items' as a map of named filters, got {JsonKindDescription.Of(items)}", IsMissing(items)));
 			return null;
 		}
 		List<EsqFilterNode> nodes = [];
@@ -54,7 +55,8 @@ internal static class EsqFilterReader {
 		}
 		JsonElement filterTypeValue = ReadMember(element, EsqFilterMembers.FilterType);
 		if (filterTypeValue.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) {
-			errors.Add(new EsqFilterShapeError(path, $"a filter needs a 'filterType', got {JsonKindDescription.Of(filterTypeValue)}"));
+			errors.Add(new EsqFilterShapeError(path, $"a filter needs a 'filterType', got {JsonKindDescription.Of(filterTypeValue)}",
+				IsMissing(filterTypeValue)));
 			return null;
 		}
 		int? filterType = ReadInt(element, EsqFilterMembers.FilterType);
@@ -96,7 +98,7 @@ internal static class EsqFilterReader {
 		JsonElement value = ReadMember(leaf, member);
 		if (value.ValueKind != JsonValueKind.Object && kind is not null && kind.RequiredExpressions.Contains(member)) {
 			errors.Add(new EsqFilterShapeError(path,
-				$"{kind.Label} needs '{member}' as an expression object, got {JsonKindDescription.Of(value)}"));
+				$"{kind.Label} needs '{member}' as an expression object, got {JsonKindDescription.Of(value)}", IsMissing(value)));
 		}
 		return ReadExpression(value, $"{path}.{member}", errors);
 	}
@@ -117,7 +119,7 @@ internal static class EsqFilterReader {
 		}
 		if (kind is { TakesRightExpressions: true } && DescribeBrokenRightExpressions(values) is { } got) {
 			errors.Add(new EsqFilterShapeError(path,
-				$"{kind.Label} needs 'rightExpressions' as a non-empty array of expressions, got {got}"));
+				$"{kind.Label} needs 'rightExpressions' as a non-empty array of expressions, got {got}", IsMissing(values)));
 		}
 		return nodes;
 	}
@@ -177,6 +179,8 @@ internal static class EsqFilterReader {
 			_ => ReadInt(expression, "expressionType")
 		};
 	}
+
+	private static bool IsMissing(JsonElement member) => member.ValueKind == JsonValueKind.Undefined;
 
 	private static JsonElement ReadMember(JsonElement element, string name) =>
 		EsqFilterMembers.TryGet(element, name, out JsonElement value) ? value : default;

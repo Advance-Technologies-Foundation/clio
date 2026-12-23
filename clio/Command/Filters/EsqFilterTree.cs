@@ -116,7 +116,7 @@ internal static class EsqFilterKinds {
 		rightExpressions.ValueKind == JsonValueKind.Array && rightExpressions.GetArrayLength() > 0;
 }
 
-internal sealed record EsqFilterShapeError(string Path, string Problem) {
+internal sealed record EsqFilterShapeError(string Path, string Problem, bool IsMissingMember = false) {
 	private const int MaxListed = 10;
 	private const int MaxEchoedPathLength = 300;
 

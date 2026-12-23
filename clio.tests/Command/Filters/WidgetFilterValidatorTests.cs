@@ -237,6 +237,30 @@ public sealed class WidgetFilterValidatorTests {
 	}
 
 	[Test]
+	[Description("A model-diff merge that changes only one value of an inherited aggregation filter does not block the save.")]
+	public void Validate_Should_Accept_A_Merge_That_Changes_Part_Of_An_Inherited_Filter() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		const string body = """
+			define("UsrPage", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ {
+				return {
+					modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[
+						{ "operation": "merge", "path": ["dataSources", "PDS", "config", "attributes"], "values": { "AccountCount": {
+							"aggregationConfig": { "filter": { "items": { "a": { "rightExpression": {
+								"expressionType": 2, "parameter": { "dataValueType": 1, "value": "Acme" } } } } } } } } }
+					]/**SCHEMA_MODEL_CONFIG_DIFF*/
+				};
+			});
+			""";
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(body, PackageUId);
+
+		// Assert
+		report.Errors.Should().BeEmpty(because: "the page merges the value into the filter it inherits, so the result is whole");
+	}
+
+	[Test]
 	[Description("A view-config diff that is not JSON yields a warning that nothing was checked.")]
 	public void Validate_Should_Warn_When_The_Diff_Cannot_Be_Read() {
 		// Arrange

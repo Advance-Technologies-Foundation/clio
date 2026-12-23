@@ -1,20 +1,24 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 
 namespace Clio.Command.Filters;
 
 /// <summary>
 /// A stored filter group found in a page body, with the schema the runtime runs it against; null when the body does
-/// not name one, so only the group's shape can be checked.
+/// not name one, so only the group's shape can be checked. A partial group holds only what a merge changes in the
+/// filter the page inherits.
 /// </summary>
-internal sealed record PageWidgetFilter(string Path, string? RootSchemaName, JsonElement Group, string? GroupRootSchemaName);
+internal sealed record PageWidgetFilter(string Path, string? RootSchemaName, JsonElement Group, string? GroupRootSchemaName) {
+	internal bool IsPartial { get; init; }
+}
 
 /// <summary>
-/// Finds stored filter groups in a page body. In the view-config diff: a data-providing block (<c>schemaName</c> +
-/// <c>filters.filter</c>, as in chart series and indicators) or an entity block whose <c>filters</c> is the group
-/// itself (funnel). In any diff, or a page's whole view-model or model config: an <c>aggregationConfig.filter</c> (data-source and page attributes, data-grid
-/// columns), and any other object of the platform's <c>IFilterGroup</c> type - <c>filterType</c> 6, an
+/// Finds stored filter groups in any diff of a page body, or in its whole view-model or model config: a data-providing
+/// block (<c>schemaName</c> + <c>filters.filter</c>, as in chart series and indicators), an entity block whose
+/// <c>filters</c> is the group itself (funnel), an <c>aggregationConfig.filter</c> (data-source and page attributes,
+/// data-grid columns), and any other object of the platform's <c>IFilterGroup</c> type - <c>filterType</c> 6, an
 /// <c>items</c> map and a <c>logicalOperation</c> - such as a list's <c>_PredefinedFilter</c> value. Inserts and
 /// merges are both scanned, since a merge that edits a filter is the common way an agent changes one.
 /// </summary>
@@ -47,12 +51,12 @@ internal static class WidgetFilterLocator {
 			return found;
 		}
 		if (PageSchemaSectionReader.TryRead(body, out string viewConfig, ViewConfigDiffMarker, LegacyDiffMarker)
-			&& !TryWalkDiff(viewConfig, (operation, _) => OperationName(operation), found)) {
+			&& !TryWalkDiff(viewConfig, (operation, _) => OperationName(operation), mergesDeep: false, found)) {
 			return null;
 		}
 		foreach ((string marker, string label) in ModelConfigDiffs) {
 			if (PageSchemaSectionReader.TryRead(body, out string modelConfig, marker)) {
-				_ = TryWalkDiff(modelConfig, (_, index) => $"{label}[{index}]", found);
+				_ = TryWalkDiff(modelConfig, (_, index) => $"{label}[{index}]", mergesDeep: true, found);
 			}
 		}
 		foreach ((string marker, string label) in WholeModelConfigs) {
@@ -75,9 +79,10 @@ internal static class WidgetFilterLocator {
 		}
 	}
 
-	// False when the diff is not readable JSON.
-	private static bool TryWalkDiff(
-		string content, Func<JsonElement, int, string> operationLabel, List<PageWidgetFilter> found) {
+	// False when the diff is not readable JSON. A merge replaces whole values in the view-config diff and merges them
+	// deep in the model-config ones (JsonDiffApplier.Merge, JsonPathDiffApplier.Merge).
+	private static bool TryWalkDiff(string content, Func<JsonElement, int, string> operationLabel, bool mergesDeep,
+		List<PageWidgetFilter> found) {
 		JsonDocument document;
 		try {
 			document = JsonDocument.Parse(content, DiffOptions);
@@ -91,13 +96,20 @@ internal static class WidgetFilterLocator {
 			int index = 0;
 			foreach (JsonElement operation in document.RootElement.EnumerateArray()) {
 				if (operation.ValueKind == JsonValueKind.Object && operation.TryGetProperty("values", out JsonElement values)) {
-					Walk(values, $"{operationLabel(operation, index)}.values", found);
+					List<PageWidgetFilter> filters = [];
+					Walk(values, $"{operationLabel(operation, index)}.values", filters);
+					bool isPartial = mergesDeep && IsMerge(operation);
+					found.AddRange(filters.Select(filter => filter with { IsPartial = isPartial }));
 				}
 				index++;
 			}
 		}
 		return true;
 	}
+
+	private static bool IsMerge(JsonElement operation) =>
+		operation.TryGetProperty("operation", out JsonElement kind) && kind.ValueKind == JsonValueKind.String
+			&& kind.ValueEquals("merge");
 
 	private static string OperationName(JsonElement operation) =>
 		operation.TryGetProperty("name", out JsonElement nameElement) && nameElement.ValueKind == JsonValueKind.String

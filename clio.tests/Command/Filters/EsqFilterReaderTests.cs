@@ -257,6 +257,40 @@ public sealed class EsqFilterReaderTests {
 		errors.Should().BeEmpty(because: "refusing a filter the server may build would block a working page");
 	}
 
+	[TestCase("{ \"rightExpression\": " + Parameter + " }", TestName = "Partial leaf with only the new value")]
+	[TestCase("{ \"filterType\": 1, \"rightExpression\": " + Parameter + " }", TestName = "Partial compare filter without its left expression")]
+	[TestCase("{ \"filterType\": 4, " + Left + " }", TestName = "Partial in filter without its values")]
+	[TestCase("{ \"filterType\": 6, \"logicalOperation\": 1 }", TestName = "Partial nested group without items")]
+	[Description("A partial group, which a deep merge applies over the filter the page inherits, may leave members out.")]
+	public void Read_Should_Not_Report_A_Missing_Member_Of_A_Partial_Group(string leaf) {
+		// Arrange
+		using JsonDocument document = JsonDocument.Parse("{ \"items\": { \"Leaf\": " + leaf + " } }");
+
+		// Act
+		EsqFilterRead partial = EsqFilterReader.Read(document.RootElement, "filter", isPartial: true);
+		EsqFilterRead whole = EsqFilterReader.Read(document.RootElement, "filter");
+
+		// Assert
+		partial.ShapeErrors.Should().BeEmpty(because: "the page inherits the members the merge leaves out");
+		whole.ShapeErrors.Should().ContainSingle(because: "nothing supplies the missing member of a whole filter");
+	}
+
+	[TestCase("{ \"filterType\": 4, \"rightExpressions\": { \"c1\": " + Parameter + " } }", TestName = "Partial in filter with a keyed map of values")]
+	[TestCase("{ \"filterType\": null }", TestName = "Partial leaf that clears its filterType")]
+	[TestCase("{ \"filterType\": 1, \"rightExpression\": null }", TestName = "Partial compare filter that clears its value")]
+	[TestCase("{ \"filterType\": 6, \"items\": [] }", TestName = "Partial nested group with an array of items")]
+	[Description("A member that a partial group does set replaces the inherited one, so a wrong kind of value is still reported.")]
+	public void Read_Should_Report_A_Broken_Member_Of_A_Partial_Group(string leaf) {
+		// Arrange
+		using JsonDocument document = JsonDocument.Parse("{ \"items\": { \"Leaf\": " + leaf + " } }");
+
+		// Act
+		EsqFilterRead partial = EsqFilterReader.Read(document.RootElement, "filter", isPartial: true);
+
+		// Assert
+		partial.ShapeErrors.Should().ContainSingle(because: "the merged filter would hold the broken value");
+	}
+
 	[Test]
 	[Description("A disabled group is not read: the runtime ignores it, so neither its shape nor its columns are checked.")]
 	public void Read_Should_Skip_A_Disabled_Group() {

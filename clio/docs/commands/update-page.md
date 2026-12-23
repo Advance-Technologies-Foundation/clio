@@ -281,10 +281,13 @@ name instead of trying to edit a non-existent local `insert`.
   `rightGreaterExpression`; in (4) `leftExpression` and `rightExpressions` as a non-empty **array** of
   expressions, not a keyed map like a group's `items`. A group needs `items` as a map of filter objects, each
   with a `filterType` from 1 to 7, and `subFilters` must be a filter group. The page would save, but the runtime
-  cannot build such a filter (an in filter with a keyed map makes the metric show 0, with only a brief generic error toast), so the save
-  is **rejected** with the filter's path. A filter the page already stores unchanged only warns, so it does not
-  block an unrelated edit. The columns of a filter group are checked against a widget's `schemaName`, or
-  else the group's `rootSchemaName`; a group that names neither has only its shape checked.
+  cannot build such a filter (an in filter with a keyed map makes the metric show 0, with only a brief generic
+  error toast), so the save is **rejected** with the filter's path. A `merge` in `viewModelConfigDiff` or
+  `modelConfigDiff` may change only part of an inherited filter: a member it leaves out is not reported. A filter
+  the page already stores unchanged only warns, so it does not block an unrelated edit. The columns of a filter
+  group are checked against a widget's `schemaName`, or else the group's `rootSchemaName`, and a column that does
+  not exist also **rejects** the save; a group that names neither, and a save with `--target-schema-uid`, have only
+  the shape checked.
   MCP `validate-page` checks the same shapes but has no stored page to compare with, so it reports every such
   filter as an error.
 - **A placement that names a parent must name its slot** (web and mobile, also with `validate: false`).

@@ -207,7 +207,7 @@ public sealed class PageUpdateCommandWidgetFilterTests {
 
 		// Assert
 		result.Should().BeTrue(because: "an unavailable check must never be the reason a save is refused: " + response.Error);
-		response.Warnings.Should().Contain(w => w.Contains("Widget filters were not checked") && w.Contains("timeout"),
+		response.Warnings.Should().Contain(w => w.Contains("Stored filters were not checked") && w.Contains("timeout"),
 			because: "the caller is told the filters went unverified");
 	}
 

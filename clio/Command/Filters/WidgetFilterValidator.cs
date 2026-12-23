@@ -30,7 +30,7 @@ internal sealed class WidgetFilterValidator(IEsqFilterSemanticValidatorFactory s
 		IReadOnlyList<PageWidgetFilter>? filters = WidgetFilterLocator.Locate(body);
 		if (filters is null) {
 			return new PageWidgetFilterReport([],
-				["Widget filters were not checked: the view-config diff is not readable JSON."]);
+				["Stored filters were not checked: the view-config diff is not readable JSON."]);
 		}
 		if (filters.Count == 0) {
 			return PageWidgetFilterReport.Empty;
@@ -46,7 +46,7 @@ internal sealed class WidgetFilterValidator(IEsqFilterSemanticValidatorFactory s
 		List<EsqFilterShapeError> unchangedShapeErrors = [];
 		foreach (PageWidgetFilter filter in filters) {
 			bool isUnchanged = unchanged.Contains((filter.Path, Canonical(filter.Group)));
-			EsqFilterRead read = EsqFilterReader.Read(filter.Group, filter.Path);
+			EsqFilterRead read = EsqFilterReader.Read(filter.Group, filter.Path, filter.IsPartial);
 			(isUnchanged ? unchangedShapeErrors : shapeErrors).AddRange(read.ShapeErrors);
 			if (validator is not null) {
 				CheckColumns(filter, read.Group, validator, isUnchanged, report);

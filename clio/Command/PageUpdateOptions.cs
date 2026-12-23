@@ -365,7 +365,7 @@
 		/// <param name="pageLayerInspector">Finds the page's replacing layers for the package-choice check
 		/// (<see cref="PageUpdateOptions.EnforcePackageChoice"/>). Optional only for hand-built test constructions;
 		/// DI always supplies it. Without it the check does not run.</param>
-		/// <param name="widgetFilterValidator">Optional: without it widget filters are not checked.</param>
+		/// <param name="widgetFilterValidator">Optional: without it the page's stored filters are not checked.</param>
 		/// <param name="replacingParentGuard">Checks the replaced layer of a guarded create (ENG-109662). DI always
 		/// supplies it; without it a guarded create is refused rather than let through unchecked.</param>
 		[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
@@ -573,7 +573,7 @@
 			try {
 				return _widgetFilterValidator.Validate(bodyToWrite, packageUId, persistedBody);
 			} catch (Exception ex) {
-				return new PageWidgetFilterReport([], [$"Widget filters were not checked against the entity schemas: {ex.Message}"]);
+				return new PageWidgetFilterReport([], [$"Stored filters were not checked against the entity schemas: {ex.Message}"]);
 			}
 		}
 

@@ -155,6 +155,30 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("ENG-110748: a model-diff merge that changes one value of an inherited filter passes over the real MCP transport")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page accepts a merge that changes part of an inherited filter")]
+	[AllureDescription("A viewModelConfigDiff merge whose aggregationConfig.filter names only a leaf's new rightExpression passes, because the page merges it deep over the filter it inherits.")]
+	public async Task PageValidateTool_ShouldAcceptAMerge_ThatChangesPartOfAnInheritedFilter() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		string body = ValidPageBody.Replace("/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{"
+			+ "\"OpenCases\":{\"modelConfig\":{\"aggregationConfig\":{\"filter\":{\"items\":{\"PriorityIsCritical\":{"
+			+ "\"rightExpression\":{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}"
+			+ "}}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate a partial filter merge through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify the partial filter is accepted", () => {
+			body.Should().Contain("PriorityIsCritical", because: "the filter must really be in the validated body");
+			(response.Validation.Errors ?? []).Should().NotContain(error => error.Contains("PriorityIsCritical"),
+				because: "refusing a partial merge would block a page that works");
+		});
+	}
+
+	[Test]
 	[Description("A page that calls an imported client module from its handler remains valid through real MCP")]
 	[AllureTag(ToolName)]
 	[AllureName("validate-page accepts Designer-safe module helpers")]

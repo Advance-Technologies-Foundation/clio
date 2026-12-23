@@ -238,6 +238,29 @@ public sealed class WidgetFilterLocatorTests {
 	}
 
 	[Test]
+	[Description("Only a merge of the view-model and model diffs is partial: it is applied deep over the inherited filter, while an insert there and a view-config merge write the whole value.")]
+	public void Locate_Should_Mark_Only_Model_Config_Merges_As_Partial() {
+		// Arrange
+		const string attribute = "{ \"Emails\": { \"aggregationConfig\": { \"filter\": { \"items\": {} } } } }";
+		const string body = "define(\"UsrPage\", [], function() { return { "
+			+ "viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[{ \"operation\": \"merge\", \"name\": \"Table\", \"values\": " + attribute + " }]/**SCHEMA_VIEW_CONFIG_DIFF*/, "
+			+ "viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{ \"operation\": \"merge\", \"path\": [\"attributes\"], \"values\": " + attribute + " }]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, "
+			+ "modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[{ \"operation\": \"insert\", \"path\": [], \"values\": " + attribute + " }]/**SCHEMA_MODEL_CONFIG_DIFF*/ }; });";
+
+		// Act
+		IReadOnlyList<PageWidgetFilter>? filters = WidgetFilterLocator.Locate(body);
+
+		// Assert
+		filters!.Select(filter => (filter.Path, filter.IsPartial)).Should().Equal(
+			[
+				("Table.values.Emails.aggregationConfig.filter", false),
+				("viewModelConfigDiff[0].values.Emails.aggregationConfig.filter", true),
+				("modelConfigDiff[0].values.Emails.aggregationConfig.filter", false)
+			],
+			because: "only a deep merge leaves the members it does not name as the page inherits them");
+	}
+
+	[Test]
 	[Description("A page that stores its whole view model and model instead of diffs has its filter groups found there too.")]
 	public void Locate_Should_Find_Filter_Groups_In_A_Whole_Model_Config() {
 		// Arrange

@@ -1174,6 +1174,24 @@ public sealed class ValidatePageToolTests {
 	}
 
 	[Test]
+	[Description("ENG-110748: a model-diff merge that changes only one value of an inherited filter passes, since the page merges it deep.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldAcceptAMerge_ThatChangesPartOfAnInheritedFilter() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+		string body = ValidWebBody.Replace("[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{\"OpenCases\":{\"modelConfig\":{\"aggregationConfig\":"
+			+ "{\"filter\":{\"items\":{\"PriorityIsCritical\":{\"rightExpression\":" + CriticalPriority + "}}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		body.Should().Contain("PriorityIsCritical", because: "the filter must really be in the validated body");
+		(response.Validation.Errors ?? []).Should().NotContain(error => error.Contains("PriorityIsCritical"),
+			because: "refusing a partial merge would block a page that works");
+	}
+
+	[Test]
 	[Description("Broken filter leaves across all widgets of a body are listed at most ten times, with one line counting the rest, so the response does not grow with the number of widgets.")]
 	public async System.Threading.Tasks.Task ValidatePage_ShouldListAtMostTenFilterShapeErrors_AcrossWidgets() {
 		// Arrange

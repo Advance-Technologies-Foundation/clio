@@ -6,9 +6,9 @@ ticket: ENG-110748
 date: 2026-12-22
 ---
 
-**What is true** — a page body never marks a value as an ESQ filter. In the slots the component catalog types
-as `IFilterGroup` (widget and series `filters.filter`, a funnel's `filters`, `aggregationConfig.filter`) the
-locator takes any group with `items`. Anywhere else it takes an object only with every required member of
+**What is true** — a page body never marks a value as an ESQ filter. Under the slot names (`filters.filter`,
+`filters`, `aggregationConfig.filter`) the locator takes any object with `items`, whatever component or section
+holds it. Anywhere else it takes an object only with every required member of
 `IFilterGroup`: `filterType` the number 6, an `items` object and `logicalOperation` - so a list's
 `_PredefinedFilter.value`, a `recordsFilter` or a quick filter's `customFilter` is checked. A group that names
 no schema has only its shape checked.
