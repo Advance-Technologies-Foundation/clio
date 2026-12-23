@@ -42,10 +42,11 @@ public sealed record ColumnRightsChangeRequest(
 public sealed record KnownColumn(Guid UId, string Caption);
 
 /// <summary>
-/// What a <c>set-column-rights</c> call plans from: the switch (from <c>GetAdministratedObject</c>), the rows in STORAGE
-/// per column, and every column of the object it knows of.
+/// What a <c>set-column-rights</c> call plans from: the switch the object runs with, the rows in STORAGE per column, and
+/// every column of the object it knows of.
 /// </summary>
-/// <param name="AdministratedByColumns">The switch; <see langword="null"/> when the read carried no readable one.</param>
+/// <param name="AdministratedByColumns">The switch; <see langword="null"/> when <c>GetAdministratedObject</c> carried no
+/// readable one.</param>
 /// <param name="Stored">The stored rows per column (columns with no stored row are not listed).</param>
 /// <param name="KnownColumns">The object's columns: the entity schema's, and those the service listed.</param>
 public sealed record ColumnRightsLayer(
@@ -483,7 +484,8 @@ public sealed class ColumnRightsReadBackVerifier : IColumnRightsReadBackVerifier
 		List<string> critical = new();
 		List<string> differences = new();
 		if (actualSwitch != plan.SwitchAfter) {
-			critical.Add($"column permissions are {Switch(actualSwitch)}, the plan turned them {Switch(plan.SwitchAfter)}");
+			string verb = plan.EnablesColumnPermissions || plan.DisablesColumnPermissions ? "turned" : "left";
+			critical.Add($"column permissions are {Switch(actualSwitch)}, the plan {verb} them {Switch(plan.SwitchAfter)}");
 		}
 		ColumnRightsState actual = new(actualSwitch, actualStored);
 		List<string> columnDifferences = plan.RewritesColumns ? critical : differences;
