@@ -502,21 +502,25 @@ public sealed class ProcessPageUsageFinder(
 
 		/// <summary>How the step matches, or <see langword="null"/> when it does not.</summary>
 		internal string MatchOf(StoredPageStep step) {
-			if (Types.Count > 0 && !Types.Contains(step.Type.Name)) {
+			if (!Accepts(step.Type)) {
 				return null;
 			}
 			if (Pages.Count == 0 && Objects.Count == 0) {
 				return step.Page.IsDynamic || step.Object.IsDynamic ? PossibleMatch : ExactMatch;
 			}
-			if ((step.Type.FixedPage is not null && Pages.Contains(step.Type.FixedPage))
-				|| (step.Page.UId is { } page && PageUIds.Contains(page))
-				|| (step.Object.UId is { } entity && ObjectUIds.Contains(entity))) {
+			if (IsSought(step)) {
 				return ExactMatch;
 			}
 			return (Pages.Count > 0 && step.Page.IsDynamic) || (Objects.Count > 0 && step.Object.IsDynamic)
 				? PossibleMatch
 				: null;
 		}
+
+		/// <summary>Whether the step stores, or always opens, a page or object sought.</summary>
+		private bool IsSought(StoredPageStep step) =>
+			(step.Type.FixedPage is not null && Pages.Contains(step.Type.FixedPage))
+			|| (step.Page.UId is { } page && PageUIds.Contains(page))
+			|| (step.Object.UId is { } entity && ObjectUIds.Contains(entity));
 
 		internal bool Accepts(ProcessPageStepType type) => Types.Count == 0 || Types.Contains(type.Name);
 	}
