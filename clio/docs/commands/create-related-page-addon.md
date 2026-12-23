@@ -84,6 +84,7 @@ clio create-related-page-addon -e dev --entity-schema-name UsrRequest --package-
 - For a page replaced in another package, clio stores the UId of the original page schema, also when
   `page-schema-uid` is the UId of the replacing schema. Creatio does not find a page by the UId of its replacing
   schema. If an earlier clio version bound such a page, bind it again to repair it.
+  A page whose original schema is missing is rejected and nothing is saved.
 - For a safe read-modify-write, `get-related-page-addon` output can be replayed into the MCP `pages` array
   verbatim: an entry may carry both `role` and `role-name` (reconciled when they agree), and each entry's
   `page-schema-uid` is accepted. A UId that no page schema has is stored as passed — so a page whose name no longer
