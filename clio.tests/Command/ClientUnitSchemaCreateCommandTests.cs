@@ -17,6 +17,7 @@ using NUnit.Framework;
 internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitSchemaCreateOptions> {
 	private const string PackageUId = "bb000000-0000-0000-0000-000000000001";
 	private const string OtherUId = "dd000000-0000-0000-0000-000000000004";
+	private const string UnpackagedUId = "ee000000-0000-0000-0000-000000000005";
 	private const string ServerChecksum = "7a1e0c42";
 
 	private IApplicationClient _applicationClient;
@@ -145,6 +146,25 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 			because: "the original schema is the one to look for, whatever order the server returns the layers in");
 		response.Error.Should().Contain("'Alpha'").And.Contain("'Beta'", because: "the next layers follow in package order");
 		response.Error.Should().EndWith("; and 2 more.", because: "a long list of layers is counted, not printed");
+	}
+
+	[Test]
+	[Description("Rows without ExtendParent or PackageName still produce the refusal: a row without ExtendParent counts as an original and comes first, and a missing package name does not break the message.")]
+	public void TryCreate_ShouldStillNameTheSchemas_WhenRowsLackExtendParentOrPackageName() {
+		// Arrange
+		_nameResponse = () => $$"""{"success": true, "rows": [{"UId": "{{PackageUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "ExtendParent": true, "PackageName": "Alpha"}, {"UId": "{{UnpackagedUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "ExtendParent": true}, {"UId": "{{OtherUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "PackageName": "Zeta"}]}""";
+		ClientUnitSchemaCreateOptions options = new() { SchemaName = "Contact", PackageName = "Custom" };
+
+		// Act
+		bool result = _command.TryCreate(options, out ClientUnitSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the name is taken even when the rows are incomplete");
+		response.Error.Should().Be(
+			$"Schema 'Contact' already exists in this environment: EntitySchemaManager schema 'Contact' in package 'Zeta' (schemaUId={OtherUId}); "
+			+ $"EntitySchemaManager schema 'Contact' in package '' (schemaUId={UnpackagedUId}); "
+			+ $"EntitySchemaManager schema 'Contact' in package 'Alpha' (schemaUId={PackageUId}).",
+			because: "a row without ExtendParent sorts as an original, and a row without a package name is still listed");
 	}
 
 	[Test]
