@@ -64,10 +64,11 @@ public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitch
 /// RightManagementService.SaveAdministratedObject accepts <c>administratedByOperations</c> and answers success, but on
 /// the platform the switch is an extra property of the entity schema (<c>AdministratedByOperations</c>, meta property
 /// D15). Setting it on a schema instance only adds the schema to, or removes it from, the running application's
-/// in-memory lists (<c>DBSecurityEngine.SetEntitySchemaAdministratedByOperations</c>); the stored schema stays as it
-/// was, so get-object-rights and the package layer keep reading the old value. The entity schema designer's SaveSchema
-/// is the call that stores it, and the publish that follows makes the schema manager reload the item, which rebuilds
-/// the rights engine's lists from the stored property (<c>EntitySchemaManager.InitializeEntitySchemaRights</c>).
+/// in-memory lists (<c>DBSecurityEngine.SetEntitySchemaAdministratedByOperations</c>), and Creatio 10.2.545 also keeps
+/// it in a user-level property of the object. Neither writes the package layer: it keeps the old value, and
+/// get-object-rights can keep reading it. The entity schema designer's SaveSchema is the call that stores it, and the
+/// publish that follows makes the schema manager reload the item, which rebuilds the rights engine's lists from the
+/// stored property (<c>EntitySchemaManager.InitializeEntitySchemaRights</c>).
 /// </remarks>
 public interface IOperationPermissionsSwitchStore {
 	/// <summary>
