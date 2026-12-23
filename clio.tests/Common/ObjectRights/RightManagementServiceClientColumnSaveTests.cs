@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Clio.Common;
@@ -119,7 +120,7 @@ public class RightManagementServiceClientColumnSaveTests {
 		ObjectRightsSnapshot snapshot = Snapshot();
 
 		// Act
-		_client.Save(snapshot, Switches(columns: false), null, new CreatioRequestOptions());
+		_client.Save(snapshot, Switches(columns: false), (IReadOnlyList<ColumnRights>)null, new CreatioRequestOptions());
 		JsonObject disabled = Saved();
 		_client.Save(snapshot, Switches(columns: true), [], new CreatioRequestOptions());
 		JsonObject enabled = Saved();

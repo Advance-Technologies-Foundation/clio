@@ -45,8 +45,7 @@ public sealed class ObjectRightsReadBackVerifier : IObjectRightsReadBackVerifier
 		List<string> critical = new();
 		List<string> differences = new();
 		if (actual.AdministratedByOperations != planned.AdministratedByOperations) {
-			critical.Add($"operation permissions are {ObjectRightsSupport.FormatSwitch(actual)}, the plan turned them "
-				+ ObjectRightsSupport.FormatSwitch(planned));
+			critical.Add(DescribeSwitchDifference(plan, actual));
 		}
 		ObjectRightsRowDifference diff = planned.DiffRows(actual);
 		List<RoleOperationRights> extra = diff.Extra.Where(row => !IsSynthesizedForNoStoredRows(plan, actual, row)).ToList();
@@ -67,6 +66,12 @@ public sealed class ObjectRightsReadBackVerifier : IObjectRightsReadBackVerifier
 				.Add($"{ObjectRightsSupport.FormatRow(row)} is not in the plan");
 		}
 		return new ObjectRightsReadBackComparison(critical, differences);
+	}
+
+	private static string DescribeSwitchDifference(ObjectRightsPlan plan, ObjectRightsState actual) {
+		string verb = plan.EnablesOperationPermissions || plan.DisablesOperationPermissions ? "turned" : "left";
+		return $"operation permissions are {ObjectRightsSupport.FormatSwitch(actual)}, the plan {verb} them "
+			+ ObjectRightsSupport.FormatSwitch(plan.After);
 	}
 
 	// A disable keeps every stored row, and a removal on an object that is off can take its last one; when none is left,

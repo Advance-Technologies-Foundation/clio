@@ -76,8 +76,8 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 		_lease = Substitute.For<IAdministratedObjectWriteLease>();
 		_granteeLookup = Substitute.For<IGranteeLookup>();
 		_columnManager = Substitute.For<IRemoteEntitySchemaColumnManager>();
-		_runtimeReader = Substitute.For<IRuntimeEntitySchemaReader>();
-		RunsWith(Running(operations: false, records: false));
+		RunningAsListedReader rights = new(_reader);
+		_runtimeReader = rights.RuntimeReader;
 		_console = Substitute.For<IInteractiveConsole>();
 		_logger = Substitute.For<ILogger>();
 		_errors = new List<string>();
@@ -103,7 +103,7 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 					SchemaColumn("Name", NameUId, "Name", "inherited")
 				}));
 		Saves(ObjectRightsSaveResult.Saved);
-		containerBuilder.AddTransient(_ => _reader);
+		containerBuilder.AddTransient<IObjectRightsReader>(_ => rights);
 		containerBuilder.AddTransient(_ => _storage);
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _lease);
@@ -125,13 +125,12 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 			return result;
 		});
 
-	// The running object: read right before the save, then after it.
+	// The running object: read for the plan and right before the save, then after it.
 	private void RunsWith(RuntimeEntitySchemaResult beforeSave, params RuntimeEntitySchemaResult[] afterSave) =>
-		_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>()).Returns(beforeSave, afterSave);
+		_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>()).Returns(beforeSave, [beforeSave, .. afterSave]);
 
-	private static RuntimeEntitySchemaResult Running(bool? operations, bool? records) =>
-		new(SchemaUId, "UsrHoliday", Guid.Empty, null, null, [], AdministratedByOperations: operations,
-			AdministratedByRecords: records);
+	private static RuntimeEntitySchemaResult Running(bool? operations, bool? records, bool? columns = true) =>
+		ObjectRightsBinderStub.Running(operations, columns, records);
 
 	private static IReadOnlyList<object[]> Calls(object substitute, string method) =>
 		ReceivedCallLog.CallsTo(substitute, method);
@@ -482,7 +481,9 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 		// Assert
 		exitCode.Should().Be(0, because: "the call's own change landed as planned");
 		_warnings.Should().ContainSingle(line => line.Contains("after the save, operation permissions are ON (were OFF)")
-			&& line.Contains("another client changed them after the save"), because: "the moved switch is a separate warning");
+			&& line.Contains("This call did not change them: it sent them as they were right before the save.")
+			&& line.Contains("Another client or a publish of the object may have changed them since."),
+			because: "the moved switch is a separate warning");
 		_errors.Should().BeEmpty(because: "it is not this call's partial change");
 	}
 
@@ -845,7 +846,7 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 			Object(true, after, !operations, !records));
 		_storage.ReadStoredColumns(SchemaUId, Arg.Any<CreatioRequestOptions>(), Arg.Any<bool>()).Returns([], [], after);
 		_storage.ReadStoredRowsByColumns(default, default).ReturnsForAnyArgs([]);
-		RunsWith(Running(operations, records));
+		RunsWith(Running(operations, records, columns: false), Running(operations, records, columns: true));
 
 		// Act
 		int exitCode = _command.Execute(Switch(enable: true));
@@ -857,27 +858,142 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 		_warnings.Should().NotContain(line => line.Contains("after the save"), because: "the running switches did not move");
 	}
 
-	[TestCase("failed", "The connection was closed")]
-	[TestCase("operations", "does not contain both")]
-	[TestCase("records", "does not contain both")]
-	[Description("When the switches the object runs with cannot be read right before the save, nothing is sent and the error says why.")]
-	public void Execute_ShouldNotSave_WhenTheRunningSwitchesCannotBeRead(string missing, string reason) {
+	[Test]
+	[Description("A grant for an object the rights service lists ON but that runs OFF is refused without --enable-column-permissions, naming both values and the flag: the save would turn column permissions on without a word.")]
+	public void Execute_ShouldRefuseTheGrant_WhenTheObjectIsListedOnButRunsOff() {
 		// Arrange
 		Reads(true, []);
-		if (missing == "failed") {
-			_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>())
-				.Returns(_ => throw new WebException("The connection was closed"));
-		} else {
-			RunsWith(Running(missing == "operations" ? null : true, missing == "records" ? null : true));
-		}
+		RunsWith(Running(operations: false, records: false, columns: false));
+
+		// Act
+		int exitCode = _command.Execute(Grant());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call does not name the switch it would turn");
+		_errors.Should().ContainSingle(because: "the refusal is one message").Which.Should()
+			.Contain("--enable-column-permissions", because: "the flag that turns the switch is named");
+		_infos.Should().Contain(line => line.Contains("column permissions are OFF, listed ON"),
+			because: "both values are named");
+		_sent.Should().BeFalse(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("With --enable-column-permissions the same grant plans the enable, names both values and sends the switch ON.")]
+	public void Execute_ShouldPlanTheEnable_WhenTheObjectIsListedOnButRunsOff() {
+		// Arrange
+		Reads(true, [], storedAfter: [
+			Stored(AmountUId, Row(Role, 0, ColumnRightLevel.Denied), ColumnRightsDefaults.Row with { Position = 1 }),
+			Stored(DescriptionUId, ColumnRightsDefaults.Row), Stored(NameUId, ColumnRightsDefaults.Row)
+		]);
+		RunsWith(Running(operations: false, records: false, columns: false), Running(operations: false, records: false));
+
+		// Act
+		int exitCode = _command.Execute(Grant(enable: true));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the enable is named");
+		_sentSwitches.Columns.Should().BeTrue(because: "the call turns the switch on");
+		_infos.Should().Contain(line => line.Contains("column permissions are OFF, listed ON"),
+			because: "both values are named");
+	}
+
+	[Test]
+	[Description("A grant for an object that runs ON but that the rights service lists OFF is planned as on an object with column permissions on, and the save sends the switch ON.")]
+	public void Execute_ShouldKeepTheSwitchOn_WhenTheObjectIsListedOffButRunsOn() {
+		// Arrange
+		IReadOnlyList<ColumnRights> after = [Stored(AmountUId, Row(Role, 0, ColumnRightLevel.Denied))];
+		ObjectRightsInfo Listed(IReadOnlyList<ColumnRights> stored) =>
+			Object(true, stored) with { AdministratedByColumns = false };
+		_reader.GetObjectRights("UsrHoliday", Arg.Any<CreatioRequestOptions>())
+			.Returns(Listed([]), Listed([]), Listed(after));
+		_storage.ReadStoredColumns(SchemaUId, Arg.Any<CreatioRequestOptions>(), Arg.Any<bool>()).Returns([], [], after);
+		RunsWith(Running(operations: false, records: false, columns: true));
+
+		// Act
+		int exitCode = _command.Execute(Grant());
+
+		// Assert
+		exitCode.Should().Be(0, because: "the row is stored and the object runs with column permissions ON");
+		_sentSwitches.Columns.Should().BeTrue(because: "a grant must not turn column permissions off");
+		_infos.Should().Contain(line => line.Contains("column permissions are ON, listed OFF"),
+			because: "get-column-rights shows another value than the call goes by");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A switch call that finds the object running with the value it asks for still saves when the rights service lists the other one, and sends no column list.")]
+	public void Execute_ShouldSaveTheSwitch_WhenOnlyTheListedValueDiffers(bool on) {
+		// Arrange
+		Reads(!on, [], onAfter: on);
+		RunsWith(Running(operations: false, records: false, columns: on));
+
+		// Act
+		int exitCode = _command.Execute(Switch(on));
+
+		// Assert
+		exitCode.Should().Be(0, because: "both values are as asked after the call");
+		_sentSwitches.Columns.Should().Be(on, because: "the call names the switch");
+		_sentList.Should().BeNull(because: "the stored rows stay as they are");
+	}
+
+	[Test]
+	[Description("On a call that changes rows only, a column switch that moved in the running object after the save fails the call, naming it once.")]
+	public void Execute_ShouldFail_WhenTheColumnSwitchMovedAfterARowSave() {
+		// Arrange
+		Reads(true, [], storedAfter: [Stored(AmountUId, Row(Role, 0, ColumnRightLevel.Denied))]);
+		RunsWith(Running(operations: false, records: false), Running(operations: false, records: false, columns: false));
+
+		// Act
+		int exitCode = _command.Execute(Grant());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows apply only while that switch is on");
+		_errors.Should().ContainSingle(line => line.Contains("column permissions are OFF, the plan left them ON"),
+			because: "the error names the difference");
+		_warnings.Should().NotContain(line => line.Contains("after the save"), because: "the error already says it");
+	}
+
+	[TestCase("operation")]
+	[TestCase("column")]
+	[TestCase("record")]
+	[Description("A switch the object runs with that changed between the plan and the save refuses the call: the plan was made on the other value.")]
+	public void Execute_ShouldNotSave_WhenARunningSwitchChangedSinceThePlan(string moved) {
+		// Arrange
+		Reads(true, []);
+		_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>()).Returns(Running(operations: true, records: true),
+			Running(moved != "operation", moved != "record", moved != "column"));
+
+		// Act
+		int exitCode = _command.Execute(Grant());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the plan no longer describes the object");
+		_errors.Should().ContainSingle(line => line.Contains($"{moved} permissions") && line.Contains("changed after the call read it"),
+			because: "the refusal names what changed");
+		_sent.Should().BeFalse(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("When the switches the object runs with cannot be read for the plan, or again right before the save, nothing is sent and the error says why.")]
+	public void Execute_ShouldNotSave_WhenTheRunningSwitchesCannotBeRead(
+		[Values("failed", "operations", "columns", "records")] string missing, [Values] bool forThePlan) {
+		// Arrange
+		Reads(true, []);
+		RuntimeEntitySchemaResult Unread() => missing == "failed"
+			? throw new WebException("The connection was closed")
+			: Running(missing == "operations" ? null : true, missing == "records" ? null : true,
+				missing == "columns" ? null : true);
+		_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>()).Returns(
+			_ => forThePlan ? Unread() : Running(operations: false, records: false), _ => Unread());
+		string reason = missing == "failed" ? "The connection was closed" : "does not contain all three";
 
 		// Act
 		int exitCode = _command.Execute(Grant());
 
 		// Assert
 		exitCode.Should().Be(1, because: "a save with a guessed switch could turn permissions on or off");
-		_errors.Should().ContainSingle(line => line.Contains("operation and record permission switches")
-			&& line.Contains(reason) && line.Contains("nothing was changed"), because: "the refusal names what was not read");
+		_errors.Should().ContainSingle(line => line.Contains("runs with could not be read") && line.Contains(reason)
+			&& line.Contains("nothing was changed"), because: "the refusal names what was not read");
 		_sent.Should().BeFalse(because: "nothing is written");
 	}
 
@@ -887,7 +1003,8 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 		// Arrange
 		Reads(true, [], storedAfter: [Stored(AmountUId, Row(Role, 0, ColumnRightLevel.Denied))]);
 		_runtimeReader.GetByName("UsrHoliday", Arg.Any<int>())
-			.Returns(_ => Running(operations: false, records: false), _ => throw new WebException("The connection was closed"));
+			.Returns(_ => Running(operations: false, records: false), _ => Running(operations: false, records: false),
+				_ => throw new WebException("The connection was closed"));
 
 		// Act
 		int exitCode = _command.Execute(Grant());
@@ -899,7 +1016,7 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 	}
 
 	[Test]
-	[Description("Both reads of the running switches are bounded by the call's request timeout.")]
+	[Description("Every read of the running switches is bounded by the call's request timeout.")]
 	public void Execute_ShouldBoundTheRunningSwitchReads_WhenSaving() {
 		// Arrange
 		Reads(true, [], storedAfter: [Stored(AmountUId, Row(Role, 0, ColumnRightLevel.Denied))]);
@@ -911,7 +1028,8 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 
 		// Assert
 		Calls(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Select(call => call[1])
-			.Should().Equal(new object[] { 20_000, 20_000 }, because: "a hung read must not outlast the caller's limit");
+			.Should().Equal(new object[] { 20_000, 20_000, 20_000 },
+				because: "a hung read must not outlast the caller's limit");
 	}
 
 	[TestCase("operations", TestName = "Execute_ShouldAbort_WhenTheOperationSwitchChangedBeforeTheSave")]
