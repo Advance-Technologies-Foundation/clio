@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,6 +30,7 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 
 	private SetObjectRightsCommand _command;
 	private IObjectRightsReader _reader;
+	private IRuntimeEntitySchemaReader _runtimeReader;
 	private IObjectRightsWriter _writer;
 	private IGranteeLookup _granteeLookup;
 	private ILogger _logger;
@@ -43,6 +45,7 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 
 	public override void TearDown() {
 		_reader.ClearReceivedCalls();
+		_runtimeReader.ClearReceivedCalls();
 		_writer.ClearReceivedCalls();
 		_granteeLookup.ClearReceivedCalls();
 		_logger.ClearReceivedCalls();
@@ -52,11 +55,13 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
 		_reader = Substitute.For<IObjectRightsReader>();
+		RunningAsListedReader rights = new(_reader);
+		_runtimeReader = rights.RuntimeReader;
 		_writer = Substitute.For<IObjectRightsWriter>();
 		_saved = null;
-		_writer.SaveRowLayout(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(),
+		_writer.SaveRowLayout(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(),
 				Arg.Any<CreatioRequestOptions>())
-			.Returns(call => { _saved = (ObjectRightsState)call[1]; return ObjectRightsSaveResult.Saved; });
+			.Returns(call => { _saved = (ObjectRightsState)call[2]; return ObjectRightsSaveResult.Saved; });
 		_granteeLookup = Substitute.For<IGranteeLookup>();
 		_granteeLookup.ResolveGranteeName(Arg.Any<Guid>(), Arg.Any<CreatioRequestOptions>()).Returns("Service technicians");
 		_granteeLookup.FindExternalUnits(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CreatioRequestOptions>())
@@ -66,7 +71,8 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 		_infos = new List<string>();
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
-		containerBuilder.AddTransient(_ => _reader);
+		containerBuilder.AddTransient<IObjectRightsReader>(_ => rights);
+		containerBuilder.AddTransient(_ => _runtimeReader);
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _granteeLookup);
 		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.Binding());
@@ -101,8 +107,8 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 	}
 
 	private void NothingSaved() {
-		_writer.DidNotReceiveWithAnyArgs().SaveRowLayout(default, default, default);
-		_writer.DidNotReceiveWithAnyArgs().Save(default(ObjectRightsSnapshot), default(ObjectRightsState), default);
+		_writer.DidNotReceiveWithAnyArgs().SaveRowLayout(default, default, default, default);
+		_writer.DidNotReceiveWithAnyArgs().Save(default, default, default, default);
 	}
 
 	private static IEnumerable<TestCaseData> ConflictingArguments() {
@@ -162,7 +168,7 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 		exitCode.Should().Be(0, because: "the read-back matches the plan");
 		_saved.Roles.Should().Equal(new[] { Row(Technicians, 0, "RCE"), Row(AllEmployees, 1, "RCED") },
 			because: "the technicians' row now decides first");
-		_writer.DidNotReceiveWithAnyArgs().Save(default(ObjectRightsSnapshot), default(ObjectRightsState), default);
+		_writer.DidNotReceiveWithAnyArgs().Save(default, default, default, default);
 		_infos.Should().Contain(line => line.Contains("moved the row of grantee") && line.Contains("to position 0"),
 			because: "the result says where the row is now");
 		_infos.Should().Contain(line => line.Contains("access NARROWS") && line.Contains("Service technicians"),
@@ -206,7 +212,7 @@ public class SetObjectRightsCommandLayoutTests : BaseCommandTests<SetObjectRight
 
 		// Assert
 		exitCode.Should().Be(0, because: "the removal is valid and the read-back matches");
-		_writer.Received(1).SaveRowLayout(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(),
+		_writer.Received(1).SaveRowLayout(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(),
 			Arg.Any<CreatioRequestOptions>());
 		_infos.Should().Contain(line => line.Contains("removed the row of grantee"),
 			because: "the result line says the row was removed");
