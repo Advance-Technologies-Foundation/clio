@@ -9,6 +9,7 @@ using Clio.Command;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Command.Localization;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.Responses;
 using Clio.Package;
 using FluentAssertions;
@@ -34,6 +35,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	private IEntitySchemaDefaultValueSourceResolver _defaultValueSourceResolver;
 	private IRemoteEntitySchemaDesignerClient _designerClient;
 	private Clio.Common.EntitySchema.IRuntimeEntitySchemaReader _runtimeEntitySchemaReader;
+	private FindEntitySchemaCommand _findEntitySchemaCommand;
 	private ILookupDefaultDisplayValueResolver _lookupDefaultDisplayValueResolver;
 	private IEntitySchemaCaptionCultureResolver _captionCultureResolver;
 	private ICreatioCultureCatalog _cultureCatalog;
@@ -43,6 +45,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	private RemoteEntitySchemaColumnManager _manager;
 	private EntityDesignSchemaDto _loadedSchema;
 	private EntityDesignSchemaDto _savedSchema;
+	private (bool Operations, bool Columns, bool Records)? _savedSwitches;
 
 	// Reads the publisher's recorded PublishSavedChanges calls so each expectation below reads as a
 	// plain assertion on observed values instead of an NSubstitute Received() verification.
@@ -67,6 +70,9 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_lookupDefaultDisplayValueResolver
 			.Resolve(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<RemoteCommandOptions>())
 			.Returns(new LookupDefaultResolution(null, null));
+		_findEntitySchemaCommand = Substitute.For<FindEntitySchemaCommand>(Substitute.For<IApplicationClient>(),
+			Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>());
+		SetupPackagesWithALayer("BasePkg", "UsrPkg");
 		_logger = Substitute.For<ILogger>();
 		_captionCultureResolver = Substitute.For<IEntitySchemaCaptionCultureResolver>();
 		// Default: effective culture is the en-US fallback (parity with the previous default behavior on
@@ -88,6 +94,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 			.Returns(EntitySchemaDependencyResolution.None);
 		_entitySchemaPublisher = Substitute.For<IEntitySchemaPublisher>();
 		_savedSchema = null;
+		_savedSwitches = null;
 		_loadedSchema = null;
 		_packageListProvider.GetPackages().Returns(new[] {
 			new PackageInfo(new PackageDescriptor {
@@ -98,6 +105,8 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_designerClient.SaveSchema(Arg.Any<EntityDesignSchemaDto>(), Arg.Any<Clio.Command.RemoteCommandOptions>())
 			.Returns(callInfo => {
 				_savedSchema = callInfo.ArgAt<EntityDesignSchemaDto>(0);
+				_savedSwitches = (_savedSchema.AdministratedByOperations, _savedSchema.AdministratedByColumns,
+					_savedSchema.AdministratedByRecords);
 				return new Clio.Command.EntitySchemaDesigner.SaveDesignItemDesignerResponse {
 					Success = true,
 					SchemaUId = _savedSchema.UId
@@ -150,7 +159,9 @@ internal class RemoteEntitySchemaColumnManagerTests
 				_lookupDefaultDisplayValueResolver,
 				_captionCultureResolver,
 				new CultureAvailabilityGuard(_cultureCatalog, _logger),
-				new InheritedLookupOverride(_designerClient, Substitute.For<IRetryDelay>())),
+				new InheritedLookupOverride(_designerClient, Substitute.For<IRetryDelay>()),
+				new ReplacingLayerPermissionSwitches(_findEntitySchemaCommand, _runtimeEntitySchemaReader,
+					Substitute.For<IRetryDelay>())),
 			_designerClient,
 			_runtimeEntitySchemaReader,
 			_dependencyResolver,
@@ -195,6 +206,90 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_designerClient.DidNotReceive().GetRuntimeEntitySchema(Arg.Any<Guid>(), Arg.Any<Clio.Command.RemoteCommandOptions>());
 		// because: publishing already refreshes the schema manager; a separate runtime-availability probe is not taken on the normal path
 	}
+
+	[Test]
+	[Description("The first column a package adds to an object of another package creates a replacing layer; it is saved with the switches of the running object, not those the designer returned.")]
+	public void ModifyColumn_ShouldSaveTheRuntimeSwitches_WhenItCreatesAReplacingLayer() {
+		// Arrange
+		SetupReplacingLayer("BasePkg");
+
+		// Act
+		_manager.ModifyColumn(AddNoteColumn());
+
+		// Assert
+		_savedSwitches.Should().Be((false, false, true),
+			because: "adding a column must not change the permissions the object has on the site");
+	}
+
+	[Test]
+	[Description("A column added to a replacing layer the package already holds leaves the layer's stored switches alone.")]
+	public void ModifyColumn_ShouldKeepTheStoredSwitches_WhenThePackageHoldsTheLayer() {
+		// Arrange
+		SetupReplacingLayer("BasePkg", "UsrPkg");
+
+		// Act
+		_manager.ModifyColumn(AddNoteColumn());
+
+		// Assert
+		_savedSwitches.Should().Be((true, true, false),
+			because: "the stored switches of an existing layer may have been set on purpose");
+	}
+
+	[Test]
+	[Description("A schema property set on an object of another package creates the replacing layer with the switches of the running object too.")]
+	public void SetSchemaProperties_ShouldSaveTheRuntimeSwitches_WhenItCreatesAReplacingLayer() {
+		// Arrange
+		SetupReplacingLayer("BasePkg");
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = true
+		});
+
+		// Assert
+		_savedSwitches.Should().Be((false, false, true),
+			because: "both writes of the column manager go through the same save");
+	}
+
+	[Test]
+	[Description("When the running object cannot be read, a new replacing layer is not saved.")]
+	public void ModifyColumn_ShouldSaveNothing_WhenTheRunningObjectOfANewLayerCannotBeRead() {
+		// Arrange
+		SetupReplacingLayer("BasePkg");
+		_runtimeEntitySchemaReader.GetByName("UsrVehicle", Arg.Any<int>())
+			.Returns(_ => throw new InvalidOperationException("the read failed"));
+
+		// Act
+		Action act = () => _manager.ModifyColumn(AddNoteColumn());
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(because: "the designer's switches must not be saved instead")
+			.WithMessage("Nothing was saved:*", because: "the caller must learn the outcome");
+		_savedSchema.Should().BeNull(because: "the check runs before the save");
+	}
+
+	private void SetupPackagesWithALayer(params string[] packages) =>
+		_findEntitySchemaCommand.FindSchemas(Arg.Any<FindEntitySchemaOptions>(), Arg.Any<int>())
+			.Returns(Array.ConvertAll(packages,
+				package => new EntitySchemaSearchResult("UsrVehicle", package, "Maintainer", "BaseEntity")));
+
+	private void SetupReplacingLayer(params string[] packagesWithALayer) {
+		_loadedSchema = CreateSchema(columns: [], primaryDisplayColumn: null);
+		_loadedSchema.ExtendParent = true;
+		_loadedSchema.AdministratedByOperations = true;
+		_loadedSchema.AdministratedByColumns = true;
+		SetupLoadedSchema();
+		SetupPackagesWithALayer(packagesWithALayer);
+		_runtimeEntitySchemaReader.GetByName("UsrVehicle", Arg.Any<int>())
+			.Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(Guid.NewGuid(), "UsrVehicle", IdColumnUId,
+				null, null, [], AdministratedByOperations: false, AdministratedByColumns: false,
+				AdministratedByRecords: true));
+	}
+
+	private static ModifyEntitySchemaColumnOptions AddNoteColumn() => new() {
+		Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "add", ColumnName = "UsrNote", Type = "Text",
+		Title = "Note"
+	};
 
 	[Test]
 	[Description("An ordinary Guid column that becomes the key, because the old key is removed, stops being copied.")]
@@ -449,14 +544,16 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_logger.Received().WriteWarning(Arg.Is<string>(text => text.Contains("cross-package column-name")));
 	}
 
-	[Test]
+	[TestCase(typeof(RuntimeEntitySchemaNotFoundException))]
+	[TestCase(typeof(InvalidOperationException))]
 	[Description("Says NOTHING when the schema simply has no compiled form yet: that is an ordinary state for a schema created moments earlier, and one warning per add on an otherwise correct batch would train the reader to ignore the channel.")]
-	public void ModifyColumn_AddsColumnSilently_WhenTheSchemaHasNoRuntimeFormYet() {
-		// Arrange — InvalidOperationException is the reader's own "no runtime schema came back" signal
+	public void ModifyColumn_AddsColumnSilently_WhenTheSchemaHasNoRuntimeFormYet(Type answer) {
+		// Arrange — both are the reader's own "no runtime schema came back" signals
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
 		SetupLoadedSchema();
 		_runtimeEntitySchemaReader.GetByName("UsrVehicle")
-			.Returns(_ => throw new InvalidOperationException("Runtime schema 'UsrVehicle' was not returned by Creatio."));
+			.Returns(_ => throw (Exception)Activator.CreateInstance(answer,
+				"Runtime schema 'UsrVehicle' was not returned by Creatio."));
 		var options = new ModifyEntitySchemaColumnOptions {
 			Package = "UsrPkg",
 			SchemaName = "UsrVehicle",

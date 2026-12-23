@@ -6,7 +6,7 @@ namespace Clio.Tests.Command.ProcessModel;
 
 /// <summary>
 /// The remedy clio adds after the platform refuses a process formula for a name its engine does not know (APD-21134).
-/// The two messages are the ones the D&amp;M rehearsal got from the site on 20 Dec 2026.
+/// The two messages are the ones a rehearsal got from the site on 20 Dec 2026.
 /// </summary>
 [TestFixture]
 [Category("Unit")]

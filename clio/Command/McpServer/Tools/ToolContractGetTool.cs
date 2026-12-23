@@ -1681,7 +1681,7 @@ internal static class ToolContractCatalog {
 		// A registered tool resolves here under the SAME condition TryBuild would, so contract-available
 		// stays true even though the one-liner is now noteless.
 		if (toolInvokerRegistry is not null
-			&& McpToolRegistrySchemaContract.TryGetRawDescription(toolInvokerRegistry, name, out description)) {
+			&& toolInvokerRegistry.TryGetDescription(name, out description)) {
 			return true;
 		}
 		// Level 3 — reflection fallback: read the RAW reflected description (not TryGetSchemaContract, which

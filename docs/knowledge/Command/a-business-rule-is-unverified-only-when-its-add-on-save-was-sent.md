@@ -25,7 +25,7 @@ tools use: `write-attempted: true` and `side-effect: unknown` for a rule sent in
 
 **Why it is this way** — a host reads the head of the answer (`"failed":N,"unverified":M`) to tell an
 author either "nothing was saved" or "part of it may be saved". Before APD-21125 there was no such
-count, so the AI Accelerator runtime treated every failed rule as possibly saved. In the D&M rehearsal
+count, so the AI Accelerator runtime treated every failed rule as possibly saved. In a rehearsal
 a rule refused for its missing caption, which never reached the site, was shown as "part of it may
 already be done".
 

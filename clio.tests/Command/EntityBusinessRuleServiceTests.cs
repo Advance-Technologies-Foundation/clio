@@ -1021,7 +1021,7 @@ public sealed class EntityBusinessRuleServiceTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("APD-21125 (D&M rehearsal PB-23): a rule sent with name but without caption is refused before any write, "
+	[Description("APD-21125: a rule sent with name but without caption is refused before any write, "
 		+ "and its outcome says so (not unverified), so a host can tell the author nothing was saved.")]
 	public void Create_Batch_Should_Refuse_A_Rule_Without_Caption_Before_The_Save_And_Say_It_Was_Not_Saved() {
 		// Arrange

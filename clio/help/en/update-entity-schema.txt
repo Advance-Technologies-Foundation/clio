@@ -126,6 +126,10 @@ NOTES
       stored value, so send "cloneable": false when you make a column auto-numbered
     - each operation may set usage-type (General, Advanced, or None; any column
       type); on modify the stored value is left unchanged when omitted
+    - when the package does not hold the object yet, the batch creates a replacing schema of
+      it there, with the operation, column and record permission switches the object has on
+      the site now, so it does not turn permissions on or off. If they cannot be read, nothing
+      is saved. A replacing schema the package already holds keeps its own switches
     - execution stops on the first failed operation
     - the batch is saved and materialized once after all operations are applied
     - post-save verification checks the final ordered batch state, so a later add may

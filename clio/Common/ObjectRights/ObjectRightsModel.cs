@@ -173,6 +173,15 @@ public sealed record ObjectRightsRowDifference(
 }
 
 /// <summary>
+/// The three permission switches of an object as a column save sends them. The platform applies each one it is sent, so
+/// the two the save does not change must be the values the object runs with.
+/// </summary>
+/// <param name="Operations">"Use operation permissions".</param>
+/// <param name="Columns">"Use column permissions".</param>
+/// <param name="Records">"Use record permissions".</param>
+public sealed record ObjectPermissionSwitches(bool Operations, bool Columns, bool Records);
+
+/// <summary>
 /// The object exactly as <c>GetAdministratedObject</c> returned it. It is opaque outside the service client: a save
 /// writes it back with only the operation rows and the switch changed, so every field the change does not touch
 /// round-trips unchanged.

@@ -21,7 +21,7 @@ users" for an administrator's defaults (unit type 0; a user has type 4 or 5). On
 - The diff is merged after the page's own parts (creatio-ui `schema-parts.service.ts`, `_setParts`), so the saved
   columns win. For newer columns the browser builds the row attribute from `modelMetadata`
   (`_applyDataGridColumns` in the shell bundle, `Resources/Shell`): that is how a column a user added works, an
-  aggregated one on a backward reference (`[Activity:UsrTradeRequest].Id`) included. An older column's `path`
+  aggregated one on a backward reference (`[Activity:UsrOrder].Id`) included. An older column's `path`
   builds nothing; its row has an attribute only when the page, or the saved diff's own view model
   (`viewModelConfig.attributes.<Items>.viewModelConfig.attributes.<code>`), declares one.
 - The browser saves and resets a layout with `POST DataService/json/SyncReply/UserSchemaProfile`

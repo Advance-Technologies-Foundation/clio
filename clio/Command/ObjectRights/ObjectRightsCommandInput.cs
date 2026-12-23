@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 
 namespace Clio.Command.ObjectRights;
@@ -462,6 +463,39 @@ internal static class ObjectRightsCommandInput {
 		logger.WriteError($"Error: {label} changed after the call read it ({string.Join("; ", changed)}): another "
 			+ "client changed the object. Nothing was changed: re-run the call to plan on the object as it is now.");
 		return false;
+	}
+
+	/// <summary>
+	/// Replaces the operation and record switches of <paramref name="info"/> with the values the object runs with. The
+	/// rights service can list another value: it takes the switches from one package layer of the object, not always
+	/// the one that applies.
+	/// </summary>
+	/// <param name="reader">The runtime schema reader.</param>
+	/// <param name="schemaName">The object's code.</param>
+	/// <param name="info">The object as the rights service lists it.</param>
+	/// <param name="requestOptions">The call's request options.</param>
+	/// <param name="running">The object with the two running switches; <paramref name="info"/> when the read failed.</param>
+	/// <param name="error">Why the switches were not read; <see langword="null"/> on success.</param>
+	/// <returns><see langword="false"/> when the switches could not be read.</returns>
+	internal static bool TryReadRunningSwitches(IRuntimeEntitySchemaReader reader, string schemaName,
+		ObjectRightsInfo info, CreatioRequestOptions requestOptions, out ObjectRightsInfo running, out string error) {
+		running = info;
+		error = null;
+		RuntimeEntitySchemaResult schema;
+		// Only the service call is guarded, as in TryReadSchemaColumns.
+		try {
+			schema = reader.GetByName(schemaName, requestOptions.ForNextRequest().TimeOut);
+		}
+		catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
+			error = ObjectRightsSupport.DisplayFailure(ex);
+			return false;
+		}
+		if (schema is not { AdministratedByOperations: { } operations, AdministratedByRecords: { } records }) {
+			error = "the site's answer does not contain both";
+			return false;
+		}
+		running = info with { AdministratedByOperations = operations, AdministratedByRecords = records };
+		return true;
 	}
 
 	/// <summary>
