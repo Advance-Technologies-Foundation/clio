@@ -519,34 +519,17 @@ public sealed class CreateBusinessProcessService(
 		}
 	}
 
-	// CrtProcessBuilder's DescribeRollback ends a failed build with one of these tails when it asked the in-memory
-	// schema manager for the process after the failure and found none (ClassifyLeftover None,
-	// FindRegisteredSchemaUId over Manager.GetItems()): "nothing was left behind." after a save attempt, and from
-	// 1.6.6.287 "nothing was saved." when the failure came before the save was attempted. Each is said only after
-	// that check, so it is the application's statement that the call left nothing behind. After a save that was
-	// sent and threw, that scan is weaker than a database read (APD-21147). Matched case-insensitively at the very
-	// end: JoinSentences capitalises the tail after a full stop and keeps it lower-case after ';' or ':'.
-	private const string NothingLeftBehindTail = "nothing was left behind.";
-	private const string NothingSavedTail = "nothing was saved.";
-
 	/// <summary>
-	/// Whether a failed BuildProcess answer is the application's own statement that the call left nothing on the
-	/// site (APD-21126): a confirmation gate refused before any save (errorCode signal-throw-confirmation-required
-	/// or running-instances-confirmation-required), or the builder asked its in-memory schema manager after the
-	/// failure and found nothing.
-	/// "The draft has been rolled back" does not count: a CrtProcessBuilder before ENG-94374 said it before the
-	/// rollback ran, and clio cannot tell which builder the site runs. An answer that names a schema came after a
-	/// save, so it never counts.
+	/// Whether a failed BuildProcess answer proves that the call left nothing on the site: a confirmation gate
+	/// refused before any save, or the builder's <c>outcome</c> says that no save was attempted or that the database
+	/// holds no row of the process after the save failed. The message never decides, and neither does an answer
+	/// without an outcome or with one clio does not know. An answer that names a schema came after a save, so it
+	/// never counts.
 	/// </summary>
-	private static bool LeftNothing(BuildProcessResultDto result, bool asksForConfirmation) {
-		if (asksForConfirmation) {
-			return true;
-		}
-		string message = result.ErrorMessage?.TrimEnd();
-		return string.IsNullOrWhiteSpace(result.SchemaUId) && message is not null
-			&& (message.EndsWith(NothingLeftBehindTail, StringComparison.OrdinalIgnoreCase)
-				|| message.EndsWith(NothingSavedTail, StringComparison.OrdinalIgnoreCase));
-	}
+	private static bool LeftNothing(BuildProcessResultDto result, bool asksForConfirmation) =>
+		asksForConfirmation
+		|| (string.IsNullOrWhiteSpace(result.SchemaUId)
+			&& result.Outcome is DynamicCaseOutcomes.Refused or DynamicCaseOutcomes.FailedRolledBack);
 
 	/// <summary>
 	/// A BuildProcess answer that refused the build, with whether it says the call left nothing and whether the
@@ -651,6 +634,11 @@ public sealed class CreateBusinessProcessService(
 		// CrtProcessBuilder before the confirmation gate, and on every answer that is not such a refusal.
 		[JsonPropertyName("errorCode")]
 		public string? ErrorCode { get; set; }
+
+		// What the call left on the site, in the words of DynamicCaseOutcomes. After a failed save the builder reads
+		// it from the database.
+		[JsonPropertyName("outcome")]
+		public string? Outcome { get; set; }
 
 		[JsonPropertyName("warnings")]
 		public List<string>? Warnings { get; set; }

@@ -182,6 +182,12 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.293 carries over 1.6.6.290 is the build outcome and the formula display text: a failed build
+	/// says in <c>outcome</c> what it left on the site, read from the database after a failed save; and a formula
+	/// mapping stores the formula itself as the value's display text, so a new version of the process does not show
+	/// the text of the constant the formula replaced. 1.6.6.291 and 1.6.6.292 kept the compile-marker stamp of
+	/// 1.6.6.290 and were not bundled. BuildProcess gains one response member and no operation or guard moves, so the
+	/// two security counts stay. The create, modify and modify-as-new-version floor stays at 1.6.6.290.</para>
 	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
 	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
 	/// signal names that differ only in letter case all read the waiting count of the one group the database
@@ -345,7 +351,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"6CFD4CD90434AA401594ABF029714852769FE08747281FE9DD56D9E939AFDB52";
+		"AA9E5DAEB4EC212E434C84CC9E79A5AA0791268747F3136FA3A63BB2FD45A21A";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -373,7 +379,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.290";
+	private const string ExpectedArchiveVersion = "1.6.6.293";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -397,7 +403,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "64a9af3e2d0f37248699985e553177400f0f102d";
+	private const string ExpectedProducingCommit = "94b0db099b563a0eff88dbdac3818726e53e2a2d";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -423,7 +429,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797867969000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797940988000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -438,7 +444,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797867846000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797940988000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -1045,37 +1051,24 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("create-business-process reads a refusal ending 'nothing was left behind.' or 'nothing was "
-		+ "saved.' as proof that nothing was applied. The bundled builder says them in one place only, DescribeRollback's "
-		+ "answer when the site check found no process (the first after a save attempt, the second before one), so each "
-		+ "sentence is said after that check and never as a promise before it.")]
-	public void BundledArchive_ShouldSayNothingWasLeftBehind_OnlyWhenItsSiteCheckFoundNoProcess() {
+	[Description("create-business-process reads the 'outcome' of a failed build to say whether anything was applied. "
+		+ "The bundled builder must send that member and spell the two words clio takes as proof the way clio does: an "
+		+ "archive without either would turn every clean refusal into 'side-effect: unknown' with no other test failing.")]
+	public void BundledArchive_ShouldSendTheBuildOutcomeClioReads() {
 		// Arrange
 		string archive = ReadBundledArchiveAsText();
-		const string leftBehind = "\"nothing was left behind.\"";
-		const string notSaved = "\"nothing was saved.\"";
-		const string answerLine = "return saveAttempted ? " + leftBehind + " : " + notSaved + ";";
 
 		// Act
-		int saidLeftBehind = CountUncommentedOccurrences(archive, leftBehind);
-		int saidNotSaved = CountUncommentedOccurrences(archive, notSaved);
-		int endsNotSaved = CountUncommentedOccurrences(archive.ToLowerInvariant(), "nothing was saved.\"");
-		int caseNone = archive.IndexOf("case LeftoverKind.None:", StringComparison.Ordinal);
-		int answer = archive.IndexOf(answerLine, StringComparison.Ordinal);
+		bool sendsOutcome = DeclaresMemberOn(archive, "BuildProcessResponse", "outcome");
+		string[] refused = StringLiteralsOf(archive, "const string Refused =");
+		string[] rolledBack = StringLiteralsOf(archive, "const string FailedRolledBack =");
 
 		// Assert
-		saidLeftBehind.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
-		saidNotSaved.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
-		endsNotSaved.Should().Be(3,
-			because: "clio matches the tail in any case: besides the site check's answer, only two thrown messages end "
-				+ "with it, and DescribeRollback's sentence always follows a thrown message; a new literal ending with "
-				+ "it could end an answer after the save, so it has to be read before this count moves");
-		caseNone.Should().BeGreaterThan(-1, because: "the sentences answer the site check's 'no process' outcome");
-		answer.Should().BeGreaterThan(caseNone,
-			because: "both sentences are that outcome's answer, chosen only by whether the save was attempted");
-		int afterLabel = caseNone + "case LeftoverKind.None:".Length;
-		archive.Substring(afterLabel, answer - afterLabel).Should().NotContain("case ",
-			because: "no other outcome shares that answer");
+		sendsOutcome.Should().BeTrue(because: "clio takes nothing else in the answer as proof, the message included");
+		refused.Should().Equal([DynamicCaseOutcomes.Refused],
+			because: "clio compares the word exactly, so another spelling proves nothing");
+		rolledBack.Should().Equal([DynamicCaseOutcomes.FailedRolledBack],
+			because: "clio compares the word exactly, so another spelling proves nothing");
 	}
 
 	[Test]

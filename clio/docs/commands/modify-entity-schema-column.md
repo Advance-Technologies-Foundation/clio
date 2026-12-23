@@ -153,6 +153,10 @@ overridden (--title/title-localizations, --description/description-localizations
 replacing/child schema — its name, type, and flags stay read-only (a Lookup's reference schema
 is the exception below), and it cannot be removed.
 The override is stored on the child schema and does not change the parent
+- when the package does not hold the object yet, this command creates a replacing schema of
+it there, with the operation, column and record permission switches the object has on
+the site now, so it does not turn permissions on or off. If they cannot be read, nothing
+is saved. A replacing schema the package already holds keeps its own switches
 - an INHERITED Lookup column also accepts --reference-schema on modify, which redirects the
 inherited reference in place. The parent must be virtual (for example BaseItemInFolder), the
 schema must not replace its parent, and the target must be a non-virtual schema that inherits

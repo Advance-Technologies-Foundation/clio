@@ -122,20 +122,21 @@ public interface IDefaultRecordRightsWriter {
 /// </summary>
 public interface IColumnRightsWriter {
 	/// <summary>
-	/// Writes the switch and <paramref name="columns"/> onto the object read as <paramref name="snapshot"/>. Measured on
-	/// storage: a list gives each column IN it exactly the listed rows (<c>[]</c>: none) and each column of the object
-	/// NOT in it the default row (All employees, edit, position 0); <see langword="null"/> leaves the stored rows alone.
+	/// Writes <paramref name="switches"/> and <paramref name="columns"/> onto the object read as
+	/// <paramref name="snapshot"/>. Measured on storage: a list gives each column IN it exactly the listed rows
+	/// (<c>[]</c>: none) and each column of the object NOT in it the default row (All employees, edit, position 0);
+	/// <see langword="null"/> leaves the stored rows alone.
 	/// Each column is sent as <c>{columnUId, columnCaption, rights: [{position, rightLevel, sysAdminUnit: {id, name}}]}</c>.
 	/// The operation, record and entity-operation collections are always sent as null.
 	/// </summary>
 	/// <param name="snapshot">The object as it was read.</param>
-	/// <param name="administratedByColumns">The switch to send.</param>
+	/// <param name="switches">The switches to send, in place of those in <paramref name="snapshot"/>.</param>
 	/// <param name="columns">The column list; <see langword="null"/> to leave the stored rows alone.</param>
 	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
 	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> when the service reported success — which it does even for
 	/// rows it did not store, so the caller must read storage back — otherwise why the save failed or was not sent (a
 	/// row without a position or a level is never sent).</returns>
-	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, bool administratedByColumns,
+	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
 		IReadOnlyList<ColumnRights> columns, CreatioRequestOptions requestOptions);
 }
 
@@ -333,11 +334,14 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 	}
 
 	/// <inheritdoc />
-	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, bool administratedByColumns,
+	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
 		IReadOnlyList<ColumnRights> columns, CreatioRequestOptions requestOptions) {
 		ArgumentNullException.ThrowIfNull(snapshot);
+		ArgumentNullException.ThrowIfNull(switches);
 		JsonObject payload = snapshot.Node.DeepClone().AsObject();
-		payload[AdministratedByColumnsField] = administratedByColumns;
+		payload[AdministratedByOperationsField] = switches.Operations;
+		payload[AdministratedByColumnsField] = switches.Columns;
+		payload[AdministratedByRecordsField] = switches.Records;
 		if (columns is null) {
 			payload[ColumnRightsField] = null;
 		} else {

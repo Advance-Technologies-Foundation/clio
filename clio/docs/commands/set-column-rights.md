@@ -100,8 +100,9 @@ read back**, counted:
 - after a save that names columns, any difference from the plan **fails** the call (every column the plan names must
   hold its expected rows; a column the list leaves out, the default row), and the error says whether nothing was
   applied or the change was **partially applied**;
-- the operation and record switches go out as read right before the save, so one that differs on the read-back was
-  changed by another client **after** the save: a **warning** after the call's own result;
+- the operation and record switches go out with the values the object runs with right before the save (the rights
+  service can list another value), so one that differs on the read-back was changed by another client **after** the
+  save: a **warning** after the call's own result;
 - after a disable (no list), a changed stored row is only a **warning**: another client may have changed it.
 
 ### No package binding

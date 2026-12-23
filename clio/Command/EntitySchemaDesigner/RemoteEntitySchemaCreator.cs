@@ -43,6 +43,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 	private readonly FindEntitySchemaCommand _findEntitySchemaCommand;
 	private readonly ICultureAvailabilityGuard _cultureAvailabilityGuard;
 	private readonly IInheritedLookupOverride _inheritedLookupOverride;
+	private readonly IReplacingLayerPermissionSwitches _replacingLayerPermissionSwitches;
 
 	#endregion
 
@@ -116,7 +117,8 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 		IEntitySchemaPublisher entitySchemaPublisher,
 		FindEntitySchemaCommand findEntitySchemaCommand,
 		ICultureAvailabilityGuard cultureAvailabilityGuard,
-		IInheritedLookupOverride inheritedLookupOverride) {
+		IInheritedLookupOverride inheritedLookupOverride,
+		IReplacingLayerPermissionSwitches replacingLayerPermissionSwitches) {
 		_applicationPackageListProvider = applicationPackageListProvider;
 		_defaultValueSourceResolver = defaultValueSourceResolver;
 		_entitySchemaDesignerClient = entitySchemaDesignerClient;
@@ -127,6 +129,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 		_findEntitySchemaCommand = findEntitySchemaCommand;
 		_cultureAvailabilityGuard = cultureAvailabilityGuard;
 		_inheritedLookupOverride = inheritedLookupOverride;
+		_replacingLayerPermissionSwitches = replacingLayerPermissionSwitches;
 	}
 
 	/// <summary>
@@ -787,6 +790,9 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 			(options.TitleLocalizations?.Keys ?? [])
 				.Concat(parsedColumns.SelectMany(column => column.TitleLocalizations?.Keys ?? []))
 				.Append(effectiveCultureName));
+		if (options.ExtendParent) {
+			_replacingLayerPermissionSwitches.Apply(schema, options);
+		}
 		SaveDesignItemDesignerResponse saveResponse = _entitySchemaDesignerClient.SaveSchema(schema, options);
 		Guid schemaUId = saveResponse.SchemaUId != Guid.Empty ? saveResponse.SchemaUId : schema.UId;
 		if (schemaUId == Guid.Empty) {
