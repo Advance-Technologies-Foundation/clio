@@ -42,6 +42,11 @@ When `validate` is `true` (the default), the body is checked client-side before 
   `primaryDataSourceName` operations of `SCHEMA_MODEL_CONFIG_DIFF`; on mobile, the `modelConfigDiff` operations. The
   inherited `modelConfig` is read before the per-tenant lock; when it cannot be read the check passes and the page
   result says it did not run.
+- **Stored ESQ filters must be buildable** (web). A widget, funnel, `aggregationConfig` or other stored filter group
+  (such as a list's `_PredefinedFilter`) the runtime cannot build, such as an in filter (4) whose `rightExpressions`
+  is not a non-empty array, is rejected with the filter's path; a filter the page already stores unchanged only
+  warns. See
+  [`update-page`](update-page.md#validation-rules) for every rule.
 - **Mobile page rules.** Applied to each mobile body when `validate` is `true`. Note this validates the
   WHOLE body, so a page that already stores a rejected shape fails until it is corrected.
   - **Rejected** — an `operation:"insert"`/`"set"` whose `values` object carries no usable `"type"` while a
