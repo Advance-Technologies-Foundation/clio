@@ -129,9 +129,16 @@ NOTES
     takes none. If no lock folder can be used (the user's data folder, then the temp folder), the write
     goes on without the lease and warns: the read under it below still guards. Under the lease the object is read again: if any of its three switches (column,
     operation, record permissions), its schema UId or a default record rule changed since the plan read it, nothing
-    is saved; otherwise the save goes out from that fresh read, so it sends the switches as they are.
-    A switch the call does not change that differs on the read-back was changed by another client after
-    the save: that is a warning after the call's own result.
+    is saved; otherwise the save goes out from that fresh read.
+
+    The plan goes by the switches the object RUNS with. The rights service can list another value; the
+    preview, the result and a refusal then name both. So a rule on an object that is listed ON but
+    runs OFF needs --enable-record-permissions. A save sends the running values for every
+    switch the call does not turn. They are read for the plan and again right before the save: if they
+    cannot be read, or one changed in between, nothing is saved. After the save they are read once more:
+    if the object does not run with record permissions as planned, the call fails; another switch
+    that differs may have been changed by another client or by a publish of the object, and the
+    command warns about it after its own result.
 
     Then apply the rules to existing records only when the user decides to:
     apply-default-record-rights. Read the result back with get-object-rights.

@@ -203,7 +203,8 @@ it, a grant on an object that does not use operation permissions is refused (exi
 that would start to decide. Alone it turns them on with the stored rows as they are. The switch is also stored in the
 object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call
 is refused before any write), and the configuration is published, which can take minutes; no compile or restart is
-needed beyond that. The call succeeds only once `get-object-rights` reads the switch back. Not valid with --revoke.
+needed beyond that. The call succeeds only once `get-object-rights` reads the switch back and the object runs with it.
+Not valid with --revoke.
 
 --disable-operation-permissions
 Turn the object's operation permissions OFF, keeping every row as it is, operations included: the object becomes
@@ -312,8 +313,14 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   folder, then the temp folder), the write goes on without the lease and warns: the read under it still guards.
 - Under the lease the object is read again: if any of its three switches (column, operation, record permissions), its
   schema UId or an operation row changed since the plan read it, nothing is saved; otherwise the save goes out from that fresh
-  read, so it sends the switches as they are. A switch the call does not change that differs on the read-back was
-  changed by another client after the save: that is a warning after the call's own result.
+  read.
+- The plan goes by the switches the object **runs** with. The rights service can list another value; the preview, the
+  result and a refusal then name both. So a grant on an object that is listed ON but runs OFF needs
+  `--enable-operation-permissions`. A save sends the running values for every switch the call does not turn. They are read
+  for the plan and again right before the save: if they cannot be read, or one changed in between, nothing is saved.
+  After the save they are read once more: if the object does not run with operation permissions as planned, the call
+  fails; another switch that differs may have been changed by another client or by a publish of the object, and the
+  command warns about it after its own result.
 - Backed by `RightManagementService.svc/GetAdministratedObject` + `SaveAdministratedObject` (a
   read-modify-write). The untouched record, column and entity-operation collections are sent as null.
 - The output and the exit code come from the planned change and the read-back, compared row by row (grantee,
