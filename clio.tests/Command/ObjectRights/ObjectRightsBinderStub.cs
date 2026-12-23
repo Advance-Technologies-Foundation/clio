@@ -1,5 +1,6 @@
 using System;
 using Clio.Command.ObjectRights;
+using Clio.Common.EntitySchema;
 using NSubstitute;
 
 namespace Clio.Tests.Command.ObjectRights;
@@ -23,6 +24,11 @@ internal static class ObjectRightsBinderStub {
 		lease.Acquire(default).ReturnsForAnyArgs(_ => Substitute.For<IDisposable>());
 		return lease;
 	}
+
+	/// <summary>The site's answer for an object that runs with these permission switches; null for one it leaves out.</summary>
+	internal static RuntimeEntitySchemaResult Running(bool? operations, bool? columns, bool? records) =>
+		new(Guid.Parse("5a1c4f3e-0000-4000-8000-000000000002"), "UsrFoo", Guid.Empty, null, null, [],
+			AdministratedByOperations: operations, AdministratedByColumns: columns, AdministratedByRecords: records);
 
 	/// <summary>A switch store whose every write finds the value already stored, for the tests that are not about it.</summary>
 	internal static IOperationPermissionsSwitchStore SwitchStore() {
