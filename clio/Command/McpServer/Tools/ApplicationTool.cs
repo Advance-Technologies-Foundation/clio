@@ -245,8 +245,7 @@ public sealed class ApplicationCreateTool(
 					// CreateApp's template stores its Name column with copying off (APD-20255). The column manager
 					// is bound to the environment, so it is resolved for this call's tenant like the settings above.
 					reportStage("switching on column copying");
-					created = _commandResolver.Resolve<ICreatedAppColumnCopying>(options)
-						.SwitchOnCopying(created, optionalTemplateData, options);
+					created = SwitchOnColumnCopying(created, optionalTemplateData, options);
 					return (forge, created);
 				}),
 				cancellationToken).ConfigureAwait(false);
@@ -260,6 +259,22 @@ public sealed class ApplicationCreateTool(
 			throw;
 		} catch (Exception ex) {
 			return ApplicationToolHelper.CreateContextErrorResponse(SensitiveErrorTextRedactor.Redact(ex.Message));
+		}
+	}
+
+	// The application exists by now, so nothing here may turn the answer into a failure: a step that cannot even be
+	// resolved is reported the same way as one that fails.
+	private ApplicationInfoResult SwitchOnColumnCopying(ApplicationInfoResult created,
+		ApplicationOptionalTemplateData? optionalTemplateData, EnvironmentOptions options) {
+		try {
+			return _commandResolver.Resolve<ICreatedAppColumnCopying>(options)
+				.SwitchOnCopying(created, optionalTemplateData, options);
+		} catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
+			string mainEntityName = created.Entities?.FirstOrDefault()?.Name ?? created.ApplicationCode ?? "the main object";
+			return created with {
+				Warnings = [.. created.Warnings ?? [], CreatedAppColumnCopying.BuildWarning(
+					created.PackageName, mainEntityName, exception.Message)]
+			};
 		}
 	}
 

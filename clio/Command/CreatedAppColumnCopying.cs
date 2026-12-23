@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Clio.Command.EntitySchemaDesigner;
+using Clio.Common;
 
 namespace Clio.Command;
 
@@ -53,9 +54,7 @@ public sealed class CreatedAppColumnCopying(IRemoteEntitySchemaColumnManager col
 			try {
 				SwitchOnCopying(created.PackageName, entity.Name, environment.Environment);
 			} catch (Exception exception) {
-				warnings.Add($"The application was created, but copying could not be switched on for the columns of "
-					+ $"'{entity.Name}': {exception.Message} A copied record may come out without these values. "
-					+ $"Switch it on with modify-entity-schema-column --action modify --cloneable true.");
+				warnings.Add(BuildWarning(created.PackageName, entity.Name, exception.Message));
 			}
 		}
 
@@ -63,6 +62,16 @@ public sealed class CreatedAppColumnCopying(IRemoteEntitySchemaColumnManager col
 			? created
 			: created with { Warnings = [.. created.Warnings ?? [], .. warnings] };
 	}
+
+	/// <summary>
+	/// The warning for an object whose columns could not be changed. The message can carry the site's address,
+	/// so it is redacted like every other error text an MCP answer returns.
+	/// </summary>
+	internal static string BuildWarning(string packageName, string schemaName, string? reason) =>
+		$"The application was created, but copying could not be switched on for the columns of '{schemaName}': "
+		+ $"{SensitiveErrorTextRedactor.Redact(reason)} A copied record may come out without these values. Switch it "
+		+ $"on per column with modify-entity-schema-column --package {packageName} --schema-name {schemaName} "
+		+ "--action modify --column-name <column> --cloneable true.";
 
 	private void SwitchOnCopying(string packageName, string schemaName, string? environmentName) {
 		EntitySchemaPropertiesInfo schema = columnManager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {

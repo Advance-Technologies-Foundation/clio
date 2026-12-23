@@ -107,6 +107,25 @@ public sealed class CreatedAppColumnCopyingTests
 	}
 
 	[Test]
+	[Description("APD-20255: a secret in the cause of a failure is redacted before it goes into the warning that the MCP answer returns.")]
+	public void SwitchOnCopying_Should_RedactSecret_InWarning() {
+		// Arrange
+		ArrangeSchema(Own("Id"), Own("UsrName"));
+		ArrangeColumn("UsrName", cloneable: false);
+		_columnManager.When(manager => manager.ModifyColumns(Arg.Any<IEnumerable<ModifyEntitySchemaColumnOptions>>()))
+			.Do(_ => throw new InvalidOperationException("Auth rejected: password=hunter2"));
+
+		// Act
+		ApplicationInfoResult result = _sut.SwitchOnCopying(CreatedApp(), null, Environment());
+
+		// Assert
+		result.Warnings.Should().ContainSingle(because: "one object failed")
+			.Which.Should().NotContain("hunter2", because: "error text is redacted before it reaches a caller")
+			.And.Contain($"--package {PackageName} --schema-name {SchemaName}",
+				because: "the manual fix names the package and the object");
+	}
+
+	[Test]
 	[Description("APD-20255: a virtual object has no stored columns, so it is skipped.")]
 	public void SwitchOnCopying_Should_SkipVirtualObject() {
 		// Arrange

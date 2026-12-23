@@ -1300,6 +1300,45 @@ public sealed class ApplicationToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("APD-20255: when the column-copying step cannot be resolved, create-app still reports the created application, with a warning.")]
+	public async Task ApplicationCreate_Should_Warn_When_ColumnCopying_Cannot_Be_Resolved() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>()).Returns(resolvedSettings);
+		commandResolver.Resolve<ICreatedAppColumnCopying>(Arg.Any<EnvironmentOptions>())
+			.Returns(_ => throw new InvalidOperationException("container failed"));
+		applicationCreateService.CreateApplication(resolvedSettings, Arg.Any<ApplicationCreateRequest>(),
+				Arg.Any<Action<string>>())
+			.Returns(new ApplicationInfoResult("pkg-uid", "UsrCodexApp", [], ApplicationCode: "UsrCodexApp"));
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		enrichmentService.Enrich(Arg.Any<ApplicationCreateArgs>(), Arg.Any<ApplicationOptionalTemplateData?>(), Arg.Any<CancellationToken>())
+			.Returns(new ApplicationDataForgeResult(
+				Used: false, Health: null, Status: null, Coverage: null,
+				Warnings: Array.Empty<string>(), ContextSummary: null));
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox",
+			Name: "Codex App",
+			Code: "UsrCodexApp",
+			Description: null,
+			TemplateCode: "AppFreedomUI",
+			IconId: null,
+			IconBackground: null,
+			ClientTypeId: null));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the application exists, so the answer must not say it failed");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("container failed"),
+			because: "the caller is told that copying was not switched on and why");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Serializes the application context response using Clio kebab-case field names.")]
 	public void ApplicationContextResponse_Should_Serialize_Using_Clio_Field_Names() {
 		// Arrange
