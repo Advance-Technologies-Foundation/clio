@@ -32,11 +32,13 @@ public interface IDataServiceRowReader {
 	/// <param name="rowsOffset">Rows to skip.</param>
 	/// <param name="orderColumn">The column to sort by, needed for stable paging.</param>
 	/// <param name="comparison">How every filter compares; equality unless a caller needs a substring match.</param>
+	/// <param name="deadline">The time the caller's whole call may take; the request is cut to what is left of it.</param>
 	/// <returns>One JSON object per row.</returns>
 	/// <exception cref="InvalidOperationException">The platform refused the read; the message is redacted.</exception>
 	IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0,
-		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal);
+		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal,
+		RequestDeadline deadline = null);
 
 	/// <summary>
 	/// Sends a whole <c>SelectQuery</c> body, for a filter <see cref="Select"/> cannot express, and re-sends it while
@@ -44,9 +46,10 @@ public interface IDataServiceRowReader {
 	/// </summary>
 	/// <param name="query">The whole <c>SelectQuery</c> body.</param>
 	/// <param name="rootSchemaName">The entity read, for the refusal message.</param>
+	/// <param name="deadline">The time the caller's whole call may take; the request is cut to what is left of it.</param>
 	/// <returns>One JSON object per row.</returns>
 	/// <exception cref="InvalidOperationException">The platform refused the read; the message is redacted.</exception>
-	IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName);
+	IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName, RequestDeadline deadline = null);
 }
 
 /// <summary>Reads the values of a row <see cref="IDataServiceRowReader"/> returned.</summary>
@@ -124,7 +127,8 @@ public sealed class DataServiceRowReader(IApplicationClient applicationClient, I
 	/// <inheritdoc />
 	public IReadOnlyList<JsonObject> Select(string rootSchemaName, IReadOnlyList<string> columns,
 		IReadOnlyDictionary<string, string> equalFilters, int rowCount = -1, int rowsOffset = 0,
-		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal) {
+		string orderColumn = null, RowFilterComparison comparison = RowFilterComparison.Equal,
+		RequestDeadline deadline = null) {
 		var items = new JsonObject();
 		foreach (string column in columns) {
 			var item = new JsonObject {
@@ -162,13 +166,14 @@ public sealed class DataServiceRowReader(IApplicationClient applicationClient, I
 				["isEnabled"] = true, ["items"] = filters
 			}
 		};
-		return Query(query, rootSchemaName);
+		return Query(query, rootSchemaName, deadline);
 	}
 
 	/// <inheritdoc />
-	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName) {
+	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName, RequestDeadline deadline = null) {
 		SelectResponse response = Clio.Package.SelectQueryHelper.SendWithTransientRetry(
-			() => PostAndDeserialize<SelectResponse>(ServiceUrlBuilder.KnownRoute.Select, query, OptionsFor(query)),
+			() => PostAndDeserialize<SelectResponse>(ServiceUrlBuilder.KnownRoute.Select, query,
+				OptionsFor(query) with { Deadline = deadline }),
 			answer => answer is { Success: false }
 				&& Clio.Package.SelectQueryHelper.IsTransientServerFailure(answer.ErrorInfo?.Message, string.Empty));
 		if (response is not { Success: true }) {

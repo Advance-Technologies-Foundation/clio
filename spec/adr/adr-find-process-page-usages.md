@@ -1,0 +1,35 @@
+# Scan the metadata of every process and case, in calls that can be continued
+
+Jira: ENG-94586. Status: accepted with the ENG-94586 plan (T1).
+
+**Read the metadata, all of it.** No table links a process element to the page it opens, and `SysSchema.MetaData` cannot
+be filtered on the server. So `ProcessMetadataScan`, already shared by `describe-web-service` and the Sub-agent callers,
+reads every row in pages of 50. It gains a manager name (cases live under `DcmSchemaManager`), a start offset, a stop
+condition and `TryFindNodes`, which tells "no match" from "cannot be parsed". The defaults keep both callers as they were.
+
+**A step is recognised by its task UId** under `J6` or `BL7`, wherever it is in the document. The UId as text is only a
+cheap filter that spares parsing. The page and object come from the parameters of that element type. A value that is a
+formula or a parameter gives `match: possible`, because only a run tells the page.
+
+**Two limits on one MCP call.** A client gives up after about 60 seconds, so the scan stops when the next page, if as slow
+as the slowest one so far, would pass 45 seconds, and a request still running then is cut by a `RequestDeadline`. The reads
+after the scan share 8 seconds more. When not even the first page arrives in time, a retry would not help, so the error
+sends the caller to the CLI. A request that fails later ends the reply at the last schema read, with a notice. The reply is also kept within the inline reply budget: past it, an agent CLI
+spills the reply to a file. Both limits end the reply at a schema and return `continue-from`; nothing is dropped. The CLI
+has neither limit by default.
+
+**`continue-from` is the Id of the last schema covered, not an offset.** Every call first lists the Ids of all processes
+and cases in scan order. The Id is found in that list, so a schema created or deleted between two calls does not shift
+the rest, and a value that is not in the list is refused. A schema created after the listing, or before the point a call
+continues from, is not part of that search. The list also shows which schemas the scan did not return; those
+are reported as unreadable.
+
+**Say what is not known.** `summary` says that nothing was found only when one call read every schema. The active flag
+comes from `VwProcessLib` and `VwSysDcmLib`, because the stored flag can stay true on several versions; a version
+without a row is `unknown`. A refused read after the scan (names, page types, versions, maintainer) makes its fact
+unknown and adds a notice, rather than losing a scan that may have taken minutes.
+
+Rejected:
+- a cache like the Sub-agent callers': its checksum read saves nothing on the first search, which is the usual one;
+- a bare offset as `continue-from`: it skips or repeats schemas when the list changes;
+- a cliogate endpoint: DataService already reads everything needed.

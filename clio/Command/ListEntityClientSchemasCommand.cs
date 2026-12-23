@@ -48,6 +48,10 @@ public sealed class MigrationEditPageInfo {
 	/// <summary>The type-column value this edit page is registered for (empty for the default page).</summary>
 	[System.Text.Json.Serialization.JsonPropertyName("typeColumnValue")] public string TypeColumnValue { get; set; }
 	/// <summary>
+	/// The UId of the column <see cref="TypeColumnValue"/> is a value of; <c>null</c> when the object has no page per type.
+	/// </summary>
+	[System.Text.Json.Serialization.JsonPropertyName("typeColumnUId")] public string TypeColumnUId { get; set; }
+	/// <summary>
 	/// The display name (Type-lookup caption) of <see cref="TypeColumnValue"/> for a per-type page, resolved by a
 	/// deterministic GUID-&gt;caption join against the entity's Type-column reference lookup. <c>null</c> when the
 	/// entity is not typed, the page is the default page, or the name could not be resolved on-stand — the offline
@@ -241,9 +245,11 @@ internal class ListEntityClientSchemasCommand : Command<ListEntityClientSchemasO
 				string miniUId = r[MiniPageSchemaUIdColumn]?.ToString();
 				(string cardName, string template) = Meta(cardUId);
 				(string miniName, string miniTemplate) = Meta(miniUId);
+				string typeColumnUId = r[TypeColumnUIdColumn]?.ToString();
 				return (
 					page: new MigrationEditPageInfo {
 						TypeColumnValue = r["TypeColumnValue"]?.ToString(),
+						TypeColumnUId = string.IsNullOrWhiteSpace(typeColumnUId) || typeColumnUId == EmptyGuid ? null : typeColumnUId,
 						CardSchema = cardName,
 						CardSchemaUId = cardUId,
 						Template = template,
@@ -254,7 +260,7 @@ internal class ListEntityClientSchemasCommand : Command<ListEntityClientSchemasO
 						MiniPageKind = ClassifyKind(miniTemplate),
 						MiniPageModes = r["MiniPageModes"]?.ToString()
 					},
-					typeColumnUId: r[TypeColumnUIdColumn]?.ToString());
+					typeColumnUId);
 			}).ToList();
 			List<MigrationEditPageInfo> editPages = editPageEntries.Select(entry => entry.page).ToList();
 

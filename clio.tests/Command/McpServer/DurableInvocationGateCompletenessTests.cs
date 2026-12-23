@@ -102,6 +102,8 @@ public sealed class DurableInvocationGateCompletenessTests {
 		// Reads an exact package-relative file and its generated project; never writes package content.
 		"get-package-file",
 		"get-page-hierarchy",
+		// Reads schema rows and their metadata through DataService only.
+		"find-process-page-usages",
 		"get-process-page-facts",
 		"get-process-signature",
 		"get-object-rights",
