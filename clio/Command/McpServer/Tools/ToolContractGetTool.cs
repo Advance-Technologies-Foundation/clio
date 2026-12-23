@@ -6677,7 +6677,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildListEntityClientSchemas() {
 		return new ToolContractDefinition(
 			ListEntityClientSchemasTool.ToolName,
-			"Resolves the page-role graph of an entity for a Classic to Freedom UI migration: its Classic sections, edit pages (including per-type pages) and add mini pages, each classified classic, freedom or unknown. " +
+			"Resolves the page roles of an entity. For a Classic to Freedom UI migration: its Classic sections, edit pages (including per-type pages) and add mini pages, each classified classic, freedom or unknown. " +
 			"One level only: call it per detail entity to recurse.",
 			new ToolInputSchemaContract(
 				[EntityNameFieldName],
@@ -6693,7 +6693,7 @@ internal static class ToolContractCatalog {
 				Field("entity", StringType, "The resolved entity schema name."),
 				Field("entityUId", StringType, "UId of the entity's base schema."),
 				Field(SectionsFieldName, ArrayType, "Classic sections bound to the entity, each with caption, code, sectionSchema, cardSchema, cardSchemaUId, template, kind (classic, freedom or unknown) and isTyped."),
-				Field("editPages", ArrayType, "Edit pages bound to the entity, each with typeColumnValue and typeColumnDisplayValue (per-type pages), cardSchema, cardSchemaUId, template, kind, and the add mini page fields miniPageSchema, miniPageSchemaUId, miniPageTemplate, miniPageKind and miniPageModes."),
+				Field("editPages", ArrayType, "Edit pages bound to the entity, each with typeColumnValue, typeColumnDisplayValue and typeColumnUId (the column the value belongs to; per-type pages), cardSchema, cardSchemaUId, template, kind, and the add mini page fields miniPageSchema, miniPageSchemaUId, miniPageTemplate, miniPageKind and miniPageModes."),
 				Field(WarningsFieldName, ArrayType, "Non-fatal warnings, e.g. a lookup that hit its row cap; the result may then be partial."),
 				Field("note", StringType, "Advisory note on the scope of the result and how to read an empty one."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)

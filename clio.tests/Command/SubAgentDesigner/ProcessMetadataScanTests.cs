@@ -23,9 +23,9 @@ public sealed class ProcessMetadataScanTests {
 		IDataServiceRowReader reader = Substitute.For<IDataServiceRowReader>();
 		JsonObject[] full = Enumerable.Range(0, 50).Select(index => new JsonObject { ["Id"] = index.ToString() }).ToArray();
 		reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyDictionary<string, string>>(), 50, 0,
-			"Id", Arg.Any<RowFilterComparison>()).Returns(full);
+			"Id", Arg.Any<RowReadOptions>()).Returns(full);
 		reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyDictionary<string, string>>(), 50, 50,
-			"Id", Arg.Any<RowFilterComparison>()).Returns([new JsonObject { ["Id"] = "last" }]);
+			"Id", Arg.Any<RowReadOptions>()).Returns([new JsonObject { ["Id"] = "last" }]);
 
 		// Act
 		List<string> ids = ProcessMetadataScan.Scan<string>(reader, ["Name"], row => [row["Id"]!.ToString()]);
@@ -36,7 +36,47 @@ public sealed class ProcessMetadataScanTests {
 			Arg.Is<IReadOnlyList<string>>(columns => columns[0] == "Id" && columns.Contains("Name")),
 			Arg.Is<IReadOnlyDictionary<string, string>>(filter =>
 				filter["ManagerName"] == "ProcessSchemaManager" && filter.Count == 1),
-			50, Arg.Any<int>(), "Id", RowFilterComparison.Equal);
+			50, Arg.Any<int>(), "Id", null);
+	}
+
+	[Test]
+	[Description("The scan reads another schema manager from an offset, and stops when asked after a full page.")]
+	public void Scan_ShouldStartAtTheOffsetAndStop_WhenTheCallerAsks() {
+		// Arrange
+		IDataServiceRowReader reader = Substitute.For<IDataServiceRowReader>();
+		reader.Select(default, default, default).ReturnsForAnyArgs(
+			Enumerable.Range(0, 50).Select(index => new JsonObject { ["Id"] = index.ToString() }).ToArray());
+		int asked = 0;
+
+		// Act
+		List<string> ids = ProcessMetadataScan.Scan<string>(reader, ["Name"], row => [row["Id"]!.ToString()],
+			"DcmSchemaManager", 7, () => ++asked == 2);
+
+		// Assert
+		ids.Should().HaveCount(100, because: "the second answer ends the scan");
+		Received.InOrder(() => {
+			reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(),
+				Arg.Is<IReadOnlyDictionary<string, string>>(filter => filter["ManagerName"] == "DcmSchemaManager"), 50, 7, "Id",
+				null);
+			reader.Select("SysSchema", Arg.Any<IReadOnlyList<string>>(),
+				Arg.Is<IReadOnlyDictionary<string, string>>(filter => filter["ManagerName"] == "DcmSchemaManager"), 50, 57, "Id",
+				null);
+		});
+	}
+
+	[TestCase("{\"a\":1}", true)]
+	[TestCase("not json", false)]
+	[TestCase("", false)]
+	[TestCase(null, false)]
+	[TestCase("{\"a\":{\"x\":1,\"x\":2}}", false)]
+	[Description("Metadata without a match is told apart from metadata that cannot be read.")]
+	public void TryFindNodes_ShouldTellNoMatchFromUnreadable_WhenNothingIsFound(string metadata, bool readable) {
+		// Act
+		bool read = ProcessMetadataScan.TryFindNodes(metadata, _ => false, out IReadOnlyList<JsonObject> nodes);
+
+		// Assert
+		read.Should().Be(readable, because: "only metadata read to the end proves that there is no match");
+		nodes.Should().BeEmpty(because: "nothing matches");
 	}
 
 	[TestCase("not json")]
