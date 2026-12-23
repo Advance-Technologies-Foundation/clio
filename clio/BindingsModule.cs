@@ -653,6 +653,8 @@ public class BindingsModule {
 		services.AddTransient<IClassicListColumnResolver, ClassicListColumnResolver>();
 		services.AddTransient<GetClassicListColumnsCommand>();
 		services.AddTransient<ListEntityClientSchemasCommand>();
+		services.AddTransient<FindProcessPageUsagesCommand>();
+		services.AddTransient<Clio.Command.ProcessPageUsages.IProcessPageUsageFinder, Clio.Command.ProcessPageUsages.ProcessPageUsageFinder>();
 		services.AddTransient<SqlSchemaCreateCommand>();
 		services.AddTransient<RegisterProcessElementCommand>();
 		services.AddTransient<IProcessElementRegistration, ProcessElementRegistration>();
@@ -818,6 +820,7 @@ public class BindingsModule {
 		services.AddTransient<GetClientUnitSchemaTool>();
 		services.AddTransient<GetClassicPageSourcesTool>();
 		services.AddTransient<ListEntityClientSchemasTool>();
+		services.AddTransient<FindProcessPageUsagesTool>();
 		services.AddTransient<ListEntityClientSchemasToFileTool>();
 		services.AddTransient<SqlSchemaCreateTool>();
 		services.AddTransient<RegisterProcessElementTool>();
