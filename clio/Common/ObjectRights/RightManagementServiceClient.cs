@@ -213,12 +213,13 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 				? ObjectRightsInfo.ReadFailed(schemaName, error, timedOut)
 				: new ObjectRightsInfo(false, schemaName, null, false, Array.Empty<RoleOperationRights>());
 		}
+		bool recordsListedOn = Flag(node, AdministratedByRecordsField);
 		return new ObjectRightsInfo(true, Str(node["name"]) ?? schemaName, Str(node["caption"]),
 			Flag(node, AdministratedByOperationsField), ProjectRoles(node), Snapshot: new ObjectRightsSnapshot(node),
-			AdministratedByRecords: Flag(node, AdministratedByRecordsField), RecordRules: ProjectRecordRules(node),
+			AdministratedByRecords: recordsListedOn, RecordRules: ProjectRecordRules(node),
 			SchemaUId: Guid.TryParse(Str(node["uId"]), out Guid uId) ? uId : Guid.Empty,
 			AdministratedByColumns: OptionalFlag(node, AdministratedByColumnsField), Columns: ProjectColumnRights(node),
-			RecordRightsDenied: Flag(node, "recordRightsDenied"));
+			RecordPermissionsUnavailable: !recordsListedOn && Flag(node, "recordRightsDenied"));
 	}
 
 	/// <inheritdoc />

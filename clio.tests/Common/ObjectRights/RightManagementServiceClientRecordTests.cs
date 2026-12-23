@@ -90,20 +90,26 @@ public class RightManagementServiceClientRecordTests {
 		((int)info.RecordRules[1].Read).Should().Be(3, because: "an invalid stored level is not normalised away");
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
-	[Description("The read projects recordRightsDenied, and the object with its running switches has record permissions OFF when they are denied, whatever the running schema holds.")]
-	public void RunningWith_ShouldKeepRecordPermissionsOff_WhenTheyAreDenied(bool denied) {
+	[TestCase(true, true, true)]
+	[TestCase(false, true, false)]
+	[TestCase(true, false, true)]
+	[TestCase(false, false, true)]
+	[Description("An object that runs with record permissions ON is saved with them ON, unless the service answers recordRightsDenied and lists them OFF: it refuses only to turn them ON, so a virtual object that has them keeps them.")]
+	public void SaveRecords_ShouldTurnRunningRecordPermissionsOff_OnlyWhenTheyAreDeniedAndListedOff(bool listed, bool denied,
+		bool expected) {
 		// Arrange
-		ObjectIsWith(false, denied);
+		ObjectIsWith(listed, denied);
+		ObjectRightsInfo info = Read();
 
 		// Act
-		ObjectRightsInfo running = Read().RunningWith(new ObjectPermissionSwitches(false, true, true));
+		_client.Save(info.Snapshot, info.Sendable(new ObjectPermissionSwitches(false, true, true)), info.RecordState,
+			new CreatioRequestOptions());
 
 		// Assert
-		running.AdministratedByRecords.Should().Be(!denied, because: "the service refuses a save that sends them ON");
-		running.AdministratedByOperations.Should().BeFalse(because: "the running value replaces the listed one");
-		running.AdministratedByColumns.Should().BeTrue(because: "the running value replaces the listed one");
+		Saved().GetProperty("administratedByRecords").GetBoolean().Should().Be(expected,
+			because: "the platform saves an OFF it is sent and then refuses to turn the switch back ON");
+		Saved().GetProperty("administratedByOperations").GetBoolean().Should().BeFalse(because: "the running value replaces the listed one");
+		Saved().GetProperty("administratedByColumns").GetBoolean().Should().BeTrue(because: "the running value replaces the listed one");
 	}
 
 	[Test]
@@ -209,7 +215,7 @@ public class RightManagementServiceClientRecordTests {
 	}
 
 	[Test]
-	[Description("recordRightsDenied is sent back exactly as read — true stays true — and is not used otherwise.")]
+	[Description("recordRightsDenied is sent back exactly as read: true stays true.")]
 	public void SaveRecords_ShouldRoundTripRecordRightsDenied() {
 		// Arrange
 		ObjectIsWith(true, true);

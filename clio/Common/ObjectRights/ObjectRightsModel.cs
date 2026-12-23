@@ -228,8 +228,9 @@ public sealed class ObjectRightsSnapshot {
 /// failed or the answer carried no readable switch.</param>
 /// <param name="Columns">The object's column permission rows per column; <see langword="null"/> when the read
 /// failed.</param>
-/// <param name="RecordRightsDenied">The platform allows no record permissions on the object (a virtual one): it lists
-/// them OFF whatever the schema holds, and refuses a save that sends them ON.</param>
+/// <param name="RecordPermissionsUnavailable">The rights service lists record permissions OFF and refuses a save that
+/// sends them ON: the object is a virtual one, which cannot have them turned on. <see langword="false"/> for a virtual
+/// object listed ON: it keeps them until a save sends OFF.</param>
 public sealed record ObjectRightsInfo(
 	bool Found,
 	string Name,
@@ -244,7 +245,7 @@ public sealed record ObjectRightsInfo(
 	Guid SchemaUId = default,
 	bool? AdministratedByColumns = null,
 	IReadOnlyList<ColumnRights> Columns = null,
-	bool RecordRightsDenied = false) {
+	bool RecordPermissionsUnavailable = false) {
 
 	/// <summary>
 	/// This object with the switches it runs with in place of those the rights service lists. The service takes a switch
@@ -258,8 +259,19 @@ public sealed record ObjectRightsInfo(
 		return this with {
 			AdministratedByOperations = running.Operations,
 			AdministratedByColumns = running.Columns,
-			AdministratedByRecords = running.Records && !RecordRightsDenied
+			AdministratedByRecords = running.Records
 		};
+	}
+
+	/// <summary>
+	/// The running switches as a save of this object can send them: record permissions are OFF where the service refuses
+	/// ON (see <see cref="RecordPermissionsUnavailable"/>).
+	/// </summary>
+	/// <param name="running">The switches the object runs with.</param>
+	/// <returns>The switches to plan on, to send, and to compare those read after the save with.</returns>
+	public ObjectPermissionSwitches Sendable(ObjectPermissionSwitches running) {
+		ArgumentNullException.ThrowIfNull(running);
+		return running with { Records = running.Records && !RecordPermissionsUnavailable };
 	}
 
 	/// <summary>The state the planner works on.</summary>

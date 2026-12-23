@@ -518,7 +518,7 @@ internal static class ObjectRightsCommandInput {
 		ObjectRightsInfo listed, CreatioRequestOptions requestOptions, ILogger logger, out ObjectRightsInfo running) {
 		if (TryReadRunningSwitches(reader, schemaName, requestOptions, out ObjectPermissionSwitches switches,
 				out string error)) {
-			running = listed.RunningWith(switches);
+			running = listed.RunningWith(listed.Sendable(switches));
 			return true;
 		}
 		running = null;
@@ -619,7 +619,7 @@ internal static class ObjectRightsCommandInput {
 	internal static SwitchesReadBack ReadSwitchesBack(IRuntimeEntitySchemaReader reader, string schemaName,
 		ObjectRightsInfo before, ObjectPermissionSwitches sent, CreatioRequestOptions requestOptions) =>
 		TryReadRunningSwitches(reader, schemaName, requestOptions, out ObjectPermissionSwitches running, out string error)
-			? new SwitchesReadBack(sent, RunningSwitches(before.RunningWith(running)), null)
+			? new SwitchesReadBack(sent, before.Sendable(running), null)
 			: new SwitchesReadBack(sent, null, error);
 
 	/// <summary>

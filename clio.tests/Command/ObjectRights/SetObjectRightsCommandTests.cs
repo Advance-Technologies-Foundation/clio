@@ -389,10 +389,10 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	}
 
 	[Test]
-	[Description("A virtual object, which the platform allows no record permissions, is sent with them OFF: the service refuses a save that sends them ON, whatever the running schema holds.")]
+	[Description("A virtual object the rights service lists without record permissions is sent with them OFF: the service refuses a save that sends them ON, whatever the running schema holds.")]
 	public void Execute_ShouldSendRecordPermissionsOff_WhenTheObjectAllowsNone() {
 		// Arrange
-		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")) with { RecordRightsDenied = true });
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")) with { RecordPermissionsUnavailable = true });
 		RunsWith(ObjectRightsBinderStub.Running(true, false, true));
 
 		// Act

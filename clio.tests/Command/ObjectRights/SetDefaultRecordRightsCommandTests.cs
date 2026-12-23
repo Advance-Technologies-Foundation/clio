@@ -463,6 +463,23 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 	}
 
 	[Test]
+	[Description("Turning record permissions off on a virtual object that still runs with them ON after the save fails the call, although the rights service lists them OFF and denied by then.")]
+	public void Execute_ShouldFail_WhenAVirtualObjectStillRunsWithTheRecordPermissionsTurnedOff() {
+		// Arrange
+		ObjectIs(Info(true), Info(false) with { RecordPermissionsUnavailable = true });
+		RunsWith(ObjectRightsBinderStub.Running(true, false, true));
+
+		// Act
+		int exitCode = _command.Execute(new SetDefaultRecordRightsOptions {
+			EntitySchemaName = "UsrFoo", DisableRecordPermissions = true, Confirm = true
+		});
+
+		// Assert
+		exitCode.Should().Be(1, because: "the object still runs with the switch the call turned off");
+		SentSwitches(nameof(IDefaultRecordRightsWriter.Save)).Records.Should().BeFalse(because: "the call names the switch");
+	}
+
+	[Test]
 	[Description("On a call that changes rules only, a record switch that moved in the running object after the save fails the call: the rules it reports would give nobody anything.")]
 	public void Execute_ShouldFail_WhenTheRecordSwitchMovedAfterARuleSave() {
 		// Arrange
