@@ -426,6 +426,30 @@ Each per-operation result carries an additive `outcome` field (omitted for `seed
 
 `reconciled` and `already-satisfied` are **successes**, not failures.
 
+### Seeded rows (`rows`)
+
+A `seed-data` result (inline `seed-rows` of a create, or a standalone `seed-data` operation) carries
+`rows`: one entry per requested seed row, in request order, so a caller joins each row to its record
+without parsing the `Created row: <id> (Name=…)` messages. The messages are unchanged.
+
+```json
+"rows": [
+  { "index": 0, "id": "5b6c…", "outcome": "created" },
+  { "index": 1, "id": "9d0e…", "outcome": "skipped-existing" }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `index` | Zero-based position of the row in the operation's `seed-rows`. |
+| `id` | The record id the row created or was bound to; `null` when `outcome` is `failed`. |
+| `outcome` | `created` (inserted), `skipped-existing` (its `Name` or `Id` matched an existing record, which the row was bound to without writing it), or `failed`. |
+
+`failed` means the seed failed and did not report that row, so it may or may not be on the site. Read
+the table before resubmitting (see [Seed Data Replay Contract](#seed-data-replay-contract)). When a
+seed fails only on a translation after inserting its rows, those rows are still `created`. Other
+operations carry no `rows`.
+
 ### Collision failure
 
 A durable collision is detected pre-emptively (before any mutation) and fails that operation with

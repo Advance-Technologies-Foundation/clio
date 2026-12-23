@@ -195,6 +195,111 @@ public sealed class SchemaSyncToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("APD-20579: the seed-data result of a create-lookup with seed-rows lists every row with its index, its id and created or skipped-existing, and keeps the 'Created row:' messages as they were.")]
+	public async Task SchemaSync_SeedRows_Should_Return_Rows_With_Ids_By_Index() {
+		// Arrange
+		const string NewId = "11111111-1111-1111-1111-111111111111";
+		const string OpenId = "22222222-2222-2222-2222-222222222222";
+		const string DoneId = "33333333-3333-3333-3333-333333333333";
+		TestLogger logger = new();
+		IDataBindingDbService seedService = Substitute.For<IDataBindingDbService>();
+		seedService.CreateBinding(Arg.Any<CreateDataBindingDbOptions>()).Returns(new DataBindingResult(
+			"UsrTodoStatus",
+			[
+				new DataBindingCreatedRow(NewId, new Dictionary<string, string?> { ["Name"] = "New" }, Index: 0),
+				new DataBindingCreatedRow(DoneId, new Dictionary<string, string?> { ["Name"] = "Done" }, Index: 2)
+			],
+			[
+				new DataBindingCreatedRow(OpenId, new Dictionary<string, string?> { ["Name"] = "Open", ["Id"] = OpenId },
+					DataBindingCreatedRow.MatchedByName, Index: 1)
+			],
+			[]));
+		IToolCommandResolver commandResolver = SeedResolver(new CreateDataBindingDbCommand(seedService, logger));
+		SchemaSyncTool tool = new(commandResolver, logger, new OptionSuggestionService(), Convergence());
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(SeedArgs("New", "Open", "Done"));
+		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1]);
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the create and the seed succeeded");
+		seedResult.GetProperty("rows").GetRawText().Should().Be(
+			$$"""[{"index":0,"id":"{{NewId}}","outcome":"created"},{"index":1,"id":"{{OpenId}}","outcome":"skipped-existing"},{"index":2,"id":"{{DoneId}}","outcome":"created"}]""",
+			because: "each requested row is joined to its record id by its position in seed-rows, not by parsing text");
+		GetMessageValues(response.Results[1]).Should().Contain($"Created row: {NewId} (Name=New)",
+			because: "the message text stays as it was for callers that still read it");
+		JsonSerializer.SerializeToElement(response.Results[0]).TryGetProperty("rows", out _).Should().BeFalse(
+			because: "only a seed-data result carries rows");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-20579: when the seed fails without reporting its rows, every requested row is listed as failed with no id.")]
+	public async Task SchemaSync_SeedRows_Should_Return_Failed_Rows_When_Seed_Fails() {
+		// Arrange
+		TestLogger logger = new();
+		IDataBindingDbService seedService = Substitute.For<IDataBindingDbService>();
+		seedService.CreateBinding(Arg.Any<CreateDataBindingDbOptions>())
+			.Throws(new InvalidOperationException("Insert refused."));
+		IToolCommandResolver commandResolver = SeedResolver(new CreateDataBindingDbCommand(seedService, logger));
+		SchemaSyncTool tool = new(commandResolver, logger, new OptionSuggestionService(), Convergence());
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(SeedArgs("New", "Open"));
+		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1]);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the seed failed");
+		seedResult.GetProperty("rows").GetRawText().Should().Be(
+			"""[{"index":0,"id":null,"outcome":"failed"},{"index":1,"id":null,"outcome":"failed"}]""",
+			because: "a row the failed seed did not report has no id a caller may use");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-20579: when the seed fails on a translation after it inserted its rows, the inserted rows are still listed as created with their ids.")]
+	public async Task SchemaSync_SeedRows_Should_Return_Created_Rows_When_Translations_Fail() {
+		// Arrange
+		const string NewId = "11111111-1111-1111-1111-111111111111";
+		TestLogger logger = new();
+		IDataBindingDbService seedService = Substitute.For<IDataBindingDbService>();
+		seedService.CreateBinding(Arg.Any<CreateDataBindingDbOptions>()).Throws(new DataBindingDbException(
+			DataBindingDbException.TranslationsFailedBindingSaved, "Translation write failed.", null, [NewId],
+			[new DataBindingCreatedRow(NewId, new Dictionary<string, string?> { ["Name"] = "New" }, Index: 0)]));
+		IToolCommandResolver commandResolver = SeedResolver(new CreateDataBindingDbCommand(seedService, logger));
+		SchemaSyncTool tool = new(commandResolver, logger, new OptionSuggestionService(), Convergence());
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(SeedArgs("New"));
+		JsonElement seedResult = JsonSerializer.SerializeToElement(response.Results[1]);
+
+		// Assert
+		seedResult.GetProperty("rows").GetRawText().Should().Be(
+			$$"""[{"index":0,"id":"{{NewId}}","outcome":"created"}]""",
+			because: "the row is on the site even though its translation failed");
+	}
+
+	private static IToolCommandResolver SeedResolver(CreateDataBindingDbCommand seedCommand) {
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<CreateEntitySchemaCommand>(Arg.Any<CreateEntitySchemaOptions>())
+			.Returns(new FakeCreateEntitySchemaCommand());
+		commandResolver.Resolve<CreateDataBindingDbCommand>(Arg.Any<CreateDataBindingDbOptions>())
+			.Returns(seedCommand);
+		commandResolver.Resolve<ILookupRegistrationService>(Arg.Any<EnvironmentOptions>())
+			.Returns(Substitute.For<ILookupRegistrationService>());
+		return commandResolver;
+	}
+
+	private static SchemaSyncArgs SeedArgs(params string[] names) =>
+		new("dev", "UsrPkg", [
+			new SchemaSyncOperation("create-lookup", "UsrTodoStatus",
+				TitleLocalizations: Localizations("Todo Status"),
+				SeedRows: [.. names.Select(name => new SchemaSyncSeedRow(
+					new Dictionary<string, JsonElement> { ["Name"] = ToJsonElement(name) }))])
+		]);
+
+	[Test]
+	[Category("Unit")]
 	[Description("Rejects inherited BaseLookup columns inside sync-schemas create-lookup operations before any command executes.")]
 	public async Task SchemaSync_CreateLookup_Should_Reject_Inherited_BaseLookup_Columns() {
 		// Arrange

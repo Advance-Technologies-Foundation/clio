@@ -1633,12 +1633,19 @@ public sealed class SchemaSyncTool(
 			// Seeding is a non-idempotent write: do NOT auto-retry it. A committed-but-lost response
 			// would otherwise be re-inserted silently. A transient seed failure fails fast into the
 			// resume-plan (a standalone seed-data op) for a deliberate operator/agent resubmit.
-			OperationExecution execution = RunAttempts(() =>
-				commandResolver.Resolve<CreateDataBindingDbCommand>(options).Execute(options),
-				retryBudget, retryable: false);
-			return FinalizeResult(SeedDataOperationName, op.SchemaName, execution, tenantKey);
+			CreateDataBindingDbCommand? command = null;
+			OperationExecution execution = RunAttempts(() => {
+				command = commandResolver.Resolve<CreateDataBindingDbCommand>(options);
+				return command.Execute(options);
+			}, retryBudget, retryable: false);
+			SchemaSyncOperationResult result = FinalizeResult(SeedDataOperationName, op.SchemaName, execution, tenantKey);
+			result.Rows = SchemaSyncSeededRow.From(command?.Outcome, op.SeedRows?.Count() ?? 0);
+			return result;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
-			return BuildDeterministicFailureResult(SeedDataOperationName, op.SchemaName, ex, tenantKey);
+			SchemaSyncOperationResult result =
+				BuildDeterministicFailureResult(SeedDataOperationName, op.SchemaName, ex, tenantKey);
+			result.Rows = SchemaSyncSeededRow.From(null, op.SeedRows?.Count() ?? 0);
+			return result;
 		}
 	}
 
@@ -2263,6 +2270,63 @@ public sealed class SchemaSyncOperationResult {
 	[JsonPropertyName("collision-info")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public SchemaSyncCollisionInfo? CollisionInfo { get; init; }
+
+	/// <summary>
+	/// For a <c>seed-data</c> result: one entry per requested seed row, in request order, so a caller joins each
+	/// row to its record id without parsing the <c>Created row:</c> messages, which stay as they were (APD-20579).
+	/// Absent on every other operation.
+	/// </summary>
+	[JsonPropertyName("rows")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[System.ComponentModel.Description("seed-data only: per requested seed row, in order: index (position in seed-rows), id (the record id; null when failed), outcome (created, skipped-existing: bound to the existing record with that Name or Id, or failed: not reported, so it may or may not be on the site; read before resubmitting).")]
+	public IReadOnlyList<SchemaSyncSeededRow>? Rows { get; set; }
+}
+
+/// <summary>
+/// One requested seed row of a <c>seed-data</c> operation and what happened to it.
+/// </summary>
+/// <param name="Index">The row's zero-based position in the operation's <c>seed-rows</c>.</param>
+/// <param name="Id">The id of the record the row created or was bound to; <see langword="null"/> when it failed.</param>
+/// <param name="Outcome"><see cref="Created"/>, <see cref="SkippedExisting"/> or <see cref="Failed"/>.</param>
+public sealed record SchemaSyncSeededRow(
+	[property: JsonPropertyName("index")] int Index,
+	[property: JsonPropertyName("id")] string? Id,
+	[property: JsonPropertyName("outcome")] string Outcome) {
+
+	/// <summary>The row was inserted as a new record.</summary>
+	public const string Created = "created";
+
+	/// <summary>The row's Name or Id matched an existing record, which the row was bound to without writing it.</summary>
+	public const string SkippedExisting = "skipped-existing";
+
+	/// <summary>The operation failed and did not report this row: it may or may not be on the site.</summary>
+	public const string Failed = "failed";
+
+	/// <summary>
+	/// The rows of a seed operation, from what the seed command reported. A requested row the command did not
+	/// report is <see cref="Failed"/>, so every requested row has exactly one entry.
+	/// </summary>
+	/// <param name="outcome">What the seed command did; <see langword="null"/> when it never ran.</param>
+	/// <param name="requestedRowCount">The number of rows the operation sent.</param>
+	/// <returns>One entry per requested row, by index; <see langword="null"/> when the operation sent no rows.</returns>
+	internal static IReadOnlyList<SchemaSyncSeededRow>? From(DataBindingDbOutcome? outcome, int requestedRowCount) {
+		if (requestedRowCount <= 0) {
+			return null;
+		}
+		SchemaSyncSeededRow?[] rows = new SchemaSyncSeededRow?[requestedRowCount];
+		Place(rows, outcome?.RowsCreated, Created);
+		Place(rows, outcome?.RowsSkipped, SkippedExisting);
+		return [.. rows.Select((row, index) => row ?? new SchemaSyncSeededRow(index, null, Failed))];
+	}
+
+	private static void Place(SchemaSyncSeededRow?[] rows, IReadOnlyList<DataBindingCreatedRow>? reported,
+		string outcome) {
+		foreach (DataBindingCreatedRow row in reported ?? []) {
+			if (row.Index is int index && index >= 0 && index < rows.Length) {
+				rows[index] = new SchemaSyncSeededRow(index, row.Id, outcome);
+			}
+		}
+	}
 }
 
 /// <summary>
