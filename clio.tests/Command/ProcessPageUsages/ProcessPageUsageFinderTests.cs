@@ -126,6 +126,25 @@ public sealed class ProcessPageUsageFinderTests {
 	}
 
 	[Test]
+	[Description("A search by element type alone marks a page or object from a formula as possible, unlike an unset or constant one.")]
+	public void Find_ShouldReportPossibleMatch_WhenOnlyTypesAreGivenAndPageOrObjectIsDynamic() {
+		// Arrange
+		AddProcess("UsrProcess",
+			Step("DynamicPage", PreconfiguredPage, parameters: ("ClientUnitSchemaUId", "3", "[#Page#]")),
+			Step("DynamicObject", PreconfiguredPage, parameters: ("EntitySchemaUId", "3", "[#Object#]")),
+			Step("Unset", PreconfiguredPage),
+			PreconfiguredStep("Constant", _page));
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(new ProcessPageUsageRequest(ElementTypes: ["preconfiguredPage"]));
+
+		// Assert
+		result.Usages.Single().Steps.Select(step => $"{step.Name}:{step.Match}").Should().BeEquivalentTo(
+			["DynamicPage:possible", "DynamicObject:possible", "Unset:exact", "Constant:exact"],
+			because: "only a run tells the page or object a formula gives, whatever the filter is");
+	}
+
+	[Test]
 	[Description("Element types narrow a page filter and work alone, in any case; elements with a fixed page match it by name.")]
 	public void Find_ShouldFilterByElementType_WhenTypesAreGiven() {
 		// Arrange

@@ -97,8 +97,8 @@ public sealed record ProcessPageUsage(
 /// <param name="Container"><c>process</c>, <c>event-sub-process</c> or <c>case-stage</c>.</param>
 /// <param name="ContainerName">The event sub-process or stage name; absent for a step of the process itself.</param>
 /// <param name="Match">
-/// <c>exact</c>, or <c>possible</c> when the page or object is taken from a parameter or a formula, so the step may open
-/// the page sought.
+/// <c>exact</c>, or <c>possible</c> when the page or object is taken from a parameter or a formula, so only a run tells
+/// what the step opens.
 /// </param>
 /// <param name="Page">The page name; absent when the step names none, takes it from a formula, or it no longer exists.</param>
 /// <param name="PageUId">The page UId the step stores.</param>

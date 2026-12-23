@@ -506,7 +506,7 @@ public sealed class ProcessPageUsageFinder(
 				return null;
 			}
 			if (Pages.Count == 0 && Objects.Count == 0) {
-				return ExactMatch;
+				return step.Page.IsDynamic || step.Object.IsDynamic ? PossibleMatch : ExactMatch;
 			}
 			if ((step.Type.FixedPage is not null && Pages.Contains(step.Type.FixedPage))
 				|| (step.Page.UId is { } page && PageUIds.Contains(page))
