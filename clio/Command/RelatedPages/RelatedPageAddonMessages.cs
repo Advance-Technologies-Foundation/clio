@@ -18,6 +18,20 @@ internal static class RelatedPageAddonMessages {
 	internal const string PagesRequired = "pages is required (send an empty list to clear all bindings / reset to inline)";
 	internal const string PagesEntryRequired = "each entry in pages is required (a null pages entry was provided)";
 
+	internal const string PreviewPageIsWebOnly =
+		"The preview page is supported only by the web related-page add-on: the Creatio Mobile app does not read it. "
+		+ "Remove the preview page arguments or use schema-type 'web'.";
+	internal const string PreviewPageClearConflict =
+		"clear-preview-page cannot be combined with preview-page-schema-name or preview-page-schema-uid; provide only one.";
+	internal const string PreviewPageBlank =
+		"The preview page is empty. Pass a page schema name or UId, use clear-preview-page to remove the binding, or "
+		+ "omit the argument to keep the current one.";
+	internal const string PreviewPageNotStored =
+		"The page set WAS saved, but the environment did not store the preview page: this Creatio version probably does "
+		+ "not support PreviewPageSchemaUId in the RelatedPage add-on.";
+	internal const string PreviewPageNotCleared =
+		"The page set WAS saved, but the environment still reports a preview page for the object: the binding was not removed.";
+
 	// CLI scalar-option pairing (RelatedPageSpecBuilder): an add page needs its matching default page, and a
 	// no-option invocation is rejected rather than silently wiping the configuration.
 	internal const string AddPageRequiresDefaultPage =

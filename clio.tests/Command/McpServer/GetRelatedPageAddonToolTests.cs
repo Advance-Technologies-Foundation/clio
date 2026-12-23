@@ -85,6 +85,22 @@ public sealed class GetRelatedPageAddonToolTests {
 		new(entitySchemaName, packageName, environmentName, null, null, null, schemaType);
 
 	[Test]
+	[Description("Returns the preview page UId and name from the service read result.")]
+	public void GetRelatedPageAddon_ShouldReturnPreviewPage_WhenItIsBound() {
+		// Arrange
+		_service.Get(Arg.Any<RelatedPageAddonReadRequest>()).Returns(new RelatedPageAddonReadResult(
+			"UsrDeliveryItem", "entity-uid", "Custom", "package-uid", "RelatedPage", null, 0, [],
+			"preview-uid", "UsrDeliveryItemPreview"));
+
+		// Act
+		GetRelatedPageAddonResponse response = _tool.GetRelatedPageAddon(Args());
+
+		// Assert
+		response.PreviewPageSchemaUId.Should().Be("preview-uid", because: "the bound preview page must be readable over MCP");
+		response.PreviewPageSchemaName.Should().Be("UsrDeliveryItemPreview", because: "the resolved name is returned with the UId");
+	}
+
+	[Test]
 	[Description("Resolves the command for the requested environment, maps the args onto the options, and returns the resolved command's read response.")]
 	public void GetRelatedPageAddon_ShouldResolveCommandAndReturnResponse_WhenEnvironmentProvided() {
 		// Act

@@ -253,6 +253,44 @@ public sealed class CreateRelatedPageAddonToolE2ETests : McpContractFixtureBase 
 			because: "the failure should come from resolving the environment, not from rejecting the mobile schema-type or the payload");
 	}
 
+	[TestCase("preview-page-schema-name", "UsrOrderPreviewPage")]
+	[TestCase("preview-page-schema-uid", "dd000000-0000-0000-0000-00000000000d")]
+	[TestCase("clear-preview-page", true)]
+	[Description("Binds each preview page argument through the real MCP server: the call fails only on the unresolved environment, not on an unknown argument.")]
+	[AllureTag(ToolName)]
+	[AllureName("create-related-page-addon MCP tool binds the preview page arguments")]
+	[AllureDescription("Starts the real clio MCP server, calls create-related-page-addon with one preview page argument and an intentionally missing environment, and verifies the structured response reports the unresolved environment.")]
+	public async Task CreateRelatedPageAddon_Should_Bind_PreviewPage_Arguments(string argumentName, object argumentValue) {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(TimeSpan.FromMinutes(3));
+		string invalidEnvironmentName = $"missing-preview-page-env-{Guid.NewGuid():N}";
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = invalidEnvironmentName,
+					["package-name"] = "Custom",
+					["entity-schema-name"] = "UsrOrder",
+					["pages"] = Array.Empty<object>(),
+					[argumentName] = argumentValue
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		CreateRelatedPageAddonResponse response =
+			EntitySchemaStructuredResultParser.Extract<CreateRelatedPageAddonResponse>(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "the preview page arguments are part of the published tool contract");
+		response.Success.Should().BeFalse(
+			because: "the intentionally missing environment should fail before the add-on round-trip");
+		response.Error.Should().MatchRegex(
+			$"(?is)({Regex.Escape(invalidEnvironmentName)}|environment.*not.*found|not found)",
+			because: "the failure should come from resolving the environment, not from the preview page argument");
+	}
+
 	[Test]
 	[Description("Rejects a pages array containing a null entry via create-related-page-addon before any remote calls.")]
 	[AllureTag(ToolName)]

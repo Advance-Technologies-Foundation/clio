@@ -11,7 +11,9 @@ DESCRIPTION
     and per record type. For each entry it reports the page schema UId and the resolved page schema
     name, the role UId and the resolved role name (for the standard "All employees" / "All external
     users" audiences), the is-default / is-add / is-ssp-default flags, and any type-column-value, plus
-    the top-level type-column-uid.
+    the top-level type-column-uid. When the object has a record preview page (the card shown when a user
+    hovers a link to a record), the response also has previewPageSchemaUId and, when the page can be
+    resolved, previewPageSchemaName.
 
     Read-only: it performs no save and changes nothing. Use it before create-related-page-addon for a
     safe read-modify-write - create REPLACES the whole configuration, so read the current pages, modify

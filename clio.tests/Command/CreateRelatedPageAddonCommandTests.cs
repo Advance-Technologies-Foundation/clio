@@ -59,6 +59,74 @@ public sealed class CreateRelatedPageAddonCommandTests : BaseCommandTests<Create
 	}
 
 	[Test]
+	[Description("Without preview arguments the command sends no preview change, so the service keeps the current binding.")]
+	public void TryCreate_ShouldSendNoPreviewChange_WhenPreviewArgumentsAreOmitted() {
+		// Arrange
+		CreateRelatedPageAddonOptions options = PreviewOptions();
+
+		// Act
+		_command.TryCreate(options, out _);
+
+		// Assert
+		_captured.Preview.Should().BeNull(because: "null is the only value that means 'keep the current preview page'");
+	}
+
+	[TestCase("UsrOrderPreview", null, false)]
+	[TestCase(null, "dd000000-0000-0000-0000-00000000000d", false)]
+	[TestCase(null, null, true)]
+	[TestCase("", null, false)]
+	[TestCase(null, "", false)]
+	[Description("Forwards every passed preview argument, including a blank one, so the service can reject it.")]
+	public void TryCreate_ShouldForwardPreviewChange_WhenAnyPreviewArgumentIsPassed(string name, string uId, bool clear) {
+		// Arrange
+		CreateRelatedPageAddonOptions options = PreviewOptions();
+		options.PreviewPageSchemaName = name;
+		options.PreviewPageSchemaUId = uId;
+		options.ClearPreviewPage = clear;
+
+		// Act
+		_command.TryCreate(options, out _);
+
+		// Assert
+		_captured.Preview.Should().Be(new RelatedPagePreviewSpec(name, uId, clear),
+			because: "each CLI option maps to its own field of the preview change");
+	}
+
+	[Test]
+	[Description("Reports the preview page bound after the write in the response.")]
+	public void TryCreate_ShouldReportBoundPreviewPage_WhenServiceReturnsIt() {
+		// Arrange
+		_service.Create(Arg.Any<RelatedPageAddonRequest>()).Returns(new RelatedPageAddonResult(
+			"entity-uid", "package-uid", 1, "RelatedPage", PreviewPageSchemaUId: "preview-uid"));
+
+		// Act
+		_command.TryCreate(PreviewOptions(), out CreateRelatedPageAddonResponse response);
+
+		// Assert
+		response.PreviewPageSchemaUId.Should().Be("preview-uid", because: "the caller must see which preview page is bound");
+	}
+
+	[Test]
+	[Description("The scalar CLI rejects a preview change without a page option, because it would reset the page set.")]
+	public void TryCreate_ShouldFail_WhenOnlyClearPreviewPageIsPassed() {
+		// Arrange
+		CreateRelatedPageAddonOptions options = new() {
+			EntitySchemaName = "Case", PackageName = "Custom", ClearPreviewPage = true
+		};
+
+		// Act
+		bool success = _command.TryCreate(options, out CreateRelatedPageAddonResponse response);
+
+		// Assert
+		success.Should().BeFalse(because: "a write replaces the page set, and no page was given");
+		response.Error.Should().NotBeNullOrWhiteSpace(because: "the user needs to know that a page option is missing");
+		_service.DidNotReceive().Create(Arg.Any<RelatedPageAddonRequest>());
+	}
+
+	private static CreateRelatedPageAddonOptions PreviewOptions() =>
+		new() { EntitySchemaName = "Case", PackageName = "Custom", DefaultPage = "CaseFormPage" };
+
+	[Test]
 	[Description("Building specs from CLI scalar options with only a default page emits a single 'All employees' default entry (no auto-add fallback; the default serves adding too).")]
 	public void TryCreate_ShouldEmitSingleAllEmployeesDefault_WhenOnlyDefaultPageProvided() {
 		// Arrange
