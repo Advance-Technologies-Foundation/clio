@@ -2101,6 +2101,47 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 					because: "update-page returns a page summary only in the verify read-back, so the argument has no effect without it"));
 	}
 
+	[Test]
+	[Description("APD-21168: over the real stdio server, the four business-rule write contracts publish the keys every rule item must carry, name only on the update tools.")]
+	[AllureTag(ToolContractGetTool.ToolName)]
+	[AllureName("get-tool-contract publishes required business-rule item keys")]
+	[AllureDescription("Reads the contracts over stdio without saving any business rule.")]
+	public async Task GetToolContracts_Should_PublishRuleItemRequiredKeys_ForBusinessRuleWriteTools() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		string[] createKeys = ["caption", "condition", "actions"];
+		string[] updateKeys = ["caption", "condition", "actions", "name"];
+
+		// Act
+		ToolContractGetResponse response = await CallAsync(context.Session,
+			context.CancellationTokenSource.Token,
+			new Dictionary<string, object?> {
+				["tool-names"] = new[] {
+					CreateEntityBusinessRuleTool.BusinessRuleCreateToolName,
+					CreatePageBusinessRuleTool.BusinessRuleCreateToolName,
+					UpdateEntityBusinessRuleTool.ToolName,
+					UpdatePageBusinessRuleTool.ToolName
+				}
+			});
+
+		// Assert
+		AllureApi.Step("Assert each contract publishes the rule item keys", () => {
+			response.Success.Should().BeTrue(because: "all four business-rule write tools have curated contracts");
+			RulesItemRequired(response, CreateEntityBusinessRuleTool.BusinessRuleCreateToolName).Should()
+				.BeEquivalentTo(createKeys, because: "a create rule is refused without caption, condition and actions");
+			RulesItemRequired(response, CreatePageBusinessRuleTool.BusinessRuleCreateToolName).Should()
+				.BeEquivalentTo(createKeys, because: "a page create rule is refused without caption, condition and actions");
+			RulesItemRequired(response, UpdateEntityBusinessRuleTool.ToolName).Should()
+				.BeEquivalentTo(updateKeys, because: "an update also matches the stored rule by name");
+			RulesItemRequired(response, UpdatePageBusinessRuleTool.ToolName).Should()
+				.BeEquivalentTo(updateKeys, because: "a page update also matches the stored rule by name");
+		});
+	}
+
+	private static IReadOnlyList<string>? RulesItemRequired(ToolContractGetResponse response, string toolName) =>
+		response.Tools!.Single(tool => tool.Name == toolName)
+			.InputSchema.Properties.Single(field => field.Name == "rules").ItemRequired;
+
 	private static async Task<ToolContractGetResponse> CallAsync(
 		McpServerSession session,
 		CancellationToken cancellationToken,
