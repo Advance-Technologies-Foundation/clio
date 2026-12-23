@@ -46,6 +46,8 @@ public class ProcessParameterBindingWarningsTests {
 	private static string Descriptor(string elementsAndFlows, params string[] mappings) =>
 		$$"""{"name":"UsrProc",{{elementsAndFlows}},"mappings":[{{string.Join(",", mappings)}}]}""";
 
+	private static DescribedSignal NamedSignal(string name) => name is null ? null : new DescribedSignal { Name = name };
+
 	private static DescribeProcessResult TwoStartProcess(params DescribedParameter[] parameters) =>
 		new() {
 			Elements = [
@@ -302,13 +304,14 @@ public class ProcessParameterBindingWarningsTests {
 			because: "mergeFrom merges only signal starts on one object, so a Formula per branch is the remedy here");
 	}
 
-	[Test]
-	[Description("On the modify path a described signal start with no signal block is a named signal, which the server describes without one and refuses to merge, so two of them earn the Formula remedy only - not the merge the server would refuse.")]
-	public void ForOperations_ShouldRecommendOnlyAFormula_WhenTheSignalStartsAreNotRecordSignals() {
+	[TestCase(null)]
+	[TestCase("UsrRequestApproved")]
+	[Description("On the modify path a named signal start is described with the signal's name, or without a signal block by an older server. The server refuses to merge such starts, so two of them earn the Formula remedy only - not the merge the server would refuse.")]
+	public void ForOperations_ShouldRecommendOnlyAFormula_WhenTheSignalStartsAreNotRecordSignals(string signalName) {
 		// Arrange
 		DescribeProcessResult after = TwoStartProcess();
-		after.Elements[0].Signal = null;
-		after.Elements[1].Signal = null;
+		after.Elements[0].Signal = NamedSignal(signalName);
+		after.Elements[1].Signal = NamedSignal(signalName);
 
 		// Act
 		IReadOnlyList<string> warnings = ProcessParameterBindingWarnings.ForOperations($"[{AddMapping(ReadAName)}]",
@@ -321,12 +324,13 @@ public class ProcessParameterBindingWarningsTests {
 			because: "a start that is not on an object cannot be merged, so naming mergeFrom would send the caller to a refusal");
 	}
 
-	[Test]
+	[TestCase(null)]
+	[TestCase("UsrRequestApproved")]
 	[Description("One record signal start beside one named signal start is not a pair mergeFrom can merge: the named start is on no object, so the unreached warning names the Formula only. This is the graph where the named start's exclusion decides the count.")]
-	public void ForOperations_ShouldRecommendOnlyAFormula_WhenARecordSignalStartSitsBesideANamedOne() {
+	public void ForOperations_ShouldRecommendOnlyAFormula_WhenARecordSignalStartSitsBesideANamedOne(string signalName) {
 		// Arrange
 		DescribeProcessResult after = TwoStartProcess();
-		after.Elements[1].Signal = null;
+		after.Elements[1].Signal = NamedSignal(signalName);
 
 		// Act
 		IReadOnlyList<string> warnings = ProcessParameterBindingWarnings.ForOperations($"[{AddMapping(ReadAName)}]",

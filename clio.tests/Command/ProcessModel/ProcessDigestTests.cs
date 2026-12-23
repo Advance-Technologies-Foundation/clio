@@ -373,6 +373,28 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("A start that waits for a custom signal is listed in startSignals[] by the signal's name, without the entity and trigger only a record signal has.")]
+	public void BuildSummary_ShouldListACustomSignalStartByItsName() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Elements = [new DescribedElement {
+				Name = "RequestApproved", Type = "ProcessSchemaStartSignalEvent", BuildType = "signalstart",
+				Signal = new DescribedSignal { Name = "UsrRequestApproved" }
+			}],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary["startSignals"]!.ToJsonString().Should().Be(
+			"""[{"element":"RequestApproved","name":"UsrRequestApproved"}]""",
+			because: "an entry with an empty entity and trigger reads like a broken record signal and hides the name");
+	}
+
+	[Test]
 	[Description("A timer wait or a signal wait in the middle of a process is not a start: the summary lists neither in startTimers[] nor in startSignals[].")]
 	public void BuildSummary_ShouldNotListIntermediateWaits_AsStarts() {
 		// Arrange
