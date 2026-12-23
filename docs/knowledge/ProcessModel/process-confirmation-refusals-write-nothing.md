@@ -19,11 +19,11 @@ the operations are applied to the in-memory schema and before the save (`Process
 `ProcessModifyHandler`, `ProcessVersionSaveHandler`). Nothing is persisted when either is answered, and the answer
 names no saved schema. clio therefore records such an answer through
 `SiteResponseCapture.RecordRefusalThatLeftNothing` with `DataWriteDiagnostic.ConfirmationRequiredAdvice` (the
-same capture call `create-business-process` uses for a "nothing was left behind." / "nothing was saved." tail,
-with the left-nothing advice), and the three process write tools report `side-effect: none`. No
+same capture call `create-business-process` uses for an `outcome` of `refused` or `failed-rolled-back`, with the
+left-nothing advice), and the three process write tools report `side-effect: none`. No
 other process refusal carries an `errorCode` today. Modify and as-new-version report no `site-response` for any
-other refusal; create stays `unknown` unless the builder's own "nothing was left behind." / "nothing was saved."
-tail proves it (see [[a-process-refusal-proves-nothing-applied-only-by-the-builders-left-nothing-tail]]).
+other refusal; create stays `unknown` unless the builder's `outcome` proves it (see
+[[a-failed-process-build-proves-nothing-applied-only-by-its-outcome]]).
 
 
 The package's other write families (dynamic cases, stages) have pre-write codes of their own (`name-taken`,

@@ -441,9 +441,9 @@ The three process writes have a second proof, which replaces point 3: CrtProcess
 envelope, with a statement that the call left nothing on the site, and the answer names no saved schema. The
 statement is a refusal whose `errorCode` it gives only from a check that runs before the save
 (`signal-throw-confirmation-required`, `running-instances-confirmation-required`), or - for
-`create-business-process` - a refusal ending "nothing was left behind." (after a save attempt) or "nothing was
-saved." (before one), which the builder says only after it checked the site for the process. Points 1 and 2 still
-hold, and the answer must be to the request clio sent (`SiteResponseCapture.RecordRefusalThatLeftNothing`).
+`create-business-process` - an `outcome` of `refused` (no save was attempted) or `failed-rolled-back` (the save
+failed and the builder found no row of the process in the database). The text of the message proves nothing. Points
+1 and 2 still hold, and the answer must be to the request clio sent (`SiteResponseCapture.RecordRefusalThatLeftNothing`).
 `retry-advice` then says to ask the user and resend with the confirmation argument only after their yes, for a
 confirmation code, or to fix what the answer names, for the other statements.
 
@@ -453,7 +453,7 @@ confirmation code, or to fix what the answer names, for the other statements.
 | `create-page` | one save (template, catalog and hierarchy reads before it) | `none` when the save is refused without processing |
 | `odata-update` | one PATCH (`$metadata` reads before it) | `none` when the PATCH is refused without processing |
 | `odata-create`, per row | one POST per row, never replayed by clio (with `verify`: `$metadata` read before the first one when a row has no `Id`, its key type is not remembered and no read of it failed in the last five minutes, and a read-back GET by clio's `Id` after an unknown answer) | `none` (`record-created: false`) when the row is refused without processing or rejected while Creatio reads the body |
-| `create-business-process` | one BuildProcess (package and page reads before it; describe reads after it, only on success) | `none` when BuildProcess is refused without processing, refused with a confirmation `errorCode`, or refused with a "nothing was left behind." / "nothing was saved." tail |
+| `create-business-process` | one BuildProcess (package and page reads before it; describe reads after it, only on success) | `none` when BuildProcess is refused without processing, refused with a confirmation `errorCode`, or answered with the `outcome` `refused` or `failed-rolled-back` |
 | `modify-business-process`, `modify-business-process-as-new-version` | one ModifyProcess / ModifyProcessAsNewVersion (describe and page reads before it) | `none` when refused with a confirmation `errorCode`; any other refusal carries no `site-response` |
 | `delete-data-binding-db` | one binding delete | `none` when the delete is refused without processing |
 | `delete-pkg-remote` | one package delete, after read-only pre-flight reads | `none` when the delete is refused without processing or before the request was sent; `unknown` when no answer came back (timeout) |

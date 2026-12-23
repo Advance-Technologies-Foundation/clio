@@ -563,10 +563,10 @@ public sealed class PageUpdateToolTests {
 		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
 		IRuntimeEntitySchemaReader schemaReader = Substitute.For<IRuntimeEntitySchemaReader>();
 		if (objectColumnsReadable) {
-			schemaReader.GetByName("UsrTradeRequest").Returns(new RuntimeEntitySchemaResult(Guid.Empty, "UsrTradeRequest",
-				Guid.Empty, null, null, [ObjectColumn("UsrName"), ObjectColumn("UsrBid")]));
+			schemaReader.GetByName("UsrOrder").Returns(new RuntimeEntitySchemaResult(Guid.Empty, "UsrOrder",
+				Guid.Empty, null, null, [ObjectColumn("UsrName"), ObjectColumn("UsrAmount")]));
 		} else {
-			schemaReader.GetByName("UsrTradeRequest").Throws(new InvalidOperationException("schema is not available"));
+			schemaReader.GetByName("UsrOrder").Throws(new InvalidOperationException("schema is not available"));
 		}
 		_commandResolver.Resolve<IRuntimeEntitySchemaReader>(Arg.Any<EnvironmentOptions>()).Returns(schemaReader);
 		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
@@ -584,8 +584,8 @@ public sealed class PageUpdateToolTests {
 			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", broken),
 				because: "UsrGone has no row attribute, and UsrOld is no column of the object when its columns are known");
 		response.SavedListSettings.Replaced.Should().ContainSingle(because: "one owner, one list")
-			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrBid"]),
-				because: "the list showed PDS_UsrBid before the save and does not after it");
+			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrAmount"]),
+				because: "the list showed PDS_UsrAmount before the save and does not after it");
 	}
 
 	// The saved layout of a list that showed the name and the bid: one column with no row attribute, one built from an
@@ -593,7 +593,7 @@ public sealed class PageUpdateToolTests {
 	private const string SavedLayout = """
 		{"schema":{"viewConfigDiff":[{"operation":"merge","name":"DataTable","values":{"_designOptions":{"designSettings":{"columns":[
 			{"viewMetadata":{"code":"PDS_UsrName"},"modelMetadata":{"path":"UsrName"}},
-			{"viewMetadata":{"code":"PDS_UsrBid"},"modelMetadata":{"path":"UsrBid"}},
+			{"viewMetadata":{"code":"PDS_UsrAmount"},"modelMetadata":{"path":"UsrAmount"}},
 			{"viewMetadata":{"code":"UsrGone"}},
 			{"viewMetadata":{"code":"PDS_UsrOld"},"modelMetadata":{"path":"UsrOld"}}]}}}}]}}
 		""";
@@ -607,10 +607,10 @@ public sealed class PageUpdateToolTests {
 		+ "{\"type\":\"crt.DataGrid\",\"items\":\"$Items\",\"columns\":[" + columns + "]}}]/**SCHEMA_VIEW_CONFIG_DIFF*/, "
 		+ "viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"attributes\":"
 		+ "{\"Items\":{\"isCollection\":true,\"modelConfig\":{\"path\":\"PDS\"},\"viewModelConfig\":{\"attributes\":{"
-		+ "\"PDS_UsrName\":{\"modelConfig\":{\"path\":\"PDS.UsrName\"}},\"PDS_UsrBid\":{\"modelConfig\":{\"path\":\"PDS.UsrBid\"}}"
+		+ "\"PDS_UsrName\":{\"modelConfig\":{\"path\":\"PDS.UsrName\"}},\"PDS_UsrAmount\":{\"modelConfig\":{\"path\":\"PDS.UsrAmount\"}}"
 		+ "}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, "
 		+ "modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"dataSources\":"
-		+ "{\"PDS\":{\"type\":\"crt.EntityDataSource\",\"config\":{\"entitySchemaName\":\"UsrTradeRequest\"}}}}}]/**SCHEMA_MODEL_CONFIG_DIFF*/, "
+		+ "{\"PDS\":{\"type\":\"crt.EntityDataSource\",\"config\":{\"entitySchemaName\":\"UsrOrder\"}}}}}]/**SCHEMA_MODEL_CONFIG_DIFF*/, "
 		+ "handlers: /**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/, "
 		+ "converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, "
 		+ "validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
@@ -618,7 +618,7 @@ public sealed class PageUpdateToolTests {
 	// get-page reads a list with the name and the bid until the save lands, and with the name only after it.
 	private void ArrangeListPageThatTheSaveChanges() {
 		const string nameColumn = "{\"id\":\"1\",\"code\":\"PDS_UsrName\"}";
-		const string bidColumn = "{\"id\":\"2\",\"code\":\"PDS_UsrBid\"}";
+		const string amountColumn = "{\"id\":\"2\",\"code\":\"PDS_UsrAmount\"}";
 		bool saved = false;
 		_applicationClient.ExecutePostRequest(
 				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
@@ -635,7 +635,7 @@ public sealed class PageUpdateToolTests {
 		hierarchyClient.GetParentSchemas(Arg.Any<string>(), Arg.Any<string>()).Returns(_ => [
 			new PageDesignerHierarchySchema {
 				UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid", PackageName = "TestPkg",
-				SchemaVersion = 1, Body = ListPageBody(saved ? nameColumn : nameColumn + "," + bidColumn)
+				SchemaVersion = 1, Body = ListPageBody(saved ? nameColumn : nameColumn + "," + amountColumn)
 			}
 		]);
 		PageGetCommand getCommand = new(pageClient, Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>(),
