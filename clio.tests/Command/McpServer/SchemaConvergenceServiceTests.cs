@@ -40,6 +40,138 @@ public sealed class SchemaConvergenceServiceTests {
 		plan.Outcome.Should().Be(expected, because: "sync must not silently ignore or change an existing storage kind");
 	}
 
+	[TestCase("Trade request", "Used Car Trade Bids", SchemaConvergenceOutcome.Collision)]
+	[TestCase(" Used Car Trade Bids ", "Used Car Trade Bids", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[TestCase("Used Car Trade Bids", "Used Car Trade Bids", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[Category("Unit")]
+	[Description("APD-21115: a create of an existing schema with no columns and another en-US title is refused before any change instead of reporting already-satisfied and dropping the title; the same title stays a successful replay.")]
+	public void Classify_ShouldRefuseTitleChange_WhenCreatingAnExistingSchema(string requested, string stored,
+		SchemaConvergenceOutcome expected) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		FakeProperties(resolver, Properties() with {
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["en-US"] = stored }
+		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = requested }
+		});
+		// Assert
+		plan.Outcome.Should().Be(expected, because: "a create never renames an existing schema, so a new title must not pass silently");
+		if (expected == SchemaConvergenceOutcome.Collision) {
+			plan.Error.Should().Contain("set-entity-schema-properties", because: "the refusal names the tool that renames")
+				.And.Contain("changed nothing", because: "the caller must know the operation wrote nothing");
+		}
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: only en-US is compared, so a non-English title the site may have copied from the parent schema, or a culture the schema stores no title for, is not taken for a rename.")]
+	public void Classify_ShouldNotRefuse_WhenOnlyANonEnglishTitleDiffers() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		FakeProperties(resolver, Properties() with {
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+				["en-US"] = "Bids", ["uk-UA"] = "Базовий об'єкт"
+			}
+		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Bids", ["uk-UA"] = "Ставки", ["de-DE"] = "Gebote" }
+		});
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "a non-English title can be the parent's copy, so it proves nothing about a rename");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: when the read made only for the title check fails, the create still converges as before instead of failing.")]
+	public void Classify_ShouldSkipTitleCheck_WhenThePackageReadFails() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties());
+		properties.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(_ => throw new InvalidOperationException("read failed"));
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Trade request" }
+		});
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "the title check must not turn a replay that used to succeed into a failure");
+		plan.Warning.Should().Contain("read failed").And.Contain("set-entity-schema-properties",
+			because: "the caller must learn that the title was not compared and how to rename the schema");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: a transient network fault on the title read propagates, so sync-schemas retries the classify instead of dropping the title check.")]
+	public void Classify_ShouldRethrow_WhenTheTitleReadFailsTransiently() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties());
+		properties.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(_ => throw new TimeoutException("timed out"));
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		Action act = () => service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Trade request" }
+		});
+		// Assert
+		act.Should().Throw<TimeoutException>(
+			because: "the retry of the whole classify can still read the title and catch the rename");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: a failed read is not reduced to a title warning when the request also names is-db-view, because the storage kind must not go unchecked.")]
+	public void Classify_ShouldRethrow_WhenTheReadFailsAndDbViewIsRequestedWithATitle() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties());
+		properties.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(_ => throw new InvalidOperationException("read failed"));
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		Action act = () => service.Classify(EntityTarget() with {
+			IsDBView = true,
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Trade request" }
+		});
+		// Assert
+		act.Should().Throw<InvalidOperationException>(
+			because: "a plan with only a title warning would hide that the storage kind was never compared")
+			.WithMessage("read failed", because: "the caller needs the cause of the failed read");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: a replacement (extend-parent) may carry a title the site copied from its parent, so its title is not compared.")]
+	public void Classify_ShouldNotCompareTitle_ForReplacement() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", SchemaName)]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties() with {
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["en-US"] = "Parent title" }
+		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(ReplacementEntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "My title" }
+		});
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "a replacement's stored title may be the parent's, so comparing it would refuse correct calls");
+	}
+
 	[TestCase(null)]
 	[TestCase("BaseEntity")]
 	[Category("Unit")]
@@ -745,6 +877,11 @@ public sealed class SchemaConvergenceServiceTests {
 	private static SchemaConvergenceTarget LookupTarget(params CreateEntitySchemaColumnArgs[] requestedColumns) {
 		return new SchemaConvergenceTarget(
 			"dev", TargetPackage, SchemaName, "BaseLookup", IsLookup: true, ExtendParent: false, requestedColumns);
+	}
+
+	private static SchemaConvergenceTarget EntityTarget(params CreateEntitySchemaColumnArgs[] requestedColumns) {
+		return new SchemaConvergenceTarget(
+			"dev", TargetPackage, SchemaName, "BaseEntity", IsLookup: false, ExtendParent: false, requestedColumns);
 	}
 
 	private static SchemaConvergenceTarget ReplacementEntityTarget(params CreateEntitySchemaColumnArgs[] requestedColumns) {
