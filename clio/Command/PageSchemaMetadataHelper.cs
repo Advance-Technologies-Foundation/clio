@@ -956,18 +956,16 @@ namespace Clio.Command {
 		/// type. Zero rows is a normal answer, not an error; an error means the query was rejected, no answer arrived, or the reply carried no rows array, so a caller that must
 		/// not miss a duplicate treats it as a failed check.
 		/// </summary>
-		/// <param name="rowCount">The most rows to return; <see cref="AllRows"/> returns them all.</param>
 		internal static (JArray rows, string error) QuerySysSchemaRowsByNameAnyManager(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaName,
-			int rowCount,
 			params (string alias, string path)[] columns) {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup((ByNameFilterKey, BuildEqFilter("Name", 1, schemaName))),
 				[ColumnsKey] = BuildColumnSelection(columns),
-				[RowCountKey] = rowCount
+				[RowCountKey] = AllRows
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query, requireRowsArray: true);
 			if (transportError is not null)

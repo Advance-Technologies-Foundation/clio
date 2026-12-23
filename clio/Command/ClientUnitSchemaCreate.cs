@@ -208,7 +208,7 @@ namespace Clio.Command {
 		// the create must not save on an unknown answer.
 		private (string existingSchemas, string error) DescribeSchemasWithName(string schemaName) {
 			(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
-				_applicationClient, _serviceUrlBuilder, schemaName, PageSchemaMetadataHelper.AllRows,
+				_applicationClient, _serviceUrlBuilder, schemaName,
 				("UId", "UId"), ("Name", "Name"), ("ManagerName", "ManagerName"), ("ExtendParent", "ExtendParent"),
 				("PackageName", "SysPackage.Name"));
 			if (error is not null) {
@@ -232,7 +232,7 @@ namespace Clio.Command {
 		// Every row with the name, in any package, layer or manager type. A row with a blank UId still counts as a row.
 		private (List<string> uIds, string error) FindSchemaUIdsByName(string schemaName) {
 			(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
-				_applicationClient, _serviceUrlBuilder, schemaName, PageSchemaMetadataHelper.AllRows, ("UId", "UId"));
+				_applicationClient, _serviceUrlBuilder, schemaName, ("UId", "UId"));
 			if (error is not null) {
 				return (null, error);
 			}
