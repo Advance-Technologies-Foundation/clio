@@ -291,6 +291,7 @@ internal sealed class CommandHelpCatalog {
 			"get-classic-list-columns",
 			"get-classic-page-sources",
 			"list-entity-client-schemas",
+			"find-process-page-usages",
 			"download-configuration",
 			"externalLink",
 			"generate-process-model",
