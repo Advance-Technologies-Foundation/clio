@@ -491,6 +491,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="get-page-hierarchy"></a>
 <a id="page-hierarchy-get"></a>
 - [`get-page-hierarchy`](docs/commands/get-page-hierarchy.md) - Get the full Freedom UI page replacing-schema chain (root first) with each schema's raw body in one round-trip, `page-hierarchy-get`
+<a id="find-process-page-usages"></a>
+- [`find-process-page-usages`](docs/commands/find-process-page-usages.md) - Find the business processes and cases whose steps open a page or work with an object
 <a id="list-entity-client-schemas"></a>
 <a id="migration-unit-resolve"></a>
 - [`list-entity-client-schemas`](docs/commands/list-entity-client-schemas.md) - Resolve the Classic page-role graph (sections, edit pages, mini pages) of an entity, `migration-unit-resolve`

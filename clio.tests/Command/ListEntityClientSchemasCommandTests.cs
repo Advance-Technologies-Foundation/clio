@@ -300,6 +300,8 @@ internal class ListEntityClientSchemasCommandTests : BaseCommandTests<ListEntity
 			.ContainSingle(because: "one SysModuleEdit row should produce one edit page").Which;
 		editPage.TypeColumnValue.Should().Be(TypeValueGuid,
 			because: "the raw type GUID is preserved alongside the resolved display name");
+		editPage.TypeColumnUId.Should().Be(TypeColumnUId,
+			because: "a caller that creates the same page setting needs the column the value belongs to");
 		editPage.TypeColumnDisplayValue.Should().Be("Task",
 			because: "the command batch-resolves the Type GUID to its caption through the shared resolver, without a separate read");
 	}
@@ -354,6 +356,7 @@ internal class ListEntityClientSchemasCommandTests : BaseCommandTests<ListEntity
 		result.Should().BeTrue(because: "a non-typed entity resolves normally");
 		response.EditPages.Single().TypeColumnDisplayValue.Should().BeNull(
 			because: "a default (non-per-type) page has no type to name");
+		response.EditPages.Single().TypeColumnUId.Should().BeNull(because: "an untyped object has no type column");
 		_runtimeEntitySchemaReader.DidNotReceive().GetByName(Arg.Any<string>());
 		_lookupDisplayValueResolver.DidNotReceive().ResolveMany(
 			Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<RemoteCommandOptions>());

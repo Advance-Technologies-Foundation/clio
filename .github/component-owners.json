@@ -352,7 +352,11 @@
         "clio/Command/McpServer/Tools/WebServiceTools.cs",
         "clio/Command/WebServiceDesigner/",
         "clio/Command/McpServer/Tools/SubAgentTools.cs",
-        "clio/Command/SubAgentDesigner/"
+        "clio/Command/SubAgentDesigner/",
+        "clio/Command/FindProcessPageUsagesCommand.cs",
+        "clio/Command/ProcessPageUsages/",
+        "clio/Command/ProcessMetadataScan.cs",
+        "clio/Command/McpServer/Tools/FindProcessPageUsagesTool.cs"
       ]
     },
     {
