@@ -114,6 +114,15 @@ public class RightManagementServiceClientTests {
 
 	// ---- Read: projection and priority order ----
 
+	// The switches a call that changes none of them sends.
+	private static ObjectPermissionSwitches SwitchesOf(ObjectRightsInfo info) =>
+		new(info.AdministratedByOperations, info.AdministratedByColumns ?? false, info.AdministratedByRecords);
+
+	private ObjectPermissionSwitches SavedSwitches() => new(
+		SavedObject().GetProperty("administratedByOperations").GetBoolean(),
+		SavedObject().GetProperty("administratedByColumns").GetBoolean(),
+		SavedObject().GetProperty("administratedByRecords").GetBoolean());
+
 	[Test]
 	[Description("GetObjectRights projects every wire field onto RoleOperationRights — canAppend->CanCreate, the grantee id and name, the position — and the switch.")]
 	public void GetObjectRights_ShouldProjectEveryField_WhenRowsHaveDistinctFlags() {
@@ -249,7 +258,7 @@ public class RightManagementServiceClientTests {
 
 		// Act
 		ObjectRightsInfo info = Read();
-		string error = _client.Save(info.Snapshot, info.State, new CreatioRequestOptions()).Error;
+		string error = _client.Save(info.Snapshot, SwitchesOf(info), info.State, new CreatioRequestOptions()).Error;
 
 		// Assert
 		info.ReadError.Should().BeNull(because: "the second candidate answered");
@@ -397,7 +406,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsInfo read = Read();
 
 		// Act
-		_client.Save(read.Snapshot, read.State, new CreatioRequestOptions { MaxAttempts = 3 });
+		_client.Save(read.Snapshot, SwitchesOf(read), read.State, new CreatioRequestOptions { MaxAttempts = 3 });
 
 		// Assert
 		_applicationClient.Received(1).ExecutePostRequest(SaveUrl, Arg.Any<string>(), Arg.Any<int>(), 1, Arg.Any<int>());
@@ -434,7 +443,7 @@ public class RightManagementServiceClientTests {
 
 		// Act
 		ObjectRightsInfo info = Read();
-		ObjectRightsSaveResult save = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+		ObjectRightsSaveResult save = _client.Save(read.Snapshot, SwitchesOf(read), read.State, new CreatioRequestOptions());
 
 		// Assert
 		info.ReadError.Should().NotBeNull(because: "a service failure is reported on the object it happened to");
@@ -496,7 +505,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		string error = _client.Save(read.Snapshot, after, new CreatioRequestOptions()).Error;
+		string error = _client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().BeNull(because: "the service acknowledged the save");
@@ -526,7 +535,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		_client.Save(read.Snapshot, after, new CreatioRequestOptions());
+		_client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions());
 
 		// Assert
 		JsonElement added = SavedRows().Single(row => IsRowOf(row, Grantee));
@@ -549,7 +558,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, new[] { read.Roles[0] with { CanEdit = true } });
 
 		// Act
-		_client.Save(read.Snapshot, after, new CreatioRequestOptions());
+		_client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions());
 
 		// Assert
 		SavedRows().Should().Contain(row => IsRowOf(row, Employees), because: "the writer never removes a row");
@@ -564,7 +573,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, read.Roles);
 
 		// Act
-		_client.Save(read.Snapshot, after, new CreatioRequestOptions());
+		_client.Save(read.Snapshot, SwitchesOf(read) with { Operations = true }, after, new CreatioRequestOptions());
 
 		// Assert
 		SavedObject().GetProperty("administratedByOperations").GetBoolean().Should().BeTrue(
@@ -582,7 +591,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(false, new[] { read.Roles[0] with { CanRead = false } });
 
 		// Act
-		_client.Save(read.Snapshot, after, new CreatioRequestOptions());
+		_client.Save(read.Snapshot, SwitchesOf(read) with { Operations = false }, after, new CreatioRequestOptions());
 
 		// Assert
 		SavedObject().GetProperty("administratedByOperations").GetBoolean().Should().BeFalse(
@@ -599,7 +608,7 @@ public class RightManagementServiceClientTests {
 		Post(SaveUrl).Returns("{\"success\":false,\"errorInfo\":{\"message\":\"no rights to save\"}}");
 
 		// Act
-		string error = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions()).Error;
+		string error = _client.Save(read.Snapshot, SwitchesOf(read), read.State, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().Contain("no rights to save", because: "a failed save is reported with the service's reason");
@@ -624,7 +633,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsInfo read = client.GetObjectRights("UsrFoo", new CreatioRequestOptions());
 
 		// Act
-		ObjectRightsSaveResult save = client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+		ObjectRightsSaveResult save = client.Save(read.Snapshot, SwitchesOf(read), read.State, new CreatioRequestOptions());
 
 		// Assert
 		save.Error.Should().NotBeNullOrWhiteSpace(because: "the save did not succeed");
@@ -645,7 +654,7 @@ public class RightManagementServiceClientTests {
 		Post(SaveUrl).Returns(answer);
 
 		// Act
-		ObjectRightsSaveResult save = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+		ObjectRightsSaveResult save = _client.Save(read.Snapshot, SwitchesOf(read), read.State, new CreatioRequestOptions());
 
 		// Assert
 		save.Error.Should().NotBeNullOrWhiteSpace(because: "a failed save must never look like a successful one");
@@ -663,7 +672,7 @@ public class RightManagementServiceClientTests {
 		Post(GetUrl).Returns(failure);
 
 		// Act
-		string saveError = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions()).Error;
+		string saveError = _client.Save(read.Snapshot, SwitchesOf(read), read.State, new CreatioRequestOptions()).Error;
 		ObjectRightsInfo reread = Read();
 
 		// Assert
@@ -680,7 +689,7 @@ public class RightManagementServiceClientTests {
 		string before = read.Snapshot.Node.ToJsonString();
 
 		// Act
-		_client.Save(read.Snapshot, new ObjectRightsState(false, new[] { read.Roles[0] with { CanRead = false } }),
+		_client.Save(read.Snapshot, SwitchesOf(read), new ObjectRightsState(false, new[] { read.Roles[0] with { CanRead = false } }),
 			new CreatioRequestOptions());
 
 		// Assert
@@ -703,7 +712,7 @@ public class RightManagementServiceClientTests {
 			.ToArray());
 
 		// Act
-		string error = _client.Save(read.Snapshot, after, new CreatioRequestOptions()).Error;
+		string error = _client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().BeNull(because: "the service acknowledged the save");
@@ -732,7 +741,7 @@ public class RightManagementServiceClientTests {
 			.ToArray());
 
 		// Act
-		string error = _client.Save(read.Snapshot, after, new CreatioRequestOptions()).Error;
+		string error = _client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().BeNull(because: "the only changed row has one candidate");
@@ -757,7 +766,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		_client.Save(read.Snapshot, after, new CreatioRequestOptions());
+		_client.Save(read.Snapshot, SwitchesOf(read) with { Operations = true }, after, new CreatioRequestOptions());
 
 		// Assert
 		SavedRows().Should().HaveCount(3, because: "both planned rows are added next to the stale one");
@@ -788,7 +797,7 @@ public class RightManagementServiceClientTests {
 			.ToArray());
 
 		// Act
-		string error = _client.Save(read.Snapshot, after, new CreatioRequestOptions()).Error;
+		string error = _client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().BeNull(because: "the row is found again by its projected position");
@@ -811,7 +820,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, new[] { read.Roles[0], read.Roles[1] with { CanEdit = true } });
 
 		// Act
-		_client.Save(read.Snapshot, after, new CreatioRequestOptions());
+		_client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions());
 
 		// Assert
 		JsonElement unchanged = SavedRows().Single(row => IsRowOf(row, Employees));
@@ -834,7 +843,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		string error = _client.Save(read.Snapshot, after, new CreatioRequestOptions()).Error;
+		string error = _client.Save(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().Contain("ambiguous", because: "the writer does not guess which row a change belongs to");
@@ -935,7 +944,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		string error = _client.SaveRowLayout(read.Snapshot, after, new CreatioRequestOptions()).Error;
+		string error = _client.SaveRowLayout(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions()).Error;
 
 		// Assert
 		error.Should().BeNull(because: "the service acknowledged the save");
@@ -971,7 +980,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		_client.SaveRowLayout(read.Snapshot, after, new CreatioRequestOptions());
+		_client.SaveRowLayout(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions());
 
 		// Assert
 		SavedRows().Select(row => row.GetProperty("id").GetString()).Should().Equal(new[] { "r2", "r0", "r1" },
@@ -987,7 +996,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, new[] { read.Roles[0] with { CanDelete = false } });
 
 		// Act
-		ObjectRightsSaveResult result = _client.SaveRowLayout(read.Snapshot, after, new CreatioRequestOptions());
+		ObjectRightsSaveResult result = _client.SaveRowLayout(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions());
 
 		// Assert
 		result.Succeeded.Should().BeFalse(because: "the plan does not match the rows read");
@@ -1006,8 +1015,8 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
-			new RoleOperationRights[] { null, read.Roles[0] }, new CreatioRequestOptions());
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, SwitchesOf(read) with { Operations = true },
+			after, new RoleOperationRights[] { null, read.Roles[0] }, new CreatioRequestOptions());
 
 		// Assert
 		result.Succeeded.Should().BeTrue(because: "the service acknowledged the save");
@@ -1041,7 +1050,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, SwitchesOf(read), after,
 			new[] { read.Roles[0], read.Roles[1] }, new CreatioRequestOptions());
 
 		// Assert
@@ -1068,7 +1077,7 @@ public class RightManagementServiceClientTests {
 		});
 
 		// Act
-		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, SwitchesOf(read), after,
 			new RoleOperationRights[] { null, read.Roles[0] }, new CreatioRequestOptions());
 
 		// Assert
@@ -1088,7 +1097,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, new[] { read.Roles[0] with { CanDelete = false } });
 
 		// Act
-		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, SwitchesOf(read), after,
 			new[] { read.Roles[0] with { CanRead = false } }, new CreatioRequestOptions());
 
 		// Assert
@@ -1105,11 +1114,33 @@ public class RightManagementServiceClientTests {
 		Post(SaveUrl).Returns("{\"success\":false,\"errorInfo\":{\"message\":\"Access denied\"}}");
 
 		// Act
-		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot,
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, SwitchesOf(read),
 			new ObjectRightsState(true, new[] { read.Roles[0] }), new[] { read.Roles[0] }, new CreatioRequestOptions());
 
 		// Assert
 		result.Error.Should().Contain("Access denied", because: "an in-band refusal fails the save");
+	}
+
+	[Test]
+	[Description("Every operation save sends the three switches it is given, not those in the object as it was read: the platform applies each one.")]
+	public void OperationSaves_ShouldSendTheGivenSwitches_WhenTheReadListsOthers(
+		[Values("rows", "layout", "list")] string save, [Values] bool operations, [Values] bool columns, [Values] bool records) {
+		// Arrange
+		GetReturns(ObjectWithRows(!operations, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		ObjectPermissionSwitches switches = new(operations, columns, records);
+		CreatioRequestOptions options = new();
+
+		// Act
+		ObjectRightsSaveResult result = save switch {
+			"rows" => _client.Save(read.Snapshot, switches, read.State, options),
+			"layout" => _client.SaveRowLayout(read.Snapshot, switches, read.State, options),
+			_ => _client.SaveRows(read.Snapshot, switches, read.State, read.Roles, options)
+		};
+
+		// Assert
+		result.Succeeded.Should().BeTrue(because: "the service acknowledged the save");
+		SavedSwitches().Should().Be(switches, because: "a switch sent back as read could turn permissions on or off");
 	}
 
 	[Test]
@@ -1123,8 +1154,8 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, new[] { read.Roles[1] with { Position = 0 }, read.Roles[0] with { Position = 1 } });
 
 		// Act
-		_client.SaveRowLayout(read.Snapshot, after, new CreatioRequestOptions());
-		_client.SaveRowLayout(read.Snapshot, new ObjectRightsState(true, new[] { read.Roles[0] }), new CreatioRequestOptions());
+		_client.SaveRowLayout(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions());
+		_client.SaveRowLayout(read.Snapshot, SwitchesOf(read), new ObjectRightsState(true, new[] { read.Roles[0] }), new CreatioRequestOptions());
 
 		// Assert
 		SavedRows().Select(row => row.GetProperty("id").GetString()).Should().Equal(new[] { "r0" },
@@ -1142,7 +1173,7 @@ public class RightManagementServiceClientTests {
 		ObjectRightsState after = new(true, new[] { read.Roles[1] with { Position = 0 }, read.Roles[0] with { Position = 1 } });
 
 		// Act
-		_client.SaveRowLayout(read.Snapshot, after, new CreatioRequestOptions { MaxAttempts = 3 });
+		_client.SaveRowLayout(read.Snapshot, SwitchesOf(read), after, new CreatioRequestOptions { MaxAttempts = 3 });
 
 		// Assert
 		_applicationClient.Received(1).ExecutePostRequest(SaveUrl, Arg.Any<string>(), Arg.Any<int>(), 1, Arg.Any<int>());
@@ -1202,7 +1233,7 @@ public class RightManagementServiceClientTests {
 		CreatioRequestOptions options = new() { Deadline = SteppedDeadline(TimeSpan.FromSeconds(10), 10) };
 
 		// Act
-		ObjectRightsSaveResult save = _client.Save(read.Snapshot, read.State, options);
+		ObjectRightsSaveResult save = _client.Save(read.Snapshot, SwitchesOf(read), read.State, options);
 
 		// Assert
 		save.Succeeded.Should().BeFalse(because: "the save was not sent");
