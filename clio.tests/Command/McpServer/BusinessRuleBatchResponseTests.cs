@@ -34,7 +34,7 @@ public sealed class BusinessRuleBatchResponseTests {
 	}
 
 	[Test]
-	[Description("APD-21125 (D&M rehearsal PB-23): unverified counts only the failed rules a save may have kept, and "
+	[Description("APD-21125: unverified counts only the failed rules a save may have kept, and "
 		+ "follows failed at the head of the answer, where a host that reads only the head of a long answer finds it.")]
 	public void From_Should_Count_Unverified_Rules_Right_After_Failed() {
 		// Arrange
@@ -71,11 +71,11 @@ public sealed class BusinessRuleBatchResponseTests {
 	}
 
 	[Test]
-	[Description("APD-21125: the D&M answer, one rule refused for its caption, says no rule may be on the site.")]
+	[Description("APD-21125: the rehearsal answer, one rule refused for its caption, says no rule may be on the site.")]
 	public void From_Should_Answer_Zero_Unverified_When_The_Only_Rule_Was_Refused_Before_The_Save() {
 		// Act
 		string json = JsonSerializer.Serialize(BusinessRuleBatchResponse.From(
-			[new BusinessRuleBatchItemResult("", false, null, "rule.caption is required.")], "create", "UsrTradeRequest"));
+			[new BusinessRuleBatchItemResult("", false, null, "rule.caption is required.")], "create", "UsrOrder"));
 
 		// Assert
 		json.Should().StartWith("{\"succeeded\":0,\"failed\":1,\"unverified\":0,",

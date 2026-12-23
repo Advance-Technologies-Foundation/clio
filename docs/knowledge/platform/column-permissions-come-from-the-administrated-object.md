@@ -10,7 +10,7 @@ applies-to:
 date: 2026-11-17
 ---
 
-**What is true** — measured on Creatio (stand brightwater, object `UsrHoliday`, 2026-11-17) against STORAGE:
+**What is true** — measured on a Creatio test site (object `UsrHoliday`, 2026-11-17) against STORAGE:
 
 - **Storage** is the view `VwSysEntitySchemaColumnRight`: `Id`, `SubjectSchemaUId`, `SubjectColumnUId`,
   `SysAdminUnit` (→ `VwSysAdminUnit`), `RightLevel` (→ the `SysEntitySchemaColRightLevel` lookup; read its `Value`

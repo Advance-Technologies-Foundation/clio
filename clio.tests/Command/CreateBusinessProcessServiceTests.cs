@@ -182,7 +182,7 @@ public sealed class CreateBusinessProcessServiceTests {
 	}
 
 	private const string ExpandedConditionRefusal =
-		"The condition on the flow from 'ReadTradeRequest' to 'RestoreCarDetails', after expanding its parameter names "
+		"The condition on the flow from 'ReadOrder' to 'RestoreOrderDetails', after expanding its parameter names "
 		+ "is 2244 characters long, over the 2048 allowed for stored process text. Nothing was saved.";
 
 	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"outcome\":\"refused\",\"errorMessage\":\"" + ExpandedConditionRefusal + "\"}}",

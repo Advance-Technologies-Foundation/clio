@@ -15,7 +15,7 @@ namespace Clio.Command.ProcessModel;
 /// referenced into its session (spec/eng-95891-formula-expressions/eng-95891-formula-expressions-engine-reference.md
 /// §2.3). Any other name, a .NET type such as <c>TimeZoneInfo</c> or <c>DayOfWeek</c> included, comes back as
 /// <c>Formula value error: Parameter "X" not found</c>, which reads as a missing process parameter and names
-/// neither the names that work nor what to write instead (D&amp;M rehearsal, 20 Dec 2026, APD-21134).</para>
+/// neither the names that work nor what to write instead (a rehearsal, 20 Dec 2026, APD-21134).</para>
 /// <para>This only adds text after that verdict. It never decides whether a formula is valid, so it cannot
 /// disagree with the platform; a message without the platform's sentence comes back unchanged.</para>
 /// </remarks>
