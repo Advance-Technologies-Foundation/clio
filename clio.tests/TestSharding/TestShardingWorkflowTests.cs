@@ -125,30 +125,28 @@ internal sealed class TestShardingWorkflowTests {
 			because: "the stable gate must fail for change detection or any relevant prerequisite without failing irrelevant changes");
 	}
 
-	/// <summary>Checks that queued or cancelled macOS runners cannot hold up the required PR check.</summary>
 	[Test]
-	[Description("PRs run the same Unix tests independently on macOS while pushes gate both platforms.")]
-	public void BuildWorkflow_ShouldKeepMacOsOutsideUnitGate_WhenPullRequestRuns() {
+	[Description("The Ubuntu job gates Unix file-mode checks for pulls and pushes, and macOS verification runs locally.")]
+	public void BuildWorkflow_ShouldUseOnlyUbuntuForUnixFileModeTests() {
 		// Arrange
 		Dictionary<object, object> jobs = ReadJobs();
-		Dictionary<object, object> required = GetMap(jobs, "unix-file-mode-tests");
-		Dictionary<object, object> advisory = GetMap(jobs, "macos-file-mode-tests");
+		Dictionary<object, object> unixJob = GetMap(jobs, "unix-file-mode-tests");
 
 		// Act
-		Dictionary<object, object> matrix = GetMap(GetMap(required, "strategy"), "matrix");
-		List<object> dependencies = (List<object>)GetMap(jobs, "unit-tests")["needs"];
+		IEnumerable<object> runners = jobs.Values.OfType<Dictionary<object, object>>()
+			.Where(job => job.ContainsKey("runs-on"))
+			.Select(job => job["runs-on"]);
+		Dictionary<object, object> testStep = GetSteps(unixJob).Single(step => step.ContainsKey("run"));
 
 		// Assert
-		matrix["os"].Should().Be(
-			"""${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}""",
-			because: "only pushes should wait for both runners");
-		dependencies.Should().Contain("unix-file-mode-tests", because: "Ubuntu failures must block merging")
-			.And.NotContain("macos-file-mode-tests", because: "macOS runner shortages must not block merging");
-		advisory["runs-on"].Should().Be("macos-latest", because: "Darwin needs its own file-mode coverage");
-		advisory["if"].Should().Be("github.event_name == 'pull_request' && " +
-			"(needs.changes.outputs.clio-src == 'true' || needs.changes.outputs.tests == 'true')",
-			because: "the separate job should run only on relevant PRs");
-		GetSteps(advisory).Should().Equal(GetSteps(required), because: "both platforms must share the same steps");
+		unixJob["runs-on"].Should().Be("ubuntu-latest",
+			because: "the required file-mode check must run on Ubuntu");
+		unixJob.Should().NotContainKey("strategy",
+			because: "pushes and pull requests should use the same single Ubuntu runner");
+		runners.Should().NotContain(runner => runner.ToString()!.Contains("macos", StringComparison.OrdinalIgnoreCase),
+			because: "the Build workflow should not queue hosted macOS runners");
+		testStep["run"].Should().Be("bash .github/scripts/test-unix-file-mode.sh",
+			because: "the same suite and execution checks must run locally on macOS and in Ubuntu CI");
 	}
 
 	[Test]
