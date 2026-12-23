@@ -435,7 +435,9 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 				because: $"a create must not collide with its own columns: {FormatPayload(repeated)}"));
 		AllureApi.Step("Verify the other type is refused", () => {
 			JsonElement result = retyped.GetProperty("results")[0];
-			result.GetProperty("outcome").GetString().Should().Be("collision",
+			result.TryGetProperty("outcome", out JsonElement outcome).Should().BeTrue(
+				because: $"a refused create names its outcome, and only a failed operation has none: {FormatPayload(retyped)}");
+			outcome.GetString().Should().Be("collision",
 				because: $"a create never changes the type of an existing column: {FormatPayload(retyped)}");
 			result.GetProperty("error").GetString().Should().Contain("'UsrAmount' exists as 'Integer' but was requested as 'Text'",
 				because: "the caller needs both types to decide");

@@ -132,6 +132,28 @@ public sealed class SchemaConvergenceServiceTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("APD-21115: a failed read is not reduced to a title warning when the request also names is-db-view, because the storage kind must not go unchecked.")]
+	public void Classify_ShouldRethrow_WhenTheReadFailsAndDbViewIsRequestedWithATitle() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties());
+		properties.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(_ => throw new InvalidOperationException("read failed"));
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		Action act = () => service.Classify(EntityTarget() with {
+			IsDBView = true,
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Trade request" }
+		});
+		// Assert
+		act.Should().Throw<InvalidOperationException>(
+			because: "a plan with only a title warning would hide that the storage kind was never compared")
+			.WithMessage("read failed", because: "the caller needs the cause of the failed read");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("APD-21115: a replacement (extend-parent) may carry a title the site copied from its parent, so its title is not compared.")]
 	public void Classify_ShouldNotCompareTitle_ForReplacement() {
 		// Arrange
