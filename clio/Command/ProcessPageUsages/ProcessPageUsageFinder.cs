@@ -564,7 +564,10 @@ public sealed class ProcessPageUsageFinder(
 			if (gaps.Count > 0) {
 				return $"{found} This does not cover every process and case: {string.Join("; ", gaps)}.";
 			}
-			return usages > 0 ? $"{found} Every process and case was read." : "No matching step in any process or case.";
+			// Rows that record rights on SysSchema hide are not listed either, so the search cannot count them.
+			return usages > 0
+				? $"{found} Every process and case the user can see was read."
+				: "No matching step in any process or case the user can see.";
 		}
 
 		private List<string> Notices(List<ProcessPageUsage> usages) {

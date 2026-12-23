@@ -50,7 +50,8 @@ public sealed class FindProcessPageUsagesTool(
 		+ "has-result-branches; match=possible marks a page or object taken from a formula. "
 		+ "One call scans for up to 45 seconds: while complete is false, call again with the same "
 		+ "arguments and continue-from. Never conclude that nothing uses the page until complete is true and "
-		+ "unreadable-count is 0 in every reply. Reads only.")]
+		+ "unreadable-count is 0 in every reply. Schemas hidden from the user by record rights on SysSchema are missed "
+		+ "without a notice. Reads only.")]
 	public ProcessPageUsageResult Find(
 		[Description("environment-name (required) and at least one of page-names, object-names, element-types; continue-from.")]
 		[Required]

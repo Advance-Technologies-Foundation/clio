@@ -32,4 +32,8 @@ unknown and adds a notice, rather than losing a scan that may have taken minutes
 Rejected:
 - a cache like the Sub-agent callers': its checksum read saves nothing on the first search, which is the usual one;
 - a bare offset as `continue-from`: it skips or repeats schemas when the list changes;
-- a cliogate endpoint: DataService already reads everything needed.
+- a cliogate endpoint: the default platform configuration restricts `SysSchema` and `SysPackage` for DataService writes,
+  not reads, and `CanManageSolution` passes the read restriction. The endpoint would have to require that same operation,
+  so it opens the search to nobody new, and it needs a new cliogate on every site. Accepted limit: rows that record
+  rights on `SysSchema` hide are missing without a notice, so the texts speak of what the user can see. If that or the
+  speed on a large site becomes a real problem, move the whole shared scan, not this command alone.

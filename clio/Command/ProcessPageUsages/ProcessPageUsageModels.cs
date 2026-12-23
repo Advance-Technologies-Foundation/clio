@@ -38,7 +38,7 @@ public sealed record ProcessPageUsageRequest(
 /// </param>
 /// <param name="ContinueFrom">Send it back as <c>continue-from</c> to search the rest; absent when complete.</param>
 /// <param name="SchemasSearched">Processes and cases this call covered, the unreadable ones included.</param>
-/// <param name="SchemasTotal">Processes and cases on the site, every version counted.</param>
+/// <param name="SchemasTotal">Processes and cases the user can see, every version counted.</param>
 /// <param name="Usages">The process and case versions with a matching step.</param>
 /// <param name="UnreadableCount">How many schemas of this call could not be read, so may have such a step too.</param>
 /// <param name="UnreadableSchemas">The schemas that could not be read.</param>

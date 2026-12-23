@@ -222,7 +222,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult result = _sut.Find(ByPage());
 
 		// Assert
-		result.Summary.Should().Be("No matching step in any process or case.", because: "nothing was left out");
+		result.Summary.Should().Be("No matching step in any process or case the user can see.", because: "nothing was left out");
 		result.Usages.Should().BeEmpty(because: "no step opens the page");
 		result.ContinueFrom.Should().BeNull(because: "there is nothing left to search");
 	}

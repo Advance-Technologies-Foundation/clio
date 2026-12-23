@@ -11,7 +11,8 @@ Jira: ENG-94586 (analysis). Task T1 of its plan; the implementation has no ticke
   container, page, page UI type, object, record type, whether a branch depends on the step's result. For the whole
   reply: `complete`, the unreadable schemas, `continue-from`, a `summary` in words and `notices`.
 - Main rule: the reply never reads as "nothing uses this page" while the scan is incomplete, a schema is unreadable, or
-  a page or object name is unknown.
+  a page or object name is unknown. It speaks of the schemas the user can see: rows hidden by record rights on
+  `SysSchema` cannot be detected, which the help and the tool description say.
 - Also: `list-entity-client-schemas` returns `typeColumnUId` for each edit page, so a caller can recreate a page setting
   of a typed object.
 - Out of scope: changing any process; pages opened by scripts, formulas, email templates and custom user tasks (named

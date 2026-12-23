@@ -75,7 +75,7 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
 ```json
 {
   "success": true,
-  "summary": "1 process or case version(s) with a matching step. Every process and case was read.",
+  "summary": "1 process or case version(s) with a matching step. Every process and case the user can see was read.",
   "complete": true,
   "schemas-searched": 192,
   "schemas-total": 192,
@@ -124,6 +124,10 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
 
 **Nothing uses the page only when `complete` is `true` and `unreadable-count` is `0`** in every reply of the
 search. The `summary` says so in words.
+
+The search covers the schemas the user of the environment can see. If the site limits record rights on `SysSchema`,
+the hidden processes and cases are missing from the search and from `schemas-total`, and the command cannot tell. On
+such a site, run it as a user who sees all of them.
 
 A page opened by a script, a formula, an email template or a custom user task is not found. Perform task,
 Send email and Call steps, which open the pages of the Activity object, are not listed.
