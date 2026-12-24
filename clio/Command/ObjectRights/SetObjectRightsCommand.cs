@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using CommandLine;
 
@@ -181,6 +182,7 @@ public sealed class ObjectRightsWriteGate(System.Threading.CancellationToken can
 public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	private readonly IObjectRightsReader _reader;
+	private readonly IRuntimeEntitySchemaReader _runtimeSchemaReader;
 	private readonly IObjectRightsWriter _writer;
 	private readonly IObjectRightsPlanner _planner;
 	private readonly IGranteeLookup _granteeLookup;
@@ -194,16 +196,18 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	/// <summary>Creates the command.</summary>
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
-		Justification = "The command composes independent DI collaborators (reader, writer, planner, grantee lookup, "
-			+ "read-back verifier, package binder, unbound-role finder, write lease, switch store, console, logger); "
-			+ "grouping them into a parameter object "
+		Justification = "The command composes independent DI collaborators (reader, runtime schema reader, writer, "
+			+ "planner, grantee lookup, read-back verifier, package binder, unbound-role finder, write lease, switch "
+			+ "store, console, logger); grouping them into a parameter object "
 			+ "would hide the injected contract without changing behaviour.")]
-	public SetObjectRightsCommand(IObjectRightsReader reader, IObjectRightsWriter writer, IObjectRightsPlanner planner,
-		IGranteeLookup granteeLookup, IObjectRightsReadBackVerifier readBackVerifier, IObjectRightsPackageBinder binder,
+	public SetObjectRightsCommand(IObjectRightsReader reader, IRuntimeEntitySchemaReader runtimeSchemaReader,
+		IObjectRightsWriter writer, IObjectRightsPlanner planner, IGranteeLookup granteeLookup,
+		IObjectRightsReadBackVerifier readBackVerifier, IObjectRightsPackageBinder binder,
 		IUnboundRoleFinder unboundRoles, IAdministratedObjectWriteLease lease,
 		IOperationPermissionsSwitchStore switchStore, IInteractiveConsole console,
 		ILogger logger) {
 		_reader = reader;
+		_runtimeSchemaReader = runtimeSchemaReader;
 		_writer = writer;
 		_planner = planner;
 		_granteeLookup = granteeLookup;
@@ -233,9 +237,13 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			}
 			request = request with { GranteeName = granteeName };
 		}
-		if (!TryReadObject(named, requestOptions, out string schemaName, out ObjectRightsInfo before)) {
+		if (!TryReadObject(named, requestOptions, out string schemaName, out ObjectRightsInfo listed)
+			|| !ObjectRightsCommandInput.TryReadAsRunning(_runtimeSchemaReader, schemaName,
+				ObjectRightsSupport.FormatObject(schemaName, listed.Caption), listed, requestOptions, _logger,
+				out ObjectRightsInfo before)) {
 			return 1;
 		}
+		string listedOtherwise = ObjectRightsCommandInput.DescribeListedOtherwise(listed, before);
 		ObjectRightsPlan plan = _planner.Plan(before.State, request);
 		// The effect of a move or a removal is named per role, external ones as such. The lookup runs only for a layout
 		// that will be written: a refusal or a no-op is decided by the rows alone, and while operation permissions are off
@@ -252,7 +260,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			request.SwitchOnly ? null : $"'{ObjectRightsSupport.Display(request.GranteeName)}' ({grantee})", request, plan,
 			AnchorLabel(before, layout));
 		if (plan.Refused) {
-			_logger.WriteError($"Error: {RefusalMessage(change)} Nothing was changed.");
+			_logger.WriteError($"Error: {RefusalMessage(change)} Nothing was changed."
+				+ (listedOtherwise is null ? "" : $" {listedOtherwise}"));
 			return 1;
 		}
 		change = WithGranteeKind(change, requestOptions);
@@ -271,8 +280,14 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteError($"Error: {change.Label}: {switchRefusal}");
 			return 1;
 		}
-		if (!plan.Changes) {
+		// A switch the object already runs with as asked, but the rights service lists otherwise, is still saved: the call
+		// succeeds only once get-object-rights reads it back too.
+		bool listedSwitchDiffers = TurnsSwitch(change) && listed.AdministratedByOperations != SwitchValue(change);
+		if (!plan.Changes && !listedSwitchDiffers) {
 			_logger.WriteInfo($"{change.Label}: {NoChangeReason(change)} (no change).");
+			if (listedOtherwise is not null) {
+				_logger.WriteInfo($"  {listedOtherwise}");
+			}
 			string shadowedNoChange = DescribeAllEmployeesAbove(change);
 			if (shadowedNoChange is not null) {
 				_logger.WriteWarning($"Warning: {change.Label}: {shadowedNoChange}");
@@ -283,17 +298,20 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			if (options.Preview || !options.Confirm) {
 				_logger.WriteInfo($"  {DescribeBindingPreview(target)}"
 					+ (options.Preview ? "" : " Run the call with --confirm to bring the binding in step."));
-				PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, requestOptions);
+				PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, before.State, requestOptions);
 				WriteSwitchPreview(change, target, switchRefusal);
 				return 0;
 			}
 			if (!StartWriting(options, change.Label)) {
 				return 1;
 			}
-			return StoreSwitchUnchanged(options.Report, change, target, before, requestOptions)
+			return StoreSwitchUnchanged(options.Report, change, target, requestOptions)
 				?? BindRows(options.Report, change, target, before.SchemaUId, before.State, requestOptions);
 		}
 		IReadOnlyList<string> facts = DescribePlan(change);
+		if (listedOtherwise is not null) {
+			facts = [listedOtherwise, .. facts];
+		}
 		string switchFact = DescribeSwitchStore(change, target, switchRefusal);
 		if (switchFact is not null) {
 			facts = [.. facts, switchFact];
@@ -302,8 +320,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteInfo($"PREVIEW — nothing was changed. {change.Summary}");
 			WriteFacts(facts);
 			_logger.WriteInfo($"  {DescribeBindingPreview(target)}");
-			PreviewUnboundRoles(options.Report, target, switchRefusal, plan.After, requestOptions);
+			PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, plan.After, requestOptions);
 			return 0;
+		}
+		if (RefuseUnboundRoles(options.Report, change, target, before.State, plan.After, requestOptions)) {
+			return 1;
 		}
 		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
 					"set-object-rights", "object permissions", change.Summary, facts,
@@ -320,16 +341,21 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			return 1;
 		}
 		using IDisposable lease = held;
-		if (!ObjectRightsCommandInput.TryReadFresh(_reader, schemaName, change.Label, before, "the operation rows",
-				fresh => !fresh.State.SameAs(before.State), requestOptions, _logger, out ObjectRightsInfo fresh)) {
+		if (!ObjectRightsCommandInput.TryReadFresh(_reader, schemaName, change.Label, listed, "the operation rows",
+				fresh => !fresh.State.SameAs(listed.State), requestOptions, _logger, out ObjectRightsInfo fresh)
+			|| !ObjectRightsCommandInput.TryReadSwitchesToSend(_runtimeSchemaReader, schemaName, change.Label,
+				before, requestOptions, _logger, out ObjectPermissionSwitches running)) {
 			return 1;
 		}
+		ObjectPermissionSwitches switches = TurnsSwitch(change)
+			? running with { Operations = SwitchValue(change) }
+			: running;
 		// A call that turns the switch also saves the schema and publishes, so it starts only while the call's time
 		// limit leaves room for those requests too; otherwise nothing is sent.
 		if (TurnsSwitch(change)
-				? !ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchWriteRequests, change.SchemaName, "save",
-					"the save, the schema save of the switch, its publish and the read-backs need", "nothing was changed",
-					_logger, OperationPermissionsSwitchStore.PublishCost)
+				? !ObjectRightsCommandInput.HasTimeFor(requestOptions, change.SchemaName,
+					new TimedStep("save", "the save, the schema save of the switch, its publish and the read-backs need",
+						SwitchWriteRequests, OperationPermissionsSwitchStore.PublishCost), () => "nothing was changed", _logger)
 				: !ObjectRightsCommandInput.HasTimeToSave(requestOptions, change.SchemaName, _logger)) {
 			return 1;
 		}
@@ -338,22 +364,27 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		options.Report.SiteChange = ObjectRightsSiteChange.Unknown;
 		ObjectRightsSaveResult save = plan.RowSources is not null
-			? _writer.SaveRows(fresh.Snapshot, plan.After, plan.RowSources, requestOptions)
+			? _writer.SaveRows(fresh.Snapshot, switches, plan.After, plan.RowSources, requestOptions)
 			: plan.RewritesAllRows
-				? _writer.SaveRowLayout(fresh.Snapshot, plan.After, requestOptions)
-				: _writer.Save(fresh.Snapshot, plan.After, requestOptions);
+				? _writer.SaveRowLayout(fresh.Snapshot, switches, plan.After, requestOptions)
+				: _writer.Save(fresh.Snapshot, switches, plan.After, requestOptions);
 		// The rows are saved first; only then is the switch stored, so a refused row save leaves the schema untouched.
-		// SaveAdministratedObject changes the switch only in the running application, so the read-back below would
-		// otherwise read the stored value the save never wrote.
+		// SaveAdministratedObject does not write the switch to a package layer, so the read-back below could otherwise
+		// read the layer's value, which the save never wrote.
+		bool publishWhenStored = listedSwitchDiffers
+			|| (TurnsSwitch(change) && before.AdministratedByOperations != SwitchValue(change));
 		if (save.Succeeded
-				&& StoreSwitch(change, target, before.AdministratedByOperations, rowsSent: true, requestOptions,
-					out _) is int switchFailed) {
+				&& StoreSwitch(change, target, publishWhenStored, rowsSent: true, requestOptions, out _) is int switchFailed) {
 			return switchFailed;
 		}
 		// After a failed save the read-back is one attempt as well: the object is checked once, and on MCP the answer
 		// still arrives within the call's budget.
-		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName,
-			save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 });
+		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
+		ObjectPermissionSwitch? turned = TurnsSwitch(change) ? ObjectPermissionSwitch.Operations : null;
+		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
+		ObjectRightsCommandInput.SwitchesReadBack switchesBack = ObjectRightsCommandInput.ReadSwitchesBack(
+			_runtimeSchemaReader, schemaName, before, switches, readBackOptions);
+		actual = switchesBack.Of(actual, turned);
 		int saved = save.Succeeded
 			? ReportSaved(change, facts, actual)
 			: ReportFailedSave(change, facts, save, actual);
@@ -364,11 +395,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		// The call's own result and the binding come first; a switch it does not change that moved after the save is a
 		// separate warning.
-		string movedAfterSave = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(fresh, actual,
-			operations: false, records: true, columns: true);
-		if (movedAfterSave is not null) {
-			_logger.WriteWarning($"Warning: {change.Label}: {movedAfterSave}");
-		}
+		ObjectRightsCommandInput.WarnIfOtherSwitchesMoved(change.Label, switchesBack,
+			actual.IsRead ? ObjectPermissionSwitch.Operations : turned, _logger);
 		return result;
 	}
 
@@ -916,7 +944,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	private static string DoneLine(Change change) {
 		if (change.Request.SwitchOnly) {
 			return $"{change.Label}: operation permissions turned "
-				+ $"{(change.Plan.DisablesOperationPermissions ? "OFF; every row is kept as it is" : "ON")}.";
+				+ $"{(change.Request.DisableOperationPermissions ? "OFF; every row is kept as it is" : "ON")}.";
 		}
 		if (change.Request.ChangesLayout) {
 			return change.Request.Layout.Kind == RowLayoutKind.Remove
@@ -1073,9 +1101,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			? $"The call would be refused: {switchRefusal}"
 			: $"The switch is also stored {SwitchState(SwitchValue(change))} in the object's schema layer in package "
 				+ $"'{target.PackageName}': if that layer holds the other value it is saved and the configuration "
-				+ "published, which can take minutes; if it already holds it, the configuration is published only when "
-				+ "get-object-rights read the other value before the call. The call succeeds only once get-object-rights "
-				+ "reads the switch back.";
+				+ "published, which can take minutes; if it already holds it, the configuration is published only when the "
+				+ "object ran with the other value, or get-object-rights listed it, before the call. The call succeeds only "
+				+ "once get-object-rights reads the switch back and the object runs with it.";
 	}
 
 	private void WriteSwitchPreview(Change change, ObjectRightsBindingTarget target, string switchRefusal) {
@@ -1088,14 +1116,13 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	// A confirmed call whose rows are already in place: stores (and publishes) the switch when it turns, then reads it
 	// back from get-object-rights. Returns the exit code when that failed, null to go on to the binding.
 	private int? StoreSwitchUnchanged(ObjectRightsCallReport report, Change change,
-		ObjectRightsBindingTarget target, ObjectRightsInfo before,
-		CreatioRequestOptions requestOptions) {
+		ObjectRightsBindingTarget target, CreatioRequestOptions requestOptions) {
 		if (!TurnsSwitch(change)) {
 			return null;
 		}
 		bool value = SwitchValue(change);
 		report.SiteChange = ObjectRightsSiteChange.Unknown;
-		if (StoreSwitch(change, target, before.AdministratedByOperations, rowsSent: false, requestOptions,
+		if (StoreSwitch(change, target, publishWhenStored: false, rowsSent: false, requestOptions,
 				out bool wrote) is int failed) {
 			return failed;
 		}
@@ -1109,10 +1136,23 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				+ $"verified — on the read-back {actual.FailureReason}. Check it with get-object-rights.");
 			return 1;
 		}
-		if (actual.AdministratedByOperations != value) {
+		bool now = actual.AdministratedByOperations;
+		string readBy = "get-object-rights reads";
+		// The publish rebuilds the running object from its layers, so the switch it runs with is read as well.
+		if (now == value) {
+			if (ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, change.SchemaName, requestOptions,
+					out ObjectPermissionSwitches running, out string error)) {
+				now = running.Operations;
+				readBy = "the object runs with";
+			} else {
+				_logger.WriteWarning($"Warning: {change.Label}: whether the object runs with operation permissions "
+					+ $"{SwitchState(value)} after the publish was not checked: {error}.");
+			}
+		}
+		if (now != value) {
 			_logger.WriteError($"Error: {change.Label}: the switch was stored {SwitchState(value)} in the object's schema "
-				+ $"layer in package '{target.PackageName}' and published, but get-object-rights reads operation "
-				+ $"permissions {SwitchState(actual.AdministratedByOperations)}. Publishing again does not change that when a "
+				+ $"layer in package '{target.PackageName}' and published, but {readBy} operation "
+				+ $"permissions {SwitchState(now)}. Publishing again does not change that when a "
 				+ "layer of the object's schema in a package that depends on "
 				+ $"'{target.PackageName}' holds {SwitchState(!value)} and decides the value: read get-entity-schema-properties "
 				+ "in each package that has the object, and set it there, or compile the configuration with compile-creatio "
@@ -1124,10 +1164,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	}
 
 	// Stores the switch the call turns in the object's schema layer. Returns the exit code when that failed, null when
-	// it was stored, was already stored, or the call does not turn it. rowsSent: the row save already sent the new
+	// it was stored, was already stored, or the call does not turn it. publishWhenStored: the object ran with the other
+	// value, or the rights service listed it, before the call. rowsSent: the row save already sent the new
 	// value to SaveAdministratedObject, so the running application may hold it whatever happens here. wrote: the store
 	// saved or published, so the switch is due a read-back.
-	private int? StoreSwitch(Change change, ObjectRightsBindingTarget target, bool readBefore, bool rowsSent,
+	private int? StoreSwitch(Change change, ObjectRightsBindingTarget target, bool publishWhenStored, bool rowsSent,
 		CreatioRequestOptions requestOptions, out bool wrote) {
 		wrote = false;
 		if (!TurnsSwitch(change)) {
@@ -1142,21 +1183,21 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			? $" The rows were saved, and with them the request to turn operation permissions {state}: the running "
 				+ $"application may already treat the object as {treatedAs}. {reload}"
 			: "";
-		string runtime = Runtime($"Its next reload undoes that: the layer still holds {SwitchState(!value)}.");
-		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchStoreRequests, change.SchemaName,
-				"schema save of the switch", "the schema save, its publish and the read-backs need",
-				$"the switch was not stored.{runtime} The rows are not bound", _logger,
-				OperationPermissionsSwitchStore.PublishCost)) {
+		string RunningNow() => rowsSent ? DescribeRunningSwitch(change.SchemaName, value, requestOptions) : "";
+		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, change.SchemaName,
+				new TimedStep("schema save of the switch", "the schema save, its publish and the read-backs need",
+					SwitchStoreRequests, OperationPermissionsSwitchStore.PublishCost),
+				() => $"the switch was not stored.{RunningNow()} The rows are not bound", _logger)) {
 			return 1;
 		}
 		OperationPermissionsSwitchResult result = _switchStore.Write(change.SchemaName, target.PackageName,
-			target.PackageUId, value, publishWhenStored: readBefore != value, requestOptions);
+			target.PackageUId, value, publishWhenStored, requestOptions);
 		string retry = " Run the same call again: it stores and publishes what is missing and reads the switch back.";
 		switch (result.Status) {
 			case OperationPermissionsSwitchStatus.NotStored:
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was NOT stored "
 					+ $"{state} in the object's schema layer in {package}: {result.Error}. Nothing was published and the "
-					+ $"rows are not bound.{runtime}{retry}");
+					+ $"rows are not bound.{RunningNow()}{retry}");
 				return 1;
 			case OperationPermissionsSwitchStatus.StoredNotPublished:
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was stored {state} in "
@@ -1174,7 +1215,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 					+ $"object's schema layer in {package} got no usable answer: {result.Error}. It may or may not be stored, and "
 					+ "nothing was published; the rows are not bound. Read the layer with get-entity-schema-properties "
 					+ $"package-name='{target.PackageName}' and the object with get-object-rights."
-					+ Runtime("Whether its next reload keeps that depends on what the layer holds.")
+					+ RunningNow()
 					+ retry);
 				return 1;
 			case OperationPermissionsSwitchStatus.PublishOutcomeUnknown:
@@ -1182,8 +1223,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 					+ $"the object's schema layer in {package} and the publish was sent, but it got no usable answer: "
 					+ $"{result.Error}. The configuration may have been published, or the build may still be running; the "
 					+ "rows are not bound." + Runtime($"The layer holds {state} as well, so a reload keeps the object {treatedAs}.")
-					+ " Wait a few minutes, then run the same call again: it publishes only if get-object-rights still "
-					+ $"reads {SwitchState(!value)}, and it binds the rows.");
+					+ " Wait a few minutes, then run the same call again: it publishes only if get-object-rights still reads "
+					+ $"{SwitchState(!value)} or the object still runs with {SwitchState(!value)}, and it binds the rows.");
 				return 1;
 			case OperationPermissionsSwitchStatus.Stored:
 				wrote = true;
@@ -1193,11 +1234,29 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			case OperationPermissionsSwitchStatus.Published:
 				wrote = true;
 				_logger.WriteInfo($"  The object's schema layer in {package} already held the switch {state}, but the "
-					+ "rights service read the other value, so the configuration was published.");
+					+ "object ran with the other value, or the rights service listed it, so the configuration was published.");
 				return null;
 			default:
 				return null;
 		}
+	}
+
+	// What the object runs with after its rows went out with the new switch and the package layer was not written, or may
+	// not have been. Whether SaveAdministratedObject keeps the value over a reload depends on the Creatio version, so
+	// the text does not say.
+	private string DescribeRunningSwitch(string schemaName, bool requested, CreatioRequestOptions requestOptions) {
+		string saved = " The rows were saved, and with them the request to turn operation permissions "
+			+ $"{SwitchState(requested)}.";
+		if (!ObjectRightsCommandInput.TryReadRunningSwitches(_runtimeSchemaReader, schemaName, requestOptions,
+				out ObjectPermissionSwitches running, out string error)) {
+			return $"{saved} clio could not read whether the object runs with them ON or OFF now ({error}): it may be "
+				+ "restricted by its rows or open to all internal users. Read it with get-entity-schema-properties "
+				+ "without package-name.";
+		}
+		string still = running.Operations == requested ? "" : "still ";
+		string access = running.Operations ? "restricted by its rows" : "open to all internal users";
+		return $"{saved} The object {still}runs with operation permissions {SwitchState(running.Operations)} now, so it "
+			+ $"is {access}. Whether that lasts after the application reloads is not known.";
 	}
 
 	// Binds the rows stored now; the rows themselves are already saved and verified, so a failed binding says so and
@@ -1221,7 +1280,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				_logger.WriteError($"Error: {change.Label}: the operation permissions are in place, but they are NOT "
 					+ $"bound to {package}: {result.Error}. "
 					+ (found.Roles.Count > 0
-						? UnboundRoleText.Describe(found.Roles, target.PackageName, repeat)
+						? UnboundRoleText.Describe(found.Roles, target.PackageName, repeat, UnboundRoleSubject.ObjectRights)
 						: repeat)
 					+ (found.Error is null
 						? string.Empty
@@ -1316,22 +1375,60 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		row.CanDelete ? "delete" : null
 	}.Where(name => name is not null));
 
-	// Names the roles that would keep the rows out of the package, before anything is written.
+	// Creatio refuses a binding whose row names a role that no package carries, so a call that adds a row for such a
+	// role would leave the rights on the site and out of the package: it is refused before its first write, naming the
+	// role, whatever its kind. Only the roles the call adds are checked: a row the object already holds is left to the
+	// binding, which names it if it fails, so a move, a revoke or the removal of such a row is never blocked by another
+	// one. A check that cannot be read lets the call go on: a role scan that runs out of time must not block a grant to a
+	// role a package does carry.
+	private bool RefuseUnboundRoles(ObjectRightsCallReport report, Change change, ObjectRightsBindingTarget target,
+		ObjectRightsState before, ObjectRightsState after, CreatioRequestOptions requestOptions) {
+		HashSet<Guid> stored = [.. GranteeIds(before)];
+		Guid[] added = GranteeIds(after).Where(stored.Add).ToArray();
+		if (target.Existing is not null || added.Length == 0) {
+			return false;
+		}
+		UnboundRolesResult found = _unboundRoles.Find(added, RoleCheckOptions(requestOptions));
+		string refusal = UnboundRoleText.Refusal(found, target.PackageName, UnboundRoleSubject.ObjectRightsGrant);
+		if (refusal is not null) {
+			report.UnboundRoles = found.Roles;
+			_logger.WriteError($"Error: {change.Label}: the rows could not be bound to package '{target.PackageName}'. "
+				+ refusal);
+			return true;
+		}
+		if (found.Error is not null) {
+			_logger.WriteWarning($"  Whether a package carries {RoleCountLabel(added.Length)} this call adds could not be "
+				+ $"read ({found.Error}). The call goes on; if the binding fails after the save, its error names the role.");
+		}
+		return false;
+	}
+
+	private static string RoleCountLabel(int count) => count == 1 ? "the role" : "every role";
+
+	// Names the roles that would keep the rows out of the package, before anything is written: a role the call adds
+	// stops the call before its first write; a row the object already holds fails the binding after it.
 	private void PreviewUnboundRoles(ObjectRightsCallReport report, ObjectRightsBindingTarget target, string switchRefusal,
-		ObjectRightsState state, CreatioRequestOptions requestOptions) {
+		ObjectRightsState before, ObjectRightsState after, CreatioRequestOptions requestOptions) {
 		if (target.Refused || switchRefusal is not null || target.Existing is not null) {
 			return;
 		}
-		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
+		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(after), RoleCheckOptions(requestOptions));
 		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 		if (found.Error is not null) {
 			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
-				+ $"({found.Error}). If one is in no package, the rights would be saved and the binding would fail.");
+				+ $"({found.Error}). A role the call adds that is in no package may refuse the call before any write (if "
+				+ "the call's own check gets no answer either, the call goes on and the binding fails after the save); a "
+				+ "row the object already holds would fail the binding after the save.");
 		}
-		if (found.Roles.Count > 0) {
-			_logger.WriteWarning("  The rights would be saved, but the binding would FAIL. "
-				+ UnboundRoleText.Describe(found.Roles, target.PackageName, "Then make this call."));
+		if (found.Roles.Count == 0) {
+			return;
 		}
+		HashSet<Guid> stored = [.. GranteeIds(before)];
+		_logger.WriteWarning(found.Roles.Any(role => !role.ParentOnly && !stored.Contains(role.Id))
+			? "  The call would be refused before any write. " + UnboundRoleText.Describe(found.Roles,
+				target.PackageName, "Then make this call.", UnboundRoleSubject.ObjectRightsGrant)
+			: "  The rights would be saved, but the binding would FAIL. " + UnboundRoleText.Describe(found.Roles,
+				target.PackageName, "Then make this call.", UnboundRoleSubject.ObjectRights));
 	}
 
 	// What travels with the binding and what does not.

@@ -267,9 +267,11 @@ internal static partial class CreatioResponseError {
 		string columnPart = string.IsNullOrWhiteSpace(column) ? string.Empty : $" (column {column})";
 		return $"the OData model of {entity} is out of date{columnPart}: a column or entity added moments ago "
 			+ "(sync-schemas, update-entity-schema) is served only once the background OData rebuild finishes. "
-			+ "Do not edit the schema again; retry once in about a minute. If it still fails, submit the sync-schemas "
-			+ "batch again (it checks the OData model and requests one more OData rebuild) or, with the user's OK, "
-			+ "run compile-creatio.";
+			+ "Do not edit the schema again; retry once in about a minute. If it still fails and the sync-schemas "
+			+ "answer left the OData model not confirmed, submit the same sync-schemas batch again, unchanged and "
+			+ "without run-again: it reads OData once more and requests one more OData rebuild. Otherwise (that "
+			+ "answer confirmed the model, so sending the batch again changes nothing, or another tool made the "
+			+ "change), with the user's OK, run compile-creatio.";
 	}
 
 	/// <summary>
@@ -409,11 +411,12 @@ internal static partial class CreatioResponseError {
 	private static partial Regex OperandTypeMismatchPattern();
 
 	/// <summary>
-	/// "Value cannot be null.\r\nParameter name: property" - measured as the whole innererror message (HTTP
-	/// 500, headline "An error has occurred.") for a $select naming the binary column SysSchema.MetaData.
-	/// Anchored at both ends so only that exact message counts.
+	/// The whole innererror message (HTTP 500) for a $select naming a binary column, in the two wordings the runtimes
+	/// give the same ArgumentNullException: "Value cannot be null.\r\nParameter name: property" on .NET Framework
+	/// (measured on SysSchema.MetaData) and "Value cannot be null. (Parameter 'property')" on .NET (measured on
+	/// SysImage.Data, APD-20112). Anchored at both ends so only these exact messages count.
 	/// </summary>
-	[GeneratedRegex(@"^Value cannot be null\.\s{1,4}Parameter name: property\s{0,4}\z",
+	[GeneratedRegex(@"^Value cannot be null\.(?:\s{1,4}Parameter name: property| \(Parameter 'property'\))\s{0,4}\z",
 		RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
 	private static partial Regex NullPropertyArgumentPattern();
 

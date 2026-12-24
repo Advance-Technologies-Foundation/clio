@@ -1158,7 +1158,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildOpenEditPageResultBranchDescriptor(processName)
 		});
-		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.268");
+		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.290");
 		ShouldHaveBuilt(created, $"the arrange must actually create '{processName}', or the test measures nothing");
 
 		try {
@@ -1289,7 +1289,8 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 	// coverage: the rebundle is the follow-up that makes these two tests meaningful. The process-designer lane,
 	// which installs the bundled package itself, fails it instead (McpE2E:RequireProcessBuilder).
 	// Matched on the package's OWN refusal text (ProcessElementFactory: "Element type '<type>' is not supported
-	// yet"), as the create fixture does, not on "the create failed somehow": a bare exit-code gate would report a
+	// yet" on an older package, "... is not supported by this builder" on a newer one - one "is not supported" match
+	// covers both), as the create fixture does, not on "the create failed somehow": a bare exit-code gate would report a
 	// malformed descriptor, an auth failure or a regression in this very block as the package predating the
 	// element, and on the lane that text is the failure text, which sends triage to a rebundle. The signal is the
 	// envelope's exit code, as ShouldHaveBuilt reads it: IsError is the transport's flag, which a refused command
@@ -1297,7 +1298,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 	private static void RequireBareElementCreated(CallToolResult built) {
 		string createLog = LogText(built);
 		bool elementTypeRejected = McpCommandExecutionParser.Extract(built).ExitCode != 0
-			&& createLog.Contains("is not supported yet")
+			&& createLog.Contains("is not supported")
 			&& createLog.Contains("changeAccessRights");
 		if (elementTypeRejected) {
 			ProcessDesignerE2ESupport.IgnoreUnlessProcessBuilderIsRequired(
@@ -2040,6 +2041,19 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			because: "the ARM has to be pinned, not just the identifier: every platform formula refusal carries "
 				+ "the expression text, so the identifier alone would be present whichever fault ran, and only the "
 				+ "unknown-identifier arm says 'not found'");
+		callResultJson.Should().Contain("write [#NoSuchThing#]",
+			because: "clio adds the remedy after the platform's verdict: a bare process parameter is written [#Name#] "
+				+ "(APD-21134)");
+		int usableNames = callResultJson.IndexOf(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
+			StringComparison.Ordinal);
+		usableNames.Should().BeGreaterThanOrEqualTo(0, because: "the refusal lists the names a formula can use");
+		// The index sentence comes only when the server names the operation; when it does, it stays next to the
+		// platform's verdict and clio's longer remedy follows it.
+		int operationIndex = callResultJson.IndexOf("is the one that refused", StringComparison.Ordinal);
+		if (operationIndex >= 0) {
+			operationIndex.Should().BeLessThan(usableNames,
+				because: "the operation index stays next to the platform's verdict, before clio's remedy");
+		}
 		DescribedFlow branch = await ReadFlowAsync(context, processName, "task1", "EndEvent1");
 		branch.Kind.Should().Be("sequence",
 			because: "a refused edit is atomic: the flow must be left exactly as it was, not half-converted");
@@ -3437,7 +3451,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 	}
 
 	[Test]
-	[Description("Over the real MCP path: addElement with a generic userTask naming PreconfiguredPageUserTask is REFUSED with the dedicated preconfiguredPage route in the message, and the aborted edit leaves no element behind. Before CrtProcessBuilder 1.6.6.88 the element was added with no page and failed at run time. Needs CrtProcessBuilder 1.6.6.268 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.88).")]
+	[Description("Over the real MCP path: addElement with a generic userTask naming PreconfiguredPageUserTask is REFUSED with the dedicated preconfiguredPage route in the message, and the aborted edit leaves no element behind. Before CrtProcessBuilder 1.6.6.88 the element was added with no page and failed at run time. Needs CrtProcessBuilder 1.6.6.290 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.88).")]
 	[AllureTag(ToolName)]
 	[AllureName("modify-business-process refuses addElement of a generic userTask Pre-configured page")]
 	public async Task ModifyBusinessProcess_Should_RefuseAddingAGenericUserTaskPreconfiguredPage() {
@@ -3450,7 +3464,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildPerformTaskDescriptor(processName)
 		});
-		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.268");
+		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.290");
 		SerializeToolText(created).Should().Contain("created (UId:",
 			because: $"the arrange must actually create '{processName}', or the test measures nothing");
 		try {
@@ -3484,7 +3498,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 
 	[TestCase("AutoGeneratedPageUserTask", "Auto-generated page")]
 	[TestCase("UserQuestionUserTask", "User dialog")]
-	[Description("Over the real MCP path: addElement with a generic userTask naming AutoGeneratedPageUserTask or UserQuestionUserTask is REFUSED, naming the element types that do the job, and the aborted edit leaves no element behind. Nothing in CrtProcessBuilder can configure either task, so before 1.6.6.90 the element was added and the process then waited forever on a step no user could complete. Needs CrtProcessBuilder 1.6.6.268 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.90).")]
+	[Description("Over the real MCP path: addElement with a generic userTask naming AutoGeneratedPageUserTask or UserQuestionUserTask is REFUSED, naming the element types that do the job, and the aborted edit leaves no element behind. Nothing in CrtProcessBuilder can configure either task, so before 1.6.6.90 the element was added and the process then waited forever on a step no user could complete. Needs CrtProcessBuilder 1.6.6.290 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.90).")]
 	[AllureTag(ToolName)]
 	[AllureName("modify-business-process refuses addElement of a user task it cannot configure")]
 	public async Task ModifyBusinessProcess_Should_RefuseAddingAUserTaskItCannotConfigure(string userTaskName,
@@ -3496,7 +3510,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildPerformTaskDescriptor(processName)
 		});
-		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.268");
+		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.290");
 		SerializeToolText(created).Should().Contain("created (UId:",
 			because: $"the arrange must actually create '{processName}', or the test measures nothing");
 		try {
@@ -3590,7 +3604,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 				"""
 		});
 		string setText = SerializeToolText(setResult);
-		IgnoreWhenProcessBuilderIsBehind(setText, "1.6.6.268");
+		IgnoreWhenProcessBuilderIsBehind(setText, "1.6.6.290");
 		CallToolResult addResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
 			["environment-name"] = context.EnvironmentName,
 			["process-name"] = processName,
@@ -3624,7 +3638,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 	}
 
 	[Test]
-	[Description("Over the real MCP path: one modify request adds two Read data elements without their block and finishes ONE of them with setElement.readData in the same request. Only the one still unconfigured at the END of the request is reported: the check is judged on the final schema, so the documented addElement -> setElement flow raises nothing for the element it completed, and the edit itself is not refused. Needs CrtProcessBuilder 1.6.6.268 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.90).")]
+	[Description("Over the real MCP path: one modify request adds two Read data elements without their block and finishes ONE of them with setElement.readData in the same request. Only the one still unconfigured at the END of the request is reported: the check is judged on the final schema, so the documented addElement -> setElement flow raises nothing for the element it completed, and the edit itself is not refused. Needs CrtProcessBuilder 1.6.6.290 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.90).")]
 	[AllureTag(ToolName)]
 	[AllureName("modify-business-process warns only about elements left unconfigured at the end of the request")]
 	public async Task ModifyBusinessProcess_Should_WarnOnlyAboutElementsLeftUnconfigured() {
@@ -3635,7 +3649,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildPerformTaskDescriptor(processName)
 		});
-		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.268");
+		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.290");
 		SerializeToolText(created).Should().Contain("created (UId:",
 			because: $"the arrange must actually create '{processName}', or the test measures nothing");
 		try {
@@ -3678,7 +3692,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildPerformTaskWithIntegerParameterDescriptor(processName)
 		});
-		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.268");
+		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.290");
 		SerializeToolText(created).Should().Contain("created (UId:",
 			because: $"the arrange must actually create '{processName}', or the test measures nothing");
 		try {

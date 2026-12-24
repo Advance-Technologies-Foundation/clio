@@ -48,6 +48,7 @@ namespace Clio.Command {
 
 	public class ClientUnitSchemaCreateCommand : Command<ClientUnitSchemaCreateOptions> {
 		private const string ClientUnitManagerName = "ClientUnitSchemaManager";
+		private const int MaxDescribedSchemas = 3;
 
 		private readonly IApplicationClient _applicationClient;
 		private readonly IServiceUrlBuilder _serviceUrlBuilder;
@@ -93,16 +94,16 @@ namespace Clio.Command {
 				_logger.WriteInfo($"         package : {options.PackageName} (uId={packageUId})");
 
 				LogStep(ref stepNumber, totalSteps, $"Checking schema-name uniqueness for '{options.SchemaName}' in every package, layer and manager type");
-				(bool nameTaken, string nameError) = SchemaNameTaken(options.SchemaName);
+				(string existingSchemas, string nameError) = DescribeSchemasWithName(options.SchemaName);
 				if (nameError is not null) {
 					response = new ClientUnitSchemaCreateResponse { Success = false, Error = nameError };
 					LogFailure(response.Error);
 					return false;
 				}
-				if (nameTaken) {
+				if (existingSchemas is not null) {
 					response = new ClientUnitSchemaCreateResponse {
 						Success = false,
-						Error = $"Schema '{options.SchemaName}' already exists in this environment."
+						Error = $"Schema '{options.SchemaName}' already exists in this environment: {existingSchemas}."
 					};
 					LogFailure(response.Error);
 					return false;
@@ -202,16 +203,36 @@ namespace Clio.Command {
 			return null;
 		}
 
-		// A failed query is not "not taken": the create must not save on an unknown answer.
-		private (bool taken, string error) SchemaNameTaken(string schemaName) {
-			(List<string> uIds, string error) = FindSchemaUIdsByName(schemaName, 1);
-			return error is null ? (uIds.Count > 0, null) : (false, error);
+		// Names the schemas that hold the name, or returns null when the name is free. The original schemas come before
+		// their replacing layers, because an original is what the user has to look for. A failed query is not "free":
+		// the create must not save on an unknown answer.
+		private (string existingSchemas, string error) DescribeSchemasWithName(string schemaName) {
+			(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
+				_applicationClient, _serviceUrlBuilder, schemaName,
+				("UId", "UId"), ("Name", "Name"), ("ManagerName", "ManagerName"), ("ExtendParent", "ExtendParent"),
+				("PackageName", "SysPackage.Name"));
+			if (error is not null) {
+				return (null, error);
+			}
+			if (rows.Count == 0) {
+				return (null, null);
+			}
+			string described = string.Join("; ", rows
+				.OrderBy(IsReplacingLayer)
+				.ThenBy(row => row["PackageName"]?.ToString(), StringComparer.OrdinalIgnoreCase)
+				.Take(MaxDescribedSchemas)
+				.Select(row => $"{row["ManagerName"]} schema '{row["Name"]}' in package '{row["PackageName"]}' (schemaUId={row["UId"]})"));
+			int notShown = rows.Count - MaxDescribedSchemas;
+			return (notShown > 0 ? $"{described}; and {notShown} more" : described, null);
 		}
 
+		private static bool IsReplacingLayer(JToken row) =>
+			bool.TryParse(row["ExtendParent"]?.ToString(), out bool extendParent) && extendParent;
+
 		// Every row with the name, in any package, layer or manager type. A row with a blank UId still counts as a row.
-		private (List<string> uIds, string error) FindSchemaUIdsByName(string schemaName, int rowCount) {
+		private (List<string> uIds, string error) FindSchemaUIdsByName(string schemaName) {
 			(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
-				_applicationClient, _serviceUrlBuilder, schemaName, rowCount, ("UId", "UId"));
+				_applicationClient, _serviceUrlBuilder, schemaName, ("UId", "UId"));
 			if (error is not null) {
 				return (null, error);
 			}
@@ -241,7 +262,7 @@ namespace Clio.Command {
 		// the save. Any row whose UId is not the new module's is such a duplicate. Returns the other UIds, or null.
 		private (string otherUIds, string error) FindOtherSchemasWithName(string schemaName, string createdUId) {
 			try {
-				(List<string> uIds, string error) = FindSchemaUIdsByName(schemaName, PageSchemaMetadataHelper.AllRows);
+				(List<string> uIds, string error) = FindSchemaUIdsByName(schemaName);
 				if (error is not null) {
 					return (null, error);
 				}

@@ -422,6 +422,126 @@ public sealed class ObjectRightsSandboxE2ETests : DataBindingDbFixtureBase {
 		readBack.Output.Should().NotContain($"({ExternalUsers})", because: "the refused grant wrote no row");
 	}
 
+	[Test]
+	[Description("On a real stand (APD-20114): a grant to a role that no package carries is refused before any write and names the role; a functional role created with package is bound into its own SysAdminUnit binding, and a grant to it binds; an organizational role with package is refused and not created.")]
+	[AllureTag(SetObjectRightsTool.ToolName)]
+	[AllureTag(ManageRoleTool.ToolName)]
+	[AllureName("a role is bound with manage-role package, and a role in no package is refused before any write")]
+	[AllureDescription("Creates a disposable object in the fixture package and two functional roles, one without and one with package. The grant to the unbound role is refused with nothing written; the bound role's binding holds its row with type and parent, and a grant to it binds. An organizational role with package is refused and not created. The roles' rows are removed and the roles deleted in the finally block; the fixture package is deleted in teardown.")]
+	public async Task ManageRolePackage_ShouldBindTheRole_AndSetObjectRightsShouldRefuseAnUnboundOne() {
+		TeamCityRunGuard.IgnoreIfRunningUnderTeamCityOrGitHubActions(
+			"create-entity-schema publishes configuration and starts the global OData rebuild, which makes every "
+			+ "concurrent test on the shared stand fail. Run this scenario by hand against a leased sandbox.");
+		// Arrange
+		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
+		string suffix = Guid.NewGuid().ToString("N").Substring(0, 10);
+		string schemaName = $"UsrOrRole{suffix}";
+		Guid unbound = Guid.NewGuid(), bound = Guid.NewGuid(), organizational = Guid.NewGuid();
+		string boundName = $"Clio e2e role {suffix}";
+		string roleBinding = $"SysAdminUnit_Clioe2erole{suffix}";
+		List<Guid> created = [];
+		Dictionary<string, object?> Role(Guid id, string name, int type, bool package) {
+			Dictionary<string, object?> args = new() {
+				["environment-name"] = arrangeContext.EnvironmentName, ["action"] = "create", ["id"] = id,
+				["name"] = name, ["type"] = type, ["parent-id"] = AllEmployees
+			};
+			if (package) {
+				args["package"] = arrangeContext.PackageName;
+			}
+			return args;
+		}
+		Dictionary<string, object?> Grant(Guid grantee, params (string Key, object Value)[] arguments) {
+			Dictionary<string, object?> args = new() {
+				["environment-name"] = arrangeContext.EnvironmentName, ["entity-schema-name"] = schemaName,
+				["grantee"] = grantee.ToString()
+			};
+			foreach ((string key, object value) in arguments) {
+				args[key] = value;
+			}
+			return args;
+		}
+		CommandExecutionActResult schema = await ActCommandAsync(arrangeContext, CreateEntitySchemaToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["schema-name"] = schemaName,
+				["title-localizations"] = new Dictionary<string, string> { ["en-US"] = "Role binding e2e" },
+				["columns"] = new[] { new Dictionary<string, object?> { ["column-name"] = "UsrName", ["type"] = "Text" } }
+			});
+		AssertCommandExitCode(schema, 0, "the disposable object must exist before rights are granted on it");
+		try {
+			// Act — a role without package, then a grant to it
+			created.Add(unbound);
+			CommandExecutionActResult plain = await ActCommandAsync(arrangeContext, ManageRoleTool.ToolName,
+				Role(unbound, $"Clio e2e unbound {suffix}", 6, package: false));
+			ObjectRightsToolResponse refused = await CallRightsAsync(arrangeContext, SetObjectRightsTool.ToolName,
+				Grant(unbound, ("operations", "read"), ("enable-operation-permissions", true)));
+			ObjectRightsToolResponse afterRefusal = await CallRightsAsync(arrangeContext, GetObjectRightsTool.ToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = arrangeContext.EnvironmentName, ["entity-schema-name"] = schemaName
+				});
+
+			// Assert — the grant was refused before any write and names the role
+			AssertCommandExitCode(plain, 0, "a role without package is created as before");
+			refused.Success.Should().BeFalse(because: "a role in no package keeps the rows out of the package");
+			refused.SiteChange.Should().Be("none", because: "the call is refused before its first write");
+			refused.PackageBinding.Should().Be("not-attempted", because: "the call ended before the package part");
+			refused.UnboundRoles.Should().ContainSingle(role => role.Id == unbound,
+				because: "the role that keeps the rows out is named");
+			refused.Error.Should().Contain("Nothing was changed", because: "the refusal comes before any write");
+			afterRefusal.Output.Should().NotContain(unbound.ToString(), because: "the refused grant wrote no row");
+
+			// Act — a role with package, then a grant to it
+			created.Add(bound);
+			CommandExecutionActResult withPackage = await ActCommandAsync(arrangeContext, ManageRoleTool.ToolName,
+				Role(bound, boundName, 6, package: true));
+			CommandExecutionActResult binding = await ActCommandAsync(arrangeContext, ReadDbToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = arrangeContext.EnvironmentName,
+					["package-name"] = arrangeContext.PackageName,
+					["binding-name"] = roleBinding
+				});
+			ObjectRightsToolResponse granted = await CallRightsAsync(arrangeContext, SetObjectRightsTool.ToolName,
+				Grant(bound, ("operations", "read"), ("enable-operation-permissions", true)));
+
+			// Assert — the role is in the package, and its grant binds
+			AssertCommandExitCode(withPackage, 0, "a functional role under All employees can be bound");
+			AssertOutputContains(withPackage, roleBinding, "the answer names the binding the role went to");
+			AssertCommandExitCode(binding, 0, "the role's binding exists in the package");
+			AssertOutputContains(binding, bound.ToString(), "the binding holds the role's row");
+			// The stored row is what an install writes on the target, so its values are checked, not only its columns.
+			AssertOutputContains(binding, "columns (6): Active, ConnectionType, Id, Name, ParentRole, SysAdminUnitTypeValue",
+				"the stored binding keeps every column the role ships with");
+			AssertOutputContains(binding, $"ParentRole=All employees ({AllEmployees})", "the role arrives under its parent");
+			AssertOutputContains(binding, "SysAdminUnitTypeValue=6", "the role arrives as a functional role");
+			AssertOutputContains(binding, $"Name={boundName}", "the role arrives with its name");
+			granted.Success.Should().BeTrue(because: $"a role in the package does not block the binding. Error: {granted.Error}");
+			granted.PackageBinding.Should().Be("bound", because: "the rows were bound");
+
+			// Act — an organizational role with package
+			CommandExecutionActResult division = await ActCommandAsync(arrangeContext, ManageRoleTool.ToolName,
+				Role(organizational, $"Clio e2e division {suffix}", 1, package: true));
+			CommandExecutionActResult divisionRead = await ActCommandAsync(arrangeContext, ManageRoleTool.InspectToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = arrangeContext.EnvironmentName, ["action"] = "list", ["id"] = organizational
+				});
+
+			// Assert — refused, not created
+			AssertCommandExitCode(division, 1, "an organizational role does not travel in a package");
+			AssertOutputContains(division, "only a functional role", "the caller is told to create a functional role");
+			AssertCommandExitCode(divisionRead, 0, "the list read works");
+			AssertOutputDoesNotContain(divisionRead, organizational.ToString(), "the refused role was not created");
+		} finally {
+			// The rows name the roles, so they go before the roles do.
+			foreach (Guid role in created) {
+				await CallRightsAsync(arrangeContext, SetObjectRightsTool.ToolName, Grant(role, ("remove-row", true)));
+				await ActCommandAsync(arrangeContext, ManageRoleTool.ToolName, new Dictionary<string, object?> {
+					["environment-name"] = arrangeContext.EnvironmentName, ["action"] = "delete", ["id"] = role
+				});
+			}
+		}
+	}
+
 	private static async Task<ObjectRightsToolResponse> CallRightsAsync(DataBindingDbArrangeContext arrangeContext,
 		string toolName, Dictionary<string, object?> args) {
 		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(

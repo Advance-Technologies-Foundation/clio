@@ -96,7 +96,8 @@ internal static class ToolContractShortForm {
 		"signal (signalStart)", "timer (timerStart)", "readData", "changeData", "addData", "deleteData", "accessRights (changeAccessRights)",
 		"email (sendEmail)", "performer (performTask)", "approval", "openEditPage", "preconfiguredPage",
 		"formula (formulaTask)", "subProcess", "scriptTask", "fileProcessing", "webService",
-		"chatMessage (sendChatMessage)", "creatioAi (callCreatioAi)"
+		"chatMessage (sendChatMessage)", "creatioAi (callCreatioAi)", "timerWait", "signalWait",
+		"signalThrow", "messageWait", "messageThrow"
 	];
 
 	/// <summary>The flow fields: every member of the bundled server's flow descriptor, under the drift test.</summary>

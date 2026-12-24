@@ -912,25 +912,192 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 			because: "the save-time lint must tell the agent the catch block swallows the error");
 	}
 
+	[Test]
+	[Description("APD-21135, review of 71c6919: sync-pages reads saved list settings before its batch and reports after it. Re-saving the seeded page, which nobody saved list settings for, answers with no saved-list-settings and no validation warning that the saved settings could not be checked.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages re-saves a page nobody saved list settings for without a saved-list-settings report")]
+	[AllureDescription("Reads ClioMcp_BlankPageToSave through get-page, saves the same body with sync-pages and validate=true, and verifies the save succeeds, the page result has no saved-list-settings, and its validation warnings carry no saved-settings check failure. The seeded-page lease restores the original body in teardown.")]
+	public async Task PageSyncTool_Should_Not_Report_SavedListSettings_When_Nobody_Saved_Any() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive sync-pages saved list settings test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		_seededPageLease = await SeededBlankPage.LeaseAsync(context.Session, environmentName);
+		string body = await ReadSeededBodyAsync(context, environmentName);
+
+		// Act
+		PageSyncResponse syncResponse = await SyncWithValidationAsync(context, environmentName, body);
+
+		// Assert
+		syncResponse.Success.Should().BeTrue(
+			because: $"re-saving the seeded page's own body must succeed. Per-page error: {syncResponse.Pages.FirstOrDefault()?.Error}");
+		syncResponse.Pages[0].SavedListSettings.Should().BeNull(
+			because: $"nobody saved list settings for the seeded page, so the check names nobody: {syncResponse.Pages[0].SavedListSettings?.Note}");
+		(syncResponse.Pages[0].Validation?.Warnings ?? []).Should().NotContain(
+			warning => warning.StartsWith(SavedListSettingsProbe.WarningPrefix, StringComparison.Ordinal),
+			because: "the check must run in full on a real stand");
+	}
+
+	[TestCase(true, TestName = "PageSyncTool_Should_Name_The_Owner_Of_A_Layout_Under_The_Lists_Own_Key")]
+	[TestCase(false, TestName = "PageSyncTool_Should_Name_The_Owner_Of_A_Layout_Under_The_Pages_Key")]
+	[Description("APD-21135, review of f2512b159: a person who saved their own layout of a list is named after sync-pages takes a column off that list. The layout is saved through the endpoint the browser uses and reset the same way in the end, so the select, get-page before and after the save, and the object's columns are all read from the stand. It is saved both under the list's own key, as the browser does today, and under the page's key, as earlier versions did.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages names the owner of a saved list layout the save left behind")]
+	[AllureDescription("Creates a page, saves a list with two columns to it with sync-pages, saves a list layout for the current user through DataService UserSchemaProfile, then saves the page without one of the columns. The page result must name the user: the removed column in replaced and a column with no row attribute in broken, or the user in unchecked-owners on a site that does not return ObjectData. The saved layout is reset and the page deleted at the end.")]
+	public async Task PageSyncTool_Should_Name_The_Owner_Whose_Saved_Layout_The_Save_Left_Behind(bool underTheListsKey) {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive sync-pages saved list settings test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		string pageName = $"UsrE2E_SavedLayout_{Guid.NewGuid():N}"[..40];
+		try {
+			await CreateOwnPageAsync(context, environmentName, pageName);
+			string body = await ReadBodyAsync(context, environmentName, pageName);
+			PageSyncResponse listSaved = await SyncWithValidationAsync(context, environmentName,
+				ContactListBody(body, "PDS_Name", "PDS_CreatedOn"), pageName);
+			listSaved.Success.Should().BeTrue(
+				because: $"the page needs a list before somebody can save a layout of it. Per-page error: {listSaved.Pages.FirstOrDefault()?.Error}");
+			(string key, string layout) = underTheListsKey
+				? (ListsOwnKey(pageName), ContactListDesignSettings)
+				: (PagesKey(pageName), SavedContactListLayout);
+			await SaveOwnListLayoutAsync(settings, environmentName, key, layout);
+
+			// Act
+			PageSyncResponse syncResponse = await SyncWithValidationAsync(context, environmentName,
+				ContactListBody(body, "PDS_Name"), pageName);
+
+			// Assert
+			syncResponse.Success.Should().BeTrue(
+				because: $"the check never fails a save. Per-page error: {syncResponse.Pages.FirstOrDefault()?.Error}");
+			SavedListSettingsReport? report = syncResponse.Pages[0].SavedListSettings;
+			report.Should().NotBeNull(because: "the current user saved a layout of the list this save changed. Warnings: "
+				+ string.Join(" | ", syncResponse.Pages[0].Validation?.Warnings ?? []));
+			// A .NET Framework site refuses ObjectData in a select; then the owner is named as unchecked.
+			if (report!.UncheckedOwners is { } uncheckedOwners) {
+				uncheckedOwners.Should().ContainSingle(because: "only the current user saved a layout of this page");
+				return;
+			}
+			SavedListSettingsOwner replaced = report.Replaced.Should().ContainSingle(
+				because: "only the current user saved a layout of this page").Which;
+			replaced.List.Should().Be(ContactListName, because: "the owner is named under the list's name on the page");
+			replaced.Columns.Should().Equal(["PDS_CreatedOn"], because: "the save took this column off the list");
+			report.Broken.Should().ContainSingle(because: "only the current user saved a layout of this page")
+				.Which.Columns.Should().Equal(["UsrClioE2EGone"], because: "no row attribute exists for this column");
+		} finally {
+			await RemoveOwnPageAsync(settings, environmentName, pageName);
+		}
+	}
+
+	private static async Task CreateOwnPageAsync(ArrangeContext context, string environmentName, string pageName) {
+		CallToolResult createResult = await context.Session.CallToolAsync(
+			PageCreateTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = pageName,
+					["template"] = "BlankPageTemplate",
+					["package-name"] = "Custom",
+					["caption"] = "E2E saved list layout",
+					["environment-name"] = environmentName
+				}
+			},
+			context.CancellationTokenSource.Token);
+		PageCreateResponse created = EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(createResult);
+		created.Success.Should().BeTrue(because: $"the scenario needs a page of its own. Error: {created.Error}");
+	}
+
+	// Every step runs even when an earlier one fails; none hides the assertion that failed in the test.
+	private static async Task RemoveOwnPageAsync(McpE2ESettings settings, string environmentName, string pageName) {
+		using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
+		ClioCliCommandResult listReset = await ClioCliCommandRunner.RunAsync(settings,
+			SaveListLayoutArguments(environmentName, ListsOwnKey(pageName), string.Empty), cancellationToken: cts.Token);
+		ClioCliCommandResult pageReset = await ClioCliCommandRunner.RunAsync(settings,
+			SaveListLayoutArguments(environmentName, PagesKey(pageName), string.Empty), cancellationToken: cts.Token);
+		ClioCliCommandResult deleted = await ClioCliCommandRunner.RunAsync(settings,
+			["delete-schema", pageName, "--remote", "-e", environmentName], cancellationToken: cts.Token);
+		if (listReset.ExitCode != 0 || pageReset.ExitCode != 0 || deleted.ExitCode != 0) {
+			await TestContext.Error.WriteLineAsync($"Cleanup of {pageName} is not complete: layout resets exited with "
+				+ $"{listReset.ExitCode} and {pageReset.ExitCode}, page delete with {deleted.ExitCode}. "
+				+ $"{deleted.StandardOutput} {deleted.StandardError}");
+		}
+	}
+
+	private const string ContactListName = "UsrClioE2EContactList";
+
+	// The current user's own layout of the list, in the shape the browser of Creatio 10.2.1119 saved under the list's own
+	// key after a column resize (24 Dec 2026): the two columns the page had, and one that no page or object declares.
+	private const string ContactListDesignSettings =
+		"""{"columns":[{"viewModelMetadata":{"attributeName":"PDS_Id"},"modelMetadata":{"name":"Id","path":"Id"}},{"viewMetadata":{"code":"PDS_Name","width":344},"modelMetadata":{"type":"default","path":"Name","name":"Name"}},{"viewMetadata":{"code":"PDS_CreatedOn"},"modelMetadata":{"type":"default","path":"CreatedOn","name":"CreatedOn"}},{"viewMetadata":{"code":"UsrClioE2EGone"}}],"sorting":[],"resources":{"localizableStrings":{}}}""";
+
+	// The same layout as earlier versions saved it under the page's key: a diff of the page.
+	private const string SavedContactListLayout =
+		$$$$"""{"schema":{"viewConfigDiff":[{"operation":"merge","name":"{{{{ContactListName}}}}","values":{"_designOptions":{"designSettings":{{{{ContactListDesignSettings}}}}}}}]}}""";
+
+	private static string ListsOwnKey(string pageName) =>
+		pageName + SavedPageSettingsReader.KeySeparator + ContactListName;
+
+	private static string PagesKey(string pageName) => SavedPageSettingsReader.KeyPrefix + pageName;
+
+	/// <summary>Saves the current user's list layout the way the browser does.</summary>
+	private static async Task SaveOwnListLayoutAsync(McpE2ESettings settings, string environmentName, string key,
+		string layout) {
+		using CancellationTokenSource cts = new(TimeSpan.FromMinutes(2));
+		await ClioCliCommandRunner.RunAndAssertSuccessAsync(settings,
+			SaveListLayoutArguments(environmentName, key, layout), cancellationToken: cts.Token);
+	}
+
+	/// <summary>The call behind the browser's list settings; an empty layout deletes the row, as "Restore default
+	/// settings" does.</summary>
+	private static string[] SaveListLayoutArguments(string environmentName, string key, string layout) => [
+		"call-service", "-e", environmentName, "--service-path", "DataService/json/SyncReply/UserSchemaProfile",
+		"-b", JsonSerializer.Serialize(new { key, data = layout, sysAdminUnitIds = Array.Empty<string>() })
+	];
+
+	/// <summary>A blank page's body with a list of contacts that shows <paramref name="columns"/>; the row attributes
+	/// of both possible columns stay declared.</summary>
+	private static string ContactListBody(string body, params string[] columns) {
+		string gridColumns = string.Join(",", columns.Select((code, index) =>
+			$$"""{"id":"0e2e0000-0000-4000-8000-00000000000{{index}}","code":"{{code}}","caption":"#ResourceString({{code}})#","dataValueType":1}"""));
+		string changed = ReplaceSection(body, "SCHEMA_VIEW_CONFIG_DIFF",
+			$$$"""[{"operation":"insert","name":"{{{ContactListName}}}","parentName":"MainContainer","propertyName":"items","index":0,"values":{"type":"crt.DataGrid","items":"$UsrClioE2EContacts","columns":[{{{gridColumns}}}]}}]""");
+		changed = ReplaceSection(changed, "SCHEMA_VIEW_MODEL_CONFIG_DIFF",
+			"""[{"operation":"merge","path":[],"values":{"attributes":{"UsrClioE2EContacts":{"isCollection":true,"modelConfig":{"path":"PDS"},"viewModelConfig":{"attributes":{"PDS_Name":{"modelConfig":{"path":"PDS.Name"}},"PDS_CreatedOn":{"modelConfig":{"path":"PDS.CreatedOn"}}}}}}}}]""");
+		changed = ReplaceSection(changed, "SCHEMA_MODEL_CONFIG_DIFF",
+			"""[{"operation":"merge","path":[],"values":{"dataSources":{"PDS":{"type":"crt.EntityDataSource","scope":"viewElement","config":{"entitySchemaName":"Contact","attributes":{"Name":{"path":"Name"},"CreatedOn":{"path":"CreatedOn"}}}}}}}]""");
+		changed.Should().Contain(ContactListName,
+			because: "the blank page body carries the sections to replace");
+		return changed;
+	}
+
 	/// <summary>Reads the seeded page through get-page and returns its body.</summary>
-	private static async Task<string> ReadSeededBodyAsync(ArrangeContext context, string environmentName) {
+	private static Task<string> ReadSeededBodyAsync(ArrangeContext context, string environmentName) =>
+		ReadBodyAsync(context, environmentName, SavePage);
+
+	private static async Task<string> ReadBodyAsync(ArrangeContext context, string environmentName, string pageName) {
 		CallToolResult getResult = await context.Session.CallToolAsync(
 			PageGetTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
-					["schema-name"] = SavePage,
+					["schema-name"] = pageName,
 					["environment-name"] = environmentName
 				}
 			},
 			context.CancellationTokenSource.Token);
 		PageGetResponse getResponse = EntitySchemaStructuredResultParser.Extract<PageGetResponse>(getResult);
-		getResponse.Success.Should().BeTrue(because: $"get-page must read the seeded page first. Error: {getResponse.Error}");
+		getResponse.Success.Should().BeTrue(because: $"get-page must read '{pageName}' first. Error: {getResponse.Error}");
 		return await File.ReadAllTextAsync(getResponse.Files.BodyFile);
 	}
 
-	/// <summary>Saves one body of the seeded page through sync-pages with validation on.</summary>
+	/// <summary>Saves one body of a page, the seeded one by default, through sync-pages with validation on.</summary>
 	private static async Task<PageSyncResponse> SyncWithValidationAsync(ArrangeContext context, string environmentName,
-		string changedBody) {
+		string changedBody, string pageName = SavePage) {
 		CallToolResult syncResult = await context.Session.CallToolAsync(
 			ToolName,
 			new Dictionary<string, object?> {
@@ -938,7 +1105,7 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 					["environment-name"] = environmentName,
 					["pages"] = new[] {
 						new Dictionary<string, object?> {
-							["schema-name"] = SavePage,
+							["schema-name"] = pageName,
 							["body"] = changedBody
 						}
 					},

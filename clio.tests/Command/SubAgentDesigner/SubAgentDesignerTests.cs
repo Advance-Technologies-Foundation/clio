@@ -236,7 +236,7 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
-	[Description("A create into a Creatio-maintained package is refused with the editability reason, before any designer call.")]
+	[Description("A create into a read-only package is refused with the editability reason, before any designer call.")]
 	public void Create_Should_Refuse_A_Package_That_Is_Not_Writable() {
 		// Act
 		SubAgentResult result = _sut.Create(CreateArgs(package: "CrtProduct"));
@@ -368,6 +368,7 @@ public sealed class SubAgentDesignerTests {
 	[Description("In development is saved with a notice when the environment has no CanDevelopAISkills operation.")]
 	public void Create_Should_Save_In_Development_With_A_Notice_When_The_Operation_Is_Missing() {
 		// Arrange
+		_rights.GetCanExecuteOperation("CanDevelopAISkills", Arg.Any<CreatioRequestOptions>()).Returns(false);
 		_tables["SysAdminOperation"] = _ => [];
 
 		// Act
@@ -395,6 +396,42 @@ public sealed class SubAgentDesignerTests {
 		result.Success.Should().BeTrue(because: "the save does not check the operation");
 		result.Notices.Should().ContainSingle(notice => notice.Contains("you do not have CanDevelopAISkills"),
 			because: "a refused rights check means the user lacks the operation");
+	}
+
+	[Test]
+	[Description("A user who has CanDevelopAISkills gets no In development notice, and the operation list, readable by administrators only, is not read.")]
+	public void Create_Should_Not_Read_The_Operation_List_When_The_Develop_Right_Is_Granted() {
+		// Arrange
+		_tables["SysAdminOperation"] = _ => throw new InvalidOperationException("The platform refused to read SysAdminOperation.");
+
+		// Act
+		SubAgentResult result = _sut.Create(CreateArgs(status: "InDevelopment"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent is saved");
+		result.Notices.Should().BeNull(because: "the rights check answers for the user, so nothing needs their attention");
+		_reader.DidNotReceive().Select("SysAdminOperation", Arg.Any<IReadOnlyList<string>>(),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
+			Arg.Any<RowReadOptions>());
+	}
+
+	[Test]
+	[Description("A user without CanDevelopAISkills who may not read the operation list gets the plain missing-right notice, not a technical failure.")]
+	public void Create_Should_Notice_A_Missing_Develop_Right_When_The_Operation_List_Is_Unreadable() {
+		// Arrange
+		_rights.GetCanExecuteOperation("CanDevelopAISkills", Arg.Any<CreatioRequestOptions>()).Returns(false);
+		_tables["SysAdminOperation"] = _ => throw new InvalidOperationException("The platform refused to read SysAdminOperation.");
+
+		// Act
+		SubAgentResult result = _sut.Create(CreateArgs(status: "InDevelopment"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent is saved");
+		result.Notices.Should().ContainSingle(because: "one notice explains the In development status").Which.Should()
+			.Contain("you do not have CanDevelopAISkills", because: "the rights check already answered for this user")
+			.And.Contain("InactiveIntent", because: "the notice says what a process that calls it does")
+			.And.NotContain("could not run", because: "the check did run, only the operation list was out of reach")
+			.And.NotContain("SysAdminOperation", because: "the refused technical read is not the user's concern");
 	}
 
 	[Test]
@@ -1025,8 +1062,103 @@ public sealed class SubAgentDesignerTests {
 		result.Notices.Should().Contain(notice => notice.Contains("To drop this change")
 				&& notice.Contains("run the replacement in 'UsrOther'") && notice.Contains("-e <environment>"),
 			because: "deleting this replacement leaves the other one in effect");
-		result.Notices.Should().NotContain(notice => notice.Contains("To return to the product Sub-agent"),
+		result.Notices.Should().NotContain(notice => notice.Contains("To return to the original Sub-agent"),
 			because: "the product Sub-agent does not come back while another replacement stays");
+	}
+
+	[Test]
+	[Description("A create by a user who may not read the Maintainer setting is refused with the rights it needs, before any designer call.")]
+	public void Create_Should_Name_The_Needed_Rights_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		_editability.ReadSystemMaintainer()
+			.Throws(new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		SubAgentResult result = _sut.Create(CreateArgs());
+
+		// Assert
+		result.Success.Should().BeFalse(because: "whether the package is writable cannot be checked");
+		result.Error.Should().Contain("whether package 'Custom' can receive the Sub-agent",
+				because: "the refusal says what could not be checked")
+			.And.Contain("run it as a system administrator", because: "the user learns what to do instead of a bare object name")
+			.And.Contain("'Manage solution' (CanManageSolution)", because: "the refusal names the right a change needs")
+			.And.Contain("otherwise repeat the call", because: "a transport failure is not mistaken for missing rights")
+			.And.Contain("Nothing was saved", because: "the refusal comes before any write");
+		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
+		_client.DidNotReceiveWithAnyArgs().SaveSchema(default);
+	}
+
+	[Test]
+	[Description("A create by a user who may not read the SchemaNamePrefix setting is refused with the rights it needs, not told to retry.")]
+	public void Create_Should_Name_The_Needed_Rights_When_The_Prefix_Setting_Cannot_Be_Read() {
+		// Arrange
+		_prefix.Read().Throws(new InvalidOperationException(
+			"The SchemaNamePrefix system setting could not be read, so the prefix rule Studio applies cannot be checked; nothing was saved. Retry the call."));
+
+		// Act
+		SubAgentResult result = _sut.Create(CreateArgs());
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the code prefix cannot be checked");
+		result.Error.Should().Contain("the SchemaNamePrefix system setting could not be read",
+				because: "the refusal names the setting it could not read")
+			.And.Contain("run it as a system administrator", because: "a permission refusal is the usual cause for a non-administrator")
+			.And.Contain("otherwise repeat the call", because: "a transport failure is not mistaken for missing rights")
+			.And.Contain("Nothing was saved", because: "the refusal comes before any write")
+			.And.NotContain("Retry the call.", because: "a bare retry does not help a user who lacks the right");
+		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
+	}
+
+	[Test]
+	[Description("A change by a user who may not read the Maintainer setting is refused with the rights it needs, before GetSchema writes a rights row.")]
+	public void Modify_Should_Name_The_Needed_Rights_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		GivenStoredSubAgent();
+		_editability.ReadSystemMaintainer()
+			.Throws(new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Prompt: "x"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "whether the Sub-agent can be changed cannot be checked");
+		result.Error.Should().Contain("CanManageSolution", because: "the refusal names the right the user needs")
+			.And.Contain("Nothing was saved", because: "the refusal comes before any write");
+		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
+		_client.DidNotReceiveWithAnyArgs().SaveSchema(default);
+	}
+
+	[Test]
+	[Description("A Sub-agent in another vendor's package is named by its package and maintainer, never as Creatio-maintained.")]
+	public void Modify_Should_Name_The_Maintainer_Of_Another_Vendors_Package() {
+		// Arrange
+		GivenStoredSubAgent("AcmeAddress", "Acme", 1, ProductPackageUId);
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Prompt: "x"));
+
+		// Assert
+		result.Error.Should().Contain("the read-only package 'AcmeAddress' (maintainer 'Acme')",
+				because: "the package is named with its own maintainer")
+			.And.NotContain("Creatio-maintained", because: "the package is not Creatio's");
+	}
+
+	[Test]
+	[Description("The undo of a replacement of another vendor's Sub-agent returns to the original in its package, not to a product Sub-agent.")]
+	public void Modify_Should_Undo_To_The_Original_SubAgent_In_Its_Package() {
+		// Arrange
+		GivenStoredSubAgent("AcmeAddress", "Acme", 1, ProductPackageUId);
+		_stored["uId"] = ReplacementUId.ToString();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "Custom is writable");
+		result.Notices.Should().Contain(notice => notice.Contains("To return to the original Sub-agent in 'AcmeAddress'"),
+				because: "the undo names the package of the Sub-agent the replacement extends")
+			.And.NotContain(notice => notice.Contains("product Sub-agent"),
+				because: "a Sub-agent of another vendor is not a product Sub-agent");
 	}
 
 	[Test]

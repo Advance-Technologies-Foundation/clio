@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.268 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.290 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.268 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.290 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -115,6 +115,21 @@ internal static class ProcessBlockKeyCheck {
 
 		private readonly Dictionary<string, string> _writtenElsewhere = new(StringComparer.Ordinal);
 
+		/// <summary>
+		/// Members the server's contract declares that the payload must not carry, each with the tool argument clio
+		/// sets it from: a confirmation is the user's yes, so it travels only in the argument the refusal names, and
+		/// a copy written into the payload - in any letter case - is refused with a pointer to that argument.
+		/// </summary>
+		internal IReadOnlyDictionary<string, string> ArgumentOwned => _argumentOwned;
+
+		private readonly Dictionary<string, string> _argumentOwned = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>Marks <paramref name="key"/> as set by clio from the tool argument <paramref name="argument"/>.</summary>
+		internal KeySet OwnedByArgument(string key, string argument) {
+			_argumentOwned[key] = argument;
+			return this;
+		}
+
 		/// <summary>Marks each of <paramref name="keys"/> as written elsewhere, at <paramref name="where"/>.</summary>
 		internal KeySet Elsewhere(string keys, string where) {
 			foreach (string key in Split(keys)) {
@@ -141,6 +156,8 @@ internal static class ProcessBlockKeyCheck {
 	private const string Performer = "performer";
 	private const string Recipient = "recipient";
 	private const string RecordId = "recordId";
+	private const string Display = "display";
+	private const string AnObject = "an object";
 	private const string Attachments = "attachments";
 
 	private static readonly IReadOnlyDictionary<string, string> DataBlockPointers = BuildDataBlockPointers();
@@ -188,6 +205,44 @@ internal static class ProcessBlockKeyCheck {
 
 	private static readonly KeySet SignalBlock = new("ProcessSignalDescriptor", Signal, "DescribeSignalInfo",
 		"entity on changedColumns", "entitySchemaUId");
+
+	// The keys that name a custom signal in a 'signal' block, in any letter case: what a caller sends when it asks for a
+	// signal start with a name, or puts a wait's or throw's name in the wrong block. CrtProcessBuilder (from 1.6.6.288)
+	// answers them by the block's owner: a signalStart whose block names no 'entity' is refused as a custom-signal
+	// start, which is not buildable; any other owner gets the ordinary refusal, pointing a wait or throw at its own
+	// block. clio checks the block before sending and gives the same answers. The set mirrors the package's
+	// RequestKeyHint.CustomSignalNameKeys; BundledProcessBuilderPackageTests pins the two together.
+	internal static readonly HashSet<string> CustomSignalStartKeys = new(StringComparer.OrdinalIgnoreCase) {
+		"name", Signal, "signalName", "customSignal", "customSignalName", "message", "messageName",
+		"waitingRandomSignal", "randomSignal"
+	};
+
+	// The package's ProcessElementFactory.NotBuildableKinds, word for word; BundledProcessBuilderPackageTests pins it.
+	internal const string NotBuildableKinds = "Inclusive and event-based gateways, custom-signal starts, message "
+		+ "starts, event sub-processes and boundary or non-interrupting events are not buildable yet: tell the user "
+		+ "they can add them in the classic process designer.";
+
+	private const string SignalStartType = "signalstart";
+
+	// The kinds that take a signal or message name in a block of their own, by type token (the package's
+	// RequestKeyHint.OwnNameBlocks): a name sent in their 'signal' block is pointed there.
+	private static readonly Dictionary<string, (string Block, string What)> OwnNameBlocks = new(StringComparer.Ordinal) {
+		["signalwait"] = ("signalWait", "signal name"),
+		["signalthrow"] = ("signalThrow", "signal name"),
+		["messagewait"] = ("messageWait", "message name"),
+		["messagethrow"] = ("messageThrow", "message name")
+	};
+
+	private static string TypeToken(JsonNode type) =>
+		(type as JsonValue)?.TryGetValue(out string text) == true ? text.Trim().ToLowerInvariant() : null;
+
+	/// <summary>
+	/// Whose <c>signal</c> block the walk is in: an element of a type, or the element a <c>setSignal</c> operation
+	/// targets. <see cref="Known"/> is false for a setSignal whose target no earlier addElement or removeElement of the
+	/// batch names: its type is in the stored process, which this check does not read, so the server answers that
+	/// block's custom signal name itself unless the block names a record, which every owner gets refused for. A target an earlier removeElement removed is known and has no type.
+	/// </summary>
+	private readonly record struct SignalOwner(string Type, bool ViaSetSignal, bool Known);
 
 	// The Timer start's schedule (ENG-91849). Element-level like 'signal', not a configuration block: it is set on
 	// create and addElement and changed by its own setTimer operation, never through setElement. Describe reports the
@@ -250,7 +305,7 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet AccessRightsEntry = new KeySet("AccessRightsEntryDescriptor", "access rights entry",
 			null, "operations level grantee")
 		.With(new KeySet("AccessRightsGranteeDescriptor", "grantee", "DescribeAccessRightsGrantee",
-				"type role contact " + Filter, "display")
+				"type role contact " + Filter, Display)
 			.With(RecordFilter));
 
 	private static readonly KeySet AccessRightsBlock = new KeySet("ChangeAccessRightsDescriptor", "accessRights",
@@ -326,7 +381,7 @@ internal static class ProcessBlockKeyCheck {
 	// One value-source vocabulary for every value the block takes; describe adds the designer's 'display' to each.
 	private static readonly KeySet FileProcessingValueSource = new("FileProcessingValueSourceDescriptor",
 		"value source", "DescribeFileProcessingValueSource",
-		"value processParameter sourceElement sourceElementParameter sourceColumn expression", "display");
+		"value processParameter sourceElement sourceElementParameter sourceColumn expression", Display);
 
 	private static readonly KeySet FileProcessingBlock = new KeySet("FileProcessingDescriptor", "fileProcessing",
 			"DescribeFileProcessingInfo", "source action attachments report files saveTo",
@@ -344,7 +399,7 @@ internal static class ProcessBlockKeyCheck {
 		// but the write contract has no such member: dropped, the binding would name the record, not its column, so it
 		// stays refused, and the pointer tells the resubmitting caller how to keep the stored binding.
 		.With(new KeySet("FileProcessingFilesDescriptor", "files", "DescribeFileProcessingValueSource",
-			"processParameter sourceElement sourceElementParameter expression value", "display",
+			"processParameter sourceElement sourceElementParameter expression value", Display,
 			PointerMap(("sourceColumn", "describe reports 'files' this way when Files is bound to a column of a "
 				+ "record, a binding the 'files' group cannot write; on setElement leave 'files' out to keep the "
 				+ "stored binding, or bind another source"))))
@@ -394,6 +449,46 @@ internal static class ProcessBlockKeyCheck {
 				(Attachments, "the files handed to the Sub-agent are 'files'")))
 		.With("files", CreatioAiFile);
 
+	// The five intermediate event blocks (ENG-92722), one per element kind, the same shape on create, addElement,
+	// setElement and describe. The catch timer's wait is ONE source in seconds: value + unit, processParameter,
+	// sourceElement + sourceElementParameter, or expression; an empty block is a timer with no wait of its own, which
+	// the server reads back and accepts (1.6.6.278), so it is left for the server to judge.
+	private static readonly KeySet TimerWaitBlock = new("TimerWaitDescriptor", "timerWait", "DescribeTimerWaitInfo",
+		"value unit processParameter sourceElement sourceElementParameter expression",
+		pointers: PointerMap(
+			("seconds", "a wait is 'value' with 'unit' (seconds|minutes|hours|days|weeks)"),
+			("duration", "a wait is 'value' with 'unit' (seconds|minutes|hours|days|weeks)"),
+			("startOffset", "a wait is 'value' with 'unit'; the element's StartOffset parameter is written from it")));
+
+	// The record waited on by a record-mode catch signal: the value-source vocabulary of fileProcessing's recordId.
+	// Its own instance (same server contract) so that only this path is refused in the wrong shape, not every
+	// fileProcessing value source.
+	private static readonly KeySet SignalWaitRecordId = new("FileProcessingValueSourceDescriptor", RecordId,
+		"DescribeFileProcessingValueSource",
+		"value processParameter sourceElement sourceElementParameter sourceColumn expression", Display);
+
+	// The catch signal, in ONE of two modes: custom ('name') or record ('entity', 'on', 'changedColumns' - the
+	// signalStart vocabulary - and the required 'recordId'). The record wait's filter is the element-level 'filter'
+	// (create) or setFilter (modify); describe reports the object's schema UId besides.
+	private static readonly KeySet SignalWaitBlock = new KeySet("SignalWaitDescriptor", "signalWait",
+			"DescribeSignalWaitInfo", "name entity on changedColumns recordId", "entitySchemaUId",
+			PointerMap(
+				(Signal, "a custom signal's name is 'name'"),
+				("message", "a custom signal's name is 'name'"),
+				(Filter, "a record wait's filter is the element-level 'filter' (create) or setFilter (modify)")))
+		.With(SignalWaitRecordId);
+
+	// A throw signal, a catch message and a throw message carry a name only.
+	private static readonly KeySet SignalThrowBlock = NameOnlyBlock("signalThrow");
+	private static readonly KeySet MessageWaitBlock = NameOnlyBlock("messageWait");
+	private static readonly KeySet MessageThrowBlock = NameOnlyBlock("messageThrow");
+
+	private static KeySet NameOnlyBlock(string label) => new("IntermediateEventNameDescriptor", label,
+		"DescribeIntermediateEventNameInfo", "name",
+		pointers: PointerMap(
+			(Signal, $"the {label} name is 'name'"),
+			("message", $"the {label} name is 'name'")));
+
 	private const string ParameterMapping = "bind it with a mapping whose targetProcessParameter names this parameter "
 		+ "(mappings on a build, addMapping on a modify)";
 
@@ -438,6 +533,7 @@ internal static class ProcessBlockKeyCheck {
 			"DescribeProcessResponse",
 			"name caption packageName elements flows parameters mappings usings methods isTracing",
 			"success schemaUId compiledMethods legacyMethodCount tracing errorMessage")
+		.OwnedByArgument(ProcessWriteConsent.SignalThrowMember, "confirm-signal-throw")
 		.With(Flow)
 		.With(Parameter)
 		.With(Mapping)
@@ -455,7 +551,13 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet[] Blocks = [
 		ReadDataBlock, ChangeDataBlock, AddDataBlock, DeleteDataBlock, EmailBlock, TaskPerformer, AccessRightsBlock,
 		ApprovalBlock, FormulaBlock, OpenEditPageBlock, PreconfiguredPageBlock, SubProcessBlock, ScriptTaskBlock,
-		FileProcessingBlock, WebServiceBlock, ChatMessageBlock, CreatioAiBlock
+		FileProcessingBlock, WebServiceBlock, ChatMessageBlock, CreatioAiBlock, TimerWaitBlock, SignalWaitBlock,
+		SignalThrowBlock, MessageWaitBlock, MessageThrowBlock
+	];
+
+	// The intermediate event blocks are each ONE object on the server's contract (Q21), and so is signalWait.recordId.
+	private static readonly KeySet[] IntermediateEventObjects = [
+		TimerWaitBlock, SignalWaitBlock, SignalWaitRecordId, SignalThrowBlock, MessageWaitBlock, MessageThrowBlock
 	];
 
 	private static readonly string BlockKeys = string.Join(" ", Blocks.Select(block => block.Label));
@@ -464,7 +566,8 @@ internal static class ProcessBlockKeyCheck {
 	internal static readonly KeySet Element = WithBlocks(new KeySet("ProcessElementDescriptor", ElementKey,
 			"DescribeProcessElement",
 			$"name type userTaskName caption {Signal} {Timer} lane useBackgroundMode {Filter} {BlockKeys}",
-			"uid buildType managerItemUId position size filterDecodedCompletely deprecated writesConnectionsAtRuntime",
+			"uid buildType managerItemUId position size filterDecodedCompletely deprecated writesConnectionsAtRuntime "
+			+ "eventSubProcess",
 			PointerMap(
 				("parameters", "an element's inputs are bound through the descriptor's top-level 'mappings' "
 					+ "(modify-business-process: an addMapping operation)"),
@@ -477,14 +580,14 @@ internal static class ProcessBlockKeyCheck {
 
 	/// <summary>The <c>elementUpdate</c> of a <c>setElement</c> operation.</summary>
 	internal static readonly KeySet ElementUpdate = WithBlocks(new KeySet("ProcessElementUpdateDescriptor",
-		ElementUpdateKey, null, $"useBackgroundMode {BlockKeys}",
+		ElementUpdateKey, null, $"caption useBackgroundMode {BlockKeys}",
 		pointers: PointerMap(
 			(Filter, "a record filter is changed by its own operation: {\"op\":\"setFilter\",\"elementName\":...,"
 				+ "\"filter\":{...}}"),
 			(Signal, "a start signal is changed by its own operation: {\"op\":\"setSignal\",\"elementName\":...,"
-				+ "\"signal\":{...}}"),
+				+ "\"signal\":{...}}; a signal WAIT is changed by sending its 'signalWait' block here"),
 			(Timer, "a timer start's schedule is changed by its own operation: {\"op\":\"setTimer\",\"elementName\":...,"
-				+ "\"timer\":{...}}"))));
+				+ "\"timer\":{...}}; a timer WAIT is changed by sending its 'timerWait' block here"))));
 
 	private static KeySet WithBlocks(KeySet element) {
 		foreach (KeySet block in Blocks) {
@@ -554,8 +657,10 @@ internal static class ProcessBlockKeyCheck {
 		for (int index = 0; index < (elements?.Count ?? 0); index++) {
 			if (elements[index] is JsonObject element) {
 				string where = $"elements[{index}]";
-				walk.Guard(where, () => walk.Visit(element, Element, ElementLabel(element["name"], where), "",
-					Placement.Element));
+				walk.Guard(where, () => {
+					walk.Owner = new SignalOwner(TypeToken(element["type"]), false, true);
+					walk.Visit(element, Element, ElementLabel(element["name"], where), "", Placement.Element);
+				});
 			}
 		}
 	}
@@ -576,40 +681,78 @@ internal static class ProcessBlockKeyCheck {
 	}
 
 	private static void VisitOperation(Walk walk, JsonObject operation, int index) {
-		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token : null;
+		// Trimmed, as the server matches it.
+		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token.Trim() : null;
 		string target = ElementLabel(operation[ElementNameKey], null);
 		string where = $"operations[{index}] ({op}{(target is null ? "" : " " + target)})";
-		// 'element' is the addElement OBJECT on the server for every op. A name there is not dropped like an unknown
-		// key: WCF fails to read the WHOLE request and answers an error string, which used to reach the caller only
-		// as "could not read the response" - agents guessed 'element' for setElement and blamed the server.
-		if (operation[ElementKey] is JsonValue misplacedName) {
-			string value = misplacedName.ToJsonString(ReadableJson);
-			string remedy = string.Equals(op, "addElement", StringComparison.OrdinalIgnoreCase)
-				? $"Send the new element itself there, as an object with its 'name' and 'type' (\"{ElementKey}\": "
-					+ $"{{\"name\": {value}, \"type\": ...}})."
-				: $"Name an existing element with '{ElementNameKey}' (\"{ElementNameKey}\": {value}).";
-			walk.RefuseShape($"{where}: '{ElementKey}' takes the element OBJECT that addElement adds, so a name there "
-				+ $"makes the server fail the whole request. {remedy}");
+		RefuseMisplacedElementName(walk, operation, op, where);
+		if (IsOp(op, "removeElement")) {
+			ForgetRemovedElement(walk, operation);
 		}
-		if (string.Equals(op, "addElement", StringComparison.OrdinalIgnoreCase)
-			&& operation[ElementKey] is JsonObject element) {
-			walk.Visit(element, Element,
-				$"operations[{index}] (addElement {ElementLabel(element["name"], "element")})", ElementKey + ".",
-				Placement.Element);
-		} else if (string.Equals(op, "setElement", StringComparison.OrdinalIgnoreCase)
-			&& operation[ElementUpdateKey] is JsonObject update) {
+		if (IsOp(op, "addElement") && operation[ElementKey] is JsonObject element) {
+			VisitAddedElement(walk, element, index);
+		} else if (IsOp(op, "setElement") && operation[ElementUpdateKey] is JsonObject update) {
 			walk.Visit(update, ElementUpdate, where, ElementUpdateKey + ".", Placement.Update);
-		} else if (string.Equals(op, "setFilter", StringComparison.OrdinalIgnoreCase)
-			&& operation[Filter] is JsonObject filter) {
+		} else if (IsOp(op, "setFilter") && operation[Filter] is JsonObject filter) {
 			walk.Visit(filter, RecordFilter, where, Filter + ".", Placement.Nested);
-		} else if (string.Equals(op, "setSignal", StringComparison.OrdinalIgnoreCase)
-			&& operation[Signal] is JsonObject signal) {
+		} else if (IsOp(op, "setSignal") && operation[Signal] is JsonObject signal) {
+			walk.Owner = SetSignalOwner(walk, operation);
 			walk.Visit(signal, SignalBlock, where, Signal + ".", Placement.Nested);
-		} else if (string.Equals(op, "setTimer", StringComparison.OrdinalIgnoreCase)
-			&& !walk.RefusesTimerShape(operation[Timer], where, Timer)
+		} else if (IsOp(op, "setTimer") && !walk.RefusesTimerShape(operation[Timer], where, Timer)
 			&& operation[Timer] is JsonObject timer) {
 			walk.Visit(timer, TimerBlock, where, Timer + ".", Placement.Nested);
 		}
+	}
+
+	private static bool IsOp(string op, string name) => string.Equals(op, name, StringComparison.OrdinalIgnoreCase);
+
+	// 'element' is the addElement OBJECT on the server for every op. A name there is not dropped like an unknown
+	// key: WCF fails to read the WHOLE request and answers an error string, which used to reach the caller only
+	// as "could not read the response" - agents guessed 'element' for setElement and blamed the server.
+	private static void RefuseMisplacedElementName(Walk walk, JsonObject operation, string op, string where) {
+		if (operation[ElementKey] is not JsonValue misplacedName) {
+			return;
+		}
+		string value = misplacedName.ToJsonString(ReadableJson);
+		string remedy = IsOp(op, "addElement")
+			? $"Send the new element itself there, as an object with its 'name' and 'type' (\"{ElementKey}\": "
+				+ $"{{\"name\": {value}, \"type\": ...}})."
+			: $"Name an existing element with '{ElementNameKey}' (\"{ElementNameKey}\": {value}).";
+		walk.RefuseShape($"{where}: '{ElementKey}' takes the element OBJECT that addElement adds, so a name there "
+			+ $"makes the server fail the whole request. {remedy}");
+	}
+
+	// Gone for the rest of the batch: a later setSignal on it gets the ordinary refusal, as on the server.
+	private static void ForgetRemovedElement(Walk walk, JsonObject operation) {
+		if ((operation[ElementNameKey] as JsonValue)?.TryGetValue(out string removed) == true
+			&& !string.IsNullOrWhiteSpace(removed)) {
+			walk.AddedElementTypes[removed.Trim()] = null;
+		}
+	}
+
+	private static void VisitAddedElement(Walk walk, JsonObject element, int index) {
+		string type = TypeToken(element["type"]);
+		if (element["name"] is JsonValue added && added.TryGetValue(out string addedName)
+				&& !string.IsNullOrWhiteSpace(addedName)) {
+			walk.AddedElementTypes[addedName.Trim()] = type;
+		}
+		walk.Owner = new SignalOwner(type, false, true);
+		walk.Visit(element, Element,
+			$"operations[{index}] (addElement {ElementLabel(element["name"], "element")})", ElementKey + ".",
+			Placement.Element);
+	}
+
+	// A blank target names no element at all, so its owner is known to be no signal start, as on the server.
+	private static SignalOwner SetSignalOwner(Walk walk, JsonObject operation) {
+		string targetName = (operation[ElementNameKey] as JsonValue)?.TryGetValue(out string name) == true
+			? name.Trim()
+			: null;
+		if (string.IsNullOrEmpty(targetName)) {
+			return new SignalOwner(null, true, true);
+		}
+		return walk.AddedElementTypes.TryGetValue(targetName, out string type)
+			? new SignalOwner(type, true, true)
+			: new SignalOwner(null, true, false);
 	}
 
 	// The misplaced value is printed with the MCP result encoder: the default one escapes for HTML, so a non-ASCII
@@ -656,6 +799,15 @@ internal static class ProcessBlockKeyCheck {
 
 		private readonly List<string> _refusals = [];
 		private readonly List<string> _shapeRefusals = [];
+
+		/// <summary>The owner of the next <c>signal</c> block visited (<see cref="SignalOwner"/>).</summary>
+		internal SignalOwner Owner { get; set; }
+
+		/// <summary>
+		/// The type tokens of the elements the batch's addElement operations add so far, by trimmed name; an element an
+		/// earlier removeElement removed maps to <c>null</c>.
+		/// </summary>
+		internal Dictionary<string, string> AddedElementTypes { get; } = new(StringComparer.OrdinalIgnoreCase);
 		private readonly List<string> _readBacks = [];
 
 		/// <summary>Records an operation the server cannot read at all, as opposed to a key it would drop.</summary>
@@ -676,6 +828,8 @@ internal static class ProcessBlockKeyCheck {
 					+ "repeats a key, which leaves the value the server reads ambiguous. Send each key once.");
 				return;
 			}
+			// One custom-signal sentence per block: it is long, and a second key asks the same question.
+			bool customSignalRefused = false;
 			foreach ((string key, JsonNode value) in members) {
 				if (set == FilterCondition) {
 					RefuseFilterValueShape(key, value, where, prefix + key);
@@ -691,12 +845,55 @@ internal static class ProcessBlockKeyCheck {
 					}
 				} else if (set.ReadBack.Contains(key)) {
 					_readBacks.Add($"{where}: {prefix}{key}");
+				} else if (set == SignalBlock && CustomSignalStartKeys.Contains(key)) {
+					RefuseCustomSignalName(members, key, where, prefix, depth, placement, ref customSignalRefused);
 				} else {
 					_refusals.Add($"{where}: '{prefix}{key}' is not a key of {Describe(set, depth)}"
 						+ $"{Pointer(key, set, depth, placement)}. Accepted {set.Label} keys: "
 						+ $"{string.Join(", ", set.Keys)}.");
 				}
 			}
+		}
+
+		private static string CustomSignalStartRefusal(string where, string path) =>
+			$"{where}: '{path}' names a custom signal, which asks for a custom-signal start - a process that starts when a "
+			+ "signal of that name is thrown. A signal start's 'signal' block takes only a record signal ('entity', 'on', "
+			+ "'changedColumns'). " + NotBuildableKinds + " To wait for a custom signal inside a process, use a signalWait "
+			+ "element with a 'signalWait' block ('name').";
+
+		private static string OwnBlockPointer(SignalOwner owner) {
+			if (owner.Type is null || !OwnNameBlocks.TryGetValue(owner.Type, out (string Block, string What) own)) {
+				return null;
+			}
+			// clio knows a setSignal target's type only when the same batch adds it, so its pointer is the package's
+			// "this batch adds" one; a stored target is the server's to answer.
+			return owner.ViaSetSignal
+				? $" - 'setSignal' reconfigures a signalStart only: this batch adds the {own.Block} itself, so put its "
+					+ $"{own.What} in that addElement's '{own.Block}' block ('name')"
+				: $" - a {own.Block} element takes its {own.What} in its own '{own.Block}' block ('name'), not in 'signal'";
+		}
+
+		// A custom signal name in a 'signal' block, answered by the block's owner as CrtProcessBuilder answers it.
+		private void RefuseCustomSignalName(List<KeyValuePair<string, JsonNode>> members, string key, string where,
+				string prefix, int depth, Placement placement, ref bool customSignalRefused) {
+			JsonNode entity = members.FirstOrDefault(member => member.Key == "entity").Value;
+			bool namesNoEntity = (entity as JsonValue)?.TryGetValue(out string entityName) != true
+				|| string.IsNullOrWhiteSpace(entityName);
+			if (!Owner.Known && namesNoEntity) {
+				// Only a block that names no record can ask for a custom-signal start, and only the stored element's type
+				// tells whether it does: the server's to answer. A block that names a record is refused for every owner.
+				return;
+			}
+			if (Owner.Known && Owner.Type == SignalStartType && namesNoEntity) {
+				if (!customSignalRefused) {
+					RefuseShape(CustomSignalStartRefusal(where, prefix + key));
+					customSignalRefused = true;
+				}
+				return;
+			}
+			_refusals.Add($"{where}: '{prefix}{key}' is not a key of {Describe(SignalBlock, depth)}"
+				+ $"{OwnBlockPointer(Owner) ?? Pointer(key, SignalBlock, depth, placement)}. Accepted "
+				+ $"{SignalBlock.Label} keys: {string.Join(", ", SignalBlock.Keys)}.");
 		}
 
 		/// <summary>Runs <paramref name="read"/>; a repeated key it trips over becomes a refusal for <paramref name="where"/>.</summary>
@@ -732,6 +929,9 @@ internal static class ProcessBlockKeyCheck {
 			}
 			if (child == TimerBlock) {
 				return RefusesTimerShape(value, where, path);
+			}
+			if (IntermediateEventObjects.Contains(child)) {
+				return RefusesIntermediateEventShape(child, value, where, path);
 			}
 			if (child == WebServiceBlock && value is JsonObject webService) {
 				RefuseFractionalTimeout(webService, where, path);
@@ -847,7 +1047,7 @@ internal static class ProcessBlockKeyCheck {
 					case "schedule" or "at" or "cron" or "start" or "end" or "timeZone" or "workday"
 						when member is JsonArray or JsonObject:
 						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes "
-							+ $"ONE string, not {(member is JsonArray ? "a list" : "an object")}.");
+							+ $"ONE string, not {(member is JsonArray ? "a list" : AnObject)}.");
 						break;
 					case "every" or "fromHour" or "toHour" or "month" when !ReadsAsInt32(member):
 						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
@@ -866,6 +1066,85 @@ internal static class ProcessBlockKeyCheck {
 				}
 			}
 			return false;
+		}
+
+		// The intermediate event blocks (ENG-92722) and signalWait.recordId are each ONE object on the server's contract,
+		// 'timerWait.value' an Int32? member, 'signalWait.changedColumns' a list of strings and every other member a
+		// string. A bare value there ("timerWait": 120, "recordId": "<guid>", "signalThrow": "Done") is not a key the
+		// contract drops: the serializer fails to read the WHOLE request, which reached the caller as an unreadable
+		// reply or an UNKNOWN create - so it is refused before sending, naming the path and the keys the object takes
+		// (decision Q21; ENG-106935's generic check keeps block-specific messages). A null reads as absent and is left
+		// alone. Returns whether the value is not an object at all, so there is nothing to walk.
+		private bool RefusesIntermediateEventShape(KeySet block, JsonNode value, string where, string path) {
+			if (value is null) {
+				return false;
+			}
+			if (value is not JsonObject node) {
+				RefuseShape($"{where}: '{path}' is {Echo(value)}, which the server cannot read: it takes ONE object "
+					+ $"with the keys {string.Join(", ", block.Keys.OrderBy(key => key, StringComparer.Ordinal))}, for "
+					+ $"example {IntermediateEventShapeExample(block)}.");
+				return true;
+			}
+			if (!TryReadMembers(node, out List<KeyValuePair<string, JsonNode>> members)) {
+				return false; // a repeated key, which the walk refuses with its path
+			}
+			foreach ((string key, JsonNode member) in members) {
+				// A member with a key set of its own (signalWait.recordId) is an object, checked when the walk reaches it.
+				if (member is null || !block.Declares(key) || block.Children.ContainsKey(key)) {
+					continue;
+				}
+				RefuseIntermediateEventMember(block, key, member, where, $"{path}.{key}");
+			}
+			return false;
+		}
+
+		// The example an intermediate event block's shape refusal shows; the throws and messageWait share the name-only
+		// form.
+		private static string IntermediateEventShapeExample(KeySet block) {
+			if (block == TimerWaitBlock) {
+				return "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}";
+			}
+			if (block == SignalWaitBlock) {
+				return "\"signalWait\": {\"name\": \"UsrSyncFinished\"} (custom) or {\"entity\": ..., \"on\": "
+					+ "\"modified\", \"recordId\": {\"processParameter\": ...}} (record)";
+			}
+			if (block == SignalWaitRecordId) {
+				return "\"recordId\": {\"processParameter\": \"AccountId\"}; a fixed record id is "
+					+ "{\"value\": \"<record id>\"}";
+			}
+			return $"\"{block.Label}\": {{\"name\": \"...\"}}";
+		}
+
+		// One declared scalar member of an intermediate event block: timerWait.value is an Int32,
+		// signalWait.changedColumns a list of strings, and every other member one string.
+		private void RefuseIntermediateEventMember(KeySet block, string key, JsonNode member, string where,
+				string memberPath) {
+			if (block == TimerWaitBlock && key == "value") {
+				if (!ReadsAsInt32(member)) {
+					RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
+						+ "whole number, with the unit in 'unit', for example \"value\": 2, \"unit\": \"minutes\".");
+				}
+				return;
+			}
+			if (block == SignalWaitBlock && key == "changedColumns") {
+				if (member is not JsonArray columns) {
+					RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
+						+ "LIST of column names, for example \"changedColumns\": [\"Name\"].");
+				} else if (columns.Any(column => column is JsonObject or JsonArray)) {
+					RefuseShape($"{where}: every entry of '{memberPath}' is one column name as a string; a nested "
+						+ "object or list there makes the server fail the whole request.");
+				}
+				return;
+			}
+			string container = member switch {
+				JsonArray => "a list",
+				JsonObject => AnObject,
+				_ => null
+			};
+			if (container != null) {
+				RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes ONE "
+					+ $"string, not {container}.");
+			}
 		}
 
 		// What the server's Int32 members read (DataContractJsonSerializer, measured on net472 and net8.0): a JSON number,
@@ -910,7 +1189,7 @@ internal static class ProcessBlockKeyCheck {
 			foreach ((string key, JsonNode member) in members) {
 				if (key is "position" or "day" && member is JsonArray or JsonObject) {
 					RefuseShape($"{where}: '{path}.{key}' is {Echo(member)}, which the server cannot read: it takes ONE "
-						+ $"string, not {(member is JsonArray ? "a list" : "an object")}.");
+						+ $"string, not {(member is JsonArray ? "a list" : AnObject)}.");
 				}
 			}
 		}
@@ -942,7 +1221,7 @@ internal static class ProcessBlockKeyCheck {
 				return;
 			}
 			if (value is not JsonArray entries) {
-				RefuseShape($"{where}: '{path}' takes a LIST of records, so {(value is JsonObject ? "an object" : value.ToJsonString(ReadableJson))} "
+				RefuseShape($"{where}: '{path}' takes a LIST of records, so {(value is JsonObject ? AnObject : value.ToJsonString(ReadableJson))} "
 					+ "there makes the server fail the whole request. Send \"values\": [\"<record>\", \"<record>\"].");
 				return;
 			}
@@ -1033,6 +1312,9 @@ internal static class ProcessBlockKeyCheck {
 			if (set.Pointers.TryGetValue(key, out string pointer)) {
 				return " - " + pointer;
 			}
+			if (set.ArgumentOwned.TryGetValue(key, out string argument)) {
+				return $" - the user's yes goes in the '{argument}' argument, never in the payload";
+			}
 			string sameKey = set.Keys.FirstOrDefault(known => string.Equals(known, key,
 				StringComparison.OrdinalIgnoreCase));
 			if (sameKey is not null) {
@@ -1043,7 +1325,7 @@ internal static class ProcessBlockKeyCheck {
 			}
 			if (depth == 0 && set == ElementUpdate && Element.Declares(key)) {
 				return $" - '{key}' is set when the element is added; setElement does not change it (elementUpdate "
-					+ "carries useBackgroundMode and the configuration blocks only)";
+					+ "carries caption, useBackgroundMode and the configuration blocks only)";
 			}
 			// Only a configuration block's own level: the element's filter, signal and timer are not "a block" a key can
 			// be misplaced into (filter.filter must not be told to use the element-level filter it is already in).

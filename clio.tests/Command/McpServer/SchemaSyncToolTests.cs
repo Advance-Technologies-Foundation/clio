@@ -4411,7 +4411,7 @@ public sealed class SchemaSyncToolTests {
 			because: "the top-level rejection replaces the whole batch with one targeted validation result");
 		response.Results[0].Error.Should().Contain("'operations' is empty",
 			because: "the caller must be told which field is at fault");
-		response.Results[0].Error.Should().Contain("Valid fields: environment-name, package-name, operations.",
+		response.Results[0].Error.Should().Contain("Valid fields: environment-name, package-name, operations, run-again.",
 			because: "the empty-array branch must carry the same field hint the null branch does");
 		response.Results[0].OperationIndex.Should().Be(SchemaSyncTool.NoOperationIndex,
 			because: "no operation was examined");
@@ -4606,6 +4606,76 @@ public sealed class SchemaSyncToolTests {
 
 	#endregion
 
+	[Test]
+	[Category("Unit")]
+	[Property("Module", "McpServer")]
+	[Description("APD-21115: the tool hands the requested title to the convergence check, so a create-entity that renames an existing object is a collision and writes nothing.")]
+	public async Task SchemaSync_Should_RefuseTitleChange_When_CreatingAnExistingEntity() {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrCode", "Text"))) {
+			StoredTitle = new Dictionary<string, string> { ["en-US"] = "Old title" }
+		};
+		SchemaSyncArgs args = new("dev", "UsrPkg",
+			[new SchemaSyncOperation("create-entity", "UsrTodo", TitleLocalizations: Localizations("New title"))]);
+
+		// Act
+		SchemaSyncResponse response = await fakes.Tool(ConsoleLogger.Instance).SchemaSync(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the new title was not applied");
+		response.Results[0].Outcome.Should().Be("collision", because: "a create never renames an existing schema");
+		response.Results[0].Error.Should().Contain("'Old title' -> 'New title'",
+			because: "the caller must see which title was refused");
+		fakes.Create.Invocations.Should().Be(0, because: "a collision is reported before any write");
+		fakes.Update.CapturedOptions.Should().BeNull(because: "a collision is reported before any write");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Property("Module", "McpServer")]
+	[Description("APD-21115: a title read that failed for good leaves the replay successful, but its messages warn that the title was not compared.")]
+	public async Task SchemaSync_Should_WarnInMessages_When_TheStoredTitleCannotBeRead() {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrCode", "Text"))) {
+			PackageReadErrors = new Queue<Exception>([new InvalidOperationException("read failed")])
+		};
+		SchemaSyncArgs args = new("dev", "UsrPkg",
+			[new SchemaSyncOperation("create-entity", "UsrTodo", TitleLocalizations: Localizations("New title"))]);
+
+		// Act
+		SchemaSyncResponse response = await fakes.Tool(ConsoleLogger.Instance).SchemaSync(args);
+
+		// Assert
+		response.Results[0].Outcome.Should().Be("already-satisfied",
+			because: "a failed title read must not fail a replay that used to succeed");
+		response.Results[0].Messages.Should().Contain(
+			message => message.LogDecoratorType == LogDecoratorType.Warning
+				&& message.Value.ToString().Contains("was not compared with the requested title"),
+			because: "the skipped check must not be silent");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Property("Module", "McpServer")]
+	[Description("APD-21115: a transient fault on the title read is retried, and the next read still catches the rename.")]
+	public async Task SchemaSync_Should_RetryTheTitleRead_When_ItFailsTransiently() {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrCode", "Text"))) {
+			StoredTitle = new Dictionary<string, string> { ["en-US"] = "Old title" },
+			PackageReadErrors = new Queue<Exception>([new TimeoutException("timed out")])
+		};
+		SchemaSyncArgs args = new("dev", "UsrPkg",
+			[new SchemaSyncOperation("create-entity", "UsrTodo", TitleLocalizations: Localizations("New title"))]);
+
+		// Act
+		SchemaSyncResponse response = await fakes.Tool(ConsoleLogger.Instance).SchemaSync(args);
+
+		// Assert
+		response.Results[0].Outcome.Should().Be("collision",
+			because: "the second read answers with the stored title, which differs");
+		fakes.PackageReadErrors.Should().BeEmpty(because: "the first read consumed the transient fault");
+	}
+
 	/// <summary>
 	/// Runs the tool on the real <see cref="SchemaConvergenceService"/>, with only the site reads and the writing
 	/// commands faked: a schema in the target package, as the merged read and as the package's own read show it.
@@ -4616,6 +4686,12 @@ public sealed class SchemaSyncToolTests {
 		public FakeUpdateEntitySchemaCommand Update { get; } = new();
 		public ScriptedCreateEntitySchemaCommand Create { get; }
 		public ILookupRegistrationService Registration { get; } = Substitute.For<ILookupRegistrationService>();
+
+		/// <summary>The title the package's own read answers with, by culture.</summary>
+		public IReadOnlyDictionary<string, string> StoredTitle { get; init; }
+
+		/// <summary>The faults the package's own reads throw, one per read, before they start to answer.</summary>
+		public Queue<Exception> PackageReadErrors { get; init; } = new();
 
 		public ExistingSchemaFakes(string schemaName, string operationType,
 			IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> merged,
@@ -4629,8 +4705,15 @@ public sealed class SchemaSyncToolTests {
 			find.FindSchemas(Arg.Any<FindEntitySchemaOptions>()).Returns(absentOnFirstRead ? [] : found, found);
 			GetEntitySchemaPropertiesCommand properties = Substitute.For<GetEntitySchemaPropertiesCommand>(
 				Substitute.For<IRemoteEntitySchemaColumnManager>(), Substitute.For<ILogger>());
-			properties.GetSchemaProperties(Arg.Any<GetEntitySchemaPropertiesOptions>()).Returns(call =>
-				Properties(schemaName, call.Arg<GetEntitySchemaPropertiesOptions>().Package is null ? merged : package ?? merged));
+			properties.GetSchemaProperties(Arg.Any<GetEntitySchemaPropertiesOptions>()).Returns(call => {
+				if (call.Arg<GetEntitySchemaPropertiesOptions>().Package is null) {
+					return Properties(schemaName, merged);
+				}
+				if (PackageReadErrors.TryDequeue(out Exception error)) {
+					throw error;
+				}
+				return Properties(schemaName, package ?? merged) with { TitleLocalizations = StoredTitle };
+			});
 			_resolver.Resolve<FindEntitySchemaCommand>(Arg.Any<EnvironmentOptions>()).Returns(find);
 			_resolver.Resolve<GetEntitySchemaPropertiesCommand>(Arg.Any<EnvironmentOptions>()).Returns(properties);
 			_resolver.Resolve<CreateEntitySchemaCommand>(Arg.Any<EnvironmentOptions>()).Returns(Create);

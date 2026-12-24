@@ -1188,6 +1188,16 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public List<string> RemovedResourceKeys { get; set; }
 
+	/// <summary>
+	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken ("Column
+	/// not found") or on the columns it replaced, until they restore the list's default settings (APD-21135).
+	/// Absent when nobody is affected.
+	/// </summary>
+	[JsonProperty("saved-list-settings", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("saved-list-settings")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public SavedListSettingsReport SavedListSettings { get; set; }
+
 	[JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("warnings")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -1396,9 +1406,9 @@ public sealed class PageConflictDetails {
 	public string ActualPackageName { get; init; }
 
 	/// <summary>
-	/// Gets or sets the target package of a guarded create that does not depend, directly or through other
-	/// packages, on the parent layer's package (reason <c>parent-changed</c>). The new layer would then sit below
-	/// the parent instead of replacing it.
+	/// Gets or sets the target package of a guarded create that does not rank above the parent layer's package
+	/// in the package hierarchy (reason <c>parent-changed</c>). The new layer would then sit below the parent
+	/// instead of replacing it.
 	/// </summary>
 	[JsonProperty("targetPackageName", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("targetPackageName")]

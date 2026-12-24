@@ -49,6 +49,12 @@ Read-only name→UId schema resolution is the exception: looking up a schema's U
 DataService ESQ by convention across clio, not ClioGate. (Trade-off: the caller needs DataService
 read access to the schema tables — accepted for consistency.)
 
+The paged scan of process and case metadata (`ProcessMetadataScan`) is the second exception: it reads `SysSchema` and
+the joined `SysPackage` columns through DataService, so the searches built on it work on a site without any clio
+package. The reasons and the accepted limit are in
+[spec/adr/adr-find-process-page-usages.md](spec/adr/adr-find-process-page-usages.md). A new command that only
+searches process or case metadata reuses that scan instead of adding a ClioGate endpoint.
+
 ## ClioGate URL pattern
 
 All ClioGate methods are served at:
@@ -321,6 +327,7 @@ For command documentation tasks, explicitly use the `document-command` skill.
 For MCP tool implementation tasks, explicitly use the `create-mcp-tool` skill.
 - Trigger this skill when adding or updating files under `clio\clio\Command\McpServer\Tools`, `Prompts`, or `Resources`, or when command changes require MCP contract alignment.
 - Preferred invocation pattern: `$create-mcp-tool <request>`.
+- Where each fact of a new tool goes (attributes on the tool method, not `mcp-tool-facts.json`): read [docs/agent-instructions/mcp-tool-authoring.md](docs/agent-instructions/mcp-tool-authoring.md) before adding or changing a tool.
 
 For MCP tool testing tasks, explicitly use the `test-mcp-tool` skill.
 - Trigger this skill when adding or updating MCP unit tests in `clio.tests` or MCP end-to-end tests in `clio.mcp.e2e`.

@@ -253,6 +253,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// get-sub-agent, one more line with the purpose "Reads Workflows Sub-agents.": measured 18702, 14 over. Paid by
 	// download-configuration-by-environment ("Downloads configuration from an environment." -> "Downloads
 	// configuration."), whose second sentence already names the registered environment. Measured 18682, 6 under.
+	// find-process-page-usages, one more line: measured 18763 with a purpose the cut truncated, 75 over. Paid by its
+	// short first sentence "Finds process steps that open a page." and by three more the cut truncated: update-theme
+	// ("Updates a custom theme."), delete-theme ("Deletes a custom theme.") and list-entity-client-schemas ("Resolves
+	// the page roles of an entity."). Measured 18589, 99 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
@@ -553,6 +557,57 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 'Open edit page', and the apostrophes of 'role' (twice), 'Running', 'Medium', 'user' and 'manager' (in the
 	// partial-update sentence). Re-measured by lowering the ceiling: create 35029, modify 34842, describe 34783 - 43,
 	// 230 and 289 bytes of headroom.
+	//
+	// ENG-92722 (2026-12-16, the five intermediate events timerWait, signalWait, signalThrow, messageWait and
+	// messageThrow) re-measured the base first by lowering the ceiling: create 35029, modify 34842, describe 34802 -
+	// describe had grown 19 bytes since the figure above with no re-measure recorded. It then named the five types and
+	// blocks: create's type list, one block clause with the process-intermediate-events pointer and the confirm-before-
+	// save sentence "A signalThrow reaches other processes: ask the user to confirm its name first." (owner decision
+	// Q3, a safety marker so the short form keeps it); modify's addElement and setElement block lists, the setElement
+	// pointer and the same sentence; describe's read-back clause with its pointer. Measured before paying: create 35320,
+	// modify 35117, describe 34991 - 248 and 45 bytes over, describe 81 under. Paid by SWAP, no ceiling raise: create's
+	// Approval clause lost its provenance ("this is the instruction on this element most likely to be got wrong
+	// because it was the advice given until CrtProcessBuilder 1.6.2.23" - the version stays, as the floor the refusal
+	// ships from, because ToolContractVersionLiterals needs one CrtProcessBuilder literal here), the corpus counts
+	// behind the flow-label percentages, the quotes of conditional, Positive, Negative, Canceled, Approved, Rejected,
+	// user, manager (three times), add, edit and recipient, and its readData arrows (' -> ', nine bytes on this encoder,
+	// became ' in ', ' to ' or ' - '); modify lost the quotes of expression (three times), object (twice), recordId
+	// (twice), approver (twice), role and manager, and 'user' <-> 'manager' became user/manager. Re-measured by
+	// lowering the ceiling: describe 34991, create 34970, modify 34947 - 81, 102 and 125 bytes of headroom. The
+	// process-timer-start pointer (+82 bytes, owner decision Q15) does not fit beside the floor clause that names the
+	// five tokens: it lands separately. The floor rise to 1.6.6.274 then named the five tokens in the create and modify
+	// floor clauses; re-measured by lowering the ceiling: create 35033, modify 35010, describe 34991 - 39, 62 and 81
+	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
+	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
+	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
+	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279, 1.6.6.280, 1.6.6.281, 1.6.6.282, 1.6.6.283, 1.6.6.284, 1.6.6.287, 1.6.6.288, 1.6.6.289 and 1.6.6.290 cuts moved only the floor literals, which keep their length.
+	// The ENG-92722 QA round (2026-12-18) added the consent arguments confirm-signal-throw (create, modify, as-new-version)
+	// and confirm-running-instances (modify): create 35158 and modify 35284 as first worded, 86 and 212 over. Paid by SWAP:
+	// the shared field description became "true only after the user's yes." (the refusal names the argument and what
+	// the user agrees to); create's descriptor, package-name and resolve-only descriptions lost text the call shape
+	// already carries (the key list moved out of the first sentence, "Optional"); modify's operations example became
+	// "{op, ...}", and process-name / process-uid on modify and as-new-version state the one-of rule once. Measured:
+	// create 35067, modify 35066, describe 35053 - 5, 6 and 19 bytes of headroom.
+	// A later pass of the same round made the consent descriptions say what the user agrees to and when ("Only on a
+	// resend, after the user accepts the signal reach." / "... accepts stranded runs.") and the confirm-before-save
+	// sentence "A signalThrow reaches other processes: ask the user when refused.". Paid by SWAP: create's descriptor
+	// and modify's operations descriptions lost their "The process descriptor," / "The operations as" lead-ins, and
+	// modify's flow-label clause says "OMIT it to keep the label it has" in fewer words. Measured by lowering the
+	// ceiling: create 35052, modify 35033, describe 35053 - 20, 39 and 19 bytes of headroom.
+	// The final review of the round found that wording contradicting the prompts and the intermediate-events guide,
+	// which ask the user BEFORE the call and send the flag on the first call: the descriptions became "After a user
+	// yes to the signal reach, asked before or on refusal; never unasked." / "... stranding parked runs ..." and the
+	// sentence "A signalThrow reaches other processes: ask the user first.". Paid by SWAP: modify's formula clause
+	// lost "it is an expression" and a trailing "measured", and validate-process-graph's nodes field lost its handle
+	// gloss and two of its four example data-ids. Measured: create 35067, modify 35051, describe 35053 - 5, 21 and
+	// 19 bytes of headroom; the seven-contract wire bundle 18994 bytes (6 under 19000).
+	// The full review that followed shortened confirm-running-instances to "Only after a user yes to the runs a
+	// refusal counted; never unasked." (the user must see the counts the refusal gives): modify 35033, the wire
+	// bundle 18976. Two asks did not fit and were left out on purpose: restoring "its name" in create's "ask the user
+	// first" (create has 5 bytes of headroom), and the throw sentence on modify-business-process-as-new-version (about
+	// 58 bytes on the wire, which has 24). That tool takes modify's operations and sends the reader to modify's
+	// description for them, its confirm-signal-throw field says when to set the flag, and the server refuses an
+	// unconfirmed throw unsaved, so the omission loses no gate.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -614,6 +669,19 @@ public sealed class ToolContractPayloadBudgetTests {
 	// ENG-108506 (2026-12-11) re-measured by lowering this guard: "creatioAi (callCreatioAi)" in the create call
 	// shape's block list, which is never cut, is in; its description text carries no safety marker, so no short form
 	// keeps it. 18765 bytes on the wire - 235 under this guard.
+	//
+	// ENG-92722 (2026-12-16) re-measured by lowering this guard: 18765 bytes on the base. "timerWait", "signalWait",
+	// "signalThrow", "messageWait" and "messageThrow" in the create call shape's block list, which is never cut, and
+	// the confirm-before-save sentence "A signalThrow reaches other processes: ask the user to confirm its name first."
+	// in create and modify, which both short forms keep for its safety marker, bring the bundle to 18991 bytes - 9
+	// under this guard. The sentence was worded short for this guard. The rest of its text carries no safety marker,
+	// so no short form keeps it. The next kept sentence or call-shape entry has to pay for itself here.
+	//
+	// ENG-92722 QA round (2026-12-18): the four consent fields above (an input field is never cut) brought the bundle to
+	// 19496 bytes with one-sentence descriptions, 496 over. Paid by the same swaps, whose shortened first sentences are
+	// what the short forms keep: 18941 bytes on the wire - 59 under this guard. The consent descriptions that then
+	// said what the user agrees to and when, with the swaps recorded at MaxToolContractSerializedBytes, measured 18978
+	// bytes on the wire - 22 under this guard.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]

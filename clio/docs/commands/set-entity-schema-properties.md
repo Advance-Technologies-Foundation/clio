@@ -130,6 +130,10 @@ clio set-entity-schema-properties -e dev --package Custom --schema-name labLangu
   the color column nor the schema caption changes the OData contract, so setting them does not trigger an OData
   entities rebuild.
 - At least one settable property must be supplied, otherwise the command reports an error.
+- When the package does not hold the object yet, this command creates a replacing schema of
+  it there, with the operation, column and record permission switches the object has on
+  the site now, so it does not turn permissions on or off. If they cannot be read, nothing
+  is saved. A replacing schema the package already holds keeps its own switches.
 - A caption change is merged per culture; captions for cultures you do not list are preserved.
 - Naming a column that does not exist on the schema fails with a clear error.
 - `get-entity-schema-properties` reports the color column as `primary-color-column-name`

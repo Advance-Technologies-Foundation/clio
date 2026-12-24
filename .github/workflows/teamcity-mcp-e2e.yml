@@ -21,7 +21,8 @@
 #      connection "TeamCity ATF") - DONE; validated against PR #651.
 #   2. GitHub repo secret TEAMCITY_TOKEN - a scoped TeamCity token with exactly:
 #      Run build + View project + Comment build (build comment) + Reorder builds
-#      in queue (moveToTop). Nothing more (a same-repo PR can edit this workflow).
+#      in queue (moveToTop) + Stop build / remove from queue (superseded builds).
+#      Nothing more (a same-repo PR can edit this workflow).
 #      Prefer minting it as a dedicated technical user so builds are attributed to
 #      a CI account rather than a person.
 #   3. Repo setting Actions -> "Require approval for all external contributors"
@@ -56,10 +57,11 @@
 # cannot observe the archive; a change to the install-process-builder command runs the whole category
 # there as well. A manual dispatch queues both lanes in full.
 #
-# Note (advisory accuracy): only BranchNameClio (a branch name) is passed, so
-# TeamCity resolves the branch tip at build time. If a newer commit lands while a
-# build is queued, the status can post to the tip rather than the exact commit
-# that triggered this run. Acceptable for an advisory check.
+# Note (advisory accuracy): only BranchNameClio (a branch name) is passed, and TeamCity
+# resolves it to a commit when the build is queued, not when it starts. A build that
+# waits in the queue while a newer commit lands still tests, and reports on, the older
+# commit, which is why such a build is cancelled (CANCEL_SUPERSEDED_BUILDS) instead of
+# being reused for the newer one.
 #
 # ENG-94529 - WHY THE QUEUE STEP IS RETRIED AND PREFLIGHTED.
 # `runs-on: self-hosted` matches EVERY runner in the Default group, and not all of
@@ -122,6 +124,7 @@ on:
       # The trigger and the selection are code too; a change to them must be exercised by a run.
       - '.github/workflows/teamcity-mcp-e2e.yml'
       - '.github/scripts/queue-teamcity-build.ps1'
+      - '.github/scripts/Select-SupersededTeamCityBuild.ps1'
       - '.github/scripts/Select-McpE2eTestFilter.ps1'
   # Manual retrigger for a specific clio branch (e.g. re-run e2e after a flaky
   # failure, or validate the trigger). Only usable once the workflow is on the
@@ -133,15 +136,21 @@ on:
         required: true
         default: master
 
-# De-dupes rapid GitHub trigger runs per PR (the sub-second POST job only).
-# NOTE: this does NOT stop the ~45-min TeamCity build a prior run already queued
-# - the least-privilege token cannot cancel builds. Concurrent full-Creatio
-# deploys are bounded on the TeamCity side (build config: max simultaneous
-# builds), which is where superseded/parallel runs are actually serialized.
+# De-dupes rapid GitHub trigger runs per PR (the sub-second POST job only). It does
+# not reach the TeamCity build a prior run already queued; CANCEL_SUPERSEDED_BUILDS
+# below does that. queue-teamcity-build.ps1 relies on this group: a run whose commit
+# is no longer the newest is cancelled here before it can cancel a newer build.
 # Manual runs key off run_id so they don't cancel each other.
 concurrency:
   group: teamcity-mcp-e2e-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+
+env:
+  # A full run holds an agent for about two hours, and a push used to leave the build of
+  # the previous commit running to the end. Both lanes stop it as soon as the build of the
+  # new commit is queued. Needs "Stop build / remove from queue" on the ATF project for
+  # TEAMCITY_TOKEN; without it the trigger still works and only logs a warning.
+  CANCEL_SUPERSEDED_BUILDS: 'true'
 
 jobs:
   # Decides WHAT the TeamCity builds run before anything is queued. Rules and their order live in

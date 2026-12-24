@@ -19,7 +19,7 @@ public class CreateBusinessProcessTool(
 	internal const string CreateBusinessProcessToolName = "create-business-process";
 
 	/// <summary>The canonical field list echoed back when an unknown argument key is refused (ENG-98566).</summary>
-	internal const string ValidArgsHint = "Valid: environment-name, package-name, descriptor, resolve-only.";
+	internal const string ValidArgsHint = "Valid: environment-name, package-name, descriptor, resolve-only, confirm-signal-throw.";
 
 	/// <summary>
 	/// Refusal for a call whose whole argument object is absent (ENG-98566, Sonar S2259).
@@ -48,10 +48,11 @@ public class CreateBusinessProcessTool(
 	 Description("Build a business process on a Creatio environment from a declarative JSON descriptor. "
 		 + "Take packageName from get-target-package. "
 		 + "A timerStart runs unattended: ask the user to confirm its schedule first. "
+		 + "A signalThrow reaches other processes: ask the user first. "
 		 + "BEFORE CALLING with an accessRights block: that block changes who can read, edit or delete LIVE records. Show the user the target object, the element record filter that decides WHICH records are affected, and every grantee with its operations and level - calling out level:delegate as onward re-sharing, level:restrict as the platform Deny level, which is DESTRUCTIVE rather than inert: it DOWNGRADES an existing Allow row for that grantee to Deny, and on a fresh insert denies the two operations you did not name, so it deserves the same confirmation as a remove, a remove entry as a revoke, and a supplied add/remove as a REPLACEMENT that drops every entry it does not restate - and get an explicit yes. An ABSENT filter is the WIDE state, not a safe one: the element then applies the change to EVERY record of its object, with record permissions disabled, and nothing warns you. The element has no output parameters, so nothing at run time will report what it did. "
 		 + "The descriptor is an object with: name (schema code), caption, packageName, elements[] "
 		 + "({name (the element handle/local code), type:startEvent|signalStart|timerStart|endEvent|userTask|sendEmail|approval|exclusiveGateway|parallelGateway|formulaTask|"
-		 + "openEditPage|preconfiguredPage|subProcess|scriptTask|fileProcessing|webService|sendChatMessage|callCreatioAi (aliases readData/changeData/addData/deleteData/changeAccessRights/performTask), caption, userTaskName?, "
+		 + "openEditPage|preconfiguredPage|subProcess|scriptTask|fileProcessing|webService|sendChatMessage|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases readData/changeData/addData/deleteData/changeAccessRights/performTask), caption, userTaskName?, "
 		+ "addData? (addData elements only - CREATES records: {source:<EntityName> (required), mode?:one|selection, selection?:<EntityName> (required in selection mode), values?:[{column, and exactly ONE of value|processParameter|sourceElement+sourceElementParameter(+sourceColumn)|selectionColumn|expression}]} - values may be OMITTED or empty (inserts a row of the target's defaults; a required column left unset WARNS rather than refuses). WHICH selection records qualify is the element's separate filter, over the SELECTION object. ONLY output: the new record's id, on RecordId (NOT listed by describe-business-process - map it by name); get-guidance name=process-add-data owns the block in full), "
 		 + "approval? (approval elements only - the designer's Approval element, which requests a visa on a record: "
 		 + "{object:<EntityName> (required on a first configuration - the object whose record goes for approval, "
@@ -62,9 +63,9 @@ public class CreateBusinessProcessTool(
 		 + "purpose? (the text shown to the approver; omitting it writes the platform default 'Approval required' ONLY on an element that has none yet - on one that already carries a purpose it is left alone, so a partial update cannot silently replace what the approver reads, which "
 		 + "is what the designer itself persists), "
 		 + "approver:{type:user|manager|role, employee?:<user name, id or [#SysVariable.CurrentUser#]> (types "
-		 + "'user' and 'manager' only - for 'manager' it names the employee WHOSE manager approves; OMITTING it is "
+		 + "user and manager only - for manager it names the employee WHOSE manager approves; OMITTING it is "
 		 + "a partial update, not a default: user and manager share one stored field, so an element that "
-		 + "already names somebody keeps them - which is what makes {type:'manager'} alone mean 'that person's "
+		 + "already names somebody keeps them - which is what makes {type:manager} alone mean 'that person's "
 		 + "manager approves instead' - and only an element naming nobody yet falls back to the current user), "
 		 + "role?:<role name or id> (type role only)} (required "
 		 + "on a first configuration - WHO approves; it is NOT defaulted, because making whoever ran the build the "
@@ -79,18 +80,16 @@ public class CreateBusinessProcessTool(
 		 + "and notifyAuthor is ALSO refused without a recipient, unless the element already carries one (so {} is "
 		 + "how you switch a notification back on using what it already has). Both refusals guard the same silent "
 		 + "failure: the runtime checks neither before sending and ignores email errors by default, so either gap "
-		 + "yields an element that reports the notification as configured and never sends. On 'recipient' note "
+		 + "yields an element that reports the notification as configured and never sends. On recipient note "
 		 + "that AUTHOR is a misnomer from the designer's caption - the runtime does NOT resolve the process or "
 		 + "record author; it reads only the address this field writes, and sends nothing when it is empty. THREE parameters are DERIVED from object server-side and never accepted as input - the visa "
 		 + "schema, its master column and the section - with the platform's SysApproval fallback when the object has "
 		 + "no approval settings. BRANCHING on the outcome needs no gateway and is declared WHERE THE FLOW "
-		 + "IS: flows[].kind 'conditional' plus flows[].results with the outcome codes "
-		 + "'Positive', 'Negative' and 'Canceled' (culture-independent; the localized caption is an alias), NOT 'Approved'/'Rejected', "
-		 + "which the server does not accept. Do NOT use a formula here, and this is the instruction on this "
-		 + "element most likely to be got wrong because it was the advice given until CrtProcessBuilder "
-		 + "1.6.2.23: a connector leaving an Approval has no formula field in the designer at all, so a "
-		 + "condition set there would RUN while no human could read or edit it - which is why it is now "
-		 + "REFUSED, with the refusal listing the results to pass instead. Use all THREE outcomes: a two-way "
+		 + "IS: flows[].kind conditional plus flows[].results with the outcome codes "
+		 + "Positive, Negative and Canceled (culture-independent; the localized caption is an alias), NOT Approved/Rejected, "
+		 + "which the server does not accept. Do NOT use a formula here: a connector leaving an Approval has no formula field in the designer at all, so a "
+		 + "condition set there would RUN while no human could read or edit it - which is why CrtProcessBuilder "
+		 + "1.6.2.23+ REFUSES it, the refusal listing the results to pass instead. Use all THREE outcomes: a two-way "
 		 + "split drops the canceled case. describe "
 		 + "reads the selection back as flows[].results with flows[].resultsActivity naming the deciding "
 		 + "element. Formula and system-setting value sources are not offered. get-guidance "
@@ -104,7 +103,7 @@ public class CreateBusinessProcessTool(
 		 + "are DERIVED from it. Only a page REGISTERED ON A SECTION is accepted; discover valid ones with "
 		 + "list-entity-client-schemas for the object and PREFER a kind:freedom entry where the environment offers "
 		 + "one. recordType? is an optional CHECK, not a selector: a mismatch is refused naming the registered type. "
-		 + "editMode:add|edit (required at create) - 'add' unlocks defaultValues, 'edit' REQUIRES recordId; supplying "
+		 + "editMode:add|edit (required at create) - add unlocks defaultValues, edit REQUIRES recordId; supplying "
 		 + "the other mode's field is refused. defaultValues? (add mode only): [{column, and exactly ONE of value (a "
 		 + "TEXT constant, non-empty) | processParameter | sourceElement + sourceElementParameter (an EARLIER "
 		 + "element's output, + sourceColumn) | expression (a raw macro - how a LOOKUP value is set: "
@@ -136,14 +135,14 @@ public class CreateBusinessProcessTool(
 		 + "get-guidance name=process-modeling carries the reasoning behind each of these rules and what each refusal "
 		 + "is protecting}), "
 		 + "readData? (readData elements only: {source:<EntityName> (required), mode?:first|collection|count|aggregation "
-		 + "(first = the first record of the sorted selection -> ResultEntity; collection = EVERY matching record -> "
+		 + "(first = the first record of the sorted selection, in ResultEntity; collection = EVERY matching record, in "
 		 + "ResultEntityCollection (the raw list) AND ResultCompositeObjectList (the same list shaped one column per "
 		 + "selected column) - REQUIRES an explicit columns selection, because with none the runtime reads every column "
 		 + "of the object and the shape would follow the whole entity; accepts numberOfRecords (top-N of the sorted "
-		 + "selection, positive, omit to read them all); count = how many match -> ResultCount, "
-		 + "takes NO columns and NO sort; aggregation = sum|avg|min|max of a column -> REQUIRES aggregation:{function, "
-		 + "column}, output picked by the column's type: Integer -> ResultIntegerFunction, Float/Money -> "
-		 + "ResultFloatFunction, Date/Date-time/Time (min/max only) -> ResultDateTimeFunction; any other column type is "
+		 + "selection, positive, omit to read them all); count = how many match, in ResultCount, "
+		 + "takes NO columns and NO sort; aggregation = sum|avg|min|max of a column - REQUIRES aggregation:{function, "
+		 + "column}, output picked by the column's type: Integer to ResultIntegerFunction, Float/Money to "
+		 + "ResultFloatFunction, Date/Date-time/Time (min/max only) to ResultDateTimeFunction; any other column type is "
 		 + "refused because the runtime would write NO result; sort and columns are refused for "
 		 + "count/aggregation - an EMPTY columns array included, since 'read all columns' is as meaningless there as "
 		 + "a selection and the runtime ignores both; numberOfRecords is refused outside collection, where first "
@@ -189,6 +188,7 @@ public class CreateBusinessProcessTool(
 		 + "webService? (webService elements only - a registered REST/SOAP service and its method; get-guidance name=process-web-service owns the block), "
 		 + "chatMessage? (sendChatMessage elements only - get-guidance name=process-send-chat-message owns the block), "
 		 + "creatioAi? (callCreatioAi elements only - get-guidance name=process-call-creatio-ai owns the block), "
+		 + "timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (each on its own type only - get-guidance name=process-intermediate-events owns them), "
 		 + "email? (sendEmail elements only - the Send email/EmailTemplateUserTask element, in either of the designer's "
 		 + "two message modes: {messageSource?:custom|template (the default custom is an HTML body you write; template "
 		 + "sends an EXISTING email template the platform renders - omit it and the mode follows the content: a "
@@ -287,8 +287,8 @@ public class CreateBusinessProcessTool(
 		 + "two-branch decision renders as two identical unlabelled arrows that a reader has to open one by "
 		 + "one to tell apart. It is the norm across the shipped 7.8.0 processes, for exactly the flows that "
 		 + "need it: 84.9% "
-		 + "of conditional flows carry one (1 193 of 1 405) and 25.5% of default flows do (193 of 757), "
-		 + "against 0.7% of plain sequence flows (50 of 7 599). So label the conditional and default arms "
+		 + "of conditional flows carry one and 25.5% of default flows do, "
+		 + "against 0.7% of plain sequence flows. So label the conditional and default arms "
 		 + "and leave an ordinary continuation bare. The default arm is the weaker of the two in the "
 		 + "corpus and the recommendation still holds: it is the arm a reader cannot infer, because it "
 		 + "carries no condition to open. Name the "
@@ -313,8 +313,8 @@ public class CreateBusinessProcessTool(
 		 + "(another element's output, + sourceColumn for one column of its record), processParameter, value, or "
 		 + "expression. An expression is a FORMULA, "
 		 + "validated by the PLATFORM at the pre-save gate - so a bad one aborts the whole build with 'Process "
-		 + "validation failed' and nothing is created. On CrtProcessBuilder this clio requires 1.6.6.268 (for "
-		 + "creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing, the meta-path checks, sourceColumn, scriptTask and subProcess.multiInstanceOptions), which is "
+		 + "validation failed' and nothing is created. On CrtProcessBuilder this clio requires 1.6.6.290 (for "
+		 + "timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing, the meta-path checks, sourceColumn, scriptTask and subProcess.multiInstanceOptions), which is "
 		 + "NOT where that collapse happened: 1.4.0.41 is where the PACKAGE stopped validating formulas a second "
 		 + "time and the platform's gate became the only one. "
 		 + "The formula itself: ONE line, "
@@ -416,7 +416,8 @@ public class CreateBusinessProcessTool(
 			Environment = args.EnvironmentName,
 			DescriptorJson = descriptorJson,
 			PackageName = args.PackageName ?? string.Empty,
-			ResolveOnly = args.ResolveOnly == true
+			ResolveOnly = args.ResolveOnly == true,
+			ConfirmSignalThrow = args.ConfirmSignalThrow == true
 		};
 		if (options.ResolveOnly) {
 			// No write is sent, so the sole-write proof does not apply, and the "runs as-is" note would describe a
@@ -448,22 +449,26 @@ public sealed record CreateBusinessProcessArgs(
 	// JsonElement, not string: the descriptor is passed as the JSON object itself, and a string holding the
 	// same JSON keeps working. McpToolArgumentSupport.TryReadJsonDocumentArgument says why (ENG-100153).
 	[property: JsonPropertyName("descriptor")]
-	[property: Description("The process descriptor as a JSON object (name, caption, packageName, elements[], "
-		+ "flows[], parameters[], mappings[], usings[], methods, isTracing). A string holding the same JSON is also "
+	[property: Description("A JSON object. Keys: name, caption, packageName, elements[], "
+		+ "flows[], parameters[], mappings[], usings[], methods, isTracing. A string holding the same JSON is also "
 		+ "accepted.")]
 	[property: Required]
 	JsonElement Descriptor,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Optional package name that overrides the descriptor's packageName.")]
+	[property: Description("Overrides descriptor.packageName.")]
 	string? PackageName = null,
 
 	[property: JsonPropertyName("resolve-only")]
 	[property: Description(CreateBusinessProcessArgs.ResolveOnlyDescription)]
-	bool? ResolveOnly = null) {
+	bool? ResolveOnly = null,
+
+	[property: JsonPropertyName("confirm-signal-throw")]
+	[property: Description(ProcessWriteConsentDescriptions.SignalThrowDescription)]
+	bool? ConfirmSignalThrow = null) {
 
 	internal const string ResolveOnlyDescription =
-		"Optional. true runs only the pre-send checks (keys, pages, version) and writes nothing.";
+		"true runs only the pre-send checks and writes nothing.";
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

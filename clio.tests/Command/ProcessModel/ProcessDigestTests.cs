@@ -222,6 +222,59 @@ public sealed class ProcessDigestTests {
 			because: "two reads of the same content differ in nothing, even when a saved copy carries fresh element UIds");
 	}
 
+	// A Set column values list as the server stores it (captured on se1031119b, APD-21215): a value nested as text,
+	// whose parameterValue carries the stamp of the schema that wrote it.
+	private static string ColumnValues(string stamp, string value = "TBD") =>
+		"{\"$type\":\"Terrasoft.Core.Process.LocalizableParameterValuesList, Terrasoft.Core\",\"$values\":[{"
+		+ "\"ItemUId\":\"c164d768-f6f6-4851-9ef1-7b705ab6b959\",\"columnMetaPath\":{\"value\":\"8b680ac7-e46c-466c-b630-e5cb4da13a55\"},"
+		+ "\"value\":{\"isLczValue\":true,\"value\":\"" + value + "\"},\"parameterValue\":{\"value\":\"{\\\"Source\\\":1,"
+		+ "\\\"Value\\\":\\\"\\\",\\\"ModifiedInSchemaUId\\\":\\\"" + stamp + "\\\",\\\"DefValueForDcm\\\":null}\"}}]}";
+
+	private static DescribeProcessResult ChangeDataProcess(string stamp, string value = "TBD") => new() {
+		Name = "UsrContact_RequestJobTitle",
+		Elements = [
+			new DescribedElement {
+				Name = "SetJobTitleTbd", BuildType = "usertask", UserTaskName = "ChangeDataUserTask",
+				Parameters = [
+					new DescribedParameter { Name = "RecordColumnValues", Source = "ConstValue", Value = ColumnValues(stamp, value) }
+				]
+			}
+		],
+		Flows = [],
+		Parameters = []
+	};
+
+	[Test]
+	[Description("A new version re-stamps a stored value with its own schema UId (ModifiedInSchemaUId); that stamp alone is not a change of the element, nor of the checksum (APD-21215).")]
+	public void BuildChanges_ShouldIgnoreTheProvenanceStamp_OfANewVersion() {
+		// Arrange
+		DescribeProcessResult source = ChangeDataProcess("9d6c7951-2e09-4e34-b7e8-2f8f2912769e");
+		DescribeProcessResult version = ChangeDataProcess("aeb6b218-2e9e-4c30-a2e2-6c0e2a712801");
+
+		// Act
+		JsonObject changes = ProcessDigest.BuildChanges(source, version);
+
+		// Assert
+		changes.Should().BeEmpty(because: "only the schema that wrote the value differs, not what the element does");
+		ProcessDigest.Checksum(version).Should().Be(ProcessDigest.Checksum(source),
+			because: "the checksum leaves identities out, and the stamp names the schema read");
+	}
+
+	[Test]
+	[Description("A real edit of the stored value is still reported once the provenance stamp is ignored (APD-21215).")]
+	public void BuildChanges_ShouldStillReportAChangedValue_BesideANewStamp() {
+		// Arrange
+		DescribeProcessResult source = ChangeDataProcess("9d6c7951-2e09-4e34-b7e8-2f8f2912769e");
+		DescribeProcessResult version = ChangeDataProcess("aeb6b218-2e9e-4c30-a2e2-6c0e2a712801", "Engineer");
+
+		// Act
+		JsonObject changes = ProcessDigest.BuildChanges(source, version);
+
+		// Assert
+		Names(changes, "elementsChanged").Should().Equal(["SetJobTitleTbd"],
+			because: "the column value itself changed, which is a change of the element");
+	}
+
 	// A two-start process whose second start is a timer (ENG-91849), with the scheduler state describe reports.
 	private static DescribeProcessResult TimerProcess(string state, string nextFire, string at = "02:30") =>
 		new() {
@@ -272,6 +325,39 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("An event sub-process element in the summary carries the count of its nested elements, so its frame does not read as empty; an element with no nested block carries no count.")]
+	public void BuildSummary_ShouldCountNestedElements_OfAnEventSubProcess() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement {
+					Name = "EventSubProcess1", Type = "ProcessSchemaEventSubProcess",
+					EventSubProcess = new DescribedEventSubProcess {
+						Elements = [
+							new DescribedNestedElement { Name = "MsgStart", Type = "ProcessSchemaStartMessageEvent", Message = "Enrich" },
+							new DescribedNestedElement { Name = "Reply", BuildType = "messagethrow", Message = "Enriched" }
+						],
+						Flows = [ new DescribedNestedFlow { Name = "SequenceFlow3", Source = "MsgStart", Target = "Reply" } ]
+					}
+				}
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		JsonArray elements = summary["elements"]!.AsArray();
+		elements[1]!["nested"]!.GetValue<int>().Should().Be(2, because: "the sub-process holds two nested elements");
+		elements[0]!.AsObject().ContainsKey("nested").Should().BeFalse(
+			because: "an element without an event sub-process block carries no count");
+	}
+
+	[Test]
 	[Description("A process with no timer start carries no startTimers list in its summary (TC-U-10, negative case).")]
 	public void BuildSummary_ShouldOmitStartTimers_WhenTheProcessHasNoTimerStart() {
 		// Arrange
@@ -284,6 +370,53 @@ public sealed class ProcessDigestTests {
 		// Assert
 		summary.ContainsKey("startTimers").Should().BeFalse(
 			because: "the list is written only when the process has a timer start");
+	}
+
+	[Test]
+	[Description("A start that waits for a custom signal is listed in startSignals[] by the signal's name, without the entity and trigger only a record signal has.")]
+	public void BuildSummary_ShouldListACustomSignalStartByItsName() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Elements = [new DescribedElement {
+				Name = "RequestApproved", Type = "ProcessSchemaStartSignalEvent", BuildType = "signalstart",
+				Signal = new DescribedSignal { Name = "UsrRequestApproved" }
+			}],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary["startSignals"]!.ToJsonString().Should().Be(
+			"""[{"element":"RequestApproved","name":"UsrRequestApproved"}]""",
+			because: "an entry with an empty entity and trigger reads like a broken record signal and hides the name");
+	}
+
+	[Test]
+	[Description("A timer wait or a signal wait in the middle of a process is not a start: the summary lists neither in startTimers[] nor in startSignals[].")]
+	public void BuildSummary_ShouldNotListIntermediateWaits_AsStarts() {
+		// Arrange
+		DescribeProcessResult process = TimerProcess("scheduled", "2090-01-01T00:30:00Z");
+		process.Elements.RemoveAll(element => element.Timer is not null);
+		process.Elements.Add(new DescribedElement {
+			Name = "WaitTwoMinutes", Type = "ProcessSchemaIntermediateCatchTimerEvent", BuildType = "timerwait",
+			TimerWait = new DescribedTimerWait { Value = 2, Unit = "minutes" }
+		});
+		process.Elements.Add(new DescribedElement {
+			Name = "WaitForAccount", Type = "ProcessSchemaIntermediateCatchSignalEvent", BuildType = "signalwait",
+			SignalWait = new DescribedSignalWait { Entity = "Account", On = "modified" }
+		});
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary.ContainsKey("startTimers").Should().BeFalse(
+			because: "a timer wait pauses a running instance and is never scheduled as a start");
+		summary.ContainsKey("startSignals").Should().BeFalse(
+			because: "a signal wait resumes a running instance and never starts one");
 	}
 
 	[Test]

@@ -114,7 +114,7 @@ internal static class SubAgentSchemaRows {
 	/// </summary>
 	internal static IReadOnlyList<SchemaRow> FindSchemasNamed(IDataServiceRowReader reader, string code) =>
 		reader.Select("SysSchema", SchemaColumns, new Dictionary<string, string> { ["Name"] = code },
-				comparison: RowFilterComparison.Contains)
+				options: new RowReadOptions(RowFilterComparison.Contains))
 			.Select(SchemaRow.From)
 			.Where(row => string.Equals(row.Name, code, StringComparison.OrdinalIgnoreCase))
 			.ToList();

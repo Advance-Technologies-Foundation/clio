@@ -51,7 +51,7 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 			() => CreateAsync(arrangeContext, code, Package, [], [Parameter("ExecutionStatus", "LongText")]));
 		SubAgentResult longCaption = await AllureApi.Step("Create with a caption longer than 250 characters",
 			() => CreateAsync(arrangeContext, code, Package, [], caption: new string('a', 251)));
-		SubAgentResult product = await AllureApi.Step("Create in a Creatio-maintained package",
+		SubAgentResult product = await AllureApi.Step("Create in a read-only package",
 			() => CreateAsync(arrangeContext, code, "CrtCopilot", []));
 		SubAgentResult modifyUnknown = await AllureApi.Step("Change a code nobody uses",
 			() => ModifyAsync(arrangeContext, new Dictionary<string, object?> { ["code"] = code, ["prompt"] = "x" }));

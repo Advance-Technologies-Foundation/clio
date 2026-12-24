@@ -86,7 +86,11 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 		bool isUnconditionalRule = isApplyFilterRule || isApplyStaticFilterRule;
 
 		if (string.IsNullOrWhiteSpace(rule.Caption)) {
-			throw new ArgumentException("rule.caption is required.");
+			// APD-21125: a caller that puts the rule's title in name learns why name does not stand in for it.
+			throw new ArgumentException(string.IsNullOrWhiteSpace(rule.Name)
+				? "rule.caption is required."
+				: $"rule.caption is required. The rule has name '{rule.Name.Trim()}', but name is the rule's internal "
+					+ "code (generated on create when omitted, the match key on update); put the title users see in caption.");
 		}
 
 		if (rule.Condition is null) {

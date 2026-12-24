@@ -126,6 +126,30 @@ internal sealed class TestShardingWorkflowTests {
 	}
 
 	[Test]
+	[Description("The Ubuntu job gates Unix file-mode checks for pulls and pushes, and macOS verification runs locally.")]
+	public void BuildWorkflow_ShouldUseOnlyUbuntuForUnixFileModeTests() {
+		// Arrange
+		Dictionary<object, object> jobs = ReadJobs();
+		Dictionary<object, object> unixJob = GetMap(jobs, "unix-file-mode-tests");
+
+		// Act
+		IEnumerable<object> runners = jobs.Values.OfType<Dictionary<object, object>>()
+			.Where(job => job.ContainsKey("runs-on"))
+			.Select(job => job["runs-on"]);
+		Dictionary<object, object> testStep = GetSteps(unixJob).Single(step => step.ContainsKey("run"));
+
+		// Assert
+		unixJob["runs-on"].Should().Be("ubuntu-latest",
+			because: "the required file-mode check must run on Ubuntu");
+		unixJob.Should().NotContainKey("strategy",
+			because: "pushes and pull requests should use the same single Ubuntu runner");
+		runners.Should().NotContain(runner => runner.ToString()!.Contains("macos", StringComparison.OrdinalIgnoreCase),
+			because: "the Build workflow should not queue hosted macOS runners");
+		testStep["run"].Should().Be("bash .github/scripts/test-unix-file-mode.sh",
+			because: "the same suite and execution checks must run locally on macOS and in Ubuntu CI");
+	}
+
+	[Test]
 	[Description("Unit shard matrices preserve their sharded and unsharded contracts without assigning compatibility jobs.")]
 	public void MatrixScript_ShouldPreserveUnitModes_WithoutAssigningCompatibilityJobs() {
 		// Arrange

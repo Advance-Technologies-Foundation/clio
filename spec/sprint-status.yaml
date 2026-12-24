@@ -5648,3 +5648,76 @@ stories:
     test_plan: spec/test-plans/tp-eng-110188-sub-agent-authoring.md
     depends_on: []
     blocks: []
+  # --- eng-92722-intermediate-events (ENG-92722 Intermediate events (timer / signal / message)) - added 2026-12-16 ---
+  - id: story-eng-92722-intermediate-events-1
+    title: "Intermediate events: build, describe and refusals for timerWait, signalWait, signalThrow, messageWait, messageThrow"
+    feature: "eng-92722-intermediate-events"
+    repo: "crt-process-builder + clio + clio-knowledge"
+    size: L
+    status: review
+    jira: ENG-92722
+    file: spec/stories/story-eng-92722-intermediate-events-1.md
+    prd: spec/prd/spec-eng-92722-intermediate-events.md
+    adr: spec/adr/adr-eng-92722-intermediate-events.md
+    test_plan: spec/test-plans/tp-eng-92722-intermediate-events.md
+    depends_on: []
+    blocks:
+      - story-eng-92722-intermediate-events-2
+      - story-eng-92722-intermediate-events-3
+    note: >-
+      ENG-92722 intermediate events, scope = all five kinds (owner decision 2026-12-12). Three PRs (package, clio,
+      knowledge); the BMAD set ships in the clio PR. Merge order (human merges): package -> clio -> knowledge right
+      after the clio PR, before the clio release; the clio PR pins ahead to the knowledge branch's libraryVersion.
+  - id: story-eng-92722-intermediate-events-2
+    title: "Intermediate events: insert and change in place (setElement, setFilter on a record wait)"
+    feature: "eng-92722-intermediate-events"
+    repo: "crt-process-builder + clio + clio-knowledge"
+    size: M
+    status: review
+    jira: ENG-92722
+    file: spec/stories/story-eng-92722-intermediate-events-2.md
+    prd: spec/prd/spec-eng-92722-intermediate-events.md
+    adr: spec/adr/adr-eng-92722-intermediate-events.md
+    test_plan: spec/test-plans/tp-eng-92722-intermediate-events.md
+    depends_on:
+      - story-eng-92722-intermediate-events-1
+    blocks: []
+  - id: story-eng-92722-intermediate-events-3
+    title: "Intermediate events: guidance pointer and run-time proof"
+    feature: "eng-92722-intermediate-events"
+    repo: "clio + clio-knowledge"
+    size: M
+    status: review
+    jira: ENG-92722
+    file: spec/stories/story-eng-92722-intermediate-events-3.md
+    prd: spec/prd/spec-eng-92722-intermediate-events.md
+    adr: spec/adr/adr-eng-92722-intermediate-events.md
+    test_plan: spec/test-plans/tp-eng-92722-intermediate-events.md
+    depends_on:
+      - story-eng-92722-intermediate-events-1
+    blocks: []
+  - id: story-mcp-skills-1
+    title: "Publish settings triage over MCP (#2163)"
+    repo: clio
+    size: S
+    status: review
+    file: spec/stories/story-mcp-skills-1.md
+    prd: spec/prd/spec-mcp-skills.md
+    adr: spec/adr/adr-mcp-skills.md
+    test_plan: spec/test-plans/tp-mcp-skills.md
+    depends_on: []
+    blocks: []
+  # --- find-process-page-usages (ENG-94586 plan, task T1) - added 2026-12-23 ---
+  - id: story-find-process-page-usages-1
+    title: "Find the business processes and cases that open a page or work with an object"
+    feature: "find-process-page-usages"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-94586
+    file: spec/stories/story-find-process-page-usages-1.md
+    prd: spec/prd/spec-find-process-page-usages.md
+    adr: spec/adr/adr-find-process-page-usages.md
+    test_plan: spec/test-plans/tp-find-process-page-usages.md
+    depends_on: []
+    blocks: []

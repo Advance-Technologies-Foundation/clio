@@ -370,7 +370,7 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 				return "{\"success\":true}";
 			}
 			if (url.Contains("RuntimeEntitySchemaRequest", StringComparison.Ordinal)) {
-				return "{\"success\":true,\"schema\":{\"uId\":\"22222222-2222-2222-2222-222222222222\",\"name\":\"UsrAccount\"}}";
+				return "{\"success\":true,\"schema\":{\"uId\":\"22222222-2222-2222-2222-222222222222\",\"name\":\"UsrAccount\",\"administratedByOperations\":true,\"administratedByColumns\":false,\"administratedByRecords\":true}}";
 			}
 			if (url.Contains("IsODataBuildRunning", StringComparison.Ordinal)) {
 				return "{\"success\":true,\"value\":false}";
@@ -400,6 +400,10 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 			Arg.Any<int>());
 		JObject.Parse(saveBody)["isVirtual"]!.Value<bool>().Should().BeTrue(
 			because: "an omitted positive-only option must not erase virtual state inherited by a replacement schema");
+		JObject saved = JObject.Parse(saveBody);
+		(saved["administratedByOperations"]!.Value<bool>(), saved["administratedByColumns"]!.Value<bool>(),
+			saved["administratedByRecords"]!.Value<bool>()).Should().Be((true, false, true),
+			because: "the save request must carry the switches the runtime request returned");
 		saveDbStructureCalled.Should().BeTrue(
 			because: "the normal designer actualization lifecycle remains required for virtual replacement schemas");
 		_applicationClient.Received().ExecutePostRequest(

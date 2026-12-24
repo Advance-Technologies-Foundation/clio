@@ -203,6 +203,24 @@ DESCRIPTION
     - Resource keys already stored on the schema count as registered: a later save
       of the same page does NOT have to repeat every key that an earlier save
       registered. --resources is additions/overrides on top of what is persisted.
+    - Rejected on web pages: a stored ESQ filter (widget filters.filter,
+      funnel filters, aggregationConfig.filter, any other filter group -
+      filterType 6 with an items map and a logicalOperation, such as a list's
+      _PredefinedFilter value - and the subFilters of exists filters and
+      sub-queries) the runtime cannot build: a group whose items
+      is not a map of filter objects, each with a filterType from 1 to 7;
+      subFilters that is not a filter group; or a leaf without the
+      expressions its filterType needs - compare (1) leftExpression and
+      rightExpression; is-null (2) and exists (5) leftExpression; between (3)
+      leftExpression, rightLessExpression and rightGreaterExpression; in (4)
+      leftExpression and rightExpressions as a non-empty ARRAY, not a keyed
+      map. Such a page saves, but an in filter with a keyed map, for one,
+      makes the metric show 0, with only a brief generic error toast. A merge
+      in viewModelConfigDiff or modelConfigDiff may change only part of an
+      inherited filter: a member it leaves out is not reported. A filter the
+      page already stores unchanged only warns; MCP validate-page has no stored
+      page to compare with and reports it as an error. A filter on a column its
+      schema does not have is rejected too; validate-page does not check that.
     - Rejected on web and mobile pages, also with validate=false: an "insert"
       or "move" that names a parentName but no propertyName. The differ places
       the element into the parent's propertyName slot (usually "items");
@@ -285,11 +303,12 @@ DESCRIPTION
 	--target-package-uid, create the replacing schema of the page in that package
 	only while the layer it replaces - the top layer of the page - is still that
 	UId in that package with that checksum (take it from get-page --schema-uid
-	--package-name), and the target package depends on that package, directly or
-	through other packages. Otherwise the write is refused
+	--package-name), and the target package ranks above that package in the
+	package hierarchy (SysPackage.HierarchyLevel, the order the layers of a page
+	stack in). Otherwise the write is refused
 	with a conflict and nothing is written: "parent-changed" (another layer, or
-	the target package does not depend on the parent's package or its
-	dependencies cannot be read; then targetPackageName names it),
+	the target package does not rank above the parent's package or a level
+	cannot be read; then targetPackageName names it),
 	"parent-checksum-mismatch", "parent-checksum-unavailable" (a blank or
 	unreadable checksum refuses: the check fails closed), or
 	"schema-created-externally" (the target package already holds a layer; a
@@ -331,6 +350,13 @@ DESCRIPTION
     incoming wins. The merged web body is rejected when a custom
     validator reference lacks a matching SCHEMA_VALIDATORS declaration;
     built-in crt.* validators need no local entry.
+    SCHEMA_DEPS and SCHEMA_ARGS merge as a union by module name: a module
+    the page does not import is added with its matching argument. The append
+    is rejected when one module gets two aliases, one alias names two modules,
+    the page factory already declares an alias, or the imports cannot be
+    read, for example because one of their markers has no pair or the
+    define() factory is not written inline. A fragment with only imports is
+    rejected as empty.
     Preserved is not the same as applied, and this is not specific to append - it
     is how the platform differ resolves any final body, so a hand-authored
     --mode replace body produces it too. Operations run in whole GROUPS in a fixed

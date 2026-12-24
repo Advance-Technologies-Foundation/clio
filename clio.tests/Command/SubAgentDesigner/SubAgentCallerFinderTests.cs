@@ -41,7 +41,7 @@ public sealed class SubAgentCallerFinderTests {
 		_cache.When(cache => cache.Save(Arg.Any<IReadOnlyDictionary<Guid, ProcessSubAgentReferences>>()))
 			.Do(call => _savedCache = new(call.Arg<IReadOnlyDictionary<Guid, ProcessSubAgentReferences>>()));
 		_client.Select("VwProcessLib", Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyDictionary<string, string>>(),
-			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RowFilterComparison>()).Returns(_ => _processes
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RowReadOptions>()).Returns(_ => _processes
 			.Select(row => new JsonObject { ["Id"] = row["UId"]!.ToString(), ["Version"] = "2", ["IsActiveVersion"] = "false" })
 			.ToList());
 		_sut = new SubAgentCallerFinder(_client, _cache, _editability);
@@ -72,13 +72,13 @@ public sealed class SubAgentCallerFinderTests {
 		_processes = [.. rows];
 		_client.Select("SysSchema", Arg.Is<IReadOnlyList<string>>(columns => !columns.Contains("MetaData")),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
-			Arg.Any<RowFilterComparison>()).Returns(rows);
+			Arg.Any<RowReadOptions>()).Returns(rows);
 	}
 
 	private void GivenMetadata(Guid id, string checksum, string metadata) =>
 		_client.Select("SysSchema", Arg.Is<IReadOnlyList<string>>(columns => columns.Contains("MetaData")),
 			Arg.Is<IReadOnlyDictionary<string, string>>(filter => filter.ContainsKey("Id") && filter["Id"] == id.ToString()),
-			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RowFilterComparison>())
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RowReadOptions>())
 			.Returns([new JsonObject { ["Id"] = id.ToString(), ["Checksum"] = checksum, ["MetaData"] = metadata }]);
 
 	[Test]
@@ -176,7 +176,7 @@ public sealed class SubAgentCallerFinderTests {
 			because: "the version comes from VwProcessLib");
 		_client.DidNotReceive().Select("SysSchema", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Is<IReadOnlyDictionary<string, string>>(filter => filter.ContainsKey("Id") && filter["Id"] == cached.ToString()),
-			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RowFilterComparison>());
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<RowReadOptions>());
 		_savedCache.Keys.Should().BeEquivalentTo([cached, changed, other],
 			because: "the cache drops deleted processes and keeps the ones read");
 	}
@@ -190,7 +190,7 @@ public sealed class SubAgentCallerFinderTests {
 		GivenProcesses(rows);
 		_client.Select("SysSchema", Arg.Is<IReadOnlyList<string>>(columns => columns.Contains("MetaData")),
 			Arg.Is<IReadOnlyDictionary<string, string>>(filter => !filter.ContainsKey("Id")), 50, 0, "Id",
-			Arg.Any<RowFilterComparison>())
+			Arg.Any<RowReadOptions>())
 			.Returns(rows.Select(row => new JsonObject {
 				["Id"] = row["Id"]!.ToString(), ["Checksum"] = "c", ["MetaData"] = Metadata(("Ai", SubAgentUId))
 			}).ToList());
@@ -201,7 +201,7 @@ public sealed class SubAgentCallerFinderTests {
 		// Assert
 		callers.Should().HaveCount(rows.Length, because: "every scanned process calls the Sub-agent");
 		_client.Received(1).Select("SysSchema", Arg.Is<IReadOnlyList<string>>(columns => columns.Contains("MetaData")),
-			Arg.Any<IReadOnlyDictionary<string, string>>(), 50, 0, "Id", Arg.Any<RowFilterComparison>());
+			Arg.Any<IReadOnlyDictionary<string, string>>(), 50, 0, "Id", Arg.Any<RowReadOptions>());
 	}
 
 	[Test]
@@ -218,6 +218,24 @@ public sealed class SubAgentCallerFinderTests {
 		callers.Should().ContainSingle(because: "a process that could not be read may call the Sub-agent");
 		callers[0].Elements.Single().Should().Contain("could not be read",
 			because: "the answer says why the process is listed");
+	}
+
+	[Test]
+	[Description("A user who may not read the Maintainer setting still gets the callers, each read as not writable.")]
+	public void FindCallers_Should_List_Callers_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		Guid process = Guid.NewGuid();
+		GivenProcesses(ProcessRow(process, "UsrCaller", "c"));
+		GivenMetadata(process, "c", Metadata(("Ai", SubAgentUId)));
+		_editability.ReadSystemMaintainer()
+			.Returns(_ => throw new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		IReadOnlyList<SubAgentCaller> callers = _sut.FindCallers([SubAgentUId]);
+
+		// Assert
+		callers.Should().ContainSingle(because: "the scan does not need the Maintainer setting")
+			.Which.Writable.Should().BeFalse(because: "a package that cannot be checked is not reported as writable");
 	}
 
 	[Test]

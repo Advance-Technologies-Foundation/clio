@@ -119,11 +119,46 @@ public sealed class PageSyncTool(
 			mobileCatalogVersion = await ResolveMobileCatalogVersionAsync(pages, platformVersion, cancellationToken)
 				.ConfigureAwait(false);
 		}
+		IReadOnlyDictionary<string, SavedListSettingsCheck> savedListSettings =
+			ReadSavedListSettingsBefore(args.EnvironmentName, pages);
 		List<PageSyncPageResult> results = ExecuteSyncBatch(args, pages, prePass, chartTypeDefinitions, mobileCatalogVersion);
+		ReportSavedListSettings(args.EnvironmentName, results, savedListSettings);
 		return new PageSyncResponse {
 			Success = results.Count > 0 && results.All(r => r.Success),
 			Pages = results
 		};
+	}
+
+	// APD-21135: before and after the batch, off the per-tenant lock, so the locked save loop stays free of network
+	// reads. Each page the batch may save is read first (who saved settings for it and, when somebody did, the page as
+	// it is now); a page whose save landed then gets the owners whose saved layout of its lists it left broken or on
+	// old columns. A page listed twice is read once, before the batch.
+	private IReadOnlyDictionary<string, SavedListSettingsCheck> ReadSavedListSettingsBefore(string environmentName,
+		IReadOnlyList<PageSyncPageInput> pages) {
+		var options = new PageUpdateOptions { Environment = environmentName };
+		var checks = new Dictionary<string, SavedListSettingsCheck>(StringComparer.OrdinalIgnoreCase);
+		foreach (PageSyncPageInput page in pages) {
+			if (string.IsNullOrWhiteSpace(page?.SchemaName) || checks.ContainsKey(page.SchemaName)
+				|| PageBaselineStore.DescribeSchemaNameRefusal(page.SchemaName) is not null) {
+				continue;
+			}
+			checks[page.SchemaName] = SavedListSettingsProbe.Before(commandResolver, options, page.SchemaName);
+		}
+		return checks;
+	}
+
+	private void ReportSavedListSettings(string environmentName, List<PageSyncPageResult> results,
+		IReadOnlyDictionary<string, SavedListSettingsCheck> before) {
+		var options = new PageUpdateOptions { Environment = environmentName };
+		foreach (PageSyncPageResult result in results.Where(result => result is { Success: true })) {
+			SavedListSettingsOutcome outcome = SavedListSettingsProbe.After(
+				before.GetValueOrDefault(result.SchemaName ?? string.Empty), commandResolver, options,
+				result.SchemaName);
+			result.SavedListSettings = outcome.Report;
+			if (outcome.Warning is not null) {
+				result.Validation = AppendCommandWarnings(result.Validation, [outcome.Warning]);
+			}
+		}
 	}
 
 	/// <summary>
@@ -766,10 +801,10 @@ public sealed class PageSyncTool(
 			// gets one write, its save, as in update-page.
 			using (SiteResponseCapture.Scope pageSiteResponse = SiteResponseCapture.Begin(soleWriteCall: true)) {
 				opOptions.UpdateCommand.TryUpdatePage(updateOptions, out updateResponse);
-				(SiteResponse refusal, bool nothingApplied) = pageSiteResponse.LastRefusal;
+				(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = pageSiteResponse.LastReport;
 				if (refusal is not null && updateResponse is { Success: false, SiteResponse: null }) {
 					updateResponse.SiteResponse = refusal;
-					updateResponse.Diagnostic = DataWriteDiagnostic.ForSiteRefusal(null, nothingApplied);
+					updateResponse.Diagnostic = refusalDiagnostic;
 				}
 			}
 			string outcomeBaselineWarning = PageBaselineGuard.ForSaveOutcome(baselineWarning, updateOptions, updateResponse.Success);
@@ -1456,9 +1491,13 @@ public sealed class PageSyncPageResult {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public int BodyLength { get; init; }
 
+	/// <summary>
+	/// The page's validation and its warnings. Settable so a check that runs after the batch, such as the saved list
+	/// settings check (APD-21135), can add the warning that it could not run.
+	/// </summary>
 	[JsonPropertyName("validation")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	public PageSyncValidationResult Validation { get; init; }
+	public PageSyncValidationResult Validation { get; set; }
 
 	[JsonPropertyName("error")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1494,6 +1533,14 @@ public sealed class PageSyncPageResult {
 	[JsonPropertyName("verified-body-file")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string VerifiedBodyFile { get; init; }
+
+	/// <summary>
+	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken or on the
+	/// columns it replaced (APD-21135). Absent when it names nobody; a check that could not run is a validation warning.
+	/// </summary>
+	[JsonPropertyName("saved-list-settings")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public SavedListSettingsReport SavedListSettings { get; set; }
 
 	/// <summary>
 	/// The post-write digest (ENG-103023): the components this page's save wrote and whether content validation

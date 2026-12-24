@@ -11,6 +11,7 @@ using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using NSubstitute;
 using NSubstitute.Core;
+using NSubstitute.ExceptionExtensions;
 using Clio.UserEnvironment;
 using McpServerLib = ModelContextProtocol.Server;
 using NUnit.Framework;
@@ -2078,4 +2079,159 @@ public sealed class PageSyncToolTests {
 		description.Should().Contain("page-modification-components",
 			because: "the CSS trigger must route to the sub-guide that carries the STOP block rather than the entry guide whose GATE table has no general visual-styling row (ENG-92541, RC-3)");
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21135: a page sync-pages saved names the owners whose saved list settings for it could break. The settings are read once, before the batch's saves.")]
+	public async Task SyncPages_ShouldNameOwnersWithSavedListSettings_ForASavedPage() {
+		// Arrange
+		PageUpdateCommand updateCommand = CreateSuccessfulPageUpdateCommandWithClient(
+			out IApplicationClient applicationClient, schemaType: 10);
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		ISavedPageSettingsReader reader = UncheckedOwnersReader(commandResolver, "UsrMobile_FormPage");
+		PageSyncTool tool = CreateSavedListSettingsSyncTool(commandResolver);
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput("UsrMobile_FormPage", MobileBodyWithHandlers)],
+			Validate: false);
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Pages[0].Error}");
+		response.Pages[0].SavedListSettings.Should().NotBeNull(
+			because: "the agent has to tell the author whose saved list settings may be off after this save");
+		response.Pages[0].SavedListSettings.UncheckedOwners.Should().Equal(["All employees (role)"],
+			because: "the site refused ObjectData, so the owner is named as unchecked");
+		reader.Received(1).Read("UsrMobile_FormPage");
+		Received.InOrder(() => {
+			reader.Read("UsrMobile_FormPage");
+			applicationClient.ExecutePostRequest(Arg.Is<string>(url => url.Contains("SaveSchema")), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		});
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21135, review of 71c6919: a saved-settings read that times out before the batch never stops the batch: the page saves, has no saved-list-settings, and its validation warnings say the check could not run.")]
+	public async Task SyncPages_ShouldStillSave_WhenTheSavedSettingsReadTimesOut() {
+		// Arrange
+		PageUpdateCommand updateCommand = CreateSuccessfulPageUpdateCommandWithClient(
+			out IApplicationClient applicationClient, schemaType: 10);
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read("UsrMobile_FormPage").Throws(new TaskCanceledException(
+			"The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."));
+		commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageSyncTool tool = CreateSavedListSettingsSyncTool(commandResolver);
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput("UsrMobile_FormPage", MobileBodyWithHandlers)],
+			Validate: false);
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeTrue(because: $"a read for the report must not stop the save: {response.Pages[0].Error}");
+		applicationClient.Received(1).ExecutePostRequest(Arg.Is<string>(url => url.Contains("SaveSchema")),
+			Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		response.Pages[0].SavedListSettings.Should().BeNull(because: "a check that could not run names nobody");
+		response.Pages[0].Validation.Warnings.Should().ContainSingle(
+				warning => warning.StartsWith(SavedListSettingsProbe.FailureWarningPrefix),
+				because: "the page's warnings say the saved settings could not be checked")
+			.Which.Should().Contain("HttpClient.Timeout", because: "the warning says why");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21135, review of 71c6919: in one batch, a page whose save the site refused gets no saved-list-settings, and a page saved after it still does.")]
+	public async Task SyncPages_ShouldNotReportSavedListSettings_ForAPageWhoseSaveWasRefused() {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
+		PageUpdateCommand updateCommand = ConfigureSuccessfulPageUpdateCommand(applicationClient, schemaType: 9);
+		Queue<SiteHttpResponse> saves = new([
+			new SiteHttpResponse(403, "{\"success\":false,\"errorInfo\":{\"message\":\"No rights to save\"}}"),
+			new SiteHttpResponse(200, "{\"success\":true}")
+		]);
+		((IStatusPreservingApplicationClient)applicationClient)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(callInfo => callInfo.ArgAt<string>(1).Contains("SaveSchema", StringComparison.Ordinal)
+				? saves.Dequeue()
+				: new SiteHttpResponse(200, new JObject {
+					["success"] = true,
+					["schema"] = new JObject { ["body"] = "original" }
+				}.ToString()));
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		ISavedPageSettingsReader reader = UncheckedOwnersReader(commandResolver, "UsrMobile_FormPage", "UsrMobile_ListPage");
+		PageSyncTool tool = CreateSavedListSettingsSyncTool(commandResolver);
+		PageSyncArgs args = new("dev", [
+			new PageSyncPageInput("UsrMobile_FormPage", MobileBodyWithHandlers),
+			new PageSyncPageInput("UsrMobile_ListPage", MobileBodyWithHandlers)
+		], Validate: false);
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeFalse(because: "the site refused the first save");
+		response.Pages[0].SavedListSettings.Should().BeNull(because: "a page the site did not save changed no list");
+		response.Pages[1].Success.Should().BeTrue(because: $"the second save succeeds: {response.Pages[1].Error}");
+		response.Pages[1].SavedListSettings.UncheckedOwners.Should().Equal(["All employees (role)"],
+			because: "the saved page still gets its report after a refused one");
+		reader.Received(1).Read("UsrMobile_FormPage");
+		reader.Received(1).Read("UsrMobile_ListPage");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21135, review of 71c6919: a page listed twice in one batch, with different casing, is read once before the batch, and both of its saved results get the report.")]
+	public async Task SyncPages_ShouldReadAPageListedTwiceOnce_AndReportOnBothResults() {
+		// Arrange
+		PageUpdateCommand updateCommand = CreateSuccessfulPageUpdateCommandWithClient(out _, schemaType: 10);
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		ISavedPageSettingsReader reader = UncheckedOwnersReader(commandResolver, "UsrMobile_FormPage");
+		PageSyncTool tool = CreateSavedListSettingsSyncTool(commandResolver);
+		PageSyncArgs args = new("dev", [
+			new PageSyncPageInput("UsrMobile_FormPage", MobileBodyWithHandlers),
+			new PageSyncPageInput("usrmobile_formpage", MobileBodyWithHandlers)
+		], Validate: false);
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages.Should().HaveCount(2, because: "both entries are saved");
+		response.Pages.Should().OnlyContain(page => page.Success,
+			because: $"both saves succeed: {string.Join("; ", response.Pages.Select(page => page.Error))}");
+		reader.ReceivedWithAnyArgs(1).Read(default);
+		response.Pages.Select(page => page.SavedListSettings?.UncheckedOwners).Should().AllSatisfy(owners =>
+			owners.Should().Equal(["All employees (role)"], because: "each saved result of the page carries its report"));
+	}
+
+	// A reader whose site refuses ObjectData, so each page's owner comes back unchecked without any page read.
+	private static ISavedPageSettingsReader UncheckedOwnersReader(IToolCommandResolver commandResolver,
+		params string[] pages) {
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		foreach (string page in pages) {
+			reader.Read(Arg.Is<string>(name => string.Equals(name, page, StringComparison.OrdinalIgnoreCase)))
+				.Returns(new SavedPageSettingsRead([new SavedPageSettingsRow("All employees", true, null)],
+					"SelectQuery failed: NotSupportedException"));
+		}
+		commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		return reader;
+	}
+
+	private static PageSyncTool CreateSavedListSettingsSyncTool(IToolCommandResolver commandResolver) =>
+		new(commandResolver, new MockFileSystem(), Substitute.For<IMobileComponentInfoCatalog>(),
+			Substitute.For<IComponentInfoCatalog>(),
+			new PageBaselineGuard(new MockFileSystem()), new PersistedResourceKeyReader(),
+			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+
 }
+

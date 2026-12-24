@@ -1005,7 +1005,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	[Description("ENG-95270: an update-page dry run checks the widget's stored ESQ filter against the environment's entity schemas over the real MCP transport. A filter on a column the widget's schema does not have is reported as a finding that would block the save; the same widget with an existing column produces no finding.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page dry run checks widget filters against the entity schema")]
-	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: submits, as a dry run, an indicator widget whose data.providing.filters.filter compares a Contact column, once with an existing column and once with a misspelled one, and asserts that only the misspelled one yields the 'Widget filter would block the save' warning naming the filter leaf.")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: submits, as a dry run, an indicator widget whose data.providing.filters.filter compares a Contact column, once with an existing column and once with a misspelled one, and asserts that only the misspelled one yields the 'Stored filter would block the save' warning naming the filter leaf.")]
 	public async Task PageUpdateTool_DryRun_Should_Check_Widget_Filters_Against_The_Entity_Schema(string columnPath, bool expectFinding) {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
@@ -1040,7 +1040,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 
 			// Assert
 			response.Success.Should().BeTrue(because: $"a dry run reports instead of refusing. Error: {response.Error}");
-			IEnumerable<string> findings = (response.Warnings ?? []).Where(w => w.StartsWith("Widget filter would block the save"));
+			IEnumerable<string> findings = (response.Warnings ?? []).Where(w => w.StartsWith("Stored filter would block the save"));
 			if (expectFinding) {
 				findings.Should().ContainSingle(
 						because: "a filter on a column Contact does not have breaks the widget at runtime, so the save would be refused")
@@ -1889,6 +1889,50 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("An append saves the module import its handler uses through the real MCP server and Creatio save path.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page append saves the fragment's module import")]
+	[AllureDescription("Uses the real clio MCP server to append, onto the blank seeded page ClioMcp_BlankPageToSave, a handler that calls sdk together with its SCHEMA_DEPS and SCHEMA_ARGS import, then reads the page back and proves the import is stored. The page is reset to blank in teardown.")]
+	public async Task PageUpdateTool_Should_Persist_Module_Import_Through_Append() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive import append regression test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		_seededPageLease = await SeededBlankPage.LeaseAsync(arrangeContext.Session, environmentName);
+		const string savePage = SeededBlankPage.SchemaName;
+		string fragment = HandlersFragment(
+				"{ request: \"usr.ClioE2EImport\", handler: async (request, next) => { "
+				+ "await sdk.HandlerChainService.instance.process(request); return next?.handle(request); } }")
+			.Replace("/**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/", "/**SCHEMA_DEPS*/[\"@creatio-devkit/common\"]/**SCHEMA_DEPS*/")
+			.Replace("/**SCHEMA_ARGS*//**SCHEMA_ARGS*/", "/**SCHEMA_ARGS*/sdk/**SCHEMA_ARGS*/");
+		string outputDirectory = Directory.CreateTempSubdirectory("clio-e2e-import-append-").FullName;
+		try {
+			// Act
+			PageUpdateResponse saveResponse = await UpdatePageAsync(
+				arrangeContext, savePage, fragment, environmentName, outputDirectory, mode: "append");
+			PageGetResponse readBack = await GetPageAsync(arrangeContext, savePage, environmentName, outputDirectory);
+
+			// Assert
+			saveResponse.Success.Should().BeTrue(
+				because: $"append must save the handler together with its import. Error: {saveResponse.Error}");
+			readBack.Success.Should().BeTrue(
+				because: $"get-page must read the saved page back from Creatio. Error: {readBack.Error}");
+			string readBackBody = await File.ReadAllTextAsync(readBack.Files.BodyFile);
+			readBackBody.Should().MatchRegex(
+				@"/\*\*SCHEMA_DEPS\*/[^/]*@creatio-devkit/common[\s\S]*?/\*\*SCHEMA_DEPS\*/",
+				because: "the stored page must load the module the appended handler uses");
+			readBackBody.Should().MatchRegex(@"/\*\*SCHEMA_ARGS\*/[^/]*\bsdk\b[^/]*/\*\*SCHEMA_ARGS\*/",
+				because: "the stored page must bind that module to the alias the handler calls");
+		} finally {
+			TryDeleteDirectory(outputDirectory);
+		}
+	}
+
+	[Test]
 	[Description("ENG-104715 / GitHub #1827: an append that re-saves a handler keeps it at its position in SCHEMA_HANDLERS through the real MCP server and Creatio save path.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page append replaces a handler in place")]
@@ -2481,9 +2525,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("ENG-109662 reopen: live, against the OOTB BlankPageTemplate, a guarded create dry run whose target package is one the parent's package depends on (so the target cannot depend on the parent's package) is refused as parent-changed and names the target package, even though the parent identity and checksum match. Dry run only, nothing is written.")]
+	[Description("ENG-109662 reopen: live, against the OOTB BlankPageTemplate, a guarded create dry run whose target package is one the parent's package depends on (so the target ranks below the parent's package) is refused as parent-changed and names the target package, even though the parent identity and checksum match. Dry run only, nothing is written.")]
 	[AllureTag(ToolName)]
-	[AllureName("update-page guarded create refuses a target package that does not depend on the parent's package")]
+	[AllureName("update-page guarded create refuses a target package that ranks below the parent's package")]
 	[AllureDescription("get-page BlankPageTemplate names the top layer; get-page schema-uid/package-name gives its checksum; a SysPackageDependency read picks a package the parent's package depends on; a dry-run update-page with that package as target-package-uid and the matching parent-* must give conflict parent-changed with targetPackageName set. Non-destructive.")]
 	public async Task PageUpdateTool_Should_Refuse_Guarded_Create_When_Target_Package_Does_Not_Depend_On_Parent_Package() {
 		// Arrange
@@ -2518,10 +2562,50 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			refused.Conflict.Should().BeTrue(
 				because: $"a layer in '{lowerPackageName}' would rank below '{parentPackage}' instead of replacing it. Error: {refused.Error}");
 			refused.ConflictDetails.Reason.Should().Be("parent-changed",
-				because: "the docs promise parent-changed for a target that does not depend on the parent's package");
+				because: "the docs promise parent-changed for a target that does not rank above the parent's package");
 			refused.ConflictDetails.TargetPackageName.Should().BeEquivalentTo(lowerPackageName,
-				because: "the refusal names the package that lacks the dependency");
+				because: "the refusal names the package that ranks too low");
 			refused.Error.Should().Contain("Nothing was written", because: "the refused create writes nothing");
+		} finally {
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-109662 retest: live, against the OOTB BlankPageTemplate, a guarded create dry run into the design package get-page proposes (usually Custom, which depends on CrtCore only but ranks above the parent's package by HierarchyLevel) passes the guard. Dry run only, nothing is written.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create accepts the design package get-page proposes")]
+	[AllureDescription("get-page BlankPageTemplate names the top layer and the design package; get-page schema-uid/package-name gives the top layer's checksum; a dry-run update-page with the design package as target-package-uid and the matching parent-* must succeed without a conflict. Non-destructive.")]
+	public async Task PageUpdateTool_Should_Accept_Guarded_Create_Into_The_Proposed_Design_Package() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = "BlankPageTemplate";
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-design-package-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			if (!byName.Success || byName.Page.WillCreateReplacingInDesignPackage != true
+				|| string.IsNullOrWhiteSpace(byName.Page.DesignPackageUId)) {
+				Assert.Ignore($"'{page}' has no read-only top layer below its design package on this stand. Error: {byName.Error}");
+			}
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			string parentUId = byName.Page.SchemaUId;
+			string parentPackage = byName.Page.PackageName;
+			PageGetResponse parent = await GetExactLayerAsync(arrangeContext, page, parentUId, parentPackage,
+				environmentName, readDir);
+			parent.Success.Should().BeTrue(because: $"the top layer exists. Error: {parent.Error}");
+
+			// Act
+			PageUpdateResponse accepted = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, byName.Page.DesignPackageUId, parentUId, parentPackage, parent.Editable.Checksum);
+
+			// Assert
+			accepted.Conflict.Should().BeFalse(
+				because: $"a replacing layer in design package '{byName.Page.DesignPackageName}' ranks above '{parentPackage}'. "
+					+ $"Error: {accepted.Error}");
+			accepted.Success.Should().BeTrue(because: $"the dry run passes the guard. Error: {accepted.Error}");
 		} finally {
 			TryDeleteDirectory(readDir);
 		}

@@ -6,6 +6,7 @@ applies-to:
   - clio/Command/ModifyBusinessProcessCommand.cs
   - clio/Command/ModifyProcessAsNewVersionCommand.cs
   - clio/Command/ProcessModel/ProcessBlockKeyCheck.cs
+  - clio/Command/ProcessModel/ProcessWriteConsent.cs
 ticket: ENG-95244
 date: 2026-11-13
 ---
@@ -27,7 +28,8 @@ Past the message's caps the rest is counted and the next attempt names it. clio 
 (modify also names the operation when every finding sits under one). clio's own pre-send `ProcessBlockKeyCheck`
 (ENG-103085) still runs first and is STRICTER for a whole element: element-level describe fields (`uid`, `position`,
 `buildType`...) in a `setElement` elementUpdate, and an element's `parameters` / `connections`, are refused before
-anything is sent ("Nothing was sent"), so only a described readData-family, webService, chatMessage, creatioAi or timer block echoed back reaches
+anything is sent ("Nothing was sent"), so only a described readData-family, webService, chatMessage, creatioAi, timer or signalWait (`entitySchemaUId`,
+`recordId.display`) block echoed back reaches
 the server's ignore-with-warning path; an email (`templateObject`, recipients' described fields), subProcess (`process`),
 openEditPage (`completionMode`) or fileProcessing (`files.sourceColumn`) block can carry describe fields clio refuses
 too. Two gaps remain: a key next to the `request` wrapper passes in silence, and on a host where the check reports
@@ -41,6 +43,6 @@ check (clio#1673) was built and closed for that reason and because it weakened t
 just drops it" (the reasoning in the `confirmLayoutChange` comment in `ModifyBusinessProcessCommand.cs`) is REFUSED
 by any current package that does not declare it: declare it in the package and rebundle first. Convergence keeps
 clio off older numbers, but the two package lines stamp crossing numbers, so an environment "newer" by number can
-still lack the key. The per-block read-back guards (`FlowLabelExpectation` and the others) are only partly
+still lack the key. The two consent members (`confirmSignalThrow`, `confirmRunningInstances`, declared from 1.6.6.279) follow from this: the create/modify floor on the three write tools (1.6.6.290 today) keeps them off an older package of the MAIN line, and stops clio before it sends anything there. It does not cover the other line: a package of it numbered above the floor can still lack both members. There, `ProcessWriteConsent` posting them only when TRUE is what keeps every unconfirmed write working; a `false` sent always would break every write on such a package, so it is not free. A `true` reaches such a package only when the user said yes, and it is then refused as an undeclared key - a question that package cannot ask anyway. The per-block read-back guards (`FlowLabelExpectation` and the others) are only partly
 redundant now: their "dropped block" half still decides on the unavailable path and across lines, and their
 value warnings (no record filter, `addElement` ignoring `accessRights`) never depended on keys.

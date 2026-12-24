@@ -1,5 +1,6 @@
 using System;
 using Clio.Command.ObjectRights;
+using Clio.Common.EntitySchema;
 using NSubstitute;
 
 namespace Clio.Tests.Command.ObjectRights;
@@ -24,6 +25,11 @@ internal static class ObjectRightsBinderStub {
 		return lease;
 	}
 
+	/// <summary>The site's answer for an object that runs with these permission switches; null for one it leaves out.</summary>
+	internal static RuntimeEntitySchemaResult Running(bool? operations, bool? columns, bool? records) =>
+		new(Guid.Parse("5a1c4f3e-0000-4000-8000-000000000002"), "UsrFoo", Guid.Empty, null, null, [],
+			AdministratedByOperations: operations, AdministratedByColumns: columns, AdministratedByRecords: records);
+
 	/// <summary>A switch store whose every write finds the value already stored, for the tests that are not about it.</summary>
 	internal static IOperationPermissionsSwitchStore SwitchStore() {
 		IOperationPermissionsSwitchStore store = Substitute.For<IOperationPermissionsSwitchStore>();
@@ -36,6 +42,16 @@ internal static class ObjectRightsBinderStub {
 	internal static IUnboundRoleFinder UnboundRoles(params UnboundRole[] roles) {
 		IUnboundRoleFinder finder = Substitute.For<IUnboundRoleFinder>();
 		finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult(roles));
+		return finder;
+	}
+
+	/// <summary>
+	/// A finder that answers every role as carried on the check before the write and these roles as carried by no
+	/// package on the check after a failed binding.
+	/// </summary>
+	internal static IUnboundRoleFinder UnboundOnlyAtTheBinding(params UnboundRole[] roles) {
+		IUnboundRoleFinder finder = Substitute.For<IUnboundRoleFinder>();
+		finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([]), new UnboundRolesResult(roles));
 		return finder;
 	}
 

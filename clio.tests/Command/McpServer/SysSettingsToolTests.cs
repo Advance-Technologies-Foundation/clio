@@ -1075,7 +1075,7 @@ public sealed class SysSettingsToolTests {
 			Warnings: [new SysSettingDefinitionWarning(SysSettingDefinitionWarningKinds.BindingsNotChecked, "m")]);
 
 		// Act
-		string json = System.Text.Json.JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+		string json = System.Text.Json.JsonSerializer.Serialize(result, BindingsModule.CreateMcpSerializerOptions());
 
 		// Assert
 		json.Should().Contain("\"value-unchanged\":true", because: "the field names are kebab-case on the wire")

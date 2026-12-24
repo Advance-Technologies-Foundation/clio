@@ -41,6 +41,21 @@ public class PlaceSectionInWorkplaceToolTests {
 	}
 
 	[Test]
+	[Description("States in the published description that a role bound only outside the dependencies is refused before any write.")]
+	public void PlaceSectionInWorkplaceTool_ShouldStateTheUnbindableRoleRefusal() {
+		// Arrange & Act
+		string description = typeof(PlaceSectionInWorkplaceTool)
+			.GetMethod(nameof(PlaceSectionInWorkplaceTool.PlaceSectionInWorkplace))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!
+			.Description;
+
+		// Assert
+		string.Join(" ", description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)).Should().Contain(
+			"a role bound only in packages that package-name does not depend on is refused before any write, naming add-package-dependency",
+			because: "the caller learns from the tool description that such a role is refused, not half-written");
+	}
+
+	[Test]
 	[Description("Is not resident in tools/list, so the byte budget of the resident surface is unaffected.")]
 	public void PlaceSectionInWorkplaceTool_ShouldNotBeResident() {
 		// Act
@@ -203,6 +218,81 @@ public class PlaceSectionInWorkplaceToolTests {
 		response.NextStep.Should().Contain("log out", because: "the written rows are visible only after a re-login");
 		json.Should().Contain("\"writes-started\":true").And.Contain("\"written\"",
 			because: "the contract names the fields in kebab-case");
+	}
+
+	[Test]
+	[Description("Serializes source-bindings with binding-name, schema, action and reason, so the caller learns which My applications bindings left the package and which stayed, and why (APD-20804).")]
+	public void PlaceSectionInWorkplace_ShouldSerializeSourceBindings_WhenTheServiceReportsThem() {
+		// Arrange
+		IWorkplacePlacementService service = Substitute.For<IWorkplacePlacementService>();
+		service.Place(Arg.Any<WorkplacePlacementRequest>()).Returns(SampleResult() with {
+			SourceBindings = [
+				new WorkplacePlacementSourceBinding("SysWorkplace_MyApps", "SysWorkplace",
+					WorkplacePlacementService.SourceBindingDropped, "no section left there"),
+				new WorkplacePlacementSourceBinding("SysAdminUnitInWorkplace_MyApps", "SysAdminUnitInWorkplace",
+					WorkplacePlacementService.SourceBindingKept, "the read is unknown")
+			]
+		});
+		PlaceSectionInWorkplaceTool tool = CreateTool(service);
+
+		// Act
+		PlaceSectionInWorkplaceResponse response =
+			tool.PlaceSectionInWorkplace(new PlaceSectionInWorkplaceArgs(EnvironmentName, "UsrOrders", "Orders"));
+		using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(response));
+
+		// Assert
+		JsonElement[] bindings = json.RootElement.GetProperty("source-bindings").EnumerateArray().ToArray();
+		bindings.Should().HaveCount(2, because: "both reported bindings reach the answer");
+		bindings[0].GetProperty("binding-name").GetString().Should().Be("SysWorkplace_MyApps",
+			because: "the contract names the binding in kebab-case");
+		bindings[0].GetProperty("schema").GetString().Should().Be("SysWorkplace", because: "the schema is reported");
+		bindings[0].GetProperty("action").GetString().Should().Be("dropped", because: "the action is reported");
+		bindings[0].GetProperty("reason").GetString().Should().Be("no section left there",
+			because: "the reason is reported");
+		bindings[1].GetProperty("action").GetString().Should().Be("kept", because: "a kept binding is reported too");
+	}
+
+	[Test]
+	[Description("Omits source-bindings when the service reports none, so a call that looked at no binding adds no empty field (APD-20804).")]
+	public void PlaceSectionInWorkplace_ShouldOmitSourceBindings_WhenTheServiceReportsNone() {
+		// Arrange
+		IWorkplacePlacementService service = Substitute.For<IWorkplacePlacementService>();
+		service.Place(Arg.Any<WorkplacePlacementRequest>()).Returns(SampleResult() with { SourceBindings = [] });
+		PlaceSectionInWorkplaceTool tool = CreateTool(service);
+
+		// Act
+		PlaceSectionInWorkplaceResponse response =
+			tool.PlaceSectionInWorkplace(new PlaceSectionInWorkplaceArgs(EnvironmentName, "UsrOrders", "Orders"));
+		using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(response));
+
+		// Assert
+		json.RootElement.TryGetProperty("source-bindings", out _).Should().BeFalse(
+			because: "an empty list is omitted, not written as []");
+	}
+
+	[Test]
+	[Description("A failure during a drop serializes the dropped binding in written with action binding-dropped, so the caller learns the binding may already be gone (APD-20804).")]
+	public void PlaceSectionInWorkplace_ShouldSerializeTheDropAction_WhenAFailedCallDroppedABinding() {
+		// Arrange
+		IWorkplacePlacementService service = Substitute.For<IWorkplacePlacementService>();
+		service.Place(Arg.Any<WorkplacePlacementRequest>()).Returns(new WorkplacePlacementResult("UsrOrdersApp", null,
+			null, [], [], null, "Tell the user to log out and back in.", "DeleteBinding failed",
+			[new WorkplacePlacementWrite("SysWorkplace", null, "SysWorkplace_MyApps",
+				WorkplacePlacementService.WriteBindingDropped)]));
+		PlaceSectionInWorkplaceTool tool = CreateTool(service);
+
+		// Act
+		PlaceSectionInWorkplaceResponse response =
+			tool.PlaceSectionInWorkplace(new PlaceSectionInWorkplaceArgs(EnvironmentName, "UsrOrders", "Orders"));
+		using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(response));
+
+		// Assert
+		JsonElement write = json.RootElement.GetProperty("written").EnumerateArray().Single();
+		write.GetProperty("action").GetString().Should().Be("binding-dropped",
+			because: "the drop is named as the write that may already be on the environment");
+		write.GetProperty("binding-name").GetString().Should().Be("SysWorkplace_MyApps",
+			because: "the dropped binding is named");
+		write.TryGetProperty("id", out _).Should().BeFalse(because: "a dropped binding has no row id");
 	}
 
 	private static WorkplacePlacementResult SampleResult() =>

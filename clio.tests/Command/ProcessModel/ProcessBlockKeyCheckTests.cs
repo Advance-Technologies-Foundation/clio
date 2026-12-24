@@ -574,7 +574,7 @@ public sealed class ProcessBlockKeyCheckTests {
 		string operations = """
 			[
 			  { "op": "addElement", "element": { "name": "Mail", "type": "sendEmail", "email": { "to": [ { "value": "a@b.c", "name": "A" } ] } } },
-			  { "op": "setElement", "elementName": "Mail", "elementUpdate": { "caption": "New" } }
+			  { "op": "setElement", "elementName": "Mail", "elementUpdate": { "lane": "Lane2" } }
 			]
 			""";
 
@@ -584,8 +584,45 @@ public sealed class ProcessBlockKeyCheckTests {
 		// Assert
 		result.Error.Should().Contain("'element.email.to[0].name' is not a key of the 'recipient' block. Accepted",
 			because: "a recipient's name is not the element's name, so no element-level pointer is given");
-		result.Error.Should().Contain("'elementUpdate.caption' is not a key of the 'elementUpdate' block - 'caption' is set when the element is added",
+		result.Error.Should().Contain("'elementUpdate.lane' is not a key of the 'elementUpdate' block - 'lane' is set when the element is added",
 			because: "setElement cannot change an element-level key and says so");
+		result.Error.Should().Contain("elementUpdate carries caption, useBackgroundMode and the configuration blocks only",
+			because: "the pointer names what setElement does change, the caption among it");
+	}
+
+	[Test]
+	[Description("setElement takes a caption under elementUpdate: the element is renamed in place, so the key is not refused.")]
+	public void Check_Should_AcceptCaption_UnderElementUpdate() {
+		// Arrange
+		string operations = """
+			[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "Wait for the reply" } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "caption is a key of elementUpdate");
+		result.IgnoredReadBacks.Should().BeEmpty(because: "caption is written, not a read-back field");
+	}
+
+	[Test]
+	[Description("A described event sub-process fed back into addElement reports its read-only eventSubProcess member as ignored instead of refusing it.")]
+	public void Check_Should_TolerateEventSubProcess_AsReadBack() {
+		// Arrange
+		string operations = """
+			[ { "op": "addElement", "element": { "name": "Sub1", "type": "ProcessSchemaEventSubProcess",
+			    "eventSubProcess": { "elements": [ { "name": "MsgStart", "type": "ProcessSchemaStartMessageEvent",
+			      "message": "Reply" } ], "flows": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "eventSubProcess is a describe-only member, ignored rather than refused");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("element.eventSubProcess", because: "the ignored member is named");
 	}
 
 	[Test]
@@ -1041,6 +1078,196 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
+	[Description("The five intermediate event blocks - timerWait in each source shape, signalWait in custom and record mode with every recordId source, signalThrow, messageWait and messageThrow - pass clean on a create element, an addElement element and a setElement update, so clio does not refuse a block the server reads.")]
+	public void Check_Should_AcceptTheIntermediateEventBlocks_OnEveryRoute() {
+		// Arrange
+		string[] elements = [
+			"""{ "name": "Wait1", "type": "timerWait", "timerWait": { "value": 2, "unit": "minutes" } }""",
+			"""{ "name": "Wait2", "type": "timerWait", "timerWait": { "processParameter": "DelaySeconds" } }""",
+			"""{ "name": "Wait3", "type": "timerWait", "timerWait": { "sourceElement": "Calc", "sourceElementParameter": "Seconds" } }""",
+			"""{ "name": "Wait4", "type": "timerWait", "timerWait": { "expression": "[#DelaySeconds#] * 60" } }""",
+			"""{ "name": "Sync", "type": "signalWait", "signalWait": { "name": "UsrSyncFinished" } }""",
+			"""
+			{ "name": "Onboarded", "type": "signalWait", "useBackgroundMode": true,
+			  "signalWait": { "entity": "Account", "on": "modified", "changedColumns": [ "UsrOnboarded" ],
+			                  "recordId": { "processParameter": "AccountId" } },
+			  "filter": { "object": "Account", "conditions": [ { "column": "UsrOnboarded", "comparison": "equal", "value": "true" } ] } }
+			""",
+			"""{ "name": "Gone", "type": "signalWait", "signalWait": { "entity": "Account", "on": "deleted", "recordId": { "value": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c" } } }""",
+			"""{ "name": "Announce", "type": "signalThrow", "signalThrow": { "name": "UsrSyncFinished" } }""",
+			"""{ "name": "AwaitReply", "type": "messageWait", "messageWait": { "name": "Recalculated" } }""",
+			"""{ "name": "AskRecalc", "type": "messageThrow", "messageThrow": { "name": "Recalculate" } }"""
+		];
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "Wait5", "type": "timerWait", "timerWait": { "value": 1, "unit": "hours" } } },
+			  { "op": "setElement", "elementName": "Wait5", "elementUpdate": { "timerWait": { "value": 30, "unit": "seconds" } } },
+			  { "op": "setElement", "elementName": "Sync", "elementUpdate": { "signalWait": { "entity": "Contact",
+			      "recordId": { "sourceElement": "ReadContact", "sourceElementParameter": "ResultEntity", "sourceColumn": "Id" } } } },
+			  { "op": "setElement", "elementName": "Announce", "elementUpdate": { "useBackgroundMode": false, "signalThrow": { "name": "UsrDone" } } },
+			  { "op": "setElement", "elementName": "AwaitReply", "elementUpdate": { "messageWait": { "name": "Done" } } },
+			  { "op": "setElement", "elementName": "AskRecalc", "elementUpdate": { "messageThrow": { "name": "Go" } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(elements);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every key of the five blocks and of the record wait's recordId is a server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement carry the same five blocks");
+	}
+
+	[Test]
+	[Description("An empty timerWait block - what describe reads back for a timer with no wait of its own - passes clean on a create element, an addElement element and a setElement update, so describe's block replays unchanged and the server, not clio, decides what it means on each route.")]
+	public void Check_Should_AcceptAnEmptyTimerWaitBlock_OnEveryRoute() {
+		// Arrange
+		string[] elements = ["""{ "name": "Wait1", "type": "timerWait", "timerWait": { } }"""];
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "Wait2", "type": "timerWait", "timerWait": { } } },
+			  { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "timerWait": { } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(elements);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "an empty block carries no key to refuse and is one object, the shape the server reads");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement take the same empty block");
+	}
+
+	[TestCase("timerWait", """{ "value": 2, "units": "minutes" }""", "units", "Accepted timerWait keys: value, unit, processParameter, sourceElement, sourceElementParameter, expression")]
+	[TestCase("timerWait", """{ "seconds": 120 }""", "seconds", "a wait is 'value' with 'unit'")]
+	[TestCase("signalWait", """{ "message": "UsrSyncFinished" }""", "message", "a custom signal's name is 'name'")]
+	[TestCase("signalWait", """{ "entity": "Account", "recordId": { "processParameter": "AccountId" }, "filter": {} }""", "filter", "the element-level 'filter'")]
+	[TestCase("signalThrow", """{ "signal": "UsrSyncFinished" }""", "signal", "the signalThrow name is 'name'")]
+	[TestCase("messageWait", """{ "message": "Done" }""", "message", "the messageWait name is 'name'")]
+	[TestCase("messageThrow", """{ "Name": "Go" }""", "Name", "keys are case-sensitive: write 'name'")]
+	[Description("An unknown key in an intermediate event block is refused before sending, naming the element, the key path, the block's accepted keys or a pointer to the member the caller meant.")]
+	public void Check_Should_RefuseAnUnknownIntermediateEventKey_NamingItsPath(string block, string body, string key,
+			string expected) {
+		// Arrange
+		string element = $$"""{ "name": "Ev1", "type": "{{block}}", "{{block}}": {{body}} }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain("'Ev1'", because: "the refusal names the element");
+		result.Error.Should().Contain($"'{block}.{key}'", because: "the refusal names the key path inside the block");
+		result.Error.Should().Contain(expected, because: "the refusal says what the block takes or where the key belongs");
+	}
+
+	[Test]
+	[Description("An unknown key inside a record wait's recordId is refused naming its nested path and the value-source keys.")]
+	public void Check_Should_RefuseAnUnknownSignalWaitRecordIdKey_NamingItsNestedPath() {
+		// Arrange
+		const string element = """{ "name": "Onboarded", "type": "signalWait", "signalWait": { "entity": "Account", "recordId": { "parameter": "AccountId" } } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().Contain("'signalWait.recordId.parameter'", because: "the refusal names the nested key path");
+		result.Error.Should().Contain("processParameter", because: "the refusal lists the value-source keys recordId takes");
+	}
+
+	[TestCase("""{ "name": "Wait1", "type": "timerWait", "timerWait": 120 }""", "'timerWait' is 120", "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}")]
+	[TestCase("""{ "name": "Ev", "type": "signalWait", "signalWait": { "entity": "Account", "recordId": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c" } }""", "'signalWait.recordId' is \"8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c\"", "{\"value\": \"<record id>\"}")]
+	[TestCase("""{ "name": "Ev", "type": "signalWait", "signalWait": "UsrSyncFinished" }""", "'signalWait' is \"UsrSyncFinished\"", "\"signalWait\": {\"name\": \"UsrSyncFinished\"}")]
+	[TestCase("""{ "name": "Ev", "type": "signalThrow", "signalThrow": "UsrSyncFinished" }""", "'signalThrow' is \"UsrSyncFinished\"", "\"signalThrow\": {\"name\": \"...\"}")]
+	[TestCase("""{ "name": "Ev", "type": "messageWait", "messageWait": [ "Done" ] }""", "'messageWait' is [\"Done\"]", "\"messageWait\": {\"name\": \"...\"}")]
+	[TestCase("""{ "name": "Ev", "type": "messageThrow", "messageThrow": true }""", "'messageThrow' is true", "\"messageThrow\": {\"name\": \"...\"}")]
+	[Description("An intermediate event block, or a record wait's recordId, sent as a bare value is refused before sending: the server's contract reads ONE object there and fails the whole request otherwise, so the refusal says nothing was sent, names the path, lists the keys the object takes and shows an example.")]
+	public void Check_Should_RefuseANonObjectIntermediateEventBlock_BeforeSending(string element, string path, string example) {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(path, because: "the refusal names the path and echoes what was sent");
+		result.Error.Should().Contain("it takes ONE object with the keys", because: "the refusal names the shape and lists its keys");
+		result.Error.Should().Contain(example, because: "the refusal shows the object shape to send");
+	}
+
+	[TestCase("""{ "value": "2 minutes" }""", "'timerWait.value' is \"2 minutes\"", "whole number")]
+	[TestCase("""{ "value": 1.5, "unit": "hours" }""", "'timerWait.value' is 1.5", "whole number")]
+	[TestCase("""{ "value": 2, "unit": [ "minutes" ] }""", "'timerWait.unit' is [\"minutes\"]", "ONE string, not a list")]
+	[Description("A timerWait member the server cannot read - a value that is not a whole number, a unit sent as a list - is refused before sending, naming the member path, because it fails the whole request.")]
+	public void Check_Should_RefuseAnUnreadableTimerWaitMember_BeforeSending(string body, string path, string expected) {
+		// Arrange
+		string element = $$"""{ "name": "Wait1", "type": "timerWait", "timerWait": {{body}} }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(path, because: "the refusal names the member and echoes its value");
+		result.Error.Should().Contain(expected, because: "the refusal says what the member takes");
+	}
+
+	[Test]
+	[Description("A record wait's changedColumns sent as one string, or with a nested object, is refused before sending on setElement, naming the member: the server reads a list of column names there.")]
+	public void Check_Should_RefuseAWrongSignalWaitChangedColumnsShape_BeforeSending() {
+		// Arrange
+		const string operations = """
+			[ { "op": "setElement", "elementName": "Ev", "elementUpdate": { "signalWait": { "entity": "Account", "changedColumns": "Name", "recordId": { "processParameter": "AccountId" } } } },
+			  { "op": "setElement", "elementName": "Ev2", "elementUpdate": { "signalWait": { "entity": "Account", "changedColumns": [ { "column": "Name" } ], "recordId": { "processParameter": "AccountId" } } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().Contain("'elementUpdate.signalWait.changedColumns' is \"Name\"",
+			because: "a single string is refused naming the member");
+		result.Error.Should().Contain("LIST of column names", because: "the refusal names the shape it takes");
+		result.Error.Should().Contain("every entry of 'elementUpdate.signalWait.changedColumns' is one column name",
+			because: "a nested object in the list is refused too");
+	}
+
+	[Test]
+	[Description("A described signalWait block fed back unchanged keeps building: the watched object's schema UId and the record source's display text are describe-only, so they are listed as ignored read-backs, never refused.")]
+	public void Check_Should_TolerateTheReadBackFields_OfADescribedSignalWaitBlock() {
+		// Arrange
+		const string operations = """
+			[ { "op": "setElement", "elementName": "Onboarded", "elementUpdate": { "signalWait": {
+			    "entity": "Account", "entitySchemaUId": "25d7c1ab-1de0-4501-b402-02e0e5a72d6e", "on": "modified",
+			    "changedColumns": [ "UsrOnboarded" ], "recordId": { "processParameter": "AccountId", "display": "Account Id" } } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the read-back members are derived on describe and harmless to ignore");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("signalWait.entitySchemaUId", because: "the object's schema UId is describe-only")
+			.And.Contain("signalWait.recordId.display", because: "the record source's display text is describe-only");
+	}
+
+	[TestCase("signal", "a signal WAIT is changed by sending its 'signalWait' block here")]
+	[TestCase("timer", "a timer WAIT is changed by sending its 'timerWait' block here")]
+	[Description("A start's signal or timer block sent in a setElement update is refused with a pointer that also names the intermediate event block, so an agent changing a wait is sent to signalWait or timerWait rather than to setSignal or setTimer.")]
+	public void Check_Should_PointASetElementSignalOrTimerAtTheWaitBlock(string key, string pointer) {
+		// Arrange
+		string operations = $$"""[ { "op": "setElement", "elementName": "Ev", "elementUpdate": { "{{key}}": { } } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(pointer, because: "the pointer names the in-place block of the intermediate kind too");
+	}
+
+	[Test]
 	[Description("A described creatioAi block fed back unchanged - the replay rule describe states - keeps building: the Sub-agent's identity, its parameters, the status codes, the drift and a files entry's slot, binding levels and issues are describe-only, so they are listed as ignored read-backs, never refused.")]
 	public void Check_Should_TolerateTheReadBackFields_OfADescribedCreatioAiBlock() {
 		// Arrange
@@ -1286,7 +1513,7 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
-	[Description("Every key set mirrors its server request contract in the bundled CrtProcessBuilder exactly, so a new server member is never refused here by a stale list and a key the server lacks is never accepted.")]
+	[Description("Every key set mirrors its server request contract in the bundled CrtProcessBuilder exactly - its keys plus the members clio sets from a tool argument - so a new server member is never refused here by a stale list and a key the server lacks is never accepted.")]
 	public void KeySets_Should_EqualTheMembersOfTheBundledServerContracts() {
 		// Arrange
 		string archive = BundledProcessBuilderSource.ReadAsText();
@@ -1299,10 +1526,36 @@ public sealed class ProcessBlockKeyCheckTests {
 				members.AddRange(BundledProcessBuilderSource.DataMemberNames(archive, "FilterGroupDescriptor"));
 			}
 			members.Should().NotBeEmpty(because: $"{set.ContractType} must exist in the bundled archive");
-			set.Keys.Should().BeEquivalentTo(members, because: $"{set.Label} mirrors {set.ContractType}");
+			set.Keys.Concat(set.ArgumentOwned.Keys).Should().BeEquivalentTo(members,
+				because: $"{set.Label} mirrors {set.ContractType}");
+			set.ArgumentOwned.Keys.Should().NotIntersectWith(set.Keys,
+				because: $"a member clio sets from an argument is never also accepted in the {set.Label} payload");
 			set.Pointers.Keys.Should().NotIntersectWith(members,
 				because: $"a pointer on {set.Label} must never shadow a key the server accepts");
 		}
+	}
+
+	[Test]
+	[Description("The write confirmations clio sends from its own arguments are members of the bundled server's request contracts: both on a modify, only the signal-throw one on a new version, so neither is ever sent to a server that refuses it as undeclared.")]
+	public void ConsentMembers_Should_BeDeclaredByTheBundledServerRequests() {
+		// Arrange
+		string archive = BundledProcessBuilderSource.ReadAsText();
+
+		// Act
+		IReadOnlyList<string> build = BundledProcessBuilderSource.DataMemberNames(archive, "BuildProcessRequest");
+		IReadOnlyList<string> modify = BundledProcessBuilderSource.DataMemberNames(archive, "ModifyProcessRequest");
+		IReadOnlyList<string> version =
+			BundledProcessBuilderSource.DataMemberNames(archive, "ModifyProcessAsNewVersionRequest");
+
+		// Assert
+		build.Should().Contain(ProcessWriteConsent.SignalThrowMember,
+			because: "create-business-process sends confirmSignalThrow");
+		modify.Should().Contain([ProcessWriteConsent.SignalThrowMember, ProcessWriteConsent.RunningInstancesMember],
+			because: "modify-business-process sends both confirmations");
+		version.Should().Contain(ProcessWriteConsent.SignalThrowMember,
+				because: "modify-process-as-new-version sends confirmSignalThrow")
+			.And.NotContain(ProcessWriteConsent.RunningInstancesMember,
+				because: "a new version never removes anything from the running one, so it has no running-instances flag");
 	}
 
 	[Test]
@@ -1320,4 +1573,204 @@ public sealed class ProcessBlockKeyCheckTests {
 		}
 	}
 
+	[TestCase("name")]
+	[TestCase("signalName")]
+	[TestCase("CustomSignal")]
+	[TestCase("MESSAGE")]
+	[TestCase("waitingRandomSignal")]
+	[Description("A signal start whose 'signal' block names a custom signal is refused, before anything is sent, as a custom-signal start that is not buildable - with the package's own sentence, not as an unknown key the caller should rename")]
+	public void Check_Should_RefuseACustomSignalStart_AsNotBuildable(string key) {
+		// Arrange
+		string element = $$"""{ "name": "Start1", "type": "signalStart", "signal": { "{{key}}": "UsrMySignal" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent",
+			because: "the refusal is clio's, made before the request reaches the server");
+		result.Error.Should().Contain($"'signal.{key}' names a custom signal, which asks for a custom-signal start",
+			because: "the refusal says what the key asks for, in any letter case");
+		result.Error.Should().Contain("are not buildable yet: tell the user they can add them in the classic process designer",
+			because: "the agent tells the user instead of looking for another key");
+		result.Error.Should().Contain("use a signalWait element with a 'signalWait' block ('name')",
+			because: "the refusal names the buildable way to wait for a custom signal");
+		result.Error.Should().NotContain("is not a key of",
+			because: "an unknown-key refusal would send the caller looking for a key that does not exist");
+	}
+
+	[Test]
+	[Description("setSignal on a signal start the same batch adds, with a custom signal name and no record, is refused as a custom-signal start")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_WhenTheBatchAddsTheSignalStart() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } },
+			  { "op": "setSignal", "elementName": "start1", "signal": { "name": "UsrMySignal" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("'signal.name' names a custom signal",
+			because: "setSignal configures that signal start's block, found by name in any letter case");
+	}
+
+	[TestCase("""{ "op": "addElement", "element": { "name": " Start1 ", "type": " SignalStart " } }""",
+		"""{ "op": "setSignal", "elementName": "start1 ", "signal": { "name": "UsrS" } }""", true,
+		TestName = "Check_Should_FindTheSetSignalTarget_ByTrimmedNameInAnyCase")]
+	[TestCase("""{ "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } }""",
+		"""{ "op": "setSignal", "elementName": "Start1", "signal": { "entity": "Contact", "name": "UsrS" } }""", false,
+		TestName = "Check_Should_RefuseANameInSetSignal_AsAnOrdinaryKey_WhenTheBlockNamesARecord")]
+	[TestCase("""{ "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } }""",
+		"""{ "op": "setSignal", "elementName": "Start1", "signal": { "entity": " ", "name": "UsrS" } }""", true,
+		TestName = "Check_Should_RefuseACustomSignalInSetSignal_WhenTheEntityIsBlank")]
+	[TestCase("""{ "op": "removeElement", "elementName": "Start1" }""",
+		"""{ "op": " setSignal ", "elementName": "", "signal": { "name": "UsrS" } }""", false,
+		TestName = "Check_Should_RefuseANameInSetSignal_AsAnOrdinaryKey_WhenTheTargetIsBlank")]
+	[Description("A setSignal's owner is read from the batch: names trimmed and in any case, a record block or a blank target gets the ordinary refusal, a blank entity counts as no record")]
+	public void Check_Should_AnswerACustomSignalInSetSignal_ByItsBatchOwner(string first, string setSignal,
+		bool notBuildable) {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations($"[ {first}, {setSignal} ]");
+
+		// Assert
+		result.Error.Should().NotBeNull(because: "a custom signal name is never a key of the 'signal' block");
+		result.Error.Contains("names a custom signal").Should().Be(notBuildable,
+			because: "only a signal start with no record asks for a custom-signal start");
+	}
+
+	[Test]
+	[Description("A signal start the batch adds does not make a later setSignal on another, stored element a signal start")]
+	public void Check_Should_LeaveASetSignalOnAnotherElement_ToTheServer_AfterASignalStartIsAdded() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } },
+			  { "op": "setSignal", "elementName": "Start2", "signal": { "name": "UsrS" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().BeNull(because: "the owner of Start2's block is the stored process's, which only the server reads");
+	}
+
+	[Test]
+	[Description("setSignal on a signal start an earlier removeElement of the batch removed gets the ordinary refusal")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_AsAnOrdinaryKey_WhenTheBatchRemovedTheTarget() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } },
+			  { "op": "removeElement", "elementName": "Start1" },
+			  { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("is not a key of",
+			because: "the target is gone by then, so nothing asks for a custom-signal start");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the not-buildable sentence answers only a signal start");
+	}
+
+	[Test]
+	[Description("setSignal placed before the addElement of its target leaves a custom signal name to the server, which reads the stored process")]
+	public void Check_Should_LeaveACustomSignalInSetSignal_ToTheServer_WhenItsAddElementComesLater() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } },
+			  { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().BeNull(because: "only earlier operations of the batch tell the target's type");
+	}
+
+	[Test]
+	[Description("setSignal whose target the batch does not add leaves a custom signal name to the server, which reads the stored element's type")]
+	public void Check_Should_LeaveACustomSignalInSetSignal_ToTheServer_WhenTheTargetIsStored() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(
+			"""[ { "op": "setSignal", "elementName": "Start1", "signal": { "name": "UsrMySignal" } } ]""");
+
+		// Assert
+		result.Error.Should().BeNull(
+			because: "clio cannot tell a stored signal start from a stored wait, and the server answers each its own way");
+	}
+
+	[Test]
+	[Description("setSignal whose target the batch does not add refuses a custom signal name beside a record, which the server refuses for every owner")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_WhenTheTargetIsStoredAndTheBlockNamesARecord() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "setSignal", "elementName": "StoredStart",
+			    "signal": { "entity": "Contact", "on": "added", "name": "UsrSig" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("'signal.name' is not a key of",
+			because: "a block that names a record asks for no custom-signal start, whatever the stored element is");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the not-buildable sentence answers only a signal start whose block names no record");
+	}
+
+	[TestCase("""{ "name": "Wait1", "type": "signalWait", "signal": { "name": "UsrS" } }""",
+		"a signalWait element takes its signal name in its own 'signalWait' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointASignalWaitAtItsOwnBlock")]
+	[TestCase("""{ "name": "Throw1", "type": "SignalThrow", "signal": { "signalName": "UsrS" } }""",
+		"a signalThrow element takes its signal name in its own 'signalThrow' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointASignalThrowAtItsOwnBlock")]
+	[TestCase("""{ "name": "Wait1", "type": "messageWait", "signal": { "message": "UsrM" } }""",
+		"a messageWait element takes its message name in its own 'messageWait' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointAMessageWaitAtItsOwnBlock")]
+	[TestCase("""{ "name": "Start1", "type": "signalStart", "signal": { "entity": "Contact", "name": "UsrS" } }""",
+		"Accepted",
+		TestName = "Check_Should_RefuseANameAsAnOrdinaryKey_WhenTheSignalStartNamesARecord")]
+	[Description("A custom signal name in the 'signal' block of anything but a record-less signal start is an ordinary unknown key, and a wait or throw is pointed at its own block")]
+	public void Check_Should_RefuseACustomSignalName_AsAnOrdinaryKey_OutsideARecordlessSignalStart(string element,
+		string expected) {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().Contain("is not a key of",
+			because: "only a signal start with no record asks for a custom-signal start");
+		result.Error.Should().Contain(expected, because: "the refusal says where the name belongs");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the not-buildable sentence would tell the user to use the classic designer for a buildable element");
+	}
+
+	[Test]
+	[Description("setSignal on a wait the same batch adds is told to put the name in that addElement's own block")]
+	public void Check_Should_PointSetSignalOnAWaitTheBatchAdds_AtItsAddElement() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Wait1", "type": "signalWait", "signalWait": { "name": "UsrS" } } },
+			  { "op": "setSignal", "elementName": "Wait1", "signal": { "name": "UsrS" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("'setSignal' reconfigures a signalStart only: this batch adds the signalWait "
+			+ "itself, so put its signal name in that addElement's 'signalWait' block ('name')",
+			because: "the wait this batch adds takes its name in its own block");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the target is a wait, not a signal start");
+	}
+
+	[Test]
+	[Description("A signal block with several custom-signal keys gets the custom-signal sentence once, not once per key")]
+	public void Check_Should_RefuseACustomSignalStartOnce_WhenSeveralKeysNameIt() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(
+			"""{ "name": "Start1", "type": "signalStart", "signal": { "name": "UsrX", "signalName": "UsrX" } }""");
+
+		// Assert
+		result.Error.Split("names a custom signal").Length.Should().Be(2,
+			because: "a second key asks the same question, and the sentence is long");
+	}
+
+	[Test]
+	[Description("A record signal's own keys are still accepted beside the custom-signal check")]
+	public void Check_Should_AcceptARecordSignalStart() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(
+			"""{ "name": "Start1", "type": "signalStart", "signal": { "entity": "Contact", "on": "added" } }""");
+
+		// Assert
+		result.Error.Should().BeNull(because: "entity and on are the record signal's keys");
+	}
 }

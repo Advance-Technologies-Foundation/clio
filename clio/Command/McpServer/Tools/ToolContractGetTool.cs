@@ -493,12 +493,18 @@ public sealed record ToolInputSchemaContract(
 /// <param name="Description">What the field holds.</param>
 /// <param name="Items">The JSON schema of one array item, with its exact key spelling, only where clio refuses an item's
 /// unknown keys (<see cref="RefusesUnknownKeysAttribute"/>); <see langword="null"/> for every other field.</param>
+/// <param name="ItemRequired">
+/// For an array of objects, the keys every item must carry, read from the item type the tool binds; null when the
+/// contract publishes none.
+/// </param>
 public sealed record ToolContractField(
 	[property: JsonPropertyName("name")] string Name,
 	[property: JsonPropertyName("type")] string Type,
 	[property: JsonPropertyName("description")] string Description,
 	[property: JsonPropertyName("items"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	JsonElement? Items = null
+	JsonElement? Items = null,
+	[property: JsonPropertyName("item-required"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string>? ItemRequired = null
 );
 
 public sealed record ToolOutputContract(
@@ -704,12 +710,12 @@ internal static class ToolContractCatalog {
 		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
 		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
 		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape - HTTP 405, 413, 414 or 415 with an empty, page or plain-text body. A 401 or 403 never proves it: "
-		+ "the HTTP client re-sends after a 401 without showing the first answer, and a gateway can answer 403 after "
-		+ "the write ran. Tools that can prove it: update-page, create-page, sync-pages per page, "
-		+ "create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, the "
-		+ "restart tools included (they send with up to 3 attempts): read back before retrying. retry-advice says "
-		+ "what to do next.";
+		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text), or create-business-process said it left "
+		+ "nothing or a write asked for confirmation. A 401 or 403 never proves it: the client re-sends after a "
+		+ "401 unseen, and a gateway can answer 403 after the write. Tools that prove it: update-page, create-page, "
+		+ "sync-pages per page, create-business-process, the 2 modify-process tools (a confirmation only), "
+		+ "delete-data-binding-db and compile-creatio. Else unknown, "
+		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
 	private const string ExampleAccountSchemaName = "Account";
@@ -850,6 +856,7 @@ internal static class ToolContractCatalog {
 		"Name of the package entities and pages were read from (see `package-role`).";
 	private const string RuleFieldName = "rule";
 	private const string RulesFieldName = "rules";
+	internal const string BusinessRuleUpdateMatchKey = "name";
 	private const string SectionCodeFieldName = "section-code";
 	private const string SectionsFieldName = "sections";
 	private const string DeleteEntitySchemaFieldName = "delete-entity-schema";
@@ -893,6 +900,9 @@ internal static class ToolContractCatalog {
 	/// <summary>Response member every odata-* tool stamps, on success and on failure alike.</summary>
 	private const string CorrelationIdFieldName = "correlation-id";
 	private const string CaptionCultureFieldName = "caption-culture";
+	private const string SavedListSettingsFieldName = "saved-list-settings";
+	private const string SavedListSettingsDescription =
+		"Real save: whose saved list layout is now `broken` or keeps `replaced` columns; tell the author.";
 	private const string WarningsFieldName = "warnings";
 	private const string NextStepFieldName = "next-step";
 
@@ -1676,7 +1686,7 @@ internal static class ToolContractCatalog {
 		// A registered tool resolves here under the SAME condition TryBuild would, so contract-available
 		// stays true even though the one-liner is now noteless.
 		if (toolInvokerRegistry is not null
-			&& McpToolRegistrySchemaContract.TryGetRawDescription(toolInvokerRegistry, name, out description)) {
+			&& toolInvokerRegistry.TryGetDescription(name, out description)) {
 			return true;
 		}
 		// Level 3 — reflection fallback: read the RAW reflected description (not TryGetSchemaContract, which
@@ -3508,7 +3518,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Target package name."),
 					Field(EntitySchemaNameFieldName, StringType, "Target entity schema name."),
-					Field(RulesFieldName, ArrayType, "Array of one or more entity business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more actions. Unary filled-in comparisons omit rightExpression. EITHER side of a condition may be an attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example LockEquipmentAfterSubmission; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported) — any pairing is allowed; type/reference-schema compatibility is the only constraint. Role-based logic: CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id. Relational comparisons only support numeric and date/time operands. Set values actions support Const assignments for text, number, boolean, Date, DateTime, Time, and Lookup targets, Formula assignments with simple numeric direct-field expressions such as Field1 + Field2, and AttributeValue assignments from same-typed direct or forward reference paths such as Owner.Age. Apply-filter actions target one lookup field and may use an empty condition group because the filter logic is expressed inside the action itself.")
+					RulesField(CreateRuleItemRequired(typeof(EntityBusinessRuleMcpContract)), "Array of one or more entity business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more actions. Unary filled-in comparisons omit rightExpression. EITHER side of a condition may be an attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example LockEquipmentAfterSubmission; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported) — any pairing is allowed; type/reference-schema compatibility is the only constraint. Role-based logic: CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id. Relational comparisons only support numeric and date/time operands. Set values actions support Const assignments for text, number, boolean, Date, DateTime, Time, and Lookup targets, Formula assignments with simple numeric direct-field expressions such as Field1 + Field2, and AttributeValue assignments from same-typed direct or forward reference paths such as Owner.Age. Apply-filter actions target one lookup field and may use an empty condition group because the filter logic is expressed inside the action itself.")
 				],
 				Validators: [
 					.. BusinessRuleConditionValidators(),
@@ -3773,7 +3783,7 @@ internal static class ToolContractCatalog {
 					Field(PackageNameFieldName, StringType, "Target package name where the page BusinessRule add-on will be saved."),
 					Field(PageSchemaNameFieldName, StringType, PageSchemaNameWithAliasDescription),
 					Field(SchemaNameFieldName, StringType, SchemaNameAliasDescription),
-					Field(RulesFieldName, ArrayType, "Array of one or more page business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more page actions. " + PageBusinessRuleContractText.ConditionAttributes + " EITHER side of a condition may be a page attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example DisableEquipmentDelivery; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported). A common visibility pattern is hiding a control when a Boolean system setting is enabled: SysSetting equal a Const true. For role-based or current-user visibility (e.g. 'show field only for administrators / for the supervisor') put CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id, or compare CurrentUser/CurrentUserContact/CurrentUserAccount to a Const id — use this instead of a HandleViewModelInitRequest handler. Action items must be page element names from recursive get-page bundle.viewConfig. Lookup constants are supported when supplied as stable GUID strings.")
+					RulesField(CreateRuleItemRequired(typeof(PageBusinessRuleMcpContract)), "Array of one or more page business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more page actions. " + PageBusinessRuleContractText.ConditionAttributes + " EITHER side of a condition may be a page attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example DisableEquipmentDelivery; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported). A common visibility pattern is hiding a control when a Boolean system setting is enabled: SysSetting equal a Const true. For role-based or current-user visibility (e.g. 'show field only for administrators / for the supervisor') put CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id, or compare CurrentUser/CurrentUserContact/CurrentUserAccount to a Const id — use this instead of a HandleViewModelInitRequest handler. Action items must be page element names from recursive get-page bundle.viewConfig. Lookup constants are supported when supplied as stable GUID strings.")
 				],
 				AnyOf: [
 					new[] { PageSchemaNameFieldName },
@@ -4058,7 +4068,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Target package name where the layered rule diff is stored."),
 					Field(EntitySchemaNameFieldName, StringType, "Target entity schema name."),
-					Field(RulesFieldName, ArrayType, "Full replacement definitions for existing rules. Each item uses the same contract as create-entity-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions/set-value items — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
+					RulesField(UpdateRuleItemRequired(typeof(EntityBusinessRuleMcpContract)), "Full replacement definitions for existing rules. Each item uses the same contract as create-entity-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions/set-value items — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
 				],
 				Validators: [
 					.. BusinessRuleUpdateValidators(ReadEntityBusinessRuleTool.ToolName),
@@ -4197,7 +4207,7 @@ internal static class ToolContractCatalog {
 					Field(PackageNameFieldName, StringType, "Target package name where the layered rule diff is stored."),
 					Field(PageSchemaNameFieldName, StringType, PageSchemaNameWithAliasDescription),
 					Field(SchemaNameFieldName, StringType, SchemaNameAliasDescription),
-					Field(RulesFieldName, ArrayType, "Full replacement definitions for existing rules. Each item uses the same contract as create-page-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
+					RulesField(UpdateRuleItemRequired(typeof(PageBusinessRuleMcpContract)), "Full replacement definitions for existing rules. Each item uses the same contract as create-page-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
 				],
 				AnyOf: [
 					new[] { PageSchemaNameFieldName },
@@ -4785,11 +4795,12 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildSchemaSync() {
 		return new ToolContractDefinition(
 			SchemaSyncTool.ToolName,
-			"Batches create-lookup, create-entity, update-entity, and inline seed operations in one call. All three are convergent supersets: each reads current server state first and applies only the missing delta (create-if-absent, add-only-missing-columns, remove→ensure-absent; unnamed columns stay untouched). A create or an `add` that names a present column with another type is a column collision and changes nothing: only an explicit `modify` changes a type. This covers each `columns` add-batch item too, and a batch that creates a column and later modifies its type collides on replay. Re-submitting the identical batch after an ambiguous failure answers its stored result; with `run-again: true` it is applied again, a safe recovery path for the schema operations — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation, but any seed-data is re-run, so a batch that seeds data must not be re-submitted blindly: prefer the resume-plan. Transient network failures (DNS/reset/timeout/gateway) are retried per operation (up to 3 attempts with short backoff); on a mid-batch abort the response carries a resume-plan whose operations exclude the already-completed ops and convert a post-create seed failure to a standalone seed-data op. A fully successful batch carries a resume-plan (with no failed-operation) when a create converged to already-satisfied and its INLINE seed-rows were therefore skipped to stay replay-safe: resubmit those standalone seed-data operations only if the rows are not yet on the server. Seed-data replay safety: a row is replay-safe only when the target schema has a `Name` column AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column) are non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay, so seed-data is NOT replay-safe: such rows must not be re-submitted: use the resume-plan. Requests use operations[*].type; do not send operations[*].operation. Field names are VALIDATED, not ignored, with a rename hint (e.g. 'seed-data' -> 'seed-rows', 'name' -> 'schema-name') and the list of valid fields. An unbindable TOP-LEVEL field fails the call before any server request, so nothing at all is applied. An unbindable operations[i] field fails before THAT operation's first server call: nothing is applied for it, but operations earlier in the batch have already run and stand as `completed` in `results`. Field-name validation covers exactly TWO levels - the top-level arguments and each operations[i] object. Keys nested inside columns[*], update-operations[*] and seed-rows[*] are deliberately bound loosely and an unknown one there is DROPPED silently under success: true, because the get-app-info column round-trip depends on that looseness; send only the documented keys inside those three collections (`values` and `localizations` for seed-rows[*]). Note that seed-data is an operation TYPE ('type': 'seed-data'), never a field: rows always go in seed-rows. operations[*].schema-name is required and non-empty and is checked up front. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
+			"Batches create-lookup, create-entity, update-entity, and inline seed operations in one call. All three are convergent supersets: each reads current server state first and applies only the missing delta (create-if-absent, add-only-missing-columns, remove→ensure-absent; unnamed columns stay untouched). A create or an `add` that names a present column with another type is a column collision and changes nothing: only an explicit `modify` changes a type. This covers each `columns` add-batch item too, and a batch that creates a column and later modifies its type collides on replay. Re-submitting the identical batch answers its stored result; with `run-again: true` it is applied again: already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation, but seed-data is re-run, so a batch that seeds data must not be re-submitted blindly: prefer the resume-plan. Transient network failures (DNS/reset/timeout/gateway) are retried per operation (up to 3 attempts with short backoff); on a mid-batch abort the response carries a resume-plan whose operations exclude the already-completed ops and convert a post-create seed failure to a standalone seed-data op. A fully successful batch carries a resume-plan (with no failed-operation) when a create converged to already-satisfied and its INLINE seed-rows were therefore skipped to stay replay-safe: resubmit those standalone seed-data operations only if the rows are not yet on the server. Seed-data replay safety: a row is bound to the existing record when the schema has a `Name` column and a record with its `Name` exists, or its `Id` is already in the table; a row with neither a `Name` nor an `Id` is inserted again, so seed-data is NOT replay-safe: such rows must not be re-submitted, use the resume-plan. Requests use operations[*].type; do not send operations[*].operation. Field names are VALIDATED, not ignored, with a rename hint (e.g. 'seed-data' -> 'seed-rows', 'name' -> 'schema-name') and the list of valid fields. An unbindable TOP-LEVEL field fails the call before any server request, so nothing at all is applied. An unbindable operations[i] field fails before THAT operation's first server call: nothing is applied for it, but operations earlier in the batch have already run and stand as `completed` in `results`. Field-name validation covers exactly TWO levels - the top-level arguments and each operations[i] object. Keys nested inside columns[*], update-operations[*] and seed-rows[*] are deliberately bound loosely and an unknown one there is DROPPED silently under success: true, because the get-app-info column round-trip depends on that looseness; send only the documented keys inside those three collections (`values` and `localizations` for seed-rows[*]). Note that seed-data is an operation TYPE ('type': 'seed-data'), never a field: rows always go in seed-rows. operations[*].schema-name is required and non-empty and is checked up front. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, OperationsFieldName],
 				EnvironmentPackageFields(
-					Field(OperationsFieldName, ArrayType, "Ordered schema operations. Supported `type` values: create-lookup, create-entity, update-entity, seed-data. For create-entity, `is-db-view` maps to a separately provisioned SQL view without generating a table; seed-rows are rejected and an existing mismatched storage kind is a collision. Omission preserves metadata. Set `is-virtual` to true to create a virtual schema without a physical table; it defaults to false and cannot be combined with `seed-rows`. For update-entity, supply `update-operations` (add/modify/remove) or a `columns` add-batch. A standalone `seed-data` operation inserts `seed-rows` into an existing schema (used by resume-plan when a create succeeded but its inline seeding failed). Each `seed-rows` item carries `values` and, optionally, `localizations` keyed by culture, then column, with text values; the translations are written and verified exactly as in create-data-binding-db (active cultures and localizable columns only, the whole operation refused before any write otherwise). Column fields, the same in get-app-info and the create-entity/create-lookup `columns` array: `column-name` (alias `name`), `type` (alias `data-value-type`), `reference-schema-name` (alias `reference-schema`), `required` (alias `is-required`) — so a column read from get-app-info can be sent back by adding the `action` verb. get-app-info omits `cloneable` (copied with the record: default true, false for a Sequence default). A create-entity `columns` item with `override: true` redirects an inherited Lookup to `reference-schema-name` instead of adding a column; it carries only `name`, `override`, `reference-schema-name` and optionally `title-localizations`, the parent must be virtual, the schema must not replace its parent, and the target must be a non-virtual schema that inherits from the column's reference in the parent schema. On an existing schema, an override item whose `reference-schema-name` differs from the stored reference is applied as a modify and read back; the same reference is already-satisfied, and a title sent with it is not compared; an override item naming an absent or own column, or without `reference-schema-name`, is refused as a collision. Default values are accepted on create-entity/create-lookup `columns` items and on `update-operations` items: `default-value-config` with `source` Const (its `value` is the scalar — for a lookup column the STABLE RECORD GUID of the target record, which must exist at write time), Settings (`value-source` = setting code), SystemValue (`value-source` = system value GUID), or Sequence (`sequence-prefix` + `sequence-number-of-chars`); `source: None` removes an existing default. The legacy shorthand `default-value-source: Const|None` (+ `default-value` for Const) is also accepted. A column read from get-app-info reports its default as `default-value-config` — send it back as-is to re-apply, or set `source: None` to clear it. For an add, `title-localizations` is OPTIONAL: when omitted, `en-US` is auto-derived from a scalar `title`/`caption` or the column name (the `en-US` value must be English when supplied). Each culture must exist in the environment's Languages section (SysCulture); an absent culture fails before any save, an inactive one is written with a warning. " + ColumnTypeVocabularyDescription + " Applies to column types in both columns and update-operations. Read columns back with get-entity-schema-properties after writing. For date-only Freedom UI fields, explicitly set pickerType: \"date\" on crt.DateTimePicker.")),
+					Field(OperationsFieldName, ArrayType, "Ordered schema operations. Supported `type` values: create-lookup, create-entity, update-entity, seed-data. For create-entity, `is-db-view` maps to a separately provisioned SQL view without generating a table; seed-rows are rejected and an existing mismatched storage kind is a collision. Omission preserves metadata. Set `is-virtual` to true to create a virtual schema without a physical table; it defaults to false and cannot be combined with `seed-rows`. For update-entity, supply `update-operations` (add/modify/remove) or a `columns` add-batch. A standalone `seed-data` operation inserts `seed-rows` into an existing schema (used by resume-plan when a create succeeded but its inline seeding failed). Each `seed-rows` item carries `values` and, optionally, `localizations` keyed by culture, then column, with text values; the translations are written and verified exactly as in create-data-binding-db (active cultures and localizable columns only, the whole operation refused before any write otherwise). Column fields, the same in get-app-info and the create-entity/create-lookup `columns` array: `column-name` (alias `name`), `type` (alias `data-value-type`), `reference-schema-name` (alias `reference-schema`), `required` (alias `is-required`) — so a column read from get-app-info can be sent back by adding the `action` verb. get-app-info omits `cloneable` (copied with the record: default true, false for a Sequence default). A create-entity `columns` item with `override: true` redirects an inherited Lookup to `reference-schema-name` instead of adding a column; it carries only `name`, `override`, `reference-schema-name` and optionally `title-localizations`, the parent must be virtual, the schema must not replace its parent, and the target must be a non-virtual schema that inherits from the column's reference in the parent schema. On an existing schema, an override item whose `reference-schema-name` differs from the stored reference is applied as a modify and read back; the same reference is already-satisfied, and a title sent with it is not compared; an override item naming an absent or own column, or without `reference-schema-name`, is refused as a collision. Default values are accepted on create-entity/create-lookup `columns` items and on `update-operations` items: `default-value-config` with `source` Const (its `value` is the scalar — for a lookup column the STABLE RECORD GUID of the target record, which must exist at write time), Settings (`value-source` = setting code), SystemValue (`value-source` = system value GUID), or Sequence (`sequence-prefix` + `sequence-number-of-chars`); `source: None` removes an existing default. The legacy shorthand `default-value-source: Const|None` (+ `default-value` for Const) is also accepted. A column read from get-app-info reports its default as `default-value-config` — send it back as-is to re-apply, or set `source: None` to clear it. For an add, `title-localizations` is OPTIONAL: when omitted, `en-US` is auto-derived from a scalar `title`/`caption` or the column name (the `en-US` value must be English when supplied). Each culture must exist in the environment's Languages section (SysCulture); an absent culture fails before any save, an inactive one is written with a warning. " + ColumnTypeVocabularyDescription + " Applies to column types in both columns and update-operations. Read columns back with get-entity-schema-properties after writing. For date-only Freedom UI fields, explicitly set pickerType: \"date\" on crt.DateTimePicker."),
+					Field("run-again", BooleanType, "`true` applies the same batch again, seed-data included; without it, a repeat within 24 h applies nothing and answers the stored result (`earlier-run`) or `outcome-unknown`.")),
 				Validators: [
 					new ToolContractValidator(
 						"sync-schemas-operations-localizations",
@@ -4810,7 +4821,7 @@ internal static class ToolContractCatalog {
 				Field(ResultsFieldName, ArrayType, "Per-operation results for the operations that ran; the batch stops at the first failure, and one that never ran is only in `resume-plan`. Each item carries `type`, `schema-name`, `success`, `status` (completed|failed), `operation-index` (zero-based), `outcome` (`created` | `reconciled` | `already-satisfied` | `collision`; absent on any other failure and for seed-data that ran), `attempts` (only after a transient retry) and, on failure, `error` plus, when the site answered, `site-response` with `diagnostic` (side-effect unknown: read back before a retry). `outcome: collision` fails the operation. With `collision-info` (the owning package) the schema exists in another package or with an incompatible parent/kind (a `create-entity` with `extend-parent: true` replaces another package's schema: `created`, NOT a collision); without it, a create or an `add` names a present column of a different type, and `error` names each one. A `modify` the backend rejects is NOT a collision: it has `success: false` and `error`, no `outcome: collision` and no `collision-info`. A rejected CALL (unknown top-level field, missing or empty `operations`) runs nothing: one item of `type` `sync-schemas` with `operation-index` `-1` and no `resume-plan`; fix the call and send it whole. Reference: https://github.com/Advance-Technologies-Foundation/clio/blob/master/clio/docs/commands/sync-schemas.md"),
 				Field("resume-plan", ObjectType, "What is left to send. Present when the batch aborted, and also on a successful batch that skipped inline seed-rows because the schema already existed (then without `failed-operation`), so it does not mean failure; send skipped seed-rows only if the rows are not on the site yet. Carries `instruction`, `failed-operation` (operation-index/type/schema-name/error), `not-run-operation-indexes` and `operations`: the failed operation, every not-run one and any skipped seed-rows as seed-data, ready to resubmit as a new sync-schemas call. An operation rejected for its field shape is left out of `operations`, which is empty when nothing else is left: correct it as `failed-operation` says and send it with the listed ones. The same batch sent again unchanged (also when `operations` equals the batch you sent) applies nothing and answers its stored result, a failure included; with top-level `run-again: true` it runs again, which is safe for schema operations but re-runs seed-data, which is not replay-safe."),
 				Field("odata-model", ObjectType, "The OData check of what the batch names (a new schema, an added or renamed column). A call that changed the model reads OData until it serves them, at most 90 s, re-requesting the rebuild halfway; a re-submit reads once. Carries `confirmed`, `checked`, `not-confirmed`, `unreachable` (read refused or unanswered), `unverified` (same-name retype a read cannot check), each `entity`+`columns`, `build-status` (read|unavailable|not-read), `rebuild-re-requested`, `waited-seconds`."),
-				Field("warnings", ArrayType, "One per entity not confirmed (OData reads of its new columns may fail) or not checkable (access). The schema change succeeded; do not edit it again. To rebuild, submit the same batch again (it reads once, re-requesting the rebuild) or, with the user's OK, run compile-creatio."),
+				Field("warnings", ArrayType, "One per entity not confirmed (OData reads of its new columns may fail) or not checkable (access). The schema change succeeded; do not edit it again. To rebuild, submit the same batch again, unchanged and without `run-again` (it reads once, re-requesting the rebuild) or, with the user's OK, run compile-creatio."),
 				Field("in-progress", StringType, "Set when the call answered at the response deadline while the batch goes on in clio. `success` is then false and `results` empty. Wait the time it names, then resend the batch unchanged: it answers that run's stored result (`earlier-run`) or `outcome-unknown`, applying nothing; `run-again: true` reapplies.")
 			),
 			CommonErrorContract,
@@ -4916,7 +4927,7 @@ internal static class ToolContractCatalog {
 			[
 				new ToolAntiPattern(
 					"Hand-composing a catch-up batch of only the operations that failed or did not run after an ambiguous sync-schemas failure",
-					"create-lookup and update-entity are convergent, so re-submit the SAME batch: it answers its stored result, and with `run-again: true` already-applied operations replay as already-satisfied/reconciled with no duplicate mutation. A hand-picked catch-up batch risks skipping a partially-applied operation or re-running a non-convergent (no-`Name`) seed row.")
+					"create-lookup and update-entity are convergent, so re-submit the SAME batch: it answers its stored result, and with `run-again: true` already-applied operations replay as already-satisfied/reconciled with no duplicate mutation. A hand-picked catch-up batch risks skipping a partially-applied operation or re-running a seed row with neither a `Name` nor an `Id`, which is inserted again.")
 			]);
 	}
 
@@ -4939,7 +4950,7 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, "Whether every page operation succeeded."),
-				Field(PagesFieldName, ArrayType, "Per-page results with `schema-name`, `success`, `body-length`, `validation`, `error`, `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect none only when the page's save was refused for its shape: HTTP 405, 413, 414 or 415 with an empty, page or plain-text body, not re-sent or redirected; never a 401 or 403), `resources-registered` (new keys), `resources-updated` (existing keys whose en-US value changed), optional `page` metadata, optional `verified-body-file` when `verify=true`, and on a saved page a `digest` (validation, basis, components written, otherSections, checksum - the update-page digest) to confirm the save without get-page.")
+				Field(PagesFieldName, ArrayType, "Per-page results with `schema-name`, `success`, `body-length`, `validation`, `error`, `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect none only when the page's save was refused for its shape: HTTP 405, 413, 414 or 415 with an empty, page or plain-text body, not re-sent or redirected; never a 401 or 403), `resources-registered` (new keys), `resources-updated` (existing keys whose en-US value changed), optional `page` metadata, optional `verified-body-file` when `verify=true`, and on a saved page a `digest` (validation, basis, components written, otherSections, checksum - the update-page digest) to confirm the save without get-page, and `saved-list-settings` as in update-page.")
 			),
 			CommonErrorContract,
 			[],
@@ -5757,6 +5768,8 @@ internal static class ToolContractCatalog {
 			"workplace-type (general, portal, self-service) sets the Type of a created workplace and is carried in its binding; a Portal workplace is what external (portal) users reach. An existing workplace of another type is refused before any write, never retyped. " +
 			"With remove-from-my-applications (default true) the section's existing `My applications` row is moved, so the app appears in one place; otherwise a second placement is added; a move into a non-General (for example portal) workplace is reported in warnings, since internal users then no longer reach the app from `My applications` (pass false to keep it there). " +
 			"A move is refused before any write when no role would see the target workplace (pass roles), or when another package ships the moved row (pass that package as package-name). " +
+			"A role whose grant would be bound into package-name is refused before any write unless its SysAdminUnit row is bound in package-name or a package it depends on, directly or not (Creatio cannot bind the grant otherwise); a role that no package carries is refused first by the package-carries-role check, with its next step (bind an existing functional role with create-data-binding-db, or create the app's roles with manage-role package); a role bound only in packages package-name does not depend on is refused naming the fix: add the package that binds it as a dependency (add-package-dependency). When the package-carries-role check cannot be read, a role whose bindings show it in no package is still refused (bind it first, or grant it by hand). A grant another package ships, or one package-name already binds, is not checked for dependencies; when the bindings or the dependencies cannot be read, the call goes on with a warning. " +
+			"With remove-from-my-applications, once package-name places no section in `My applications`, its data bindings to that workplace (SysWorkplace) and to role grants on it (SysAdminUnitInWorkplace), which app creation can leave in the package, are dropped from the package so installing it elsewhere no longer brings the shared workplace and its grants; the workplace and the grants stay on the environment. A binding is kept while the package still places a section there, or when it also ships other rows. source-bindings names each binding, dropped or kept, with the reason. " +
 			"An existing workplace another package ships is used but not bound into package-name (a warning names its owner), and a position change for it is refused. " +
 			"Every row is written live and bound into package-name (SysWorkplace_<Workplace>, SysModuleInWorkplace_<SectionCode>, SysAdminUnitInWorkplace_<Workplace>, or the binding that already ships the row), so it transfers with the package. " +
 			"mode chooses the workplace: existing (must exist), new (create; refused when the name is taken, since same-named workplaces compete for bindings), none (leave the section where it is and only report; roles and workplace-type are refused), or omitted (reuse or create). " +
@@ -5773,7 +5786,7 @@ internal static class ToolContractCatalog {
 					Field("mode", StringType, "existing: the workplace must exist. new: create it, refused when a same-named workplace exists that package-name does not already ship. none: write nothing and only report section-workplaces. Omitted: reuse it when it exists, create it otherwise."),
 					Field(PackageNameFieldName, StringType, "Package that ships every row; use the app's own package. Omitted: the environment's current package, as get-target-package resolves it. Must be editable."),
 					Field(clientTypeField, StringType, "web (default) or mobile."),
-					Field(rolesField, ArrayType, "SysAdminUnit names or ids that see the workplace; default none. Moving the section into a workplace no role sees is refused. A name must match exactly one row."),
+					Field(rolesField, ArrayType, "SysAdminUnit names or ids that see the workplace; default none. Moving the section into a workplace no role sees is refused. A name must match exactly one row. A role whose SysAdminUnit is bound neither in package-name nor in a package it depends on is refused before any write."),
 					Field(removeField, BooleanType, "Move the My applications placement instead of adding one; default true."),
 					Field("position", NumberType, "Optional workplace position in the switcher. The platform renumbers positions, so read the returned value.")
 				]),
@@ -5790,7 +5803,7 @@ internal static class ToolContractCatalog {
 				Field("next-step", StringType, "Present after a write: tell the user to log out and back in."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field("writes-started", BooleanType, "true when the call failed after its first write; absent otherwise, so an error without it changed nothing."),
-				Field("written", ArrayType, "With writes-started: every row upsert (schema, id, binding-name) and binding creation (schema, binding-name) started before the failure, the failing one included; treat each as possibly on the environment. Re-run the same call to converge.")),
+				Field("written", ArrayType, "With writes-started: every row upsert (schema, id, binding-name) and binding creation (schema, binding-name) started before the failure, the failing one included; treat each as possibly on the environment. Re-run the same call to converge, unless the error says the role check was not read.")),
 			CommonErrorContract,
 			[
 				EnvironmentNameParameterAlias(),
@@ -5852,7 +5865,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(pageField, StringType, "Freedom UI page schema name, e.g. UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them. A Classic UI page is refused."),
 					Field(recordIdField, StringType, "GUID of the record to open in edit mode; omitted opens add mode (a new, unsaved record). Refused with mode=list."),
-					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible."),
+					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible. Given, it must agree with the page: a contradiction, or a page that could not be read, is a warning, and with click it is refused. A page the environment does not list (names are case-sensitive on some databases) or a mobile page is refused at once."),
 					Field("timeout", NumberType, "Seconds to wait for the page to be ready, 5-45, default 30."),
 					Field(clickField, StringType, "WRITE, opt-in: caption or element name of one visible button, matched case-insensitively. Refused (success=false, click.candidates) when no button or several match, or the button is disabled."),
 					Field(clickWaitField, NumberType, "With click: seconds to wait for the page to settle, 1-20, default 8."),
@@ -6669,7 +6682,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildListEntityClientSchemas() {
 		return new ToolContractDefinition(
 			ListEntityClientSchemasTool.ToolName,
-			"Resolves the page-role graph of an entity for a Classic to Freedom UI migration: its Classic sections, edit pages (including per-type pages) and add mini pages, each classified classic, freedom or unknown. " +
+			"Resolves the page roles of an entity. For a Classic to Freedom UI migration: its Classic sections, edit pages (including per-type pages) and add mini pages, each classified classic, freedom or unknown. " +
 			"One level only: call it per detail entity to recurse.",
 			new ToolInputSchemaContract(
 				[EntityNameFieldName],
@@ -6685,7 +6698,7 @@ internal static class ToolContractCatalog {
 				Field("entity", StringType, "The resolved entity schema name."),
 				Field("entityUId", StringType, "UId of the entity's base schema."),
 				Field(SectionsFieldName, ArrayType, "Classic sections bound to the entity, each with caption, code, sectionSchema, cardSchema, cardSchemaUId, template, kind (classic, freedom or unknown) and isTyped."),
-				Field("editPages", ArrayType, "Edit pages bound to the entity, each with typeColumnValue and typeColumnDisplayValue (per-type pages), cardSchema, cardSchemaUId, template, kind, and the add mini page fields miniPageSchema, miniPageSchemaUId, miniPageTemplate, miniPageKind and miniPageModes."),
+				Field("editPages", ArrayType, "Edit pages bound to the entity, each with typeColumnValue, typeColumnDisplayValue and typeColumnUId (the column the value belongs to; per-type pages), cardSchema, cardSchemaUId, template, kind, and the add mini page fields miniPageSchema, miniPageSchemaUId, miniPageTemplate, miniPageKind and miniPageModes."),
 				Field(WarningsFieldName, ArrayType, "Non-fatal warnings, e.g. a lookup that hit its row cap; the result may then be partial."),
 				Field("note", StringType, "Advisory note on the scope of the result and how to read an empty one."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
@@ -6760,7 +6773,7 @@ internal static class ToolContractCatalog {
 					Field(ResourcesFieldName, StringType, "Optional JSON object string of localizable strings the platform does NOT auto-provide (custom tab/group titles, button captions, validator messages, explicit overrides). Only include keys with NO matching DS-bound view model attribute on the page - see `page-schema-resources` guidance." + McpToolDescriptions.PageResourcesAdditive),
 					Field("optional-properties", StringType, "JSON array of {key, value} objects merged into schema optionalProperties (e.g. '[{\"key\":\"entitySchemaName\",\"value\":\"UsrMyEntity\"}]')."),
 					Field(VerifyFieldName, BooleanType, "If true, read the page back after saving and return its metadata. Best-effort - verify failure does not fail the update."),
-					Field("mode", StringType, "Write mode. `replace` (default) saves the body verbatim. `append` merges the incoming fragment with the schema's current body - viewConfigDiff entries are replaced only when BOTH `operation` and `name` match - and, for a `remove` or a `set`, whether it targets `properties` - with incoming winning in place. Every existing operation the fragment does not collide with is preserved. The one exception: a FURTHER existing entry of an identity the fragment already superseded is dropped rather than re-applied after the replacement. Handlers dedupe by `request`, in place. An append body is a FRAGMENT OF A PAGE BODY, not a bare list of operations: it may omit sections, but it must carry at least one section marker pair (e.g. /**SCHEMA_VIEW_CONFIG_DIFF*/[ ... ]/**SCHEMA_VIEW_CONFIG_DIFF*/) or it is rejected up-front. SCHEMA_CONVERTERS and SCHEMA_VALIDATORS entries merge by type key and incoming wins, and the final merged web body is rejected when a custom validator reference has no matching SCHEMA_VALIDATORS declaration. Separately, at APPLY time: preserved is not the same as applied, and this part is not append-specific - a 'replace' body produces it too. The differ applies whole operation GROUPS in a fixed order (merges, then removes/inserts/moves, `set` last), never in viewConfigDiff array order. So a `merge`, `move`, or element `remove` that ends up beside an `insert` for one `name`, or a `move` whose name the same body also element-removes, resolves against a base without that component and is silently dropped. The same holds for any two operations whose groups run in sequence for one name: a `merge` beside an element `remove` or a `set`, and a property `remove` beside an element `remove` or beside a `set`. A `warnings` entry names the component; fold the values into the `insert`, or use `set`."),
+					Field("mode", StringType, "Write mode. `replace` (default) saves the body verbatim. `append` merges the incoming fragment with the schema's current body - viewConfigDiff entries are replaced only when BOTH `operation` and `name` match - and, for a `remove` or a `set`, whether it targets `properties` - with incoming winning in place. Every existing operation the fragment does not collide with is preserved. The one exception: a FURTHER existing entry of an identity the fragment already superseded is dropped rather than re-applied after the replacement. Handlers dedupe by `request`, in place. An append body is a FRAGMENT OF A PAGE BODY, not a bare list of operations: it may omit sections, but it must carry at least one section marker pair (e.g. /**SCHEMA_VIEW_CONFIG_DIFF*/[ ... ]/**SCHEMA_VIEW_CONFIG_DIFF*/) or it is rejected up-front. SCHEMA_CONVERTERS and SCHEMA_VALIDATORS entries merge by type key and incoming wins, and the final merged web body is rejected when a custom validator reference has no matching SCHEMA_VALIDATORS declaration. SCHEMA_DEPS/SCHEMA_ARGS imports merge by module name; conflicting or unreadable imports are rejected. Separately, at APPLY time: preserved is not the same as applied, and this part is not append-specific - a 'replace' body produces it too. The differ applies whole operation GROUPS in a fixed order (merges, then removes/inserts/moves, `set` last), never in viewConfigDiff array order. So a `merge`, `move`, or element `remove` that ends up beside an `insert` for one `name`, or a `move` whose name the same body also element-removes, resolves against a base without that component and is silently dropped. The same holds for any two operations whose groups run in sequence for one name: a `merge` beside an element `remove` or a `set`, and a property `remove` beside an element `remove` or beside a `set`. A `warnings` entry names the component; fold the values into the `insert`, or use `set`."),
 					Field("target-package-uid", StringType, "Target package UId; overrides design-package resolution. Replacing an existing non-default layer is refused (`package-choice-replace-refused`) unless `force`: use `mode: append`. A new layer needs no force."),
 					Field("target-schema-uid", StringType, "Schema UId to save into, used as given: no hierarchy or name resolution, no existence check. With `mode: append` a `dry-run` also fetches and projects against it."),
 					Field("checksum", StringType, "Conflict baseline: editable.checksum from the get-page this edit is based on. Overrides the on-disk .clio-pages baseline, which can be stale or anchored elsewhere."),
@@ -6782,10 +6795,11 @@ internal static class ToolContractCatalog {
 				Field(CamelCaseSchemaNameFieldName, StringType, "Page schema name."),
 				Field("bodyLength", NumberType, "Saved body length."),
 				Field("dryRun", BooleanType, "Whether the call ran in validation mode."),
-				Field("appendProjection", ObjectType, "What the append merge did (dry run: WOULD do) to viewConfigDiff; absent for `replace`. Counts: `currentOperationCount`, `incomingOperationCount`, `projectedOperationCount`, `addedOperationCount`, `incoming{Model,ViewModel}ConfigDiffOperationCount`. THREE DISTINCT LOSS CHANNELS: `droppedOperations`/`droppedOperationCount` = SERVER-body entries the merge drops (see `mode`), each also a `warnings` entry; `collapsedIncomingOperations`/`collapsedIncomingOperationCount` = entries of YOUR fragment that a later entry in it supersedes, data only, no warning; `viewConfigDiffApplied` = false: no SCHEMA_VIEW_CONFIG_DIFF marker pair, nothing written - use `mode: replace`. `replacedOperations`/`replacedOperationCount` is NOT a loss. Lists are capped; counts are exact. Covers viewConfigDiff ONLY: a non-empty sibling `*_DIFF` section with no stored marker pair, or an all-empty fragment, is rejected (use `mode: replace`). `removedHandlers`: per `request`, how many CURRENT handlers your fragment replaced (`removedCount`); `hadDuplicates: true` = several chained handlers, all gone - re-add the ones you need."),
+				Field("appendProjection", ObjectType, "What the append merge did (dry run: WOULD do) to viewConfigDiff; absent for `replace`. Counts: `projectedOperationCount`, `{current,incoming,added}OperationCount`, `incoming{Model,ViewModel}ConfigDiffOperationCount`. THREE DISTINCT LOSS CHANNELS: `droppedOperations` = SERVER-body entries the merge drops (see `mode`), each also a `warnings` entry; `collapsedIncomingOperations` = entries of YOUR fragment that a later entry in it supersedes, no warning; `viewConfigDiffApplied` = false: no SCHEMA_VIEW_CONFIG_DIFF marker pair, nothing written. `replacedOperations` is NOT a loss. These lists are capped; each has an exact `*OperationCount`. Covers viewConfigDiff ONLY: a non-empty sibling `*_DIFF` section with no stored marker pair, or an all-empty fragment, is rejected. All three cases need `mode: replace`. `removedHandlers`: per `request`, how many CURRENT handlers your fragment replaced (`removedCount`); `hadDuplicates: true` = several chained handlers, all gone - re-add the ones you need."),
 				Field("resourcesRegistered", NumberType, "New resource keys this save added."),
 				Field("resourcesUpdated", NumberType, "Existing keys whose en-US value this save changed."),
 				Field("digest", ObjectType, "Real save: written `components`, `otherSections`, post-save `checksum`; confirm the save from it."),
+				Field(SavedListSettingsFieldName, ObjectType, SavedListSettingsDescription),
 				Field(WarningsFieldName, ArrayType, "Advisory warnings, omitted when none. When `success` is true the save already succeeded - never retry on a warning. A rejected save (`success: false`, see `error`) can carry warnings too, and nothing was written. On a dry run, the viewModelConfigDiff/modelConfigDiff merges the runtime throws on are listed here as warnings that say the merge \"breaks the page\": the real save of the same body is rejected, so fix them first. Covers an operation the differ silently drops because another operation for the same component name cancels it (see `mode`), an `insert` this body replaced with a `merge`/`move`/`remove`, an existing operation an `append` could not preserve (the fragment superseded an identity the page carried twice), an `append` with no stored marker pair (see `appendProjection.viewConfigDiffApplied`), a config `merge` whose `path` the parent schemas and earlier merges do not produce (saved, but skipped by the differ), page-body lint findings, and the best-effort Designer Presence push."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription + " update-page also rejects a save, writing nothing, when a viewModelConfigDiff/modelConfigDiff `merge` would make the Creatio runtime throw: a `path` that ends on a single value, a `path` whose first segment matches an element `_id` but whose rest does not exist under it, or a missing or null `values` on a target that exists. Each such merge is named here, one per line."),
 				Field(SiteResponseFieldName, ObjectType, SiteResponseShortDescription),
@@ -7025,6 +7039,29 @@ internal static class ToolContractCatalog {
 
 	private static ToolContractField Field(string name, string type, string description) {
 		return new ToolContractField(name, type, description);
+	}
+
+	// APD-21168: the keys a rule item must carry are read from the [Required] members of the item type the tool
+	// binds, so the contract follows the binding instead of a second hand-kept list.
+	private static ToolContractField RulesField(IReadOnlyList<string> itemRequired, string description) {
+		return new ToolContractField(RulesFieldName, ArrayType, description, ItemRequired: itemRequired);
+	}
+
+	private static IReadOnlyList<string> CreateRuleItemRequired(Type itemType) {
+		return RequiredJsonKeys(itemType);
+	}
+
+	// An update matches the stored rule by name, which the service refuses to go without
+	// (BaseBusinessRuleService); the item type cannot mark it [Required] because create shares it.
+	private static IReadOnlyList<string> UpdateRuleItemRequired(Type itemType) {
+		return [.. RequiredJsonKeys(itemType).Append(BusinessRuleUpdateMatchKey).Distinct(StringComparer.Ordinal)];
+	}
+
+	internal static IReadOnlyList<string> RequiredJsonKeys(Type itemType) {
+		return itemType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+			.Where(property => property.IsDefined(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute)))
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? property.Name)
+			.ToArray();
 	}
 
 	private static IReadOnlyDictionary<string, string> LocalizationMap(string enUs) {
@@ -7288,7 +7325,7 @@ internal static class ToolContractCatalog {
 				Field("package-maintainer", StringType, "Package maintainer."),
 				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any."),
 				Field(TitleFieldName, StringType,
-					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. For a culture the object is not translated to, get-entity-schema-properties can return its parent's title instead.")),
+					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. The title get-entity-schema-properties returns can differ, because the site stores the two separately.")),
 			CommonErrorContract,
 			[],
 			[],
@@ -7392,7 +7429,7 @@ internal static class ToolContractCatalog {
 			AntiPatterns: [
 				new ToolAntiPattern(
 					$"{CompileCreatioTool.CompileCreatioToolName} → {CompileCreatioTool.CompileCreatioToolName}",
-					"Calling compile-creatio again because your MCP client stopped waiting (for example 'Request timed out') starts a second runtime reload or is refused: the first compile may still be running. Poll `compile-status` with the same environment-name instead. If it answers not-found, it lists the environment's newest compilation-history rows with the time each finished: " + CompileStatusTool.HistoryRuleSummary),
+					"Calling compile-creatio again because your MCP client stopped waiting (for example 'Request timed out') starts a second runtime reload or is refused: the first compile may still be running. Poll `compile-status` with the same environment-name instead. " + CompileStatusTool.HistoryAvailability + " If it answers not-found, it lists the environment's newest compilation-history rows with the time each finished: " + CompileStatusTool.HistoryRuleSummary),
 				new ToolAntiPattern(
 					$"{PageUpdateTool.ToolName} → {CompileCreatioTool.CompileCreatioToolName}",
 					"Freedom UI page bodies are AMD modules served at runtime. `update-page` and `sync-pages` make changes live; running `compile-creatio` afterward forces an unnecessary runtime reload and breaks the active session."),
@@ -7426,7 +7463,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildInstallGate() {
 		return new ToolContractDefinition(
 			InstallGateTool.InstallGateToolName,
-			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\".",
+			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\" or warns that downloading libraries, package dlls or Autogenerated package folders \"requires cliogate\". ASK THE USER BEFORE EVERY CALL: the install restarts the site for every connected user, so a refusal or warning that names this tool means the install is NEEDED, never that the user approved it. Warn them that the site restarts and ask whether to install now or postpone; if they postpone, do not call it and do not work around the missing cliogate - they can run `clio install-gate -e <ENV>` themselves later.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -7446,12 +7483,13 @@ internal static class ToolContractCatalog {
 					InstallGateTool.InstallGateToolName,
 					RestoreWorkspaceTool.RestoreWorkspaceToolName
 				],
-				"Install cliogate first, then retry the gate-dependent tool (for example restore-workspace) that reported the missing-cliogate error."),
+				"Ask the user first (the install restarts the site), install cliogate, then retry the gate-dependent tool that refused or warned about the missing cliogate. A repeated restore-workspace overwrites the listed package directories, so confirm it first when they may hold local edits."),
 			[],
 			[],
 			Preconditions: [
 				"The target environment is registered (see list-environments / reg-web-app).",
-				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\", or this is a freshly deployed instance that has not yet had cliogate installed."
+				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\" or warned that a download requires cliogate, or this is a freshly deployed instance that has not yet had cliogate installed.",
+				"The user approved this install after being told it restarts the site for every connected user."
 			]);
 	}
 
@@ -7774,7 +7812,7 @@ internal static class ToolContractCatalog {
 					ShowPassingInfrastructureTool.ShowPassingInfrastructureToolName,
 					InstallerCommandTool.DeployCreatioToolName
 				],
-				"Always run the full deploy preflight before deploy-creatio. After deployment, register the instance with reg-web-app and install cliogate with install-gate before using workspace tools."),
+				"Always run the full deploy preflight before deploy-creatio. After deployment, register the instance with reg-web-app and install cliogate with install-gate (it restarts the site, so ask the user first) before using workspace tools."),
 			[],
 			[],
 			Preconditions: [
@@ -7842,7 +7880,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildRestoreWorkspace() {
 		return new ToolContractDefinition(
 			RestoreWorkspaceTool.RestoreWorkspaceToolName,
-			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. Requires the cliogate package on the target environment; when it is missing, install it with install-gate and retry.",
+			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. The Autogenerated package folders, which only a local C# build needs, come through the cliogate package; when it is missing, the packages are restored without them, the call succeeds and a warning names install-gate. Offer the install, but ask the user first: it restarts the site. After it, call restore-workspace again to get the folders; it overwrites the listed package directories, so confirm it first when they may hold local edits. To keep local edits, call download-configuration-by-environment instead; it does not add these folders for an environment registered with a local EnvironmentPath.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, WorkspacePathFieldName],
 				[
@@ -7869,7 +7907,7 @@ internal static class ToolContractCatalog {
 			[],
 			Preconditions: [
 				"The environment is registered (see list-environments / reg-web-app).",
-				"cliogate is installed on the target environment; if restore fails with a missing-cliogate error, run install-gate and retry.",
+				"For the Autogenerated package folders, cliogate is installed on the target environment; if restore warns that it is missing, offer install-gate (it restarts the site, so ask the user first).",
 				"workspace-path is a local absolute path to an existing directory (network-share paths are not supported).",
 				"Only packages eligible from .clio/workspaceSettings.json are downloaded; when none are eligible, the tool warns and does not clear or delete existing package directories."
 			]);
@@ -8080,7 +8118,7 @@ internal static class ToolContractCatalog {
 		+ "the element is read-only, required or hidden by default.";
 
 	private static ToolOutputContract BusinessRuleBatchOutput(string resultsDescription =
-		"Per-rule outcomes in input order; each item has name, success, ruleName, and error.",
+		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item, diagnostic (item-index, write-attempted, side-effect, retry-advice).",
 		string warningsDescription = "") {
 		return new ToolOutputContract(
 			"business-rule-batch-result",
@@ -8092,6 +8130,9 @@ internal static class ToolContractCatalog {
 			[
 				Field("succeeded", NumberType, "Number of items that succeeded."),
 				Field("failed", NumberType, "Number of items that failed."),
+				Field("unverified", NumberType, "Failed items the site may have kept, a subset of failed: sent in an "
+					+ "add-on save that failed (diagnostic side-effect unknown). Read the rules back before sending them "
+					+ "again. side-effect not-attempted: refused before the save, nothing changed."),
 				Field(ResultsFieldName, ArrayType, resultsDescription + warningsDescription),
 				Field(ErrorFieldName, StringType, "Request-level error that prevented the whole batch from running. Note: when the requested environment cannot be resolved (unknown/unreachable), the tool instead returns the standard command-execution envelope (exit-code 1 with execution-log-messages referencing the environment) rather than this batch shape.")
 			]);
@@ -8511,9 +8552,9 @@ internal static class ToolContractCatalog {
 	private static ToolContractField[] SubAgentResultFields() => [
 		Field(SuccessFieldName, BooleanType, "true when the Sub-agent was saved."),
 		Field("sub-agent", ObjectType, "As it reads back: code, uid, package, caption, status, mode (Workflows), inputs and outputs [{name, type, caption}]."),
-		Field("replacement", ObjectType, "modify of a Sub-agent in a Creatio-maintained package: {uid, package, updated-in-place, dependency}; dependency names the packages the save made package-name depend on (the product package, or the package of a replacement already there), read before and after the save, and is absent when none was added or they could not be read."),
+		Field("replacement", ObjectType, "modify of a Sub-agent in a read-only package (Creatio's or another vendor's): {uid, package, updated-in-place, dependency}; dependency names the packages the save made package-name depend on (the original's package, or the package of a replacement already there), read before and after the save, and is absent when none was added or they could not be read."),
 		Field("callers", ArrayType, "modify, when inputs or outputs changed, the status changed or a replacement was saved: every process version that calls it, in every package (not only package-name or the Sub-agent's own) [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too. Only Call Creatio.ai elements are scanned: Freedom UI pages and code are not."),
-		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills (nobody else can select it; a process that calls it still runs it unless it runs with the permissions of a user without the right), a broken element list, the stored parameters a list removed, the replacement's package dependency and how to delete the replacement (by UId and package: it has the product Sub-agent's code), the callers to re-sync."),
+		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills (nobody else can select it; a process that calls it still runs it unless it runs with the permissions of a user without the right), a broken element list, the stored parameters a list removed, the replacement's package dependency and how to delete the replacement (by UId and package: it has the original Sub-agent's code), the callers to re-sync."),
 		Field(ErrorFieldName, StringType, "Why nothing was saved; every check runs before the first write.")
 	];
 
@@ -8576,7 +8617,7 @@ internal static class ToolContractCatalog {
 			+ "change, and the whole Sub-agent is saved, so Where to use, the LLM model and the JSON response schema "
 			+ "stay. inputs and outputs are complete lists (a stored one left out is removed, [] removes all, omitted "
 			+ "keeps them; a listed one without type keeps its stored type, Text included). A Sub-agent in a "
-			+ "Creatio-maintained package is changed through a replacement in package-name, as the Sub-agent page "
+			+ "read-only package (Creatio's or another vendor's) is changed through a replacement in package-name, as the Sub-agent page "
 			+ "does. The caption rule of create-sub-agent is checked only when caption is sent or status is set to Active "
 			+ "or In development. outputs are refused for a Sub-agent that answers with a JSON structure: every save "
 			+ "clears its outputs. Lists the callers when inputs or outputs change, when the status changes and on every "
@@ -8586,7 +8627,7 @@ internal static class ToolContractCatalog {
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field("code", StringType, "Code of an existing Workflows Sub-agent."),
-					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a Creatio-maintained package: the writable package that receives the replacement; an existing replacement there is updated."),
+					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives the replacement; an existing replacement there is updated."),
 					Field("caption", StringType, "New title in the culture given, at most 250 characters."),
 					Field(PromptFieldName, StringType, "The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused."),
 					Field(DescriptionFieldName, StringType, "New description; empty is refused."),
@@ -8633,10 +8674,10 @@ internal static class ToolContractCatalog {
 				]),
 			EnvelopeOutput(SuccessFieldName, [SuccessFalseSignal],
 			Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
-			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
+			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name, or the package check could not run (see notices)."),
 			Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in, inputs, outputs}], sorted by code; inputs and outputs as [{name, type}], read once per Sub-agent listed; no prompt."),
 			Field("callers", ArrayType, "With code: every process version whose Call Creatio.ai elements call the Sub-agent or a replacement of it, in every package [{process, caption, package, version, active, writable, elements}]; absent when they could not be listed (unknown, not none). Freedom UI pages and code are not scanned."),
-			Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, what the callers scan covers, or a list cut to the inline reply budget."),
+			Field("notices", ArrayType, "A read-only package, a package check that could not run (writable then reads false), a replacement whose values are shown, what the callers scan covers, or a list cut to the inline reply budget."),
 			Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, an Agent or a system Creatio.ai skill, list filters sent with code, a bad status.")),
 			CommonErrorContract,
 			[],

@@ -66,6 +66,8 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 		AllureApi.Step("Assert the first call created the workplace, moved the section and granted the role", () => {
 			first.Success.Should().BeTrue(because: first.Error ?? "the placement succeeds");
 			first.Workplace!.Created.Should().BeTrue(because: "the workplace name is unique to this run");
+			(first.Warnings ?? []).Should().NotContain(warning => warning.Contains("could not be verified"),
+				because: "System administrators is bound in CrtBase, which every app package reaches");
 			first.Section!.Action.Should().Be("moved", because: "create-app put the section in My applications");
 			first.Roles!.Single().Action.Should().Be("granted", because: "the new workplace had no grant");
 			first.SectionWorkplaces!.Select(location => location.Id).Should().Equal([first.Workplace.Id],
@@ -192,6 +194,198 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 		});
 	}
 
+	[Test]
+	[AllureTag(ToolName)]
+	[AllureName("place-section-in-workplace drops the package's My applications bindings when it leaves My applications")]
+	[Description("Creates an app (create-app binds the My applications workplace and its grant into the app package), moves its only section into a new workplace with remove-from-my-applications, and verifies that source-bindings reports the workplace binding dropped, that the binding is gone from the package, and that the My applications workplace and its grants stay on the environment (APD-20804).")]
+	public async Task PlaceSectionInWorkplace_Should_Drop_My_Applications_Bindings_When_The_Package_Leaves_It() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(10));
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		ApplicationContextResponseEnvelope app = await CreateAppAsync(context, suffix);
+		IReadOnlyList<string> bindingsBefore = await ListPackageBindingsAsync(context, app.PackageName!, "SysWorkplace_");
+		if (!bindingsBefore.Contains(WorkplacePlacementService.MyApplicationsBindingName)) {
+			Assert.Inconclusive("create-app on this sandbox does not bind My applications into the app package.");
+		}
+		string myApplicationsId = await FindMyApplicationsIdAsync(context);
+		int grantsBefore = await CountMyApplicationsGrantsAsync(context, myApplicationsId);
+
+		// Act
+		PlaceSectionInWorkplaceResponse placed = await PlaceAsync(context, app, "ClioE2E Leave " + suffix, "new");
+		IReadOnlyList<string> bindingsAfter = await ListPackageBindingsAsync(context, app.PackageName!, "Sys");
+		JsonElement workplaceAfter = await ODataAsync(context, $"odata/SysWorkplace({myApplicationsId})?$select=Id");
+		int grantsAfter = await CountMyApplicationsGrantsAsync(context, myApplicationsId);
+
+		// Assert
+		AllureApi.Step("Assert the answer reports the dropped bindings", () => {
+			placed.Success.Should().BeTrue(because: placed.Error ?? "the move succeeds");
+			placed.Section!.Action.Should().Be("moved", because: "create-app put the section in My applications");
+			placed.SourceBindings.Should().NotBeNullOrEmpty(because: "the package shipped a binding to My applications");
+			placed.SourceBindings!.Should().Contain(binding =>
+				binding.BindingName == WorkplacePlacementService.MyApplicationsBindingName
+				&& binding.Schema == "SysWorkplace"
+				&& binding.Action == WorkplacePlacementService.SourceBindingDropped
+				&& !string.IsNullOrWhiteSpace(binding.Reason),
+				because: "the package places no section in My applications any more");
+			placed.SourceBindings.Should().OnlyContain(
+				binding => binding.Action == WorkplacePlacementService.SourceBindingDropped,
+				because: "the package's only section left My applications, so nothing keeps a binding");
+		});
+		AllureApi.Step("Assert the bindings left the package and the rows stayed", () => {
+			bindingsAfter.Should().NotContain(placed.SourceBindings!.Select(binding => binding.BindingName),
+				because: "every dropped binding is gone from the package");
+			workplaceAfter.GetProperty("Id").GetString().Should().Be(myApplicationsId,
+				because: "only the binding left the package; the shared workplace stays");
+			grantsAfter.Should().Be(grantsBefore, because: "the grants on My applications stay on the environment");
+		});
+	}
+
+	[Test]
+	[AllureTag(ToolName)]
+	[AllureName("place-section-in-workplace keeps the My applications bindings while another section of the package stays there")]
+	[Description("Creates an app with a second section in My applications, moves the first section into a new workplace with remove-from-my-applications, and verifies that every My applications binding is reported kept with a reason and is still in the package (APD-20804).")]
+	public async Task PlaceSectionInWorkplace_Should_Keep_My_Applications_Bindings_While_Another_Section_Stays() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(15));
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		ApplicationContextResponseEnvelope app = await CreateAppAsync(context, suffix);
+		string secondCode = await CreateSecondSectionAsync(context, app, suffix);
+		string myApplicationsId = await FindMyApplicationsIdAsync(context);
+		JsonElement secondPlacements = await ODataAsync(context,
+			$"odata/SysModuleInWorkplace?$select=Id&$filter=SysModule/Code%20eq%20'{secondCode}'%20and%20SysWorkplace/Id%20eq%20{myApplicationsId}");
+		string? secondPlacementId = secondPlacements.GetProperty("value").EnumerateArray()
+			.Select(row => row.GetProperty("Id").GetString()).FirstOrDefault();
+		if (secondPlacementId is null || !await PackageShipsRowAsync(context, app.PackageName!, secondPlacementId)) {
+			Assert.Inconclusive("create-app-section on this sandbox does not place and bind the section in My applications.");
+		}
+		IReadOnlyList<string> bindingsBefore = await ListPackageBindingsAsync(context, app.PackageName!, "SysWorkplace_");
+
+		// Act
+		PlaceSectionInWorkplaceResponse placed = await PlaceAsync(context, app, "ClioE2E Keep " + suffix, "new");
+		IReadOnlyList<string> bindingsAfter = await ListPackageBindingsAsync(context, app.PackageName!, "SysWorkplace_");
+
+		// Assert
+		placed.Success.Should().BeTrue(because: placed.Error ?? "the move succeeds");
+		placed.SourceBindings.Should().NotBeNullOrEmpty(because: "the package ships a binding to My applications");
+		placed.SourceBindings!.Should().OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept && binding.Reason.Contains(secondPlacementId!),
+			because: "the second section still sits in My applications, and the reason names its placement");
+		bindingsAfter.Should().Contain(bindingsBefore,
+			because: "no workplace binding leaves the package (the new workplace only adds its own)");
+	}
+
+	private async Task<string> CreateSecondSectionAsync(ArrangeContext context, ApplicationContextResponseEnvelope app,
+		string suffix) {
+		// CallDestructiveAsync already puts these arguments under the target tool's `args`.
+		CallToolResult callResult = await TransientPlatformConditionRetryGate.InvokeWithRetryAsync(
+			attemptToken => context.Session.CallDestructiveAsync(
+				ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = _environmentName,
+					["application-code"] = app.ApplicationCode,
+					["caption"] = $"Second {suffix}"
+				},
+				attemptToken),
+			reauthenticateAsync: null,
+			context.CancellationTokenSource.Token);
+		ApplicationSectionContextResponseEnvelope section = ApplicationResultParser.ExtractSectionCreate(callResult);
+		section.Success.Should().BeTrue(because: section.Error ?? "the test needs a second section");
+		return section.Section!.Code;
+	}
+
+	[Test]
+	[AllureTag(ToolName)]
+	[AllureName("place-section-in-workplace refuses a live-only role before any write")]
+	[Description("Creates an app and a functional role that no package binds, then places the section in a new workplace with that role and System administrators. Verifies the call is refused before any write with one refusal that names the live-only role and the step that binds it, and creates no workplace.")]
+	public async Task PlaceSectionInWorkplace_Should_Refuse_A_Live_Only_Role_Before_Any_Write() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(10));
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		ApplicationContextResponseEnvelope app = await CreateAppAsync(context, suffix);
+		string workplaceName = "ClioE2E Refused " + suffix;
+		string roleName = "ClioE2E live-only role " + suffix;
+		Guid roleId = Guid.NewGuid();
+		bool roleCreated = false;
+		try {
+			roleCreated = true;
+			await ManageRoleAsync(context, new() {
+				["action"] = "create", ["id"] = roleId, ["name"] = roleName, ["type"] = 6,
+				["parent-id"] = AllEmployeesId
+			});
+
+			// Act
+			PlaceSectionInWorkplaceResponse refused = await PlaceAsync(context, app, workplaceName, "new",
+				roles: [GrantedRole, roleName]);
+			JsonElement workplaces = await ODataAsync(context,
+				$"odata/SysWorkplace?$select=Id&$filter=Name%20eq%20'{Uri.EscapeDataString(workplaceName)}'");
+
+			// Assert
+			AllureApi.Step("Assert the call is refused before any write", () => {
+				refused.Success.Should().BeFalse(because: "no package binds the functional role");
+				refused.WritesStarted.Should().BeNull(because: "bindability is checked before the first write");
+				refused.Error.Should().Contain("Nothing was changed").And.Contain(roleName)
+					.And.Contain("create-data-binding-db",
+						because: "the package-carries-role check refuses the live-only role first and names the step that binds it");
+				refused.Error.Should().NotContain("bound in no package",
+					because: "a role in no package gets one refusal, not a second one from the reach check");
+				refused.Error.Should().NotContain($"'{GrantedRole}'", because: "System administrators is bindable");
+				workplaces.GetProperty("value").GetArrayLength().Should().Be(0,
+					because: "a refusal before any write creates no workplace");
+			});
+		}
+		finally {
+			if (roleCreated) {
+				await ManageRoleAsync(context, new() { ["action"] = "delete", ["id"] = roleId }, requireSuccess: false);
+			}
+		}
+	}
+
+	private const string AllEmployeesId = "a29a3ba5-4b0d-de11-9a51-005056c00008";
+
+	private async Task ManageRoleAsync(ArrangeContext context, Dictionary<string, object?> args,
+		bool requireSuccess = true) {
+		args["environment-name"] = _environmentName;
+		CallToolResult call = await context.Session.CallToolAsync(ManageRoleTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = args }, context.CancellationTokenSource.Token);
+		if (requireSuccess) {
+			call.IsError.Should().NotBeTrue(because: "the role payload must bind");
+			McpCommandExecutionParser.Extract(call).ExitCode.Should().Be(0,
+				because: $"manage-role/{args["action"]} prepares the test's role");
+		}
+	}
+
+	private async Task<string> FindMyApplicationsIdAsync(ArrangeContext context) {
+		JsonElement workplaces = await ODataAsync(context,
+			$"odata/SysWorkplace?$select=Id&$filter=Name%20eq%20'{Uri.EscapeDataString(WorkplacePlacementService.MyApplicationsWorkplaceName)}'%20and%20SysApplicationClientType/Name%20eq%20'Web'");
+		return workplaces.GetProperty("value").EnumerateArray().Single().GetProperty("Id").GetString()!;
+	}
+
+	private async Task<int> CountMyApplicationsGrantsAsync(ArrangeContext context, string myApplicationsId) {
+		JsonElement grants = await ODataAsync(context,
+			$"odata/SysAdminUnitInWorkplace?$select=Id&$filter=SysWorkplace/Id%20eq%20{myApplicationsId}");
+		return grants.GetProperty("value").GetArrayLength();
+	}
+
+	/// <summary>The names of the package's data bindings that start with <paramref name="prefix"/>.</summary>
+	private async Task<IReadOnlyList<string>> ListPackageBindingsAsync(ArrangeContext context, string packageName,
+		string prefix) {
+		JsonElement bindings = await ODataAsync(context,
+			$"odata/SysPackageSchemaData?$select=Name&$filter=SysPackage/Name%20eq%20'{packageName}'%20and%20startswith(Name,'{prefix}')");
+		return bindings.GetProperty("value").EnumerateArray()
+			.Select(row => row.GetProperty("Name").GetString() ?? string.Empty)
+			.Order(StringComparer.Ordinal)
+			.ToList();
+	}
+
+	private async Task<bool> PackageShipsRowAsync(ArrangeContext context, string packageName, string rowId) {
+		foreach (string bindingName in await ListPackageBindingsAsync(context, packageName, "SysModuleInWorkplace_")) {
+			if ((await ReadBindingAsync(context, packageName, bindingName)).Contains(rowId, StringComparison.OrdinalIgnoreCase)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private async Task<string?> FindProductWorkplaceAsync(ArrangeContext context) {
 		JsonElement workplaces = await ODataAsync(context,
 			"odata/SysWorkplace?$select=Name&$filter=SysApplicationClientType/Name%20eq%20'Web'");
@@ -202,15 +396,20 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 	}
 
 	private async Task<ApplicationContextResponseEnvelope> CreateAppAsync(ArrangeContext context, string suffix) {
-		CallToolResult callResult = await context.Session.CallDestructiveAsync(
-			ApplicationCreateTool.ApplicationCreateToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = _environmentName,
-				["name"] = $"Workplace e2e {suffix}",
-				["code"] = $"WpE2E{suffix}",
-				["template-code"] = "AppFreedomUI",
-				["with-mobile-pages"] = false
-			},
+		// A create-app earlier in the run can leave the global OData rebuild running, and create-app refuses to
+		// start until it ends.
+		CallToolResult callResult = await TransientPlatformConditionRetryGate.InvokeWithRetryAsync(
+			attemptToken => context.Session.CallDestructiveAsync(
+				ApplicationCreateTool.ApplicationCreateToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = _environmentName,
+					["name"] = $"Workplace e2e {suffix}",
+					["code"] = $"WpE2E{suffix}",
+					["template-code"] = "AppFreedomUI",
+					["with-mobile-pages"] = false
+				},
+				attemptToken),
+			reauthenticateAsync: null,
 			context.CancellationTokenSource.Token);
 		ApplicationContextResponseEnvelope app = ApplicationResultParser.ExtractInfo(callResult);
 		app.Success.Should().BeTrue(because: app.Error ?? "the test needs its own app in My applications");
@@ -219,14 +418,14 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 
 	private async Task<PlaceSectionInWorkplaceResponse> PlaceAsync(ArrangeContext context,
 		ApplicationContextResponseEnvelope app, string? workplaceName, string mode, string? workplaceType = null,
-		bool? removeFromMyApplications = null) {
+		bool? removeFromMyApplications = null, string[]? roles = null) {
 		CallToolResult callResult = await context.Session.CallDestructiveAsync(ToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = _environmentName,
 				["package-name"] = app.PackageName,
 				["section-code"] = app.ApplicationCode,
 				["workplace-name"] = workplaceName,
-				["roles"] = mode == "none" ? null : new[] { GrantedRole },
+				["roles"] = mode == "none" ? null : roles ?? [GrantedRole],
 				["mode"] = mode,
 				["workplace-type"] = workplaceType,
 				["remove-from-my-applications"] = removeFromMyApplications

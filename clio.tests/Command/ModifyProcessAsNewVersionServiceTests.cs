@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -353,4 +354,169 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 
 	// The service wraps the request under a "request" property (ProcessDesignService BodyStyle=Wrapped).
 	private static JsonNode Wrapped(string body) => JsonNode.Parse(body)["request"];
+
+	[Test]
+	[Description("A version posts confirmSignalThrow only when the caller confirmed, and never a running-instances consent: a new version leaves the running instances on the old one, and the server declares no such member here.")]
+	public void ModifyAsNewVersion_ShouldPostTheSignalThrowConsent_OnlyWhenConfirmed() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		System.Collections.Generic.List<string> posted = [];
+		client.ExecutePostRequest(VersionUrl, Arg.Do<string>(posted.Add)).Returns(SuccessBody);
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		service.ModifyAsNewVersion(Env, new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+		service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations, ConfirmSignalThrow: true));
+
+		// Assert
+		Wrapped(posted[0])!.AsObject().ContainsKey("confirmSignalThrow").Should().BeFalse(
+			because: "an unconfirmed version sends no consent");
+		Wrapped(posted[1])!["confirmSignalThrow"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes to the throw is posted");
+		posted.Should().AllSatisfy(body => Wrapped(body)!.AsObject().ContainsKey("confirmRunningInstances")
+			.Should().BeFalse(because: "the server declares no running-instances consent on a version"));
+	}
+
+	[Test]
+	[Description("A version refused for the user's consent reports the server's sentence with its errorCode.")]
+	public void ModifyAsNewVersion_ShouldReportTheErrorCode_WhenTheServerRefusesForConsent() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
+			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now and 0 enabled process(es) that start on it), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().StartWith("This write adds a throw of the signal 'UsrX'",
+				because: "the server's own sentence leads the message")
+			.And.Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "the code names the refusal as a question for the user");
+	}
+
+	[TestCase(true, TestName = "ModifyAsNewVersion_ShouldProveNothingApplied_WhenTheServerAsksForTheThrowBeforeTheSave")]
+	[TestCase(false, TestName = "ModifyAsNewVersion_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
+	[Description("A version refused for the user's yes, asked before the save, records the site's answer as applying nothing and says the operations ran on a discarded in-memory copy")]
+	public void ModifyAsNewVersion_ShouldProveNothingApplied_WhenTheServerAsksBeforeTheSave(bool declared) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"appliedOperations\":2,"
+				+ "\"errorCode\":\"signal-throw-confirmation-required\","
+				+ "\"errorMessage\":\"This write throws the signal 'UsrX'. Nothing was saved.\"}}"));
+		ModifyProcessAsNewVersionService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: declared);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().Contain("2 operation(s) had run on an in-memory copy of the process before the "
+					+ "refusal; that copy was discarded, so nothing was saved and no version exists",
+				because: "the count says how far the operations got on a copy that was never saved");
+		capture.LastProvesNothingApplied.Should().Be(declared,
+			because: "only the declared one-write call can prove the version was not saved");
+		capture.Last.Should().NotBeNull(because: "a pre-save refusal is recorded even when it proves nothing");
+		if (declared) {
+			capture.LastDiagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
+				because: "the next step is the user's answer, not a fix of the request");
+		}
+	}
+
+	[TestCase("\"failedOperationIndex\":2,", null, true,
+		TestName = "ModifyAsNewVersion_ShouldSayTheCopyWasDiscarded_WhenAnOperationRefused")]
+	[TestCase("", null, false,
+		TestName = "ModifyAsNewVersion_ShouldStayNeutral_WhenTheSaveFailedWithNoVersionNamed")]
+	[TestCase("\"failedOperationIndex\":2,", "UsrProc_2", false,
+		TestName = "ModifyAsNewVersion_ShouldStayNeutral_WhenTheFailureNamesAVersion")]
+	[Description("The applied count says the operations ran on a discarded copy only when an operation refused and no version is named; a failed save may have left something, so the count stays neutral there")]
+	public void ModifyAsNewVersion_ShouldReportTheAppliedCount_WhenTheRefusalIsNotAPreSaveQuestion(string index,
+		string versionName, bool discarded) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		string version = versionName is null ? string.Empty : $"\"versionName\":\"{versionName}\",";
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"appliedOperations\":2," + index + version
+				+ "\"errorMessage\":\"The save failed.\"}}"));
+		ModifyProcessAsNewVersionService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().Contain("2 operation(s) had run",
+			because: "the count is the recovery route when no index came back");
+		message.Contains("nothing was saved and no version exists", StringComparison.Ordinal).Should().Be(discarded,
+			because: "only an operation refusal with no version named proves the save was never attempted");
+		capture.Last.Should().BeNull(because: "only a refusal asked before the save is recorded on this path");
+	}
+
+	[Test]
+	[Description("A confirmation refusal that names a version, even by name alone, is not read as applying nothing: the message says the version exists")]
+	public void ModifyAsNewVersion_ShouldNotProve_WhenTheRefusalNamesAVersion() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"versionName\":\"UsrProc_2\","
+				+ "\"errorCode\":\"signal-throw-confirmation-required\","
+				+ "\"errorMessage\":\"This write throws the signal 'UsrX'.\"}}"));
+		ModifyProcessAsNewVersionService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().Contain("WAS created and still exists",
+				because: "a named version is reported as existing");
+		capture.LastProvesNothingApplied.Should().BeFalse(
+			because: "a result that says a version exists must not sit beside side-effect none");
+		capture.Last.Should().BeNull(because: "a refusal that names a version is not read as a pre-save question");
+	}
+
+	[Test]
+	[Description("APD-21134: a version save the platform refused for DayOfWeek carries the comparisons that work.")]
+	public void ModifyAsNewVersion_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":"
+			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.DayOfWeekRefusal)
+			+ ",\"failedOperationIndex\":2,\"appliedOperations\":2}}");
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(ProcessFormulaRefusalTests.DayOfWeekRefusal);
+		message.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy);
+		message.Should().EndWith(ProcessFormulaRefusal.UsableNamesSentence, because: "the remedy comes last");
+		message[ProcessFormulaRefusalTests.DayOfWeekRefusal.Length..message.IndexOf(
+				ProcessFormulaRefusal.DayOfWeekRemedy, StringComparison.Ordinal)].Should()
+			.Contain("The operation at index 2 is the one that refused.")
+			.And.Contain("2 operation(s) had run on an in-memory copy of the process before the refusal; that copy was discarded, so nothing was saved and no version exists.",
+				because: "what the refusal says about the write stays next to the platform's verdict");
+	}
 }

@@ -146,7 +146,7 @@ public sealed class SubAgentReaderTests {
 				+ "calls it").And.Contain("Freedom UI pages", because: "the scan does not cover pages and code");
 		_reader.DidNotReceive().Select("SysLocalizableValue", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
-			Arg.Any<RowFilterComparison>());
+			Arg.Any<RowReadOptions>());
 	}
 
 	[Test]
@@ -160,7 +160,7 @@ public sealed class SubAgentReaderTests {
 
 		// Assert
 		result.Success.Should().BeTrue(because: "the product Sub-agent exists");
-		result.SubAgent.Writable.Should().BeFalse(because: "a Creatio-maintained package is changed through a replacement");
+		result.SubAgent.Writable.Should().BeFalse(because: "a read-only package is changed through a replacement");
 		result.SubAgent.UId.Should().Be(ProductUId.ToString(), because: "the UId is the product Sub-agent's, not the replacement's");
 		result.SubAgent.Prompt.Should().Be("Replaced prompt.", because: "the values are those in effect");
 		result.SubAgent.Status.Should().Be("Deactivated", because: "the status lookup is read");
@@ -169,11 +169,52 @@ public sealed class SubAgentReaderTests {
 				because: "a replacement is named by UId and package");
 		result.Notices.Should().HaveCount(3,
 			because: "the product package, the replacement and the callers scan need explaining");
-		result.Notices.Should().Contain(notice => notice.Contains("package-name"),
-			because: "the agent learns that modify-sub-agent needs a writable package-name");
+		result.Notices.Should().Contain(notice => notice.Contains("package-name")
+				&& notice.Contains("the read-only package 'CrtProduct' (maintainer 'Creatio')"),
+			because: "the agent learns the package and its maintainer, and that modify-sub-agent needs a writable package-name");
 		result.Notices.Should().Contain(notice => notice.Contains("'SkillAddressSplitter' is replaced in 'Custom'")
-				&& notice.Contains("the replacement's, not the product package's"),
+				&& notice.Contains("the replacement's, not the original's"),
 			because: "the user learns that the prompt shown under the product package is the replacement's");
+	}
+
+	[Test]
+	[Description("A user who may read Sub-agents but not the Maintainer setting still reads one, as not writable, with a notice naming the rights a change needs.")]
+	public void Get_Should_Read_A_SubAgent_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		_editability.ReadSystemMaintainer()
+			.Returns(_ => throw new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "reading a Sub-agent does not need the Maintainer setting");
+		result.SubAgent.Prompt.Should().Be("Split it.", because: "the Sub-agent is read whole");
+		result.SubAgent.Writable.Should().BeFalse(because: "a package that cannot be checked is not reported as writable");
+		result.Notices.Should().Contain(notice => notice.Contains("could not be checked, so writable reads false")
+				&& notice.Contains("CanManageSolution"),
+			because: "the user learns why writable is false and which right a change needs");
+		result.Notices.Should().NotContain(notice => notice.Contains("read-only package"),
+			because: "the package is not known to be read-only");
+	}
+
+	[Test]
+	[Description("A list read by a user who may not read the Maintainer setting shows every Sub-agent as not writable, with one notice.")]
+	public void Get_Should_List_SubAgents_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		_editability.ReadSystemMaintainer()
+			.Returns(_ => throw new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "listing Sub-agents does not need the Maintainer setting");
+		result.SubAgents.Should().HaveCount(2, because: "both Workflows Sub-agents are listed");
+		result.SubAgents.Should().OnlyContain(item => !item.Writable,
+			because: "a package that cannot be checked is not reported as writable");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("could not be checked, so writable reads false"),
+			because: "one notice explains the whole list");
 	}
 
 	[TestCase("Account", "the object 'Account'")]
@@ -234,7 +275,7 @@ public sealed class SubAgentReaderTests {
 		product.Inputs.Should().BeEmpty(because: "a Sub-agent without parameters lists none");
 		_reader.Received(2).Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
-			Arg.Any<RowFilterComparison>());
+			Arg.Any<RowReadOptions>());
 	}
 
 	[TestCase("адрес", null, null, new[] { "UsrAddressSplitter" })]

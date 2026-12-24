@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Clio.Command.ObjectRights;
 using Clio.Common;
 
 namespace Clio.Command;
@@ -104,16 +105,38 @@ public sealed record WorkplacePlacementRole(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	string BindingName);
 
-/// <summary>A write the call started: a row upsert, or (with no <paramref name="Id"/>) the creation of an empty binding.</summary>
+/// <summary>
+/// A write the call started: a row upsert; with no <paramref name="Id"/>, the creation of an empty binding; or, with
+/// <paramref name="Action"/> <c>binding-dropped</c>, the removal of a binding from the package (its rows stay on the
+/// environment).
+/// </summary>
 /// <param name="Schema">Entity schema of the row or binding.</param>
-/// <param name="Id">The written row id; null for a created binding.</param>
-/// <param name="BindingName">The binding the row was upserted into, or that was created.</param>
+/// <param name="Id">The written row id; null for a created or dropped binding.</param>
+/// <param name="BindingName">The binding the row was upserted into, or that was created or dropped.</param>
+/// <param name="Action"><c>binding-dropped</c> for a dropped binding; null for an upsert or a created binding.</param>
 public sealed record WorkplacePlacementWrite(
 	[property: JsonPropertyName("schema")] string Schema,
 	[property: JsonPropertyName("id")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	Guid? Id,
-	[property: JsonPropertyName("binding-name")] string BindingName);
+	[property: JsonPropertyName("binding-name")] string BindingName,
+	[property: JsonPropertyName("action")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string Action = null);
+
+/// <summary>
+/// A binding of the target package that ships the <c>My applications</c> workplace, or a role grant on it, looked at
+/// after a move out of <c>My applications</c>.
+/// </summary>
+/// <param name="BindingName">The binding.</param>
+/// <param name="Schema"><c>SysWorkplace</c> or <c>SysAdminUnitInWorkplace</c>.</param>
+/// <param name="Action"><c>dropped</c> (removed from the package; the rows stay on the environment) or <c>kept</c>.</param>
+/// <param name="Reason">Why it was dropped or kept.</param>
+public sealed record WorkplacePlacementSourceBinding(
+	[property: JsonPropertyName("binding-name")] string BindingName,
+	[property: JsonPropertyName("schema")] string Schema,
+	[property: JsonPropertyName("action")] string Action,
+	[property: JsonPropertyName("reason")] string Reason);
 
 /// <summary>The outcome of <see cref="IWorkplacePlacementService.Place"/>.</summary>
 /// <param name="PackageName">Package that ships every row.</param>
@@ -129,6 +152,11 @@ public sealed record WorkplacePlacementWrite(
 /// <paramref name="SectionWorkplaces"/> are null.
 /// </param>
 /// <param name="Written">Every write started before the failure, the failing one included; null on success.</param>
+/// <param name="SourceBindings">
+/// With <see cref="WorkplacePlacementRequest.RemoveFromMyApplications"/>: every binding of the target package that
+/// ships <c>My applications</c> or a role grant on it, dropped or kept, with the reason; empty when there is none or
+/// the flag is off.
+/// </param>
 /// <remarks>With mode <c>none</c>, <paramref name="PackageName"/>, <paramref name="Workplace"/> and
 /// <paramref name="Section"/> are null and nothing was written.</remarks>
 public sealed record WorkplacePlacementResult(
@@ -140,7 +168,8 @@ public sealed record WorkplacePlacementResult(
 	IReadOnlyList<WorkplaceLocation> SectionWorkplaces,
 	string NextStep = null,
 	string Error = null,
-	IReadOnlyList<WorkplacePlacementWrite> Written = null);
+	IReadOnlyList<WorkplacePlacementWrite> Written = null,
+	IReadOnlyList<WorkplacePlacementSourceBinding> SourceBindings = null);
 
 /// <summary>
 /// Places a section in a navigation workplace, grants roles access to it, and ships every row it touches as a
@@ -154,7 +183,10 @@ public interface IWorkplacePlacementService {
 	/// set — grants the roles, binds every row into the package, and reads the result back. Re-running with the
 	/// same request changes nothing. Nothing is deleted: a row the call does not own is left in place and reported
 	/// as a warning. A move out of <c>My applications</c> is refused before any write when no role would see the
-	/// target workplace, or when another package ships the moved row (installing it would undo the move). An
+	/// target workplace, or when another package ships the moved row (installing it would undo the move). With that
+	/// flag, once the target package places no section in <c>My applications</c> any more, the package's bindings to
+	/// that workplace and to its role grants are dropped from the package (the workplace and the grants stay on the
+	/// environment), so installing the package elsewhere no longer brings the shared workplace and its grants. An
 	/// existing workplace another package ships is used but never bound into the target package, so installing
 	/// either package cannot overwrite or remove the other's workplace; a position change for it is refused. A
 	/// requested <see cref="WorkplacePlacementRequest.WorkplaceType"/> is set on a created workplace; a reused one of
@@ -168,7 +200,8 @@ public interface IWorkplacePlacementService {
 	/// </returns>
 	/// <exception cref="InvalidOperationException">
 	/// A precondition failed. Every input (package, client type, section, roles) is resolved before the first
-	/// write, so such a failure changes nothing.
+	/// write, so such a failure changes nothing. A role that no package carries is one: Creatio would refuse to bind
+	/// its grant row, so the call is refused, naming the role and how to bind it.
 	/// </exception>
 	WorkplacePlacementResult Place(WorkplacePlacementRequest request);
 }
@@ -180,7 +213,8 @@ internal sealed class WorkplacePlacementService(
 	IPackageTargetResolver packageTargetResolver,
 	INavigationCacheResetter navigationCacheResetter,
 	IApplicationClient applicationClient,
-	EnvironmentSettings environmentSettings) : IWorkplacePlacementService {
+	EnvironmentSettings environmentSettings,
+	IUnboundRoleFinder unboundRoleFinder) : IWorkplacePlacementService {
 
 	/// <summary>The binding <c>create-app</c> ships for <c>My applications</c>; culture-independent, unlike its name.</summary>
 	internal const string MyApplicationsBindingName = "SysWorkplace_MyApps";
@@ -203,12 +237,20 @@ internal sealed class WorkplacePlacementService(
 	internal const string WorkplaceSchema = "SysWorkplace";
 	internal const string SectionPlacementSchema = "SysModuleInWorkplace";
 	internal const string RoleGrantSchema = "SysAdminUnitInWorkplace";
+	internal const string AdminUnitSchema = "SysAdminUnit";
 
 	internal const string ActionMoved = "moved";
 	internal const string ActionCreated = "created";
 	internal const string ActionAlreadyPresent = "already-present";
 	internal const string ActionGranted = "granted";
 	internal const string ActionAlreadyGranted = "already-granted";
+
+	internal const string SourceBindingDropped = "dropped";
+	internal const string SourceBindingKept = "kept";
+	internal const string WriteBindingDropped = "binding-dropped";
+
+	private const string IdColumn = "Id";
+	private const string WorkplaceColumn = WorkplaceSchema; // the lookup column is named after its schema
 
 	internal const string ModeExisting = "existing";
 	internal const string ModeNew = "new";
@@ -275,6 +317,8 @@ internal sealed class WorkplacePlacementService(
 		CheckWorkplaceType(reused, requestedTypeId, workplaceTypes);
 		PackageBindingRecord workplaceOwner = FindForeignWorkplaceOwner(request, package, reused);
 		CheckMoveBeforeWriting(request, package, roles, sectionPlacements, myApplicationsIds, reused);
+		bool roleCheckUnread = RefuseUnboundRoles(roles, package, warnings);
+		CheckRolesBindable(request, package, roles, reused, warnings);
 
 		WorkplacePlacementResult placed;
 		if (existing.Count > 1 && reused is not null) {
@@ -301,6 +345,12 @@ internal sealed class WorkplacePlacementService(
 			if (readBack.GrantCount == 0) {
 				warnings.Add("The workplace has no role grant, so nobody sees it. Pass roles to grant access.");
 			}
+			// After the read-back, so a placement that did not land never costs the package its bindings.
+			IReadOnlyList<WorkplacePlacementSourceBinding> sourceBindings =
+				request.RemoveFromMyApplications && !myApplicationsIds.Contains(workplace.Record.Id)
+					? ReleaseMyApplicationsBindings(request, package, myApplicationsIds,
+						new PlacedRow(placement, workplace.Record.Id), warnings)
+					: [];
 			placed = new WorkplacePlacementResult(
 				package.PackageName,
 				new WorkplacePlacementWorkplace(workplace.Record.Id, workplace.Record.Name, clientTypeName,
@@ -309,7 +359,8 @@ internal sealed class WorkplacePlacementService(
 				placement,
 				grants,
 				warnings,
-				ToLocations(readBack.Placements));
+				ToLocations(readBack.Placements),
+				SourceBindings: sourceBindings);
 		}
 		catch (Exception ex) when (_written.Count > 0 && ex is not OperationCanceledException) {
 			// Writes had started: report what is already on the environment instead of an error that reads as
@@ -317,7 +368,7 @@ internal sealed class WorkplacePlacementService(
 			string nextStep = ResetNavigationCache(warnings);
 			return new WorkplacePlacementResult(package.PackageName, null, null, [], warnings, null, nextStep,
 				$"{ex.Message} The call failed after its first write: the rows in 'written' are already on the " +
-				"environment. Re-run the same call to converge.",
+				"environment. " + (roleCheckUnread ? UnreadRoleCheckNextStep : "Re-run the same call to converge."),
 				_written.ToList());
 		}
 		return placed with { NextStep = ResetNavigationCache(warnings) };
@@ -483,6 +534,142 @@ internal sealed class WorkplacePlacementService(
 	}
 
 	/// <summary>
+	/// Refuses, before any write, a role whose grant this call would bind but whose <c>SysAdminUnit</c> row is bound
+	/// neither in the target package nor in a package it depends on, directly or not: Creatio refuses to save such a
+	/// grant into the binding ("Data is not bound for connected object"), which would fail the call after its first
+	/// writes. A grant another package ships, or one the target package already binds, is not bound again and is not
+	/// checked. When the bindings or the dependencies cannot be read, the call goes on with a warning.
+	/// </summary>
+	private void CheckRolesBindable(WorkplacePlacementRequest request, PackageTargetResolution package,
+		IReadOnlyList<AdminUnitRecord> roles, WorkplaceRecord reused, List<string> warnings) {
+		IReadOnlyList<AdminUnitRecord> toBind = RolesToBind(request, package, roles, reused);
+		if (toBind.Count == 0) {
+			return;
+		}
+		List<string> refused = [];
+		List<string> unverified = [];
+		try {
+			HashSet<string> reach = PageSchemaMetadataHelper.PackageReach(package.PackageName,
+				repository.FindPackageDependencies());
+			IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> bindings =
+				repository.FindBindingsShippingRows(AdminUnitSchema, toBind.Select(role => role.Id).ToArray());
+			foreach (AdminUnitRecord role in toBind) {
+				UnboundRole unbound = FindUnbound(request, role, bindings.GetValueOrDefault(role.Id) ?? [], reach);
+				if (unbound?.Unknown is not null) {
+					unverified.Add($"{DescribeRole(role)} ({unbound.Unknown})");
+				}
+				else if (unbound is not null) {
+					refused.Add(DescribeUnbindableRole(role, unbound, package.PackageName));
+				}
+			}
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException) {
+			unverified = toBind.Select(role => $"{DescribeRole(role)} ({ex.Message})").ToList();
+			refused.Clear();
+		}
+		if (refused.Count > 0) {
+			throw new InvalidOperationException(
+				$"Nothing was written: Creatio binds a role grant into package '{package.PackageName}' only when the " +
+				"role (its SysAdminUnit row) is bound in that package or in a package it depends on. " +
+				string.Join(" ", refused) +
+				(unverified.Count > 0 ? $" Not verified, check these too: {string.Join("; ", unverified)}." : ""));
+		}
+		if (unverified.Count > 0) {
+			warnings.Add($"Whether these grants can be bound into package '{package.PackageName}' could not be " +
+				$"verified: {string.Join("; ", unverified)}. A role whose SysAdminUnit is not bound in that package " +
+				"or a dependency fails the call after its first writes.");
+		}
+	}
+
+	/// <summary>The roles whose grant this call would bind into the target package.</summary>
+	private IReadOnlyList<AdminUnitRecord> RolesToBind(WorkplacePlacementRequest request,
+		PackageTargetResolution package, IReadOnlyList<AdminUnitRecord> roles, WorkplaceRecord reused) {
+		if (roles.Count == 0 || reused is null) {
+			return roles;
+		}
+		IReadOnlyList<WorkplaceJunctionRecord> grants = repository.FindRoleGrants(reused.Id);
+		return roles.Where(role => grants.FirstOrDefault(grant => grant.TargetId == role.Id) is not { } grant
+				|| (FindBindingContaining(request, package, RoleGrantSchema, grant.Id) is null
+					&& FindBindingInOtherPackage(request, package, RoleGrantSchema, grant.Id) is null))
+			.ToList();
+	}
+
+	/// <summary>
+	/// Null when a package of <paramref name="reach"/> binds the role. A binding whose bound data could not be parsed
+	/// is read on its own; one that still cannot be read leaves the answer unknown unless another binding settles it.
+	/// </summary>
+	private UnboundRole FindUnbound(WorkplacePlacementRequest request, AdminUnitRecord role,
+		IReadOnlyList<PackageBindingRecord> bindings, HashSet<string> reach) {
+		string unknown = null;
+		foreach (PackageBindingRecord binding in bindings.Where(binding => reach.Contains(binding.PackageName))) {
+			try {
+				if (!binding.Unverified || BindingHoldsRow(request, binding, role.Id)) {
+					return null;
+				}
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				unknown ??= $"binding {binding.BindingName} of package '{binding.PackageName}' could not be read: {ex.Message}";
+			}
+		}
+		List<string> owners = [];
+		List<string> mayOwn = [];
+		foreach (PackageBindingRecord binding in bindings.Where(binding => !reach.Contains(binding.PackageName))) {
+			try {
+				if (!binding.Unverified || BindingHoldsRow(request, binding, role.Id)) {
+					owners.Add(binding.PackageName);
+				}
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				mayOwn.Add(binding.PackageName);
+			}
+		}
+		return new UnboundRole(DistinctNames(owners), DistinctNames(mayOwn.Except(owners, StringComparer.OrdinalIgnoreCase)),
+			unknown);
+	}
+
+	private static List<string> DistinctNames(IEnumerable<string> packageNames) =>
+		packageNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+	/// <summary>Reads a binding whose bound data the one-query read could not parse, and looks for the row in it.</summary>
+	private bool BindingHoldsRow(WorkplacePlacementRequest request, PackageBindingRecord binding, Guid rowId) {
+		string id = rowId.ToString();
+		return dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
+				Environment = request.EnvironmentName,
+				PackageName = binding.PackageName,
+				BindingName = binding.BindingName
+			}).Rows
+			.Any(row => row.TryGetValue(IdColumn, out string boundId)
+				&& string.Equals(boundId, id, StringComparison.OrdinalIgnoreCase));
+	}
+
+	private static string DescribeRole(AdminUnitRecord role) => $"'{role.Name}' ({role.Id})";
+
+	private static string DescribeUnbindableRole(AdminUnitRecord role, UnboundRole unbound, string packageName) {
+		if (unbound.OtherPackages.Count > 0) {
+			string mayBind = unbound.MayBindPackages.Count > 0
+				? $" Package(s) '{string.Join("', '", unbound.MayBindPackages)}' may bind it too (the binding could not be read)."
+				: "";
+			return $"Role {DescribeRole(role)} is bound in package(s) '{string.Join("', '", unbound.OtherPackages)}', " +
+				$"which '{packageName}' does not depend on: add one of them as a dependency of '{packageName}' " +
+				$"(add-package-dependency), then re-run.{mayBind}";
+		}
+		string liveOnlyFix = $"bind the role into '{packageName}' or a package it depends on first, or omit it and " +
+			"grant it live-only by hand (workplaces-details).";
+		return unbound.MayBindPackages.Count > 0
+			? $"Role {DescribeRole(role)} is bound in no package '{packageName}' depends on. Package(s) " +
+				$"'{string.Join("', '", unbound.MayBindPackages)}' may bind it (the binding could not be read): if one " +
+				$"does, add it as a dependency of '{packageName}' (add-package-dependency); otherwise {liveOnlyFix}"
+			: $"Role {DescribeRole(role)} is bound in no package (a live-only role): {liveOnlyFix}";
+	}
+
+	/// <summary>A role no package of the target's reach binds.</summary>
+	/// <param name="OtherPackages">The packages outside the reach that bind it.</param>
+	/// <param name="MayBindPackages">Packages outside the reach whose binding of the role could not be read.</param>
+	/// <param name="Unknown">Why a binding of the reach could not be read; null when none.</param>
+	private sealed record UnboundRole(IReadOnlyList<string> OtherPackages, IReadOnlyList<string> MayBindPackages,
+		string Unknown);
+
+	/// <summary>
 	/// The package that ships the reused workplace when the target package does not: that workplace is used but
 	/// not bound, and a position change for it is refused before any write.
 	/// </summary>
@@ -502,24 +689,9 @@ internal sealed class WorkplacePlacementService(
 
 	private PackageBindingRecord FindBindingInOtherPackage(WorkplacePlacementRequest request,
 		PackageTargetResolution package, string schemaName, Guid rowId) {
-		string id = rowId.ToString();
-		foreach (PackageBindingRecord binding in repository.FindBindingsShippingRow(schemaName, rowId)
-			.Where(binding => !string.Equals(binding.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase))) {
-			if (!binding.Unverified) {
-				return binding;
-			}
-			// Bound data the one-query read could not parse: read that binding alone instead of failing open.
-			BoundBindingProjection rows = dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
-				Environment = request.EnvironmentName,
-				PackageName = binding.PackageName,
-				BindingName = binding.BindingName
-			});
-			if (rows.Rows.Any(row => row.TryGetValue("Id", out string boundId)
-				&& string.Equals(boundId, id, StringComparison.OrdinalIgnoreCase))) {
-				return binding;
-			}
-		}
-		return null;
+		return repository.FindBindingsShippingRow(schemaName, rowId)
+			.Where(binding => !string.Equals(binding.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase))
+			.FirstOrDefault(binding => !binding.Unverified || BindingHoldsRow(request, binding, rowId));
 	}
 
 	private static IReadOnlyList<WorkplaceLocation> ToLocations(IReadOnlyList<WorkplaceJunctionRecord> placements) =>
@@ -591,6 +763,38 @@ internal sealed class WorkplacePlacementService(
 			$"SysModule.Code '{code}' matches {candidates.Count} sections " +
 			$"({string.Join(", ", candidates.Select(candidate => candidate.Id))}) and they cannot be told apart.");
 	}
+
+	// A grant row names its role, and Creatio binds the row only when a package carries that role: such a role would
+	// fail the call after its first write, before the section is placed, and every repeat the same way. So any role in
+	// no package is refused, a functional one with the step that binds it, any other with the advice to grant a
+	// functional role. A check that cannot be read lets the call go on with a warning, and says so (true).
+	private bool RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package,
+		List<string> warnings) {
+		if (roles.Count == 0) {
+			return false;
+		}
+		UnboundRolesResult found = unboundRoleFinder.Find(roles.Select(role => role.Id),
+			UnboundRoleFinder.BeforeWriteCheckOptions());
+		string refusal = UnboundRoleText.Refusal(found, package.PackageName, UnboundRoleSubject.Workplace);
+		if (refusal is not null) {
+			throw new InvalidOperationException(
+				$"The role grants could not be bound to package '{package.PackageName}'. {refusal}");
+		}
+		if (found.Error is not null) {
+			warnings.Add($"Whether a package carries every role could not be read ({found.Error}). If one is in no "
+				+ "package, binding its grant fails after the first write.");
+			return true;
+		}
+		return false;
+	}
+
+	// A role in no package fails every repeat the same way, so a re-run alone does not converge then.
+	private const string UnreadRoleCheckNextStep = "Whether a package carries every granted role was not read (see "
+		+ "warnings). If one is in no package, a re-run fails the same way unless its check is read, which then names "
+		+ "the role before any write. Grant roles that a package carries instead (manage-role package creates the app's "
+		+ "roles; an existing functional role under All employees, All external users or another such functional role "
+		+ "is bound with create-data-binding-db; never bind an organizational role or a user), then re-run the call with "
+		+ "those roles. The rows in 'written' stay: this call never deletes a row.";
 
 	private IReadOnlyList<AdminUnitRecord> ResolveRoles(IReadOnlyList<string> roles) {
 		List<AdminUnitRecord> resolved = [];
@@ -757,7 +961,7 @@ internal sealed class WorkplacePlacementService(
 		}
 		Upsert(request, package, SectionPlacementSchema, bindingName, new Dictionary<string, object> {
 			["Id"] = placementId,
-			["SysWorkplace"] = target.Id,
+			[WorkplaceColumn] = target.Id,
 			["SysModule"] = section.Id
 		});
 		return new WorkplacePlacementSection(section.Id, section.Code, placementId, action, bindingName);
@@ -780,11 +984,200 @@ internal sealed class WorkplacePlacementService(
 		}
 		Upsert(request, package, RoleGrantSchema, bindingName, new Dictionary<string, object> {
 			["Id"] = grantId,
-			["SysWorkplace"] = workplaceId,
+			[WorkplaceColumn] = workplaceId,
 			["SysAdminUnit"] = role.Id
 		});
 		return new WorkplacePlacementRole(role.Id, role.Name, grantId,
 			existing is null ? ActionGranted : ActionAlreadyGranted, bindingName);
+	}
+
+	/// <summary>
+	/// Drops from the target package its bindings to the <c>My applications</c> workplace and to the role grants on it,
+	/// once the package places no section there (APD-20804): app creation can leave both in the package, and installing
+	/// the package elsewhere would otherwise bring the shared workplace and its grants along. Only the bindings leave
+	/// the package: the workplace, the grants and every other row stay on the environment.
+	/// </summary>
+	/// <remarks>
+	/// A drop needs a complete, confirmed read; anything less keeps every candidate binding and names why. The read
+	/// is unknown when a binding list is incomplete (a nameless row, or the row limit reached), when a binding cannot
+	/// be read or holds a row whose workplace cannot be read, or when the package's placements do not show the row
+	/// this call just placed in the target (the positive proof that the read reflects the move). A binding is also
+	/// kept while a placement the package ships is still in <c>My applications</c>, and when it ships other rows too.
+	/// Every read comes before the first drop.
+	/// </remarks>
+	private List<WorkplacePlacementSourceBinding> ReleaseMyApplicationsBindings(WorkplacePlacementRequest request,
+		PackageTargetResolution package, HashSet<Guid> myApplicationsIds, PlacedRow placed, List<string> warnings) {
+		List<WorkplacePlacementSourceBinding> released = [];
+		if (myApplicationsIds.Count == 0) {
+			return released;
+		}
+		List<string> unknown = [];
+		List<BoundRow> workplaceRows = ReadPackageRows(request, package, WorkplaceSchema, unknown);
+		List<BoundRow> grantRows = ReadPackageRows(request, package, RoleGrantSchema, unknown);
+		List<BoundRow> placementRows = ReadPackageRows(request, package, SectionPlacementSchema, unknown);
+		// A row whose workplace cannot be read may be one to My applications: it makes the read unknown.
+		unknown.AddRange(UnreadableRows(workplaceRows, IdColumn, "workplace"));
+		unknown.AddRange(UnreadableRows(grantRows, WorkplaceColumn, "grant"));
+		List<string> workplaceBindings = BindingsReferencing(workplaceRows, IdColumn, myApplicationsIds);
+		List<string> grantBindings = BindingsReferencing(grantRows, WorkplaceColumn, myApplicationsIds);
+		if (workplaceBindings.Count == 0 && grantBindings.Count == 0) {
+			if (unknown.Count > 0) {
+				warnings.Add($"Whether package '{package.PackageName}' ships bindings to '{MyApplicationsWorkplaceName}' " +
+					$"could not be read ({string.Join("; ", unknown)}), so none was dropped.");
+			}
+			return released;
+		}
+		string keepAll = WhyMyApplicationsMustStay(package, placementRows, myApplicationsIds, placed, unknown);
+		foreach (string bindingName in workplaceBindings) {
+			List<string> others = OtherRows(workplaceRows, bindingName, IdColumn, myApplicationsIds);
+			released.Add(Release(request, package, WorkplaceSchema, bindingName, keepAll ?? (others.Count == 0
+				? null
+				: $"it also ships workplace rows that are not '{MyApplicationsWorkplaceName}' ({string.Join(", ", others)}), " +
+					"so dropping it would drop them from the package too")));
+		}
+		foreach (string bindingName in grantBindings) {
+			List<string> others = OtherRows(grantRows, bindingName, WorkplaceColumn, myApplicationsIds);
+			released.Add(Release(request, package, RoleGrantSchema, bindingName, keepAll ?? (others.Count == 0
+				? null
+				: $"it also ships grants that are not on '{MyApplicationsWorkplaceName}' ({string.Join(", ", others)}), " +
+					"so dropping it would drop them from the package too")));
+		}
+		return released;
+	}
+
+	/// <summary>
+	/// Every row of every binding the package ships for <paramref name="schemaName"/>. A list that may be
+	/// incomplete, a list that cannot be read, and a binding that cannot be read, are added to
+	/// <paramref name="unknown"/>, never skipped silently.
+	/// </summary>
+	private List<BoundRow> ReadPackageRows(WorkplacePlacementRequest request, PackageTargetResolution package,
+		string schemaName, List<string> unknown) {
+		List<BoundRow> rows = [];
+		BindingNameList names;
+		try {
+			names = repository.ListBindingNames(package.PackageUId, schemaName);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException) {
+			// The move has landed by now: an unreadable list keeps the bindings, it never fails the move.
+			unknown.Add($"the package's {schemaName} bindings could not be listed: {ex.Message}");
+			return rows;
+		}
+		if (names.Incomplete is not null) {
+			unknown.Add(names.Incomplete);
+		}
+		foreach (string bindingName in names.Names) {
+			try {
+				rows.AddRange(ReadRows(request, package, bindingName).Select(row => new BoundRow(bindingName, row)));
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				unknown.Add($"binding {bindingName} could not be read: {ex.Message}");
+			}
+		}
+		return rows;
+	}
+
+	private static IEnumerable<string> UnreadableRows(List<BoundRow> rows, string column, string kind) =>
+		rows.Where(entry => BoundReference(entry.Row, column) is null)
+			.Select(entry => $"a {kind} row of binding {entry.Binding} has no readable {column}");
+
+	private static List<string> BindingsReferencing(List<BoundRow> rows, string column, HashSet<Guid> myApplicationsIds) =>
+		rows.Where(entry => BoundReference(entry.Row, column) is Guid id && myApplicationsIds.Contains(id))
+			.Select(entry => entry.Binding)
+			.Distinct(StringComparer.OrdinalIgnoreCase)
+			.Order(StringComparer.OrdinalIgnoreCase)
+			.ToList();
+
+	/// <summary>
+	/// Why the package's bindings to <c>My applications</c> must stay: the read is unknown, it does not show the row
+	/// this call placed in the target, or a placement the package ships is still in <c>My applications</c> or has a
+	/// workplace that cannot be read. Null only when the read is complete and confirms the package places nothing
+	/// there.
+	/// </summary>
+	private static string WhyMyApplicationsMustStay(PackageTargetResolution package, List<BoundRow> placementRows,
+		HashSet<Guid> myApplicationsIds, PlacedRow placed, List<string> unknown) {
+		List<string> reasons = [.. unknown];
+		bool confirmed = placed.Placement.BindingName is not null && placementRows.Exists(entry =>
+			string.Equals(entry.Binding, placed.Placement.BindingName, StringComparison.OrdinalIgnoreCase)
+			&& BoundReference(entry.Row, IdColumn) == placed.Placement.PlacementId
+			&& BoundReference(entry.Row, WorkplaceColumn) == placed.WorkplaceId);
+		if (!confirmed) {
+			reasons.Add($"the package's placements could not be confirmed: its bindings do not show placement " +
+				$"{placed.Placement.PlacementId} in the target workplace");
+		}
+		List<string> stillThere = [];
+		List<string> unreadable = [];
+		foreach (BoundRow entry in placementRows) {
+			string label = $"{entry.Binding} row {entry.Row.GetValueOrDefault(IdColumn)}";
+			Guid? workplaceId = BoundReference(entry.Row, WorkplaceColumn);
+			if (workplaceId is null) {
+				unreadable.Add(label);
+			}
+			else if (myApplicationsIds.Contains(workplaceId.Value)) {
+				stillThere.Add(label);
+			}
+		}
+		if (stillThere.Count > 0) {
+			reasons.Add($"package '{package.PackageName}' still places a section in '{MyApplicationsWorkplaceName}' " +
+				$"({string.Join(", ", stillThere)}), so it still needs the workplace");
+		}
+		if (unreadable.Count > 0) {
+			reasons.Add($"the workplace of placements the package ships could not be read ({string.Join(", ", unreadable)}), " +
+				$"so whether the package still uses '{MyApplicationsWorkplaceName}' is unknown");
+		}
+		return reasons.Count == 0 ? null : string.Join("; ", reasons);
+	}
+
+	private static List<string> OtherRows(List<BoundRow> rows, string bindingName, string column,
+		HashSet<Guid> myApplicationsIds) =>
+		rows.Where(entry => string.Equals(entry.Binding, bindingName, StringComparison.OrdinalIgnoreCase)
+				&& !(BoundReference(entry.Row, column) is Guid id && myApplicationsIds.Contains(id)))
+			.Select(entry => entry.Row.GetValueOrDefault(IdColumn) ?? "(no id)")
+			.ToList();
+
+	private WorkplacePlacementSourceBinding Release(WorkplacePlacementRequest request, PackageTargetResolution package,
+		string schemaName, string bindingName, string keepReason) {
+		if (keepReason is not null) {
+			return new WorkplacePlacementSourceBinding(bindingName, schemaName, SourceBindingKept, keepReason);
+		}
+		// Recorded before the call, like every other write.
+		_written.Add(new WorkplacePlacementWrite(schemaName, null, bindingName, WriteBindingDropped));
+		dataBindingDbService.DeleteBinding(new DeleteDataBindingDbOptions {
+			Environment = request.EnvironmentName,
+			PackageName = package.PackageName,
+			BindingName = bindingName
+		});
+		if (_boundIds.TryGetValue(schemaName, out Dictionary<string, HashSet<string>> cached)) {
+			cached.Remove(bindingName);
+		}
+		return new WorkplacePlacementSourceBinding(bindingName, schemaName, SourceBindingDropped,
+			$"package '{package.PackageName}' places no section in '{MyApplicationsWorkplaceName}' any more; only the " +
+			"binding left the package, the workplace and its grants stay on the environment");
+	}
+
+	private IReadOnlyList<IReadOnlyDictionary<string, string>> ReadRows(WorkplacePlacementRequest request,
+		PackageTargetResolution package, string bindingName) =>
+		dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
+			Environment = request.EnvironmentName,
+			PackageName = package.PackageName,
+			BindingName = bindingName
+		}).Rows;
+
+	/// <summary>
+	/// The id a bound column holds: the bare GUID, or the one the display read appends to a lookup's display value
+	/// (<c>My applications (id)</c>); null when there is none.
+	/// </summary>
+	internal static Guid? BoundReference(IReadOnlyDictionary<string, string> row, string column) {
+		if (!row.TryGetValue(column, out string value) || string.IsNullOrWhiteSpace(value)) {
+			return null;
+		}
+		string text = value.Trim();
+		if (Guid.TryParse(text, out Guid bare)) {
+			return bare;
+		}
+		int open = text.LastIndexOf('(');
+		return text.EndsWith(')') && open >= 0 && Guid.TryParse(text[(open + 1)..^1], out Guid appended)
+			? appended
+			: null;
 	}
 
 	private ReadBack VerifyReadBack(SectionModuleRecord section, WorkplaceRecord target,
@@ -899,6 +1292,12 @@ internal sealed class WorkplacePlacementService(
 
 	/// <summary>The client type a workplace is created with, and the requested type (null: platform default).</summary>
 	private sealed record WorkplaceKind(Guid ClientTypeId, Guid? TypeId);
+
+	/// <summary>One bound row and the binding that ships it.</summary>
+	private sealed record BoundRow(string Binding, IReadOnlyDictionary<string, string> Row);
+
+	/// <summary>The placement this call wrote and the workplace it is in: the positive proof a drop needs.</summary>
+	private sealed record PlacedRow(WorkplacePlacementSection Placement, Guid WorkplaceId);
 
 	private sealed record ReadBack(IReadOnlyList<WorkplaceJunctionRecord> Placements, int GrantCount);
 }

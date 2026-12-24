@@ -238,7 +238,15 @@ namespace Clio.Command;
 // operation; the rationale is on CreateBusinessProcessOptions.
 // Raised to 1.6.6.268 by ENG-108506 for the callCreatioAi element type and its creatioAi block on addElement /
 // setElement; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.268",
+// Raised to 1.6.6.274 by ENG-92722 for the five intermediate event element types and their blocks on addElement /
+// setElement; the rationale is on CreateBusinessProcessOptions.
+// Raised to 1.6.6.275 by ENG-92722 for setElement's elementUpdate.caption, then to 1.6.6.276 for the
+// intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait
+// read-back, to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts, to 1.6.6.281 for the reworded
+// refusals, to 1.6.6.282 for the narrowed near matches, to 1.6.6.283 for the required confirmation gates and
+// their texts, to 1.6.6.284 for the uncounted-runs wording, to 1.6.6.287 for the retest fixes, to 1.6.6.288 for the custom-signal narrowing, to 1.6.6.289 for the start-count lower bound and to 1.6.6.290 for the full review round; the rationale is
+// on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) to edit. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
@@ -255,6 +263,20 @@ public sealed class ModifyBusinessProcessOptions : EnvironmentOptions {
 	/// re-draw the process rather than extend it, and answers with what it would have done instead.
 	/// </summary>
 	public bool ConfirmLayoutChange { get; set; }
+
+	/// <summary>
+	/// Says the user agreed to the signals this write throws. Without it the server refuses a write that adds a
+	/// signalThrow or renames one, because a throw reaches every run and signal start on the environment that waits
+	/// for that name; nothing is saved and the answer carries <c>errorCode</c> signal-throw-confirmation-required.
+	/// </summary>
+	public bool ConfirmSignalThrow { get; set; }
+
+	/// <summary>
+	/// Says the user agreed to remove a wait while runs of this process version are still running. Without it the
+	/// server refuses such an edit, because a run stopped at a removed wait never continues; nothing is saved and
+	/// the answer carries <c>errorCode</c> running-instances-confirmation-required.
+	/// </summary>
+	public bool ConfirmRunningInstances { get; set; }
 }
 
 /// <summary>
@@ -324,6 +346,9 @@ public sealed class ModifyBusinessProcessService(
 		// older CrtProcessBuilder has no such member and DROPS it silently, which stays harmless: that server
 		// never refuses on layout either.
 		requestObject["confirmLayoutChange"] = request.ConfirmLayoutChange;
+		ProcessWriteConsent.Apply(requestObject, ProcessWriteConsent.SignalThrowMember, request.ConfirmSignalThrow);
+		ProcessWriteConsent.Apply(requestObject, ProcessWriteConsent.RunningInstancesMember,
+			request.ConfirmRunningInstances);
 
 		// Same reason as the build path: an invented button or data-source name survives every server-side check
 		// and only shows itself at run time, as a step that never completes. The retarget path needs it most —
@@ -344,7 +369,10 @@ public sealed class ModifyBusinessProcessService(
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
 		logger.WriteInfo($"Editing process '{processIdentity}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove the
+		// edit applied nothing.
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: ModifyProcessAttempts);
+		string responseBody = answer.Body;
 		// The response is parsed inside a try, for the reason ParseOperations just below parses the REQUEST inside
 		// one: a body that is not this envelope makes JsonSerializer throw a message built for a developer — a
 		// .NET type name and a byte offset — and this one reaches an agent, which cannot act on it. Worse, it
@@ -378,6 +406,11 @@ public sealed class ModifyBusinessProcessService(
 		ModifyProcessResultDto result = envelope.Result
 			?? throw new InvalidOperationException("ModifyProcess returned an unexpected response shape.");
 		if (!result.Success) {
+			if (ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)) {
+				// A question for the user, asked before the save: the tool reports it as applying nothing.
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, ModifyProcessAttempts,
+					DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
 
@@ -385,13 +418,17 @@ public sealed class ModifyBusinessProcessService(
 			result.Warnings);
 	}
 
+	// ModifyProcess is sent once and never retried: a retry after a timeout could apply the edit twice.
+	private const int ModifyProcessAttempts = 1;
+
 	// Surfaced HERE or nowhere. The success record cannot carry a failure (it is only built on success), and the throw
 	// is the only way a refused operation leaves clio — so discarding the index would leave the caller doing on the
 	// client what the server split the field to stop them doing: bisecting the batch against a live environment.
 	// Appended rather than woven in because the server's own sentence is the primary message and several guards name
 	// neither endpoint.
 	private static string BuildFailureMessage(ModifyProcessResultDto result) {
-		string message = result.ErrorMessage ?? "ModifyProcess failed.";
+		string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "ModifyProcess failed.",
+			result.ErrorCode);
 		if (result.FailedOperationIndex.HasValue) {
 			message += $" The operation at index {result.FailedOperationIndex.Value} is the one that refused.";
 		}
@@ -409,7 +446,8 @@ public sealed class ModifyBusinessProcessService(
 		if (saved && result.Warnings is { Count: > 0 }) {
 			message += " " + string.Join(" ", result.Warnings);
 		}
-		return message;
+		// Last, so the index and the layout question stay next to the platform's verdict (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {
@@ -457,6 +495,11 @@ public sealed class ModifyBusinessProcessService(
 
 		[JsonPropertyName("errorMessage")]
 		public string? ErrorMessage { get; set; }
+
+		// Declared for the reason warnings below is: names a refusal that is a question for the user -
+		// signal-throw-confirmation-required or running-instances-confirmation-required. Absent otherwise.
+		[JsonPropertyName("errorCode")]
+		public string? ErrorCode { get; set; }
 
 		// Declared because an UNDECLARED member is dropped without a trace, and what travels here is precisely
 		// the class of outcome a caller cannot otherwise see: a connection written to a column with no registry
@@ -512,7 +555,7 @@ public class ModifyBusinessProcessCommand(
 			ModifyBusinessProcessResult result = modifyBusinessProcessService.ModifyProcess(
 				options.Environment,
 				new ModifyBusinessProcessRequest(options.ProcessName, options.ProcessUid, options.OperationsJson,
-					options.ConfirmLayoutChange));
+					options.ConfirmLayoutChange, options.ConfirmSignalThrow, options.ConfirmRunningInstances));
 			logger.WriteInfo(
 				$"Process '{result.SchemaName}' edited ({result.AppliedOperations} operation(s) applied; UId: {result.SchemaUId}).");
 			// Written as WARNINGS on a SUCCESSFUL edit, deliberately. These are outcomes that applied and are not
@@ -686,8 +729,10 @@ public class ModifyBusinessProcessCommand(
 /// Says that re-drawing the diagram is intended; without it the server refuses such an edit and reports what
 /// it would have changed.
 /// </param>
+/// <param name="ConfirmSignalThrow">Says the user agreed to the signals the edit throws.</param>
+/// <param name="ConfirmRunningInstances">Says the user agreed to remove a wait while runs are running.</param>
 public sealed record ModifyBusinessProcessRequest(string ProcessName, string ProcessUid, string OperationsJson,
-	bool ConfirmLayoutChange = false);
+	bool ConfirmLayoutChange = false, bool ConfirmSignalThrow = false, bool ConfirmRunningInstances = false);
 
 /// <summary>
 /// Structured result of a business-process edit.

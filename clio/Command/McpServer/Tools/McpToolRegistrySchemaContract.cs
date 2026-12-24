@@ -96,32 +96,6 @@ internal static class McpToolRegistrySchemaContract {
 		return true;
 	}
 
-	/// <summary>
-	/// Tries to read the tool's RAW registered description (the <c>[Description]</c> on the MCP tool method,
-	/// surfaced as <c>ProtocolTool.Description</c>) WITHOUT the uncurated "Auto-generated … no curated
-	/// contract yet" <see cref="Note"/> that <see cref="TryBuild"/> appends. The compact discovery index
-	/// uses this so a one-line purpose reflects only what the tool DOES, never the absence of curation; the
-	/// full named-contract path keeps the note via <see cref="TryBuild"/> (unchanged).
-	/// </summary>
-	/// <param name="registry">The invoker registry holding the real, dispatchable tools.</param>
-	/// <param name="toolName">The requested MCP tool name.</param>
-	/// <param name="description">
-	/// The raw tool description (possibly empty when the tool declares none) when the tool is registered;
-	/// otherwise empty.
-	/// </param>
-	/// <returns><c>true</c> when a registered tool matched (even with an empty description); otherwise <c>false</c>.</returns>
-	internal static bool TryGetRawDescription(
-		IMcpToolInvokerRegistry registry,
-		string toolName,
-		out string description) {
-		description = string.Empty;
-		if (registry is null || !registry.TryGetTool(toolName, out McpServerTool tool) || tool is null) {
-			return false;
-		}
-		description = tool.ProtocolTool.Description ?? string.Empty;
-		return true;
-	}
-
 	// The registry knows the dispatchable JSON schema but not the tool method's RETURN type, so the
 	// output shape is taken from the reflection catalog keyed by the same tool name. Without it every
 	// registry-derived contract advertised `success == false` as its failure signal, which a tool
@@ -161,7 +135,7 @@ internal static class McpToolRegistrySchemaContract {
 					descriptionElement.ValueKind == JsonValueKind.String
 						? descriptionElement.GetString() ?? string.Empty
 						: string.Empty;
-				properties.Add(new ToolContractField(name, type, description, ReadClosedItems(property.Value)));
+				properties.Add(new ToolContractField(name, type, description, Items: ReadClosedItems(property.Value)));
 			}
 		}
 

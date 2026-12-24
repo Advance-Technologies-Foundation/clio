@@ -100,9 +100,17 @@ read back**, counted:
 - after a save that names columns, any difference from the plan **fails** the call (every column the plan names must
   hold its expected rows; a column the list leaves out, the default row), and the error says whether nothing was
   applied or the change was **partially applied**;
-- the operation and record switches go out as read right before the save, so one that differs on the read-back was
-  changed by another client **after** the save: a **warning** after the call's own result;
+- an object that does not run with column permissions as planned **fails** the call; an operation or record switch
+  that differs from what the save sent may have been changed by another client or by a publish of the object: a
+  **warning** after the call's own result;
 - after a disable (no list), a changed stored row is only a **warning**: another client may have changed it.
+
+### Switches the object runs with
+
+The plan goes by the switches the object **runs** with. The rights service can list another value; the command then
+names both. So a grant on an object that is listed ON but runs OFF needs `--enable-column-permissions`. A save sends
+the running values for every switch the call does not turn. They are read for the plan and again right before the
+save: if they cannot be read, or one changed in between, nothing is saved.
 
 ### No package binding
 

@@ -2115,10 +2115,10 @@ internal sealed class DataBindingDbService(
 			try {
 				result.Add(ParseRow(item, result.Count));
 			}
-			catch (ArgumentException exception) {
+			catch (ArgumentException) {
 				// JsonNode parses a repeated key and reports it only when the object is first read.
 				throw RefusedRows(
-					$"--rows item #{result.Count + 1} repeats a key. {exception.Message} Nothing was written.");
+					$"--rows item #{result.Count + 1} repeats a key. Send each key once. {ExpectedRowShape} Nothing was written.");
 			}
 		}
 
@@ -2133,7 +2133,7 @@ internal sealed class DataBindingDbService(
 			//caller who passed the columns directly never learns that nothing was bound.
 			throw RefusedRows(
 				$"--rows item #{index + 1} must be an object with a 'values' object that holds the column values, "
-				+ "for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.");
+				+ $"for example {ExampleRows}. Nothing was written.");
 		}
 
 		RefuseUnknownRowKeys(rowObj, index);
@@ -2160,10 +2160,14 @@ internal sealed class DataBindingDbService(
 
 		throw RefusedRows(
 			$"--rows item #{index + 1} has unknown {(unknownKeys.Count == 1 ? "key" : "keys")} "
-			+ $"{string.Join(", ", unknownKeys.Select(key => $"'{key}'"))}. An item takes only 'values', which holds every "
-			+ "column value, and an optional 'localizations', for example [{\"values\":{\"Name\":\"Row\"}}]. "
-			+ "Nothing was written.");
+			+ $"{string.Join(", ", unknownKeys.Select(key => $"'{key}'"))}. {ExpectedRowShape} Nothing was written.");
 	}
+
+	private const string ExampleRows = "[{\"values\":{\"Name\":\"Row\"}}]";
+
+	private const string ExpectedRowShape =
+		"An item takes only 'values', which holds every column value, and an optional 'localizations', "
+		+ $"for example {ExampleRows}.";
 
 	private static DataBindingDbException RefusedRows(string message) =>
 		new(DataBindingDbException.Argument, message);

@@ -18,7 +18,8 @@ directly to the server; no local workspace files are created.
 
 The schema-name must start with a letter and contain only letters, digits, or underscores.
 The name must be unique in the environment: the command refuses a name that any schema already has, in any
-package, layer or manager type, before it saves anything.
+package, layer or manager type, before it saves anything. The error names each existing schema by manager type, name,
+package and UId, the original schema before its replacing layers. It lists at most three and counts the rest.
 
 On success the response carries the new schema's `schemaUId`, `packageUId` and `checksum`. After the save the
 command reads the module back by its `schemaUId`, and the `checksum` comes from that read. The read is a separate

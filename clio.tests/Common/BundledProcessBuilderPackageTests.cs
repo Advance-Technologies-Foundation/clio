@@ -73,8 +73,13 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>8d3e358d</c>, tagged <c>crtprocessbuilder-1.6.6.269</c>, the
-	/// compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (the package repository's
+	/// HEAD before the rebundle script ran: a SCRIPT cut, the descriptor stamp overlaid on that commit's export and
+	/// committed in the package repository after it; the per-version paragraphs below name each cut's commit). 1.6.6.274 was cut the same way at <c>d2c31672</c> on the
+	/// same branch, its descriptor stamp committed as <c>1697466d</c>. 1.6.6.272 was cut at <c>e29c12ff</c> (tagged, the
+	/// compile-marker restamp, whose child <c>753a1008</c> stamps the descriptor); it reached <c>main</c> as the squash
+	/// merge <c>e4c2b13e</c>, which this cut carries. 1.6.6.269 was cut at <c>8d3e358d</c> (tagged
+	/// <c>crtprocessbuilder-1.6.6.269</c>, the compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
 	/// the descriptor; the branch carries <c>main</c> at <c>476a997c</c>, the squash merge of 1.6.6.268). 1.6.6.268 was cut
 	/// at <c>fd516058</c> (tagged, the
 	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>9435c3fc</c>
@@ -152,6 +157,117 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.287 carries over 1.6.6.284 is the QA retest round: the throw question also counts the
+	/// enabled processes that start on the signal and words a rename as a rename; the running-instances refusal
+	/// reminds that a stranded run stays Running until someone cancels it; the terminate notice names elements as
+	/// 'Caption' (Code) and walks through a parallel join the waiting branch does not reach; a custom-signal start
+	/// is refused as not buildable; a build failure before the save ends "Nothing was saved.". SignalThrowGate's
+	/// constructor takes an IProcessRunCheck; no request or response member is added, so the operation and gate
+	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.287 with it.</para>
+	/// <para>What 1.6.6.288 carries over 1.6.6.287 is the review of that round: the custom-signal refusal answers only
+	/// a signal start whose 'signal' block names no record (a wait, a throw or a record start gets the ordinary key
+	/// refusal, a wait or throw pointed at its own block, and a setSignal target is read from the batch or the stored
+	/// process, one new source file), and the start count reads an empty manager name as the process schema manager
+	/// and counts a version whose check throws as not started. No request or response member changed, so the two
+	/// security counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.288 with it.</para>
+	/// <para>What 1.6.6.289 carries over 1.6.6.288 is the review of that round: when a run check fails for another
+	/// reason than a missing version, the throw question gives the start count as a lower bound ("at least N", or no
+	/// start part when N is 0) instead of a count that read short; only a setSignal looks its target up by name, a
+	/// target an earlier removeElement removed gets the ordinary refusal, and a setSignal on a wait or throw the same
+	/// batch adds is pointed at that addElement's own block. No source file was added and no request or response
+	/// member changed, so the two security counts stay. The create, modify and modify-as-new-version floor moves to
+	/// 1.6.6.289 with it.</para>
+	/// <para>What 1.6.6.290 carries over 1.6.6.289 is the full review of that round: the throw question also gives the
+	/// start count as a lower bound when a name has more versions than the check reads or a missing version could not
+	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
+	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
+	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.295 carries over 1.6.6.293 is three merged changes. A page change of a Pre-configured page step:
+	/// modify names the branch, the step and the old button when the request removes a button that still chooses a
+	/// branch, and a saved edit gets notices about a lost button signal, a reader of a removed page parameter, a connected
+	/// object the new page does not use and a <c>PressedButtonCode</c> compared with a code no button returns. Activating
+	/// a version next to an active member in a read-only package is a success with a warning, describe reports the name of
+	/// the custom signal a start waits for, and the self-restart check takes such a start by its name. Replaced display
+	/// texts: a changed or cleared value of a process or a case no longer shows the text of the value it replaced. The
+	/// third change moves the end-of-request checks into classes of their own and keeps the behaviour. It is a script
+	/// cut at <c>aa647c25</c> (the compile-marker restamp), whose child <c>4d4221eb</c> stamps
+	/// the descriptor. 1.6.6.294 was stamped before two of the three merges and was not bundled. Describe gains one
+	/// response member and no operation or guard moves, so the two security counts stay. The create, modify and
+	/// modify-as-new-version floor stays at 1.6.6.290.</para>
+	/// <para>What 1.6.6.293 carries over 1.6.6.290 is the build outcome and the formula display text: a failed build
+	/// says in <c>outcome</c> what it left on the site, read from the database after a failed save; and a formula
+	/// mapping stores the formula itself as the value's display text, so a new version of the process does not show
+	/// the text of the constant the formula replaced. 1.6.6.291 and 1.6.6.292 kept the compile-marker stamp of
+	/// 1.6.6.290 and were not bundled. BuildProcess gains one response member and no operation or guard moves, so the
+	/// two security counts stay. The create, modify and modify-as-new-version floor stays at 1.6.6.290.</para>
+	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
+	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
+	/// signal names that differ only in letter case all read the waiting count of the one group the database
+	/// folds them into. No request or response member is added. The create, modify and modify-as-new-version
+	/// floor moves to 1.6.6.284 with it.</para>
+	/// <para>What 1.6.6.283 carries over 1.6.6.282 is the final review of the confirmation gates: the
+	/// signal-throw gate and the running-instances reader are required constructor arguments of the build, modify
+	/// and version-save handlers; the runs waiting for every written signal are counted in one grouped query;
+	/// several throws are asked about in one plural question ("throws of the signals ..."); a declined throw is
+	/// dropped; the running-instances refusal says "Tell the user which runs would be stranded"; the older-clio
+	/// sentence says "no such argument (or arguments)"; and the timer-unit hint names what 'expression' holds.
+	/// No request or response member is added. The create, modify and modify-as-new-version floor moves to
+	/// 1.6.6.283 with it.</para>
+	/// <para>What 1.6.6.282 carries over 1.6.6.281 is the near-match suppression in the unknown-type refusal: a
+	/// customSignalStart or startCustomSignal token gets no "did you mean signalstart", and a token naming an unbuildable
+	/// kind is offered only candidates of the same kind. The refusal texts are unchanged, no request or response member
+	/// is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.282 with it.</para>
+	/// <para>What 1.6.6.281 carries over 1.6.6.280 is the reworded refusals: the throw question starts "This write adds a
+	/// throw of the signal" and says it reaches the whole environment; the combined refusal asks both questions, says
+	/// to resend only after a yes to both, and what each decline leads to; a wait removal on a schema with no
+	/// SysSchema.Id is refused as "could not be counted" instead of saved; the unsupported-type refusal also lists
+	/// custom-signal starts, and a token naming an unbuildable kind gets no "did you mean". No request or response
+	/// member is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.281 with
+	/// it.</para>
+	/// <para>What 1.6.6.280 carries over 1.6.6.279 is the confirmation texts: an in-place modify that removes a wait
+	/// whose running instances cannot be counted is refused with <c>running-instances-confirmation-required</c> and a
+	/// "could not be counted" text instead of being saved; a modify missing both confirmations is refused once, with both
+	/// questions and <c>signal-throw-confirmation-required</c>; every refusal ends with a sentence telling an agent whose
+	/// clio lacks the argument to update clio; and a throw of this process's own signal-start name, and the D8 notice,
+	/// say the restart loop needs a condition that reads stored data. No request or response member is added and no
+	/// guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.280 with it.</para>
+	/// <para>What 1.6.6.279 carries over 1.6.6.278 is the write confirmations: a create, modify or
+	/// modify-as-new-version that writes a signalThrow's name (a new throw, or a renamed one) is refused unsaved until
+	/// the request carries <c>confirmSignalThrow</c>, and an in-place modify that removes a timer, signal or message wait
+	/// while runs of that version are running is refused until it carries <c>confirmRunningInstances</c>; each refusal
+	/// answers with <c>errorCode</c>. The post-save notice for a removed wait is gone, and the unknown-type refusal and
+	/// the terminate notice were reworded. Two request members and one response member are added; no operation is added
+	/// and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.279 with it.</para>
+	/// <para>What 1.6.6.278 carries over 1.6.6.277 is the timer read-back: a catch timer with no wait of its own (a
+	/// stored StartOffset of zero or less, no source, or a blank value - shipped processes store zero and a script
+	/// assigns the offset) reads back as an EMPTY <c>timerWait</c> block, not as a zero wait in seconds. Create and
+	/// addElement accept that empty block (StartOffset 0, with a notice that the timer continues at once unless a
+	/// script assigns the offset), and setElement takes it as no change on such a timer and refuses it on one that has
+	/// a wait. A zero value, a blank member and a unit alone are still refused. No operation is added and no guard
+	/// moves. The create, modify and modify-as-new-version floor moves to 1.6.6.278 with it.</para>
+	/// <para>What 1.6.6.277 carries over 1.6.6.276 is the review minors: the duplicate message-name refusal counts
+	/// only the elements the generator turns into a <c>case</c> (a catch message at any level, a message start inside an
+	/// event sub-process, a custom-signal start), so a top-level message start no longer blocks a wait of its name, and
+	/// each flow inside an event sub-process also carries <c>branchesOnActivityResult</c>, as a top-level flow does. No
+	/// operation is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.277
+	/// with it.</para>
+	/// <para>What 1.6.6.276 carries over 1.6.6.275 is the intermediate-event review fixes: the duplicate message-name
+	/// refusal counts catch messages and message starts at every level, a record wait reports a filter it dropped,
+	/// and describe gives each flow inside an event sub-process its <c>kind</c>, <c>condition</c> and <c>label</c>. No
+	/// operation is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.276
+	/// with it.</para>
+	/// <para>What 1.6.6.275 carries over 1.6.6.274 is one new member on an existing operation and one on describe:
+	/// <c>setElement</c> takes <c>elementUpdate.caption</c> and renames the element in place, and describe reports the
+	/// inside of an event sub-process as the read-only <c>eventSubProcess</c> block, taking its inner flows out of the
+	/// top-level <c>flows</c>. A re-draw also places event sub-process frames below the diagram. No operation is added and
+	/// no guard moves: 13 operations and 6 design-gate call sites, as before. The create, modify and modify-as-new-version
+	/// floor moves to 1.6.6.275 with it.</para>
+	/// <para>What 1.6.6.274 carries over 1.6.6.272 is five new element types and blocks on the existing operations: the
+	/// intermediate events <c>timerWait</c>, <c>signalWait</c>, <c>signalThrow</c>, <c>messageWait</c> and
+	/// <c>messageThrow</c>, reached through create, modify (<c>addElement</c> / <c>setElement</c>; <c>setFilter</c> on a record wait) and
+	/// describe as they were. The request and describe contracts gain the blocks; no operation is added and no guard
+	/// moves: 13 operations and 6 design-gate call sites, as before. The create, modify and modify-as-new-version floor
+	/// moves to 1.6.6.274 with it.</para>
 	/// <para>What 1.6.6.269 carries over 1.6.6.268 is the core-reuse refactor of the same element (crt-process-builder
 	/// #161): Sub-agent eligibility read from core's skill list, a warning when a kept Sub-agent can no longer be called,
 	/// the multi-instance refusal of <c>files</c>, and <c>drift.restamped</c>. No operation is added and no guard moves: 13
@@ -164,8 +280,8 @@ public class BundledProcessBuilderPackageTests {
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8435 passed, 0 failed, on
-	/// <c>dev-nf</c>, on the producing commit <c>8d3e358d</c> itself (the script's first step).
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8545 passed, 0 failed, on
+	/// <c>dev-nf</c>, on the producing commit <c>5338c4c4</c> itself (the script's first step).
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -247,7 +363,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"BA461A7FACA200B12DD0EE46EAFD129BF519394FEDC08ACA0C4DE9E3640FB715";
+		"29CFB7749067E912FB3CDD1C773A930E463D42B4D0CBA152BB4DD4C8E2C982CE";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -275,7 +391,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.272";
+	private const string ExpectedArchiveVersion = "1.6.6.295";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -299,7 +415,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "e29c12fff07bd6ed26c707ec7e754c8264bd9252";
+	private const string ExpectedProducingCommit = "aa647c25f66d18671f49b55f67753cb2a4407759";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -325,7 +441,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797367862000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798105390000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -340,7 +456,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797367733000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798105285000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -944,6 +1060,56 @@ public class BundledProcessBuilderPackageTests {
 				+ "descriptor - every unit test of the catalog substitutes the container walk, so this is the "
 				+ "only place the real format, the real byte-order mark and the real entry ordering are "
 				+ "exercised together");
+	}
+
+	[Test]
+	[Description("create-business-process reads the 'outcome' of a failed build to say whether anything was applied. "
+		+ "The bundled builder must send that member and spell the two words clio takes as proof the way clio does: an "
+		+ "archive without either would turn every clean refusal into 'side-effect: unknown' with no other test failing.")]
+	public void BundledArchive_ShouldSendTheBuildOutcomeClioReads() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		bool sendsOutcome = DeclaresMemberOn(archive, "BuildProcessResponse", "outcome");
+		string[] refused = StringLiteralsOf(archive, "const string Refused =");
+		string[] rolledBack = StringLiteralsOf(archive, "const string FailedRolledBack =");
+
+		// Assert
+		sendsOutcome.Should().BeTrue(because: "clio takes nothing else in the answer as proof, the message included");
+		refused.Should().Equal([DynamicCaseOutcomes.Refused],
+			because: "clio compares the word exactly, so another spelling proves nothing");
+		rolledBack.Should().Equal([DynamicCaseOutcomes.FailedRolledBack],
+			because: "clio compares the word exactly, so another spelling proves nothing");
+	}
+
+	[Test]
+	[Description("clio refuses a custom-signal start before sending with the bundled builder's own lists: the sentence that names what is not buildable, and the keys that name a custom signal in a 'signal' block. A rebundle that moves either one without clio would answer the same request two ways.")]
+	public void BundledArchive_ShouldShareTheCustomSignalListsWithClio() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		string notBuildable = string.Concat(StringLiteralsOf(archive, "const string NotBuildableKinds ="));
+		string[] customSignalKeys = StringLiteralsOf(archive, "HashSet<string> CustomSignalNameKeys =");
+
+		// Assert
+		notBuildable.Should().Be(Clio.Command.ProcessModel.ProcessBlockKeyCheck.NotBuildableKinds,
+			because: "clio's refusal repeats the builder's sentence word for word");
+		customSignalKeys.Should().BeEquivalentTo(Clio.Command.ProcessModel.ProcessBlockKeyCheck.CustomSignalStartKeys,
+			because: "clio answers the same keys the builder does, so a request is refused the same way on either side");
+	}
+
+	// The string literals of the declaration that starts at the one uncommented occurrence of declaration, up to its ';'.
+	private static string[] StringLiteralsOf(string text, string declaration) {
+		int start = text.IndexOf(declaration, StringComparison.Ordinal);
+		start.Should().BeGreaterThan(-1, because: $"the bundled builder declares '{declaration}'");
+		text.IndexOf(declaration, start + 1, StringComparison.Ordinal).Should().Be(-1,
+			because: "a second declaration would leave it unclear which one the builder answers with");
+		int end = text.IndexOf(';', start);
+		return System.Text.RegularExpressions.Regex.Matches(text[start..end], "\"((?:[^\"\\\\]|\\\\.)*)\"")
+			.Select(match => match.Groups[1].Value)
+			.ToArray();
 	}
 
 	[Test]
@@ -2075,6 +2241,69 @@ public class BundledProcessBuilderPackageTests {
 			because: "DescribedTimerSchedule declares exactly the members the server's scheduler state emits");
 		JsonWireNames<DescribedTimer>().Should().Contain(writeMembers,
 			because: "every write member reads back in its write shape");
+	}
+
+	[Test]
+	[Description("clio checks the five intermediate-event blocks' keys before sending them, renames an element through setElement's caption, and TYPES the describe blocks, the read-only eventSubProcess included; its create, modify and modify-as-new-version floors are a version number only, so a later cut from a package tree that lacks the intermediate-event sources would satisfy that number while refusing the blocks. This probes the archive for the five build tokens and every block wire name clio sends, each on its NAMED type, and holds the describe DTOs' own JSON names equal to the server's DataMember names.")]
+	public void BundledArchive_ShouldDeclareTheIntermediateEventWireNamesClioReads() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+		string[] blocks = ["timerWait", "signalWait", "signalThrow", "messageWait", "messageThrow"];
+		string[] buildTokens = [
+			"TimerWait = \"timerwait\"", "SignalWait = \"signalwait\"", "SignalThrow = \"signalthrow\"",
+			"MessageWait = \"messagewait\"", "MessageThrow = \"messagethrow\""
+		];
+
+		// Act & Assert
+		foreach (string token in buildTokens) {
+			archive.Should().Contain(token,
+				because: "ManagerMap resolves this build token, and the contracts advertise it in camelCase");
+		}
+		foreach (string block in blocks) {
+			DeclaresMemberOn(archive, "ProcessElementDescriptor", block).Should().BeTrue(
+				because: $"create-business-process and addElement send '{block}' on this member");
+			DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", block).Should().BeTrue(
+				because: $"setElement sends '{block}' on this member; without it the server refuses or drops the update");
+			DeclaresMemberOn(archive, "DescribeProcessElement", block).Should().BeTrue(
+				because: $"DescribedElement reads '{block}' off this member");
+		}
+		DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", "caption").Should().BeTrue(
+			because: "setElement renames an element through elementUpdate.caption");
+		DeclaresMemberOn(archive, "DescribeProcessElement", "eventSubProcess").Should().BeTrue(
+			because: "DescribedElement.EventSubProcess reads the read-only block off this member");
+		foreach (string member in new[] {
+				"value", "unit", "processParameter", "sourceElement", "sourceElementParameter", "expression" }) {
+			DeclaresMemberOn(archive, "TimerWaitDescriptor", member).Should().BeTrue(
+				because: $"the timerWait key set sends '{member}'");
+		}
+		foreach (string member in new[] { "name", "entity", "on", "changedColumns", "recordId" }) {
+			DeclaresMemberOn(archive, "SignalWaitDescriptor", member).Should().BeTrue(
+				because: $"the signalWait key set sends '{member}'");
+		}
+		DeclaresMemberOn(archive, "IntermediateEventNameDescriptor", "name").Should().BeTrue(
+			because: "the signalThrow, messageWait and messageThrow key set sends 'name'");
+		// Read off the DTOs' own [JsonPropertyName]s, not a hand copy: a misspelt name would push the value into the
+		// overflow bag, where it still round-trips to the caller while the typed property stays null.
+		JsonWireNames<DescribedTimerWait>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeTimerWaitInfo"),
+			because: "DescribedTimerWait declares exactly the members the server's DescribeTimerWaitInfo emits");
+		JsonWireNames<DescribedSignalWait>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeSignalWaitInfo"),
+			because: "DescribedSignalWait declares exactly the members the server's DescribeSignalWaitInfo emits");
+		JsonWireNames<DescribedIntermediateEventName>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeIntermediateEventNameInfo"),
+			because: "DescribedIntermediateEventName declares exactly the members the server's name block emits");
+		JsonWireNames<DescribedEventSubProcess>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeEventSubProcessInfo"),
+			because: "DescribedEventSubProcess declares exactly the members the server's DescribeEventSubProcessInfo emits");
+		JsonWireNames<DescribedNestedElement>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeNestedElement"),
+			because: "DescribedNestedElement declares exactly the members the server's DescribeNestedElement emits");
+		JsonWireNames<DescribedNestedFlow>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeNestedFlow"),
+			because: "DescribedNestedFlow declares exactly the members the server's DescribeNestedFlow emits");
+		JsonWireNames<DescribedNestedFlow>().Should().Contain(["kind", "condition", "branchesOnActivityResult", "label"],
+			because: "an inner flow reads back its kind, condition, activity-result flag and label as a top-level flow does");
 	}
 
 	// The [JsonPropertyName] of every property of a describe DTO; the [JsonExtensionData] bag has none.

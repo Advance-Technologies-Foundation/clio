@@ -375,6 +375,19 @@ http.createServer((request, response) => {
       }
       return;
     }
+    // page-smoke (ENG-109327): the page lookup (list-pages, a SysSchema SelectQuery) finds the named page as a form page
+    // built on PageWithTabsFreedomTemplate, since page-smoke refuses a page the environment does not list.
+    if (config.FormPageSchemaName && request.method === "POST"
+      && (url === "/DataService/json/SyncReply/SelectQuery" || url === "/0/DataService/json/SyncReply/SelectQuery")
+      && body.includes('"SysSchema"')) {
+      sendJson(response, 200, { success: true, rows: [{
+        Name: config.FormPageSchemaName,
+        UId: "dddddddd-0000-0000-0000-000000000001",
+        PackageName: "Custom",
+        ParentSchemaName: "PageWithTabsFreedomTemplate"
+      }] });
+      return;
+    }
     if (request.method === "POST" && url === "/ServiceModel/AuthService.svc/Login") {
       sendJson(
         response,
@@ -943,7 +956,7 @@ http.createServer((request, response) => {
       }
       // Issue #1550: the operand-type mismatch (a date, and a GUID on UId, sent as a string literal) and
       // the null 'property' argument of a binary column in $select, captured on a real .NET Framework
-      // stand with HTTP 400 and HTTP 500. The literals CreatedOn, UId and MetaData are the fixture
+      // stand with HTTP 400 and HTTP 500. The literals CreatedOn, UId, MetaData and Data are the fixture
       // filters and select in ODataReadRoutingErrorE2ETests; change them together with that fixture.
       if (url.indexOf("CreatedOn") >= 0 || url.indexOf("UId") >= 0) {
         const operandTypes = url.indexOf("CreatedOn") >= 0
@@ -971,6 +984,25 @@ http.createServer((request, response) => {
               message: "Value cannot be null.\r\nParameter name: property",
               type: "",
               stacktrace: ""
+            }
+          }
+        });
+        return;
+      }
+      // The same select fault as a .NET site words it (APD-20112), captured on 10.3.1314 with HTTP 500 for
+      // $select=Id,Data on SysImage.
+      if (/(,|%2C)Data(&|$)/i.test(url)) {
+        sendJson(response, 500, {
+          error: {
+            code: "",
+            message: "An error has occured.",
+            target: "",
+            details: {},
+            innererror: {
+              message: "Value cannot be null. (Parameter 'property')",
+              type: "",
+              stacktrace: "",
+              innererror: {}
             }
           }
         });
@@ -1044,6 +1076,10 @@ http.createServer((request, response) => {
 /// <param name="ZipPackagesAnswerDelayMilliseconds">
 /// How long the <c>GetZipPackages</c> answer is held back, so a slow download can be observed (its progress heartbeat).
 /// </param>
+/// <param name="FormPageSchemaName">
+/// When set, a DataService <c>SelectQuery</c> on <c>SysSchema</c> answers with this one form page, so page-smoke finds the
+/// page it opens.
+/// </param>
 internal sealed record RuntimeDetectionStubServerConfiguration(
 	bool NetCoreHealthEnabled,
 	bool NetFrameworkHealthEnabled,
@@ -1080,7 +1116,8 @@ internal sealed record RuntimeDetectionStubServerConfiguration(
 	string? ThemePackageName = null,
 	bool ThemePackageLocked = false,
 	string? ZipPackagesAnswerBase64 = null,
-	int ZipPackagesAnswerDelayMilliseconds = 0);
+	int ZipPackagesAnswerDelayMilliseconds = 0,
+	string? FormPageSchemaName = null);
 
 /// <summary>
 /// One request served by <see cref="RuntimeDetectionStubServer"/>, as reported by
