@@ -1031,10 +1031,10 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 
 	private const string ContactListName = "UsrClioE2EContactList";
 
-	// The current user's own layout of the list, as the browser saves it under the list's own key: the two columns the
-	// page had, and one that no page or object declares.
+	// The current user's own layout of the list, in the shape the browser of Creatio 10.2.1119 saved under the list's own
+	// key after a column resize (24 Dec 2026): the two columns the page had, and one that no page or object declares.
 	private const string ContactListDesignSettings =
-		"""{"columns":[{"viewMetadata":{"code":"PDS_Name"},"modelMetadata":{"path":"Name"}},{"viewMetadata":{"code":"PDS_CreatedOn"},"modelMetadata":{"path":"CreatedOn"}},{"viewMetadata":{"code":"UsrClioE2EGone"}}]}""";
+		"""{"columns":[{"viewModelMetadata":{"attributeName":"PDS_Id"},"modelMetadata":{"name":"Id","path":"Id"}},{"viewMetadata":{"code":"PDS_Name","width":344},"modelMetadata":{"type":"default","path":"Name","name":"Name"}},{"viewMetadata":{"code":"PDS_CreatedOn"},"modelMetadata":{"type":"default","path":"CreatedOn","name":"CreatedOn"}},{"viewMetadata":{"code":"UsrClioE2EGone"}}],"sorting":[],"resources":{"localizableStrings":{}}}""";
 
 	// The same layout as earlier versions saved it under the page's key: a diff of the page.
 	private const string SavedContactListLayout =

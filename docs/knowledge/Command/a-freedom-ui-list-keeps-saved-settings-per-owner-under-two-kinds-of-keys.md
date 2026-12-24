@@ -39,6 +39,8 @@ user has type 4 or 5). One owner can have several rows, and two kinds of keys ho
   aggregated one on a backward reference (`[Activity:UsrOrder].Id`) included. An older column's `path`
   builds nothing; its row has an attribute only when the page, or the saved diff's own view model
   (`viewModelConfig.attributes.<Items>.viewModelConfig.attributes.<code>`), declares one.
+- "Restore default settings" in the list's menu deletes the owner's layout. With a folder selected that has its own
+  layout, the same item deletes only that one, so a person can have to do it twice.
 - The browser saves and resets a layout with `POST DataService/json/SyncReply/UserSchemaProfile`
   (`{key, data, sysAdminUnitIds}`, creatio-ui `user-schema-profile.service.ts`); empty `data` deletes the row.
 - A selection window's page gets its object and the row attributes of its primary, display and color columns
@@ -52,9 +54,11 @@ changes. Reading it depends on the site: a netcore stand returns `ObjectData` fr
 Framework stand refused it with `NotSupportedException` (ENG-95229), and DataService does not insert it as text.
 
 **What breaks if you ignore it** — a check of `Schema__<Page>` alone finds nobody on a current site: its test passed
-because it seeded that key itself, and QA found the gap by saving a layout in the browser. A column fix saves, `get-page` shows it, and the people who once sorted that
-list still see the old column, with no error anywhere. A check that trusts an older column's `path` misses people
-who see "Column not found"; one that judges only the page's columns names everybody who added a column. A test that
-seeds a layout through a DataService insert fails; seed and reset it through `UserSchemaProfile`. The rules were
-read from one stand's bundle on 20-21 Dec 2026: if a Creatio release changes them, update this record and
-`SavedListSettingsAnalyzer` together.
+because it seeded that key itself, and QA found the gap by saving a layout in the browser. A column fix saves,
+`get-page` shows it, and the people who once sorted that list still see the old column, with no error anywhere. A
+check that trusts an older column's `path` misses people who see "Column not found"; one that judges only the page's
+columns names everybody who added a column. A test that seeds a layout through a DataService insert fails; seed and
+reset it through `UserSchemaProfile`. The rules were
+read from one stand's bundle on 20-21 Dec 2026. The three list keys (list, folder, selection window), their shape, the
+order between the two kinds of keys and the restore were checked in a browser on 10.2.1119 on 24 Dec 2026. If a
+Creatio release changes them, update this record and `SavedListSettingsAnalyzer` together.

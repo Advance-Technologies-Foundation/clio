@@ -114,13 +114,13 @@ public sealed class SavedListSettingsTests {
 		""";
 
 	// What the browser saves under a list's own key, UsrOrder_ListPage__DataTable: the design settings themselves, with
-	// no diff of the page around them.
+	// no diff of the page around them. The shape is the row Creatio 10.2.1119 saved after a column resize (24 Dec 2026).
 	private static string OwnKeyDesignSettings(params string[] columns) => """
 		{"columns":[
-		  {"modelMetadata":{"name":"Id","path":"Id"}},
-		  {"viewMetadata":{"id":"1","code":"PDS_UsrName","width":240},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
+		  {"viewModelMetadata":{"attributeName":"PDS_Id"},"modelMetadata":{"name":"Id","path":"Id"}},
+		  {"viewMetadata":{"id":"1","code":"PDS_UsrName","caption":"#ResourceString(PDS_UsrName)#","dataValueType":1,"width":344},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
 		""" + string.Join(",", columns) + """
-		],"sorting":[{"direction":"desc","columnCode":"PDS_UsrGoneSort"}]}
+		],"sorting":[{"direction":"desc","columnCode":"PDS_UsrGoneSort"}],"resources":{"localizableStrings":{}}}
 		""";
 
 	private const string ReplacedAmount =
