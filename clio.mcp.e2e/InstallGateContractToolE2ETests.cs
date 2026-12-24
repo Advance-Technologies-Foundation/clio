@@ -80,7 +80,7 @@ public sealed class InstallGateContractToolE2ETests : McpContractFixtureBase {
 		description.Should().MatchRegex(@"(?i)restarts the site for every connected user",
 			because: "the cost the user is asked to accept must be named, not implied");
 		description.Should().MatchRegex(@"(?i)requires cliogate",
-			because: "the library-download warning of restore-workspace must lead the agent to the same offer");
+			because: "the 'requires cliogate' warning of restore-workspace and download-configuration must lead the agent to the same offer");
 		contract.Preconditions.Should().Contain(precondition => precondition.Contains("approved this install"),
 			because: "an agent checking preconditions before the call must meet the user's approval among them");
 	}

@@ -267,6 +267,31 @@ public class SelectQueryHelperTests {
 	}
 
 	[Test]
+	[Description("The match-any builder combines its filters with OR and keeps each filter's own column, comparison and value.")]
+	public void BuildSelectQueryMatchingAny_Should_Emit_Or_Group_With_Each_Filters_Own_Comparison() {
+		// Arrange
+		SelectQueryHelper.SelectQueryFilterDefinition[] filters = [
+			new("Name", "a", SelectQueryHelper.TextDataValueType),
+			new("Code", "b", SelectQueryHelper.TextDataValueType, SelectQueryHelper.StartWithComparisonType)
+		];
+
+		// Act
+		using JsonDocument query = Serialize(SelectQueryHelper.BuildSelectQueryMatchingAny("SysSchema", Columns, filters,
+			rowCount: 5));
+
+		// Assert
+		JsonElement group = query.RootElement.GetProperty("filters");
+		group.GetProperty("logicalOperation").GetInt32().Should().Be(1, because: "a row matches when any filter does");
+		FilterItems(group).Select(filter => (
+				filter.GetProperty("leftExpression").GetProperty("columnPath").GetString(),
+				filter.GetProperty("comparisonType").GetInt32(),
+				filter.GetProperty("rightExpression").GetProperty("parameter").GetProperty("value").GetString()))
+			.Should().Equal([("Name", 3, "a"), ("Code", 9, "b")],
+				because: "equality (3) stays the default, and StartWith is 9 in the server's FilterComparisonType");
+		query.RootElement.GetProperty("rowCount").GetInt32().Should().Be(5, because: "the caller bounds the read");
+	}
+
+	[Test]
 	[Description("The plain builder asks for every row by default and for distinct rows only when the caller says so, so a row cap can count distinct values.")]
 	public void BuildSelectQuery_Should_Emit_IsDistinct_Only_When_Asked() {
 		// Arrange

@@ -956,7 +956,7 @@ http.createServer((request, response) => {
       }
       // Issue #1550: the operand-type mismatch (a date, and a GUID on UId, sent as a string literal) and
       // the null 'property' argument of a binary column in $select, captured on a real .NET Framework
-      // stand with HTTP 400 and HTTP 500. The literals CreatedOn, UId and MetaData are the fixture
+      // stand with HTTP 400 and HTTP 500. The literals CreatedOn, UId, MetaData and Data are the fixture
       // filters and select in ODataReadRoutingErrorE2ETests; change them together with that fixture.
       if (url.indexOf("CreatedOn") >= 0 || url.indexOf("UId") >= 0) {
         const operandTypes = url.indexOf("CreatedOn") >= 0
@@ -984,6 +984,25 @@ http.createServer((request, response) => {
               message: "Value cannot be null.\r\nParameter name: property",
               type: "",
               stacktrace: ""
+            }
+          }
+        });
+        return;
+      }
+      // The same select fault as a .NET site words it (APD-20112), captured on 10.3.1314 with HTTP 500 for
+      // $select=Id,Data on SysImage.
+      if (/(,|%2C)Data(&|$)/i.test(url)) {
+        sendJson(response, 500, {
+          error: {
+            code: "",
+            message: "An error has occured.",
+            target: "",
+            details: {},
+            innererror: {
+              message: "Value cannot be null. (Parameter 'property')",
+              type: "",
+              stacktrace: "",
+              innererror: {}
             }
           }
         });
