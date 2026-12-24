@@ -1,7 +1,7 @@
 # ADR: report the owners whose saved list layout a page save leaves behind
 
 Status: accepted for APD-21135. The platform behaviour behind it is in
-[the knowledge record](../../docs/knowledge/Command/a-freedom-ui-list-keeps-saved-settings-per-owner-under-the-page-key.md).
+[the knowledge record](../../docs/knowledge/Command/a-freedom-ui-list-keeps-saved-settings-per-owner-under-two-kinds-of-keys.md).
 
 ## Context
 
@@ -31,21 +31,35 @@ save, more than 2000 saved rows) says so: in `note` when somebody is named, othe
 declared the old column's row attribute, so the affected people saw no error at all; `broken` alone would have
 named nobody.
 
-**When in doubt, name nobody.** A column with its own path is not judged when the object's columns cannot be read,
-or when its attribute is on another data source. A false name sends the agent to a person who has no problem.
+**Both kinds of keys are read.** The browser saves a layout under the list's own key (`<Page>__<List>`, with a
+suffix for a folder or a selection window) and still applies one that an earlier version saved under the page's key
+(`Schema__<Page>`). The first version read only the page's key and named nobody on a current site; QA found it on
+23 Dec 2026. The browser keeps other settings under `<Page>__` too, such as the filter panel's, so a row counts
+only when its key names a list the page has.
 
-**Cost.** A page nobody saved settings for costs one select. Otherwise get-page runs once before and once after the
-save. One check reads at most 2000 rows.
+**When in doubt, name nobody.** A column with its own path is not judged when the object's columns cannot be read,
+or when its attribute is on another data source. A layout of a selection window is checked for `replaced` only: the
+browser completes that page as the window opens, so the saved page does not tell what is broken there. A false name
+sends the agent to a person who has no problem.
+
+**Cost.** A page nobody saved a layout for costs one select, for all its keys together. Otherwise get-page runs once
+before and once after the save; on a site that does not return `ObjectData` it runs at most once, after the save, to
+match the keys with the page's lists. One check reads at most 2000 rows, and other settings under `<Page>__` count
+toward them.
 
 ## Out of scope
 
-Lookup pages (`Schema__<Template>__<Entity>`) and selection windows with a key of their own (`<Page>__<Grid>`) are
-not read, so a save can leave a layout there behind without clio saying so. Finding them needs a search by key
-prefix and a rule for which page each key belongs to; the rehearsal did not hit either.
+- Which roles a user has. A layout under a list's key, the owner's or a role's, is shown instead of an older one
+  under the page's key, so clio leaves the older one out when any role has one. A user outside that role still sees
+  the older layout and is not named.
+- On a site that does not return `ObjectData`, a row under the page's key can hold settings other than a list
+  layout, so `unchecked-owners` can include somebody who never set up a list.
 
 ## Risk
 
 The rules mirror browser code that has no contract. If a Creatio release changes how saved columns are applied, the
 lists can be wrong while the save stays right. The live E2E
 `PageSyncTool_Should_Name_The_Owner_Whose_Saved_Layout_The_Save_Left_Behind` saves a layout through the browser's
-own endpoint and fails if the stored shape or the select changes; it does not see a change in rendering.
+own endpoint, once under each kind of key, and fails if the select or the site's storage changes. It seeds the keys
+and shapes itself, so it does not see the browser start to save another key or shape, or render one differently:
+check that in a browser on a new Creatio version.

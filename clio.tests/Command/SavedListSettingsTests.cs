@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
+using Clio.Package;
 using FluentAssertions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -14,8 +15,9 @@ namespace Clio.Tests.Command;
 
 /// <summary>
 /// APD-21135: whose saved layout of a list a page write leaves broken ("Column not found") or on the columns it
-/// replaced. The saved-settings shapes are the ones read from <c>SysProfileData</c> on a local Creatio on 20 Dec 2026;
-/// the rules are the ones the same stand's Freedom UI bundle applies. The page is a rehearsal's order list
+/// replaced. The saved-settings shapes are the ones read from <c>SysProfileData</c> on a local Creatio on 20 Dec 2026
+/// (a diff of the page, under the page's key) and the one the browser saves under a list's own key; the rules are the
+/// ones the same stand's Freedom UI bundle applies. The page is a rehearsal's order list
 /// before and after its 0.00 fix, from the Accelerator project's page snapshots.
 /// </summary>
 [TestFixture]
@@ -111,6 +113,25 @@ public sealed class SavedListSettingsTests {
 		]}}}}],"viewModelConfig":{},"modelConfig":{}}}
 		""";
 
+	// What the browser saves under a list's own key, UsrOrder_ListPage__DataTable: the design settings themselves, with
+	// no diff of the page around them.
+	private static string OwnKeyDesignSettings(params string[] columns) => """
+		{"columns":[
+		  {"modelMetadata":{"name":"Id","path":"Id"}},
+		  {"viewMetadata":{"id":"1","code":"PDS_UsrName","width":240},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
+		""" + string.Join(",", columns) + """
+		],"sorting":[{"direction":"desc","columnCode":"PDS_UsrGoneSort"}]}
+		""";
+
+	private const string ReplacedAmount =
+		"""{"viewMetadata":{"id":"2","code":"PDS_UsrAmount"},"modelMetadata":{"type":"default","path":"UsrAmount","name":"UsrAmount"}}""";
+
+	private const string GoneOldPrice =
+		"""{"viewMetadata":{"id":"7","code":"PDS_UsrOldPrice"},"modelMetadata":{"type":"default","path":"UsrOldPrice","name":"UsrOldPrice"}}""";
+
+	private static SavedPageSettingsRow OwnKeyRow(string listKey, params string[] columns) =>
+		new("Supervisor", false, OwnKeyDesignSettings(columns), ListKey: listKey);
+
 	private const string UserAddedCreatedOn =
 		"""{"viewMetadata":{"id":"9","code":"PDS_CreatedOn"},"modelMetadata":{"type":"default","path":"CreatedOn","name":"CreatedOn"}}""";
 
@@ -152,9 +173,11 @@ public sealed class SavedListSettingsTests {
 		report.Note.Should().StartWith(
 			"The people in replaced set up this list their own way before this change (they sorted it, resized it or "
 			+ "picked its columns), so they still see the old columns instead of the new ones. Each of them gets the "
-			+ "current list by opening the list's settings and choosing \"Restore default settings\"; for a role, an "
-			+ "administrator saves the role's default layout again.",
-			because: "this is the text the agent passes on, as the AI Accelerator PR session approved it on 21 Dec 2026");
+			+ "current list by opening the list's settings and choosing \"Restore default settings\", with the folder "
+			+ "selected if they set up the list for one folder; for a role, an administrator saves the role's default "
+			+ "layout again.",
+			because: "this is the text the agent passes on, as the AI Accelerator PR session approved it on 21 Dec 2026, "
+				+ "and a folder's layout is only reset with the folder selected");
 	}
 
 	[Test]
@@ -319,6 +342,122 @@ public sealed class SavedListSettingsTests {
 			.Which.Columns.Should().Equal(["PDS_UsrDiscount", "PDS_UsrAmount"], because: "both rows' columns are merged");
 	}
 
+	[TestCase("DataTable", TestName = "Analyze_ShouldReadALayoutUnderTheListsOwnKey")]
+	[TestCase("DataTable__Folder__7f1c1a52-6a5e-4f0e-8a56-2f1f6c1f0a11",
+		TestName = "Analyze_ShouldReadALayoutSavedForOneFolder")]
+	[Description("QA of APD-21135: the browser saves a layout under <Page>__<List>, with __Folder__<Id> after it for one folder, as the design settings themselves. The replaced and the broken column in it are named just as in a diff of the page, and its sorting is not judged.")]
+	public void Analyze_ShouldReadALayoutUnderAListsOwnKey(string listKey) {
+		// Act
+		SavedListSettingsReport report = Analyze(OwnKeyRow(listKey, ReplacedAmount, GoneOldPrice, UserAddedCreatedOn));
+
+		// Assert
+		report.Should().NotBeNull(because: "the owner still sees the column this save took off the list");
+		report.Replaced.Should().ContainSingle(because: "one owner and one list are affected").Which.Should().BeEquivalentTo(
+			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrAmount"]),
+			because: "the column was on the list before this save, and the owner is named under the list's name on the page");
+		report.Broken.Should().ContainSingle(because: "one owner and one list are affected").Which.Should().BeEquivalentTo(
+			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrOldPrice"]),
+			because: "UsrOldPrice is no longer an object column; CreatedOn still is, and the browser drops a stale sort");
+	}
+
+	[Test]
+	[Description("A layout saved in a selection window is reported only for the columns this save replaced: the browser gives that page its object and some row attributes as the window opens, so the saved page does not tell which columns are broken there.")]
+	public void Analyze_ShouldNotJudgeBroken_ForALayoutOfASelectionWindow() {
+		// Arrange
+		SavedPageSettingsRow underTheListsKey = OwnKeyRow("DataTable__UsrOrder", ReplacedAmount, GoneOldPrice);
+		SavedPageSettingsRow underThePagesKey = new("Manager", false,
+			DesignSettings(ReplacedAmount, GoneOldPrice), IsPageKeyOfSelectionWindow: true);
+
+		// Act
+		SavedListSettingsReport report = Analyze(underTheListsKey, underThePagesKey);
+
+		// Assert
+		report.Broken.Should().BeNull(because: "a guess would send the owner to reset a layout that works");
+		report.Replaced.Should().BeEquivalentTo([
+			new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrAmount"]),
+			new SavedListSettingsOwner("Manager", "user", "DataTable", ["PDS_UsrAmount"])
+		], because: "the column was on the list before this save in the window as well");
+	}
+
+	[TestCase("OldBidsList", TestName = "Analyze_ShouldIgnoreALayoutOfAListThePageDoesNotHave")]
+	[TestCase("DataTable2", TestName = "Analyze_ShouldIgnoreALayoutOfAListWhoseNameOnlyStartsTheSame")]
+	[TestCase("datatable", TestName = "Analyze_ShouldIgnoreALayoutOfAListNamedInAnotherCase")]
+	[Description("A row under <Page>__<something> that is no list of the page names nobody.")]
+	public void Analyze_ShouldIgnoreAKeyThatIsNoListOfThePage(string listKey) {
+		// Act
+		SavedListSettingsReport report = Analyze(OwnKeyRow(listKey, ReplacedAmount, GoneOldPrice));
+
+		// Assert
+		report.Should().BeNull(because: "the page shows no list these settings apply to");
+	}
+
+	[Test]
+	[Description("The browser keeps only ASCII letters, digits and underscores of a list's name in its key, so two lists can share a key and both are named, as the page names them. A key of a list whose name starts with another list's is never read as the other list's selection window.")]
+	public void Analyze_ShouldMatchAListByItsNameInTheKey() {
+		// Arrange
+		string[] lists = ["DataTable", "DataTable__Archive", "Bids-list \u0456", "Bidslist"];
+
+		// Act
+		SavedListSettingsReport report = SavedListSettingsAnalyzer.Analyze(
+			new SavedPageSettingsRead([
+				OwnKeyRow("DataTable__Archive", ReplacedAmount) with { Owner = "Archive owner" },
+				OwnKeyRow("DataTable__Archive__Folder__7f1c1a52", GoneOldPrice) with { Owner = "Archive folder owner" },
+				OwnKeyRow("Bidslist", ReplacedAmount) with { Owner = "Bids owner" }
+			], null), WithLists(PageBefore(), lists), null, WithLists(PageAfter(), lists), _ => OrderColumns);
+
+		// Assert
+		report.Replaced.Select(owner => (owner.Owner, owner.List)).Should().BeEquivalentTo([
+			("Archive owner", "DataTable__Archive"), ("Bids owner", "Bids-list \u0456"), ("Bids owner", "Bidslist")
+		], because: "Bidslist is the key of both lists, and the archive's key is not DataTable's");
+		report.Broken.Select(owner => (owner.Owner, owner.List)).Should().Equal(
+			[("Archive folder owner", "DataTable__Archive")],
+			because: "a folder's layout belongs to the archive as well, and is judged for broken columns");
+	}
+
+	[Test]
+	[Description("The browser shows a layout under the list's own key, the owner's or else a role's, and one from an earlier version under the page's key only without them: an older layout nobody sees any more names nobody.")]
+	public void Analyze_ShouldIgnoreAnOlderLayout_WhenANewerOneIsShownInstead() {
+		// Arrange
+		SavedPageSettingsRow older = new("Supervisor", false, AllEmployeesBeforeTheFix);
+		SavedPageSettingsRow olderRole = older with { Owner = "All employees", IsRole = true };
+		SavedPageSettingsRow own = OwnKeyRow("DataTable", ReplacedAmount);
+		SavedPageSettingsRow currentRole = OwnKeyRow("DataTable") with { Owner = "All employees", IsRole = true };
+
+		// Act
+		SavedListSettingsReport ownNewer = Analyze(older, own);
+		SavedListSettingsReport roleNewer = Analyze(older, olderRole, currentRole);
+		SavedListSettingsReport stillShown = Analyze(older, olderRole, own with { Owner = "Manager" },
+			OwnKeyRow("DataTable__Folder__7f1c1a52") with { IsRole = true });
+
+		// Assert
+		ownNewer.Replaced.Should().ContainSingle(because: "one owner and one list are affected")
+			.Which.Columns.Should().Equal(["PDS_UsrAmount"], because: "only the owner's newer layout is shown");
+		roleNewer.Should().BeNull(because: "the role's current layout is shown to both, and it has no replaced column");
+		stillShown.Replaced.Select(owner => (owner.Owner, string.Join(",", owner.Columns))).Should().Equal([
+			("Supervisor", "PDS_UsrDiscount"), ("All employees", "PDS_UsrDiscount"), ("Manager", "PDS_UsrAmount")
+		], because: "another user's layout and a folder's do not replace an older general one");
+	}
+
+	[TestCase("""{"columns":[],"columns":[]}""", TestName = "Analyze_ShouldCheckTheOthers_WhenARowRepeatsAProperty")]
+	[TestCase("""{"columns":[{"viewMetadata":{"code":"\ud800"}}]}""",
+		TestName = "Analyze_ShouldCheckTheOthers_WhenARowHasABrokenSurrogatePair")]
+	[Description("Data the parser accepts but cannot read back leaves out only its own row, under either key: the other owners are still named.")]
+	public void Analyze_ShouldCheckTheOtherOwners_WhenOneRowCannotBeRead(string designSettings) {
+		// Arrange
+		string diff = $$$$"""{"schema":{"viewConfigDiff":[{"name":"DataTable","values":{"_designOptions":{"designSettings":{{{{designSettings}}}}}}}]}}""";
+
+		// Act
+		SavedListSettingsReport report = Analyze(
+			new SavedPageSettingsRow("Unreadable", false, designSettings, ListKey: "DataTable"),
+			new SavedPageSettingsRow("Unreadable", false, diff),
+			OwnKeyRow("DataTable", ReplacedAmount));
+
+		// Assert
+		report.Replaced.Should().ContainSingle(because: "one person's row must not turn the check off for everybody")
+			.Which.Owner.Should().Be("Supervisor", because: "this layout keeps the replaced column");
+		report.Broken.Should().BeNull(because: "nothing was read from the other rows");
+	}
+
 	[Test]
 	[Description("Saved layouts that match the page, unreadable rows and a list that is gone from the page give no report.")]
 	public void Analyze_ShouldReportNothing_WhenNoSavedLayoutIsBrokenOrReplaced() {
@@ -333,7 +472,12 @@ public sealed class SavedListSettingsTests {
 			new SavedPageSettingsRow("Manager", false, goneList),
 			new SavedPageSettingsRow("Broken", false, "not json"),
 			new SavedPageSettingsRow("Shapeless", false, """{"schema":{"viewModelConfig":"x","viewConfigDiff":[{"name":"DataTable","values":{"_designOptions":5}}]}}"""),
-			new SavedPageSettingsRow("Empty", false, null));
+			new SavedPageSettingsRow("Empty", false, null),
+			OwnKeyRow("DataTable", UserAddedCreatedOn),
+			new SavedPageSettingsRow("Broken", false, "not json", ListKey: "DataTable"),
+			new SavedPageSettingsRow("Shapeless", false, """{"columns":{"viewMetadata":5}}""", ListKey: "DataTable"),
+			new SavedPageSettingsRow("Array", false, "[]", ListKey: "DataTable"),
+			new SavedPageSettingsRow("Empty", false, null, ListKey: "DataTable"));
 
 		// Assert
 		report.Should().BeNull(because: "a report that names nobody would be noise on every page write");
@@ -401,12 +545,18 @@ public sealed class SavedListSettingsTests {
 		SavedListSettingsReport uncheckedReport = SavedListSettingsAnalyzer.Analyze(uncheckedOwner, null, null, null, _ => null);
 		SavedListSettingsOutcome nobodyOutcome = SavedListSettingsProbe.After(
 			SavedListSettingsProbe.Before(() => nobody, PageBefore), PageAfter, _ => OrderColumns);
+		SavedListSettingsOutcome noRowsOutcome = SavedListSettingsProbe.After(
+			SavedListSettingsProbe.Before(() => new SavedPageSettingsRead([], null, IsTruncated: true), PageBefore),
+			PageAfter, _ => OrderColumns);
 
 		// Assert
 		replacedReport.Note.Should().Contain(SavedListSettingsAnalyzer.TruncatedNote,
 			because: "other affected people may be among the rows that were not read");
 		uncheckedReport.Note.Should().EndWith(SavedListSettingsAnalyzer.TruncatedNote,
 			because: "the unchecked owners are not all the owners either");
+		noRowsOutcome.Report.Should().BeNull(because: "no row read holds a layout of this page");
+		noRowsOutcome.Warning.Should().Be(nobodyOutcome.Warning,
+			because: "this page's layouts can be among the rows that were not read");
 		nobodyOutcome.Report.Should().BeNull(because: "nobody in the rows read is affected");
 		nobodyOutcome.Warning.Should().Be(
 			SavedListSettingsProbe.PartialWarningPrefix + SavedListSettingsAnalyzer.TruncatedNote,
@@ -451,17 +601,45 @@ public sealed class SavedListSettingsTests {
 	}
 
 	[Test]
-	[Description("The reader asks SysProfileData for the page's Schema__ key with ObjectData, and tells roles from users by the owner's unit type.")]
-	public void Read_ShouldSelectThePagesKey_AndTellRolesFromUsers() {
+	[Description("Where the site refuses ObjectData, only the key tells a list's layout from the other settings the browser keeps under <Page>__, such as the filter panel's: a row under a list's own key is named as unchecked only when the page has that list, and nobody else is.")]
+	public void Probe_ShouldNameUncheckedOwnersOfThePagesListsOnly_WhenTheSavedSettingsCannotBeRead() {
+		// Arrange
+		const string refusal = "SelectQuery failed: NotSupportedException";
+		SavedPageSettingsRow pagesKey = new("Supervisor", false, null);
+		SavedPageSettingsRow folderLayout = new("Manager", false, null, ListKey: "DataTable__Folder__7f1c1a52");
+		SavedPageSettingsRow filterState = new("Filter user", false, null, ListKey: "FilterBuilder_State");
+		Func<PageBundleInfo> noPageRead = () => throw new AssertionException("nothing is compared with the page before the save");
+
+		// Act
+		SavedListSettingsOutcome somebody = SavedListSettingsProbe.After(
+			SavedListSettingsProbe.Before(
+				() => new SavedPageSettingsRead([pagesKey, folderLayout, filterState], refusal), noPageRead),
+			PageAfter, _ => OrderColumns);
+		SavedListSettingsOutcome nobody = SavedListSettingsProbe.After(
+			SavedListSettingsProbe.Before(() => new SavedPageSettingsRead([filterState], refusal), noPageRead),
+			PageAfter, _ => OrderColumns);
+
+		// Assert
+		somebody.Report.UncheckedOwners.Should().Equal(["Supervisor", "Manager"],
+			because: "the filter panel's state is no layout, so its owner has nothing to restore");
+		somebody.Report.Note.Should().Contain("with the folder selected if they set up the list for one folder",
+			because: "restoring the general layout would leave the folder's as it is");
+		somebody.Warning.Should().BeNull(because: "the note already says the settings could not be read");
+		nobody.Should().Be(SavedListSettingsOutcome.None, because: "nobody saved a layout, and nothing failed");
+	}
+
+	[Test]
+	[Description("The reader asks SysProfileData for the page's settings with ObjectData, and tells roles from users by the owner's unit type.")]
+	public void Read_ShouldTellRolesFromUsers() {
 		// Arrange
 		(IApplicationClient client, IServiceUrlBuilder urls) = Arrange();
 		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns("""
 				{"success":true,"rows":[
-				 {"SysUserName":"Supervisor","SysUserType":4,"ContactName":"","ObjectData":"{}"},
-				 {"SysUserName":"All employees","SysUserType":6,"ContactName":"","ObjectData":"{}"},
-				 {"SysUserName":"","SysUserType":null,"ContactName":"Old user","ObjectData":null},
-				 {"Id":"6f0f7e52-1c1a-4d3e-9b55-0c1105e00001","SysUserName":"","ContactName":"","ObjectData":"{}"}]}
+				 {"Key":"Schema__UsrOrder_ListPage","SysUserName":"Supervisor","SysUserType":4,"ContactName":"","ObjectData":"{}"},
+				 {"Key":"Schema__UsrOrder_ListPage","SysUserName":"All employees","SysUserType":6,"ContactName":"","ObjectData":"{}"},
+				 {"Key":"Schema__UsrOrder_ListPage","SysUserName":"","SysUserType":null,"ContactName":"Old user","ObjectData":null},
+				 {"Id":"6f0f7e52-1c1a-4d3e-9b55-0c1105e00001","Key":"Schema__UsrOrder_ListPage","SysUserName":"","ContactName":"","ObjectData":"{}"}]}
 				""");
 
 		// Act
@@ -479,8 +657,54 @@ public sealed class SavedListSettingsTests {
 		read.IsTruncated.Should().BeFalse(because: "every row was read");
 		string body = (string)client.ReceivedCalls().Single().GetArguments()[1];
 		body.Should().Contain("\"SysProfileData\"", because: "the saved settings live in SysProfileData")
-			.And.Contain("Schema__UsrOrder_ListPage", because: "Freedom UI keys them by Schema__ and the page name")
-			.And.Contain("\"ObjectData\"", because: "the saved diff is what gets compared");
+			.And.Contain("\"ObjectData\"", because: "the saved layout is what gets compared");
+	}
+
+	[Test]
+	[Description("QA of APD-21135: one select asks for the page's key, its selection-window keys and its lists' own keys. The site may match an underscore with any character and ignore case, so another page's rows that come back are dropped, as are other settings kept under <Page>__, and each row says which kind of key it was saved under.")]
+	public void Read_ShouldReadThePagesKeyAndItsListsOwnKeys() {
+		// Arrange
+		const string noColumns = """{"columns":[]}""";
+		(IApplicationClient client, IServiceUrlBuilder urls) = Arrange();
+		string[] keys = [
+			"Schema__UsrOrder_ListPage", "Schema__UsrOrder_ListPage__UsrOrder", "UsrOrder_ListPage__DataTable",
+			"UsrOrder_ListPage__DataTable__Folder__7f1c1a52", "UsrOrder_ListPage__DataTable__UsrOrder",
+			"USRORDER_LISTPAGE__DataTable",
+			"UsrOrderXListPage__DataTable", "Schema__UsrOrderXListPage__UsrOrder", "UsrOrder_ListPageXYDataTable",
+			"SchemaXYUsrOrder_ListPage"
+		];
+		string rows = string.Join(",", keys.Select((key, index) =>
+				$$"""{"Key":"{{key}}","SysUserName":"User {{index}}","SysUserType":4,"ObjectData":"{\"columns\":[]}"}""")
+			.Append("""{"Key":"UsrOrder_ListPage__FilterBuilder_State","SysUserName":"Filter user","SysUserType":4,"ObjectData":"{\"items\":[]}"}""")
+			.Append("""{"Key":"UsrOrder_ListPage__FilterBuilder_Visible","SysUserName":"Filter user","SysUserType":4,"ObjectData":"true"}"""));
+		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"success\":true,\"rows\":[{rows}]}}");
+
+		// Act
+		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrOrder_ListPage");
+
+		// Assert
+		read.Rows.Should().Equal([
+			new SavedPageSettingsRow("User 0", false, noColumns),
+			new SavedPageSettingsRow("User 1", false, noColumns, IsPageKeyOfSelectionWindow: true),
+			new SavedPageSettingsRow("User 2", false, noColumns, ListKey: "DataTable"),
+			new SavedPageSettingsRow("User 3", false, noColumns, ListKey: "DataTable__Folder__7f1c1a52"),
+			new SavedPageSettingsRow("User 4", false, noColumns, ListKey: "DataTable__UsrOrder"),
+			new SavedPageSettingsRow("User 5", false, noColumns, ListKey: "DataTable")
+		], because: "the other rows belong to another page, to no list, or hold the filter panel's settings");
+		JsonNode query = JsonNode.Parse((string)client.ReceivedCalls().Single().GetArguments()[1])!;
+		query["columns"]!["items"]!.AsObject().Select(column => column.Key).Should().Contain("Key",
+			because: "a row without its key cannot be told from another page's and is dropped");
+		JsonNode filters = query["filters"]!;
+		filters["logicalOperation"]!.GetValue<int>().Should().Be(1, because: "a row has only one of the keys");
+		filters["items"]!.AsObject().Select(item => (
+				item.Value!["comparisonType"]!.GetValue<int>(),
+				item.Value["rightExpression"]!["parameter"]!["value"]!.GetValue<string>()))
+			.Should().Equal([
+				(EqualComparisonType, "Schema__UsrOrder_ListPage"),
+				(SelectQueryHelper.StartWithComparisonType, "Schema__UsrOrder_ListPage__"),
+				(SelectQueryHelper.StartWithComparisonType, "UsrOrder_ListPage__")
+			], because: "the page's own key is exact, and what follows the page name in the other two is not known in advance");
 	}
 
 	[Test]
@@ -493,16 +717,37 @@ public sealed class SavedListSettingsTests {
 			.Returns("""{"success":false,"errorInfo":{"message":"NotSupportedException for https://u:secret@sandbox/0"}}""");
 		client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => !body.Contains("\"ObjectData\"")),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns("""{"success":true,"rows":[{"SysUserName":"Supervisor","SysUserType":4}]}""");
+			.Returns("""
+				{"success":true,"rows":[
+				 {"Key":"Schema__UsrOrder_ListPage","SysUserName":"Supervisor","SysUserType":4},
+				 {"Key":"UsrOrder_ListPage__DataTable","SysUserName":"Manager","SysUserType":4}]}
+				""");
 
 		// Act
 		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read("UsrOrder_ListPage");
 
 		// Assert
-		read.Rows.Should().Equal([new SavedPageSettingsRow("Supervisor", false, null)],
-			because: "the second select, without ObjectData, still names the owner");
+		read.Rows.Should().Equal([
+			new SavedPageSettingsRow("Supervisor", false, null),
+			new SavedPageSettingsRow("Manager", false, null, ListKey: "DataTable")
+		], because: "the second select, without ObjectData, still names the owners under either key");
 		read.ObjectDataFailure.Should().Contain("NotSupportedException", because: "the site's refusal is passed on")
 			.And.NotContain("secret", because: "the refusal goes into the answer's note, so credentials in it are redacted");
+	}
+
+	[TestCase(null)]
+	[TestCase(" ")]
+	[Description("Without a page name there is nothing to look up, and a key that starts with the separator would match other pages' rows.")]
+	public void Read_ShouldAskNothing_WhenThereIsNoPageName(string pageName) {
+		// Arrange
+		(IApplicationClient client, IServiceUrlBuilder urls) = Arrange();
+
+		// Act
+		SavedPageSettingsRead read = new SavedPageSettingsReader(client, urls).Read(pageName);
+
+		// Assert
+		read.Rows.Should().BeEmpty(because: "no page has these settings");
+		client.ReceivedCalls().Should().BeEmpty(because: "the select would return rows of other pages");
 	}
 
 	[TestCase(0, false, TestName = "Read_ShouldReadEveryRow_WhenThePageHasExactlyTheLimit")]
@@ -512,7 +757,7 @@ public sealed class SavedListSettingsTests {
 		// Arrange
 		(IApplicationClient client, IServiceUrlBuilder urls) = Arrange();
 		string rows = string.Join(",", Enumerable.Range(0, SavedPageSettingsReader.MaxRows + rowsPastTheLimit)
-			.Select(index => $"{{\"SysUserName\":\"User {index}\",\"SysUserType\":4}}"));
+			.Select(index => $"{{\"Key\":\"UsrOrder_ListPage__DataTable\",\"SysUserName\":\"User {index}\",\"SysUserType\":4}}"));
 		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns($"{{\"success\":true,\"rows\":[{rows}]}}");
 
@@ -588,6 +833,21 @@ public sealed class SavedListSettingsTests {
 		unreadBefore.Warning.Should().Be(SavedListSettingsProbe.PartialWarningPrefix + NotComparedTimeout,
 			because: "the answer still has to say that whose layout keeps replaced columns was not looked up, and why");
 	}
+
+	// The page with its list repeated under each name.
+	private static PageBundleInfo WithLists(PageBundleInfo page, params string[] names) {
+		JsonArray items = page.ViewConfig[0]!["items"]!.AsArray();
+		JsonNode list = items[0]!;
+		items.Clear();
+		foreach (string name in names) {
+			JsonNode copy = list.DeepClone();
+			copy["name"] = name;
+			items.Add(copy);
+		}
+		return page;
+	}
+
+	private const int EqualComparisonType = 3;
 
 	private static string NotComparedTimeout =>
 		string.Format(SavedListSettingsAnalyzer.NotComparedNoteFormat, "timeout");
