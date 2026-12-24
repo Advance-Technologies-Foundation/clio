@@ -1066,14 +1066,16 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 
 	[Test]
 	[Description("When the call's time limit leaves no room for the save and the read-back, the save is not sent and nothing changes.")]
-	public void Execute_ShouldNotSave_WhenTheCallBudgetIsSpent() {
+	public void Execute_ShouldNotSave_WhenTheTimeLimitLeavesNoRoom() {
 		// Arrange
 		ObjectIs(Info(true));
 
 		// Act
 		int exitCode = _command.Execute(RuleOptions("read", o => {
+			// Between one and two timeouts: the reads before the save always fit, the save and its read-back never do. A
+			// budget of about 1 ms runs out during those reads on a cold start, and an earlier refusal answers instead.
 			o.TimeOut = 25_000;
-			o.CallBudget = TimeSpan.FromMilliseconds(1);
+			o.CallBudget = TimeSpan.FromSeconds(40);
 		}));
 
 		// Assert
