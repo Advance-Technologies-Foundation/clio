@@ -108,7 +108,7 @@ public sealed class InstallGateToolTests {
 		text.Should().Contain("postpone",
 			because: "the user may decline, and the agent must then not install or work around the missing cliogate");
 		text.Should().Contain("requires cliogate",
-			because: "the library-download warning of restore-workspace must also lead the agent to offer the install");
+			because: "the 'requires cliogate' warning of restore-workspace and download-configuration must also lead the agent to offer the install");
 	}
 
 	private sealed class FakeInstallGateCommand : InstallGateCommand {
