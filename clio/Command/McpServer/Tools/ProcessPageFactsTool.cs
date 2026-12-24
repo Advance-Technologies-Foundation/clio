@@ -48,8 +48,10 @@ public sealed class ProcessPageFactsTool(
 		+ "complete the page (with the caption the process designer records) and the page-scoped entity data "
 		+ "sources. Pass these verbatim into the process descriptor's preconfiguredPage.buttons / .dataSources — "
 		+ "they are page FACTS, not choices, and cannot be derived server-side because a page inherits buttons "
-		+ "from its template chain. Choosing WHICH candidates complete the page is still yours. Fails for a "
-		+ "Classic UI page, which completes through its own page-designer buttons instead.")]
+		+ "from its template chain. Choosing WHICH candidates complete the page is still yours. Items of a button "
+		+ "menu are not candidates, because a menu item never completes a process step; 'warnings' names the "
+		+ "ones that look like completing buttons. Fails for a Classic UI page, which completes "
+		+ "through its own page-designer buttons instead.")]
 	public ProcessPageFactsResponse GetProcessPageFacts(
 		[Description("Parameters: schema-name (required), culture (optional, default en-US); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required] ProcessPageFactsArgs args) {
