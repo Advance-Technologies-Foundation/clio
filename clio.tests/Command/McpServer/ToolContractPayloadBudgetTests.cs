@@ -253,6 +253,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// get-sub-agent, one more line with the purpose "Reads Workflows Sub-agents.": measured 18702, 14 over. Paid by
 	// download-configuration-by-environment ("Downloads configuration from an environment." -> "Downloads
 	// configuration."), whose second sentence already names the registered environment. Measured 18682, 6 under.
+	// find-process-page-usages, one more line: measured 18763 with a purpose the cut truncated, 75 over. Paid by its
+	// short first sentence "Finds process steps that open a page." and by three more the cut truncated: update-theme
+	// ("Updates a custom theme."), delete-theme ("Deletes a custom theme.") and list-entity-client-schemas ("Resolves
+	// the page roles of an entity."). Measured 18589, 99 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

@@ -1092,7 +1092,8 @@ public sealed class SchemaSyncTool(
 			// `already-satisfied`/`reconciled`) instead of failing on a spurious "already exists". Classifying is
 			// side-effect-free, so it cannot duplicate a mutation, and a Collision observed on any read fails fast
 			// (it is not a transient fault, so the loop never spins on it).
-			SchemaConvergenceTarget target = BuildConvergenceTarget(op, args, parentSchemaName, extendParent, isLookup);
+			SchemaConvergenceTarget target = BuildConvergenceTarget(op, args, parentSchemaName, extendParent, isLookup)
+				with { RequestedTitleLocalizations = titleLocalizations };
 			SchemaConvergencePlan? currentPlan = null;
 			// Kept across attempts: a retry that re-classifies an applied create as already-satisfied still changed
 			// the OData model on the earlier attempt.
@@ -1107,6 +1108,9 @@ public sealed class SchemaSyncTool(
 					// result (success:false + outcome:collision + collision-info) is built after the loop from the
 					// captured currentPlan by BuildCollisionResult, keeping one contract shape for every collision.
 					return CollisionExitCode;
+				}
+				if (currentPlan.Warning is not null) {
+					logger.WriteWarning(currentPlan.Warning);
 				}
 				return ApplyConvergencePlan(currentPlan, op, args, parentSchemaName, extendParent, operationName, titleLocalizations);
 			}, retryBudget);

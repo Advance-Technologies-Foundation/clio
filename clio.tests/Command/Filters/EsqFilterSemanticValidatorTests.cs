@@ -84,6 +84,48 @@ public sealed class EsqFilterSemanticValidatorTests {
 			because: "the backward link column must exist on the child schema");
 	}
 
+	[TestCase("", TestName = "Column expression without expressionType")]
+	[TestCase("\"expressionType\": \"0\", ", TestName = "Column expression with expressionType written as text")]
+	[Description("A left expression whose expressionType is missing or written as text is still read as a column, so a column that does not resolve is reported.")]
+	public void Validate_Should_Check_A_Column_Whose_ExpressionType_Is_Missing_Or_Text(string expressionType) {
+		// Arrange
+		EsqFilterGroupNode group = Read($$"""
+			{ "filterType": 6, "logicalOperation": 0, "items": {
+				"typo": { "filterType": 2, "comparisonType": 2, "leftExpression": { {{expressionType}}"columnPath": "Nmae" } }
+			} }
+			""");
+
+		// Act
+		EsqFilterFindings findings = CreateValidator().Validate(group, "Account");
+
+		// Assert
+		findings.Errors.Should().ContainSingle(because: "the server's binder reads such an expression as a schema column")
+			.Which.Should().Contain("'Nmae' was not found on schema 'Account'",
+				because: "the column is checked as for any column expression");
+	}
+
+	[TestCase("\"filterType\": 1, \"rightExpression\": { \"parameter\": { \"dataValueType\": 1, \"value\": \"Acme\" } }",
+		TestName = "Compare filter whose value has no expressionType")]
+	[TestCase("\"filterType\": 4, \"rightExpressions\": [{ \"parameter\": { \"dataValueType\": 1, \"value\": \"Acme\" } }]",
+		TestName = "In filter whose value has no expressionType")]
+	[Description("A value written without expressionType is reported neither as a broken shape nor as a broken column, so a stored filter written that way keeps saving.")]
+	public void Validate_Should_Not_Report_A_Right_Expression_Without_ExpressionType(string leafMembers) {
+		// Arrange
+		using JsonDocument document = JsonDocument.Parse($$"""
+			{ "filterType": 6, "logicalOperation": 0, "items": {
+				"value": { {{leafMembers}}, "comparisonType": 3, "leftExpression": { "expressionType": 0, "columnPath": "IsActive" } }
+			} }
+			""");
+
+		// Act
+		EsqFilterRead read = EsqFilterReader.Read(document.RootElement, "filter");
+		EsqFilterFindings findings = CreateValidator().Validate(read.Group!, "Account");
+
+		// Assert
+		read.ShapeErrors.Should().BeEmpty(because: "a required expression only needs to be an object");
+		findings.Errors.Should().BeEmpty(because: "the text is not checked against the boolean column as a value, since the server's binder may read it otherwise");
+	}
+
 	[Test]
 	[Description("Operator/type, macro/type, lookup and boolean value mismatches are reported as errors.")]
 	public void Validate_Should_Report_Values_That_Do_Not_Fit_The_Column() {
@@ -269,7 +311,7 @@ public sealed class EsqFilterSemanticValidatorTests {
 		List<(string Source, int Expected, int Read)> results = corpus.RootElement.EnumerateArray()
 			.Select(entry => {
 				JsonElement filter = entry.GetProperty("filter");
-				EsqFilterGroupNode? group = EsqFilterReader.ReadGroup(filter, "filter");
+				EsqFilterGroupNode? group = EsqFilterReader.Read(filter, "filter").Group;
 				return (entry.GetProperty("source").GetString()!, CountEnabledLeaves(filter), group is null ? -1 : CountLeaves(group));
 			})
 			.ToList();
@@ -289,7 +331,7 @@ public sealed class EsqFilterSemanticValidatorTests {
 		group.Items.Sum(node => node is EsqFilterGroupNode nested ? CountLeaves(nested) : 1);
 
 	private static EsqFilterGroupNode Read(string json) =>
-		EsqFilterReader.ReadGroup(JsonDocument.Parse(json).RootElement, "filter")!;
+		EsqFilterReader.Read(JsonDocument.Parse(json).RootElement, "filter").Group!;
 
 	private static EsqFilterSemanticValidator CreateValidator() => new(CreateProvider());
 

@@ -17,6 +17,7 @@ using NUnit.Framework;
 internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitSchemaCreateOptions> {
 	private const string PackageUId = "bb000000-0000-0000-0000-000000000001";
 	private const string OtherUId = "dd000000-0000-0000-0000-000000000004";
+	private const string UnpackagedUId = "ee000000-0000-0000-0000-000000000005";
 	private const string ServerChecksum = "7a1e0c42";
 
 	private IApplicationClient _applicationClient;
@@ -53,7 +54,7 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 				_calls.Add("byUId");
 				return _byUIdResponse();
 			}
-			if (body.Contains("SysPackage", StringComparison.Ordinal)) {
+			if (JObject.Parse(body)["rootSchemaName"]?.ToString() == "SysPackage") {
 				_calls.Add("package");
 				return $$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""";
 			}
@@ -108,22 +109,62 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 	}
 
 	[Test]
-	[Description("A name that any package, layer or manager type already has is refused, the error names the schema, and no save request is sent.")]
+	[Description("A name that any package, layer or manager type already has is refused, the error names its type, package and UId, and no save request is sent.")]
 	public void TryCreate_ShouldRefuseBeforeSave_WhenNameIsTakenByAnySchema() {
 		// Arrange
-		_nameResponse = () => $$"""{"success": true, "rows": [{"UId": "{{OtherUId}}"}]}""";
-		ClientUnitSchemaCreateOptions options = new() { SchemaName = "UsrHelperModule", PackageName = "Custom" };
+		_nameResponse = () => $$"""{"success": true, "rows": [{"UId": "{{OtherUId}}", "Name": "UsrHelperModule", "ManagerName": "EntitySchemaManager", "ExtendParent": false, "PackageName": "UsrOther"}]}""";
+		ClientUnitSchemaCreateOptions options = new() { SchemaName = "usrhelpermodule", PackageName = "Custom" };
 
 		// Act
 		bool result = _command.TryCreate(options, out ClientUnitSchemaCreateResponse response);
 
 		// Assert
 		result.Should().BeFalse(because: "a schema with this name already exists in the environment");
-		response.Error.Should().Contain("UsrHelperModule", because: "the error must name the schema that blocks the create");
+		response.Error.Should().Contain($"EntitySchemaManager schema 'UsrHelperModule' in package 'UsrOther' (schemaUId={OtherUId})",
+			because: "the error must say which schema blocks the create: its type, stored name, package and UId");
 		_postedUrls.Should().NotContain(url => url.EndsWith("/SaveSchema", StringComparison.Ordinal),
 			because: "a refused name must not reach the save request");
-		_postedBodies.Should().NotContain(body => body.Contains("ManagerName", StringComparison.Ordinal),
+		_postedBodies.Should().NotContain(body => JObject.Parse(body)["filters"] != null && JObject.Parse(body)["filters"].ToString().Contains("ManagerName", StringComparison.Ordinal),
 			because: "the name check covers every manager type, so it must not filter by ManagerName");
+	}
+
+	[Test]
+	[Description("When many layers hold the name, the refusal names the original schema first, lists at most three and counts the rest.")]
+	public void TryCreate_ShouldNameTheOriginalSchemaFirst_WhenManyLayersHoldTheName() {
+		// Arrange
+		string layers = string.Join(", ", new[] { "Alpha", "Beta", "Gamma", "Delta" }.Select(package =>
+			$$"""{"UId": "{{Guid.NewGuid()}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "ExtendParent": true, "PackageName": "{{package}}"}"""));
+		_nameResponse = () => $$"""{"success": true, "rows": [{{layers}}, {"UId": "{{OtherUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "ExtendParent": false, "PackageName": "CrtBase"}]}""";
+		ClientUnitSchemaCreateOptions options = new() { SchemaName = "Contact", PackageName = "Custom" };
+
+		// Act
+		bool result = _command.TryCreate(options, out ClientUnitSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the name is taken");
+		response.Error.Should().StartWith($"Schema 'Contact' already exists in this environment: EntitySchemaManager schema 'Contact' in package 'CrtBase' (schemaUId={OtherUId}); ",
+			because: "the original schema is the one to look for, whatever order the server returns the layers in");
+		response.Error.Should().Contain("'Alpha'").And.Contain("'Beta'", because: "the next layers follow in package order");
+		response.Error.Should().EndWith("; and 2 more.", because: "a long list of layers is counted, not printed");
+	}
+
+	[Test]
+	[Description("Rows without ExtendParent or PackageName still produce the refusal: a row without ExtendParent counts as an original and comes first, and a missing package name does not break the message.")]
+	public void TryCreate_ShouldStillNameTheSchemas_WhenRowsLackExtendParentOrPackageName() {
+		// Arrange
+		_nameResponse = () => $$"""{"success": true, "rows": [{"UId": "{{PackageUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "ExtendParent": true, "PackageName": "Alpha"}, {"UId": "{{UnpackagedUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "ExtendParent": true}, {"UId": "{{OtherUId}}", "Name": "Contact", "ManagerName": "EntitySchemaManager", "PackageName": "Zeta"}]}""";
+		ClientUnitSchemaCreateOptions options = new() { SchemaName = "Contact", PackageName = "Custom" };
+
+		// Act
+		bool result = _command.TryCreate(options, out ClientUnitSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the name is taken even when the rows are incomplete");
+		response.Error.Should().Be(
+			$"Schema 'Contact' already exists in this environment: EntitySchemaManager schema 'Contact' in package 'Zeta' (schemaUId={OtherUId}); "
+			+ $"EntitySchemaManager schema 'Contact' in package '' (schemaUId={UnpackagedUId}); "
+			+ $"EntitySchemaManager schema 'Contact' in package 'Alpha' (schemaUId={PackageUId}).",
+			because: "a row without ExtendParent sorts as an original, and a row without a package name is still listed");
 	}
 
 	[Test]

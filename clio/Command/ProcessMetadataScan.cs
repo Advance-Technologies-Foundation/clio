@@ -14,9 +14,10 @@ namespace Clio.Command;
 /// time, and a caller-supplied matcher decides what each row references.
 /// </summary>
 /// <remarks>
-/// Shared by <c>WebServiceDesigner.FindUsages</c> (Call web service elements) and the Sub-agent callers scan (Call
-/// Creatio.ai elements); only the matcher differs. The walk fails closed: metadata that cannot be parsed is reported
-/// as <see langword="null"/>, so a matcher can count it as a possible reference instead of skipping it.
+/// Shared by <c>WebServiceDesigner.FindUsages</c> (Call web service elements), the Sub-agent callers scan (Call
+/// Creatio.ai elements) and the page usage scan (elements that open a page, in processes and cases); only the matcher
+/// differs. <see cref="TryFindNodes"/> tells metadata that cannot be parsed from metadata without a match, so a matcher
+/// can count the former as a possible reference instead of skipping it.
 /// </remarks>
 internal static class ProcessMetadataScan {
 
@@ -41,33 +42,43 @@ internal static class ProcessMetadataScan {
 	/// <c>Id</c> is added when missing, because the pages are ordered by it.
 	/// </param>
 	/// <param name="matchRow">What one row references; an empty sequence for a row that references nothing.</param>
-	/// <returns>The matches of every row, in page order.</returns>
+	/// <param name="managerName">The schema manager whose schemas are read; business processes by default.</param>
+	/// <param name="startOffset">Rows to skip, for a caller that continues an earlier scan.</param>
+	/// <param name="shouldStop">
+	/// Asked after every page that is not the last one; <see langword="true"/> ends the scan there. The caller knows
+	/// that the scan is partial, because its own answer ended it.
+	/// </param>
+	/// <param name="deadline">The time all pages together may take; a page still being read then fails.</param>
+	/// <returns>The matches of every row read, in page order.</returns>
 	internal static List<T> Scan<T>(IDataServiceRowReader reader, IReadOnlyList<string> columns,
-		Func<JsonObject, IEnumerable<T>> matchRow) {
+		Func<JsonObject, IEnumerable<T>> matchRow, string managerName = ProcessManagerName, int startOffset = 0,
+		Func<bool> shouldStop = null, RequestDeadline deadline = null) {
 		ArgumentNullException.ThrowIfNull(reader);
 		ArgumentNullException.ThrowIfNull(matchRow);
 		List<string> selected = [.. columns];
 		if (!selected.Contains(OrderColumn)) {
 			selected.Insert(0, OrderColumn);
 		}
-		var filter = new Dictionary<string, string> { ["ManagerName"] = ProcessManagerName };
+		var filter = new Dictionary<string, string> { ["ManagerName"] = managerName };
+		RowReadOptions options = deadline is null ? null : new RowReadOptions(Deadline: deadline);
 		var matches = new List<T>();
-		int offset = 0;
+		int offset = startOffset;
 		int pageCount;
 		do {
-			IReadOnlyList<JsonObject> page = reader.Select("SysSchema", selected, filter, PageSize, offset, OrderColumn);
+			IReadOnlyList<JsonObject> page = reader.Select("SysSchema", selected, filter, PageSize, offset, OrderColumn,
+				options);
 			foreach (JsonObject row in page) {
 				matches.AddRange(matchRow(row));
 			}
 			pageCount = page.Count;
 			offset += PageSize;
-		} while (pageCount == PageSize);
+		} while (pageCount == PageSize && shouldStop?.Invoke() != true);
 		return matches;
 	}
 
 	/// <summary>
-	/// Every JSON object in the metadata that <paramref name="isMatch"/> accepts, breadth first. Metadata saved by
-	/// the platform may start with a byte-order mark, which <c>JsonNode.Parse</c> rejects, so it is trimmed.
+	/// Every JSON object in the metadata that <paramref name="isMatch"/> accepts, breadth first, for a caller that treats
+	/// unreadable metadata and metadata without a match alike; <see cref="TryFindNodes"/> tells them apart.
 	/// </summary>
 	/// <param name="metadata">The process metadata text.</param>
 	/// <param name="isMatch">Whether a JSON object is one of the nodes sought.</param>
@@ -76,26 +87,45 @@ internal static class ProcessMetadataScan {
 	/// key). Both callers count either case as a process they cannot rule out.
 	/// </returns>
 	internal static IReadOnlyList<JsonObject> FindNodes(string metadata, Func<JsonObject, bool> isMatch) {
+		TryFindNodes(metadata, isMatch, out IReadOnlyList<JsonObject> nodes);
+		return nodes;
+	}
+
+	/// <summary>
+	/// Every JSON object in the metadata that <paramref name="isMatch"/> accepts, breadth first. Metadata saved by
+	/// the platform may start with a byte-order mark, which <c>JsonNode.Parse</c> rejects, so it is trimmed.
+	/// </summary>
+	/// <param name="metadata">The schema metadata text.</param>
+	/// <param name="isMatch">Whether a JSON object is one of the nodes sought.</param>
+	/// <param name="nodes">The matching nodes; empty when there are none and when the metadata cannot be read.</param>
+	/// <returns>
+	/// <see langword="false"/> when the metadata cannot be read (empty, not JSON, or a duplicate key), so nothing is known
+	/// about it; <see langword="true"/> when all of it was read.
+	/// </returns>
+	internal static bool TryFindNodes(string metadata, Func<JsonObject, bool> isMatch,
+		out IReadOnlyList<JsonObject> nodes) {
 		ArgumentNullException.ThrowIfNull(isMatch);
+		nodes = [];
 		JsonNode root;
 		try {
 			root = JsonNode.Parse((metadata ?? string.Empty).TrimStart('﻿'));
 		} catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) {
-			return [];
+			return false;
 		}
 		try {
 			var found = new List<JsonObject>();
-			var nodes = new List<JsonNode> { root };
-			for (int i = 0; i < nodes.Count; i++) {
-				if (nodes[i] is JsonObject node && isMatch(node)) {
+			var pending = new List<JsonNode> { root };
+			for (int i = 0; i < pending.Count; i++) {
+				if (pending[i] is JsonObject node && isMatch(node)) {
 					found.Add(node);
 				}
-				nodes.AddRange(Children(nodes[i]));
+				pending.AddRange(Children(pending[i]));
 			}
-			return found;
+			nodes = found;
+			return true;
 		} catch (Exception e) when (e is ArgumentException or InvalidOperationException) {
 			// A duplicate key surfaces only when an object is enumerated.
-			return [];
+			return false;
 		}
 	}
 

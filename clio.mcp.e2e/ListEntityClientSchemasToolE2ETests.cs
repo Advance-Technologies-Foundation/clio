@@ -121,5 +121,7 @@ public sealed class ListEntityClientSchemasToolE2ETests : McpContractFixtureBase
 		}
 		typedPages.Any(page => !string.IsNullOrWhiteSpace(page.TypeColumnDisplayValue)).Should().BeTrue(
 			because: "at least one per-type edit page's Type GUID must resolve to a display name through the real MCP server");
+		typedPages.Should().OnlyContain(page => !string.IsNullOrWhiteSpace(page.TypeColumnUId),
+			because: "every per-type edit page names the column its type value belongs to");
 	}
 }
