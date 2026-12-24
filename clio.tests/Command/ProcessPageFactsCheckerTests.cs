@@ -197,6 +197,107 @@ public class ProcessPageFactsCheckerTests {
 			.Which.Should().Contain("PrintButton").And.Contain("not among its completing-button candidates");
 	}
 
+	/// <summary>
+	/// Stubs a page with one button and one menu that holds one item. A button without a name is not reported, so
+	/// <c>null</c> gives a page with the menu only.
+	/// </summary>
+	private void StubPageWithMenu(string buttonName, string menuItemName) {
+		PageGetResponse page = new() {
+			Success = true,
+			Page = new PageMetadataInfo { SchemaName = Page, SchemaType = "web" },
+			Bundle = new PageBundleInfo {
+				ViewConfig = [
+					new JsonObject {
+						["type"] = "crt.Button",
+						["name"] = buttonName,
+						["clicked"] = new JsonObject { ["request"] = "crt.SaveRecordRequest" }
+					},
+					new JsonObject {
+						["type"] = "crt.Button",
+						["name"] = "ActionsButton",
+						["clickMode"] = "menu",
+						["menuItems"] = new JsonArray {
+							new JsonObject {
+								["type"] = "crt.MenuItem",
+								["name"] = menuItemName,
+								["clicked"] = new JsonObject { ["request"] = "crt.SaveRecordRequest" }
+							}
+						}
+					}
+				]
+			}
+		};
+		_pageReader.TryGetPage(Arg.Any<PageGetOptions>(), out Arg.Any<PageGetResponse>())
+			.Returns(call => {
+				call[1] = page;
+				return true;
+			});
+	}
+
+	[Test]
+	[Description("A menu item named as a completing button is warned about with its own reason, and not refused: a process that names it next to a working button completes through that button, and its next edit must not be blocked.")]
+	public void CheckPreconfiguredPages_ShouldWarnThatAMenuItemNeverCompletesTheStep() {
+		// Arrange
+		StubPageWithMenu("SaveButton", "ApproveItem");
+
+		// Act
+		ProcessPageCheckResult result =
+			_checker.CheckPreconfiguredPages(Env, BuildDescriptor(Page, "SaveButton", "ApproveItem"));
+
+		// Assert
+		result.Error.Should().BeNull(because: "the page does carry the name, and the step has a working button");
+		result.Warnings.Should().ContainSingle(because: "only the menu item is a problem")
+			.Which.Should().Contain("'ApproveItem'").And.Contain("is a menu item, not a button")
+			.And.NotContain("finishes the step in its own code",
+				because: "that excuse is for a custom button and does not hold for a menu item");
+	}
+
+	[Test]
+	[Description("A block that names menu items only is refused: no button is left to complete the step, so it would wait forever. The refusal names the page's candidates, or asks for a button when the page has none.")]
+	[TestCase("SaveButton", "candidates: 'SaveButton'")]
+	[TestCase(null, "add a separate button")]
+	public void CheckPreconfiguredPages_ShouldRefuseABlockThatNamesOnlyMenuItems(string pageButton, string remedy) {
+		// Arrange
+		StubPageWithMenu(pageButton, "ApproveItem");
+
+		// Act
+		ProcessPageCheckResult result = _checker.CheckPreconfiguredPages(Env, BuildDescriptor(Page, "ApproveItem"));
+
+		// Assert
+		result.Error.Should().Contain("are all menu items: 'ApproveItem'",
+				because: "the caller has to know which names cannot complete the step")
+			.And.Contain(remedy, because: "the caller has to know what to do instead");
+		result.Warnings.Should().BeEmpty(because: "the refusal already says it");
+	}
+
+	[Test]
+	[Description("The refusal of an unknown name lists what may be named instead, so it must not list menu items.")]
+	public void CheckPreconfiguredPages_ShouldNotOfferMenuItems_WhenItRefusesAnUnknownName() {
+		// Arrange
+		StubPageWithMenu("SaveButton", "ApproveItem");
+
+		// Act
+		ProcessPageCheckResult result = _checker.CheckPreconfiguredPages(Env, BuildDescriptor(Page, "SubmitButton"));
+
+		// Assert
+		result.Error.Should().Contain("SaveButton", because: "that button can be named instead")
+			.And.NotContain("ApproveItem", because: "naming it would only move the caller to a step that never finishes");
+	}
+
+	[Test]
+	[Description("On a page whose only actions are menu items, the refusal of an unknown name says so: 'no buttons at all' would hide the reason and the repair.")]
+	public void CheckPreconfiguredPages_ShouldExplainAMenuOnlyPage_WhenItRefusesAnUnknownName() {
+		// Arrange
+		StubPageWithMenu(null, "ApproveItem");
+
+		// Act
+		ProcessPageCheckResult result = _checker.CheckPreconfiguredPages(Env, BuildDescriptor(Page, "SubmitButton"));
+
+		// Assert
+		result.Error.Should().Contain("menu items only").And.Contain("add a separate button",
+			because: "the page needs a button before the step can use it");
+	}
+
 	[Test]
 	[Description("A candidate produces no warning — without this the warn path could fire on every button and no test would notice.")]
 	public void CheckPreconfiguredPages_ShouldNotWarnAboutACandidate() {

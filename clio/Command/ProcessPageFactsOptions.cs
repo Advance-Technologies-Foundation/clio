@@ -67,8 +67,8 @@ public class ProcessPageFactsCommand : Command<ProcessPageFactsOptions> {
 		TryGetFacts(options, out response, out _, out _);
 
 	/// <summary>
-	/// The same read, additionally handing back EVERY button the page carries — candidates and non-candidates
-	/// alike — and every data-source name it declares, filtered by nothing.
+	/// The same read, additionally handing back EVERY button the page carries — candidates, non-candidates and
+	/// menu items alike — and every data-source name it declares, filtered by nothing.
 	/// </summary>
 	/// <remarks>
 	/// The response reports only the candidates and only the page-scoped entity data sources, which is the right
@@ -146,25 +146,41 @@ public class ProcessPageFactsCommand : Command<ProcessPageFactsOptions> {
 		allDataSourceNames = declaredDataSourceNames;
 		List<ProcessPageButton> candidates =
 			buttons.Where(ProcessPageFactsProjection.IsCompletingCandidate).ToList();
+		List<string> warnings = BuildWarnings(options.SchemaName, candidates.Count,
+			buttons.Where(ProcessPageFactsProjection.IsMenuItemThatLooksCompleting).ToList());
 		response = new ProcessPageFactsResponse {
 			Success = true,
 			SchemaName = page.Page?.SchemaName ?? options.SchemaName,
 			CompletingButtonCandidates = candidates,
 			DataSources = dataSources,
+			Warnings = warnings.Count == 0 ? null : warnings
+		};
+		return true;
+	}
+
+	/// <summary>The caveats about a successful read; empty when there are none.</summary>
+	private static List<string> BuildWarnings(string schemaName, int candidateCount,
+			List<ProcessPageButton> menuItems) {
+		List<string> warnings = [];
+		if (menuItems.Count > 0) {
+			warnings.Add($"Page '{schemaName}' has menu items that look like completing buttons: "
+				+ $"{string.Join(", ", menuItems.Select(item => $"'{item.Caption}'"))}. A menu item never completes "
+				+ "a process step, even where the process designer offers it, so they are not listed as candidates. "
+				+ (candidateCount > 0
+					? "To let the user complete the step with such an action, make it a separate button on the page."
+					: "The page has no completing-button candidate, and an element without a completing button can never finish "
+						+ "at run time: add a separate button for the action to the page first."));
+		} else if (candidateCount == 0) {
 			// An empty candidate list on a page that PASSED the web-page guard is ambiguous — the page may
 			// genuinely have no buttons, or the merged bundle's shape may not be one the projection recognises —
 			// and silence here reads as the first. Said explicitly, because a Pre-configured page element built
 			// with no completing button can never finish at run time.
-			Warnings = candidates.Count > 0
-				? null
-				: new List<string> {
-					$"No completing-button candidates were found on '{options.SchemaName}'. Either the page "
-					+ "genuinely has no buttons, or the merged bundle's shape was not recognised — verify in the "
-					+ "page designer before building a Pre-configured page element on it, because an element "
-					+ "without a completing button can never finish at run time."
-				}
-		};
-		return true;
+			warnings.Add($"No completing-button candidates were found on '{schemaName}'. Either the page "
+				+ "genuinely has no buttons, or the merged bundle's shape was not recognised — verify in the "
+				+ "page designer before building a Pre-configured page element on it, because an element "
+				+ "without a completing button can never finish at run time.");
+		}
+		return warnings;
 	}
 
 	/// <summary>
