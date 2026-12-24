@@ -17,6 +17,11 @@ internal static class SelectQueryHelper
 	internal const int TextDataValueType = 1;
 	internal const int IntDataValueType = 4;
 
+	/// <summary><c>FilterComparisonType.StartWith</c>. The server builds an unescaped <c>LIKE</c> from it, so an
+	/// underscore in the value matches any character and, depending on the database, case is ignored: check the
+	/// returned values again.</summary>
+	internal const int StartWithComparisonType = 9;
+
 	/// <summary>
 	/// The start of the message of the <see cref="InvalidOperationException"/> thrown when the server answers a
 	/// SelectQuery with <c>success: false</c>.
@@ -311,7 +316,32 @@ internal static class SelectQueryHelper
 		int rowsOffset = -1,
 		bool useLocalization = false)
 	{
-		Dictionary<string, object> filterItems = filters
+		return BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(0, BuildComparisonItems(filters)), rowCount,
+			isDistinct, rowsOffset, useLocalization);
+	}
+
+	/// <summary>
+	/// Builds a SelectQuery that returns the rows matching at least one of <paramref name="filters"/>, each with its
+	/// own column and comparison type.
+	/// </summary>
+	/// <remarks>
+	/// Do not use it for the virtual <c>ApplicationSection</c> schema; use <see cref="BuildSelectQueryWithInFilter"/>.
+	/// </remarks>
+	/// <param name="rootSchemaName">Schema to query.</param>
+	/// <param name="columns">Columns to return.</param>
+	/// <param name="filters">Comparison filters combined with OR.</param>
+	/// <param name="rowCount">Maximum number of rows to return.</param>
+	/// <returns>The query, ready for JSON serialization.</returns>
+	internal static object BuildSelectQueryMatchingAny(
+		string rootSchemaName,
+		IReadOnlyList<SelectQueryColumnDefinition> columns,
+		IReadOnlyList<SelectQueryFilterDefinition> filters,
+		int rowCount = 10000) =>
+		BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(1, BuildComparisonItems(filters)), rowCount);
+
+	/// <summary>Builds one comparison filter (<c>filterType: 1</c>) per definition, keyed by its position.</summary>
+	private static Dictionary<string, object> BuildComparisonItems(IReadOnlyList<SelectQueryFilterDefinition> filters) =>
+		filters
 			.Select((filter, index) => new { filter, index })
 			.ToDictionary(
 				item => $"filter{item.index}",
@@ -338,10 +368,6 @@ internal static class SelectQueryHelper
 				},
 				StringComparer.Ordinal);
 
-		return BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(0, filterItems), rowCount, isDistinct, rowsOffset,
-			useLocalization);
-	}
-
 	/// <summary>
 	/// Builds a SelectQuery where all <paramref name="filterValues"/> for <paramref name="filterColumn"/>
 	/// are combined with an OR logical operator, one comparison filter per value, in a single request.
@@ -355,37 +381,10 @@ internal static class SelectQueryHelper
 		string filterColumn,
 		IReadOnlyList<string> filterValues,
 		int dataValueType,
-		int rowCount = 10000)
-	{
-		Dictionary<string, object> filterItems = filterValues
-			.Select((value, index) => new { value, index })
-			.ToDictionary(
-				item => $"filter{item.index}",
-				item => (object)new
-				{
-					filterType = 1,
-					comparisonType = 3,
-					isEnabled = true,
-					trimDateTimeParameterToDate = false,
-					leftExpression = new
-					{
-						expressionType = 0,
-						columnPath = filterColumn
-					},
-					rightExpression = new
-					{
-						expressionType = 2,
-						parameter = new
-						{
-							value = item.value,
-							dataValueType
-						}
-					}
-				},
-				StringComparer.Ordinal);
-
-		return BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(1, filterItems), rowCount);
-	}
+		int rowCount = 10000) =>
+		BuildSelectQueryMatchingAny(rootSchemaName, columns,
+			filterValues.Select(value => new SelectQueryFilterDefinition(filterColumn, value, dataValueType)).ToList(),
+			rowCount);
 
 	/// <summary>
 	/// Builds a SelectQuery with a single IN filter: <paramref name="filterColumn"/> equals any of

@@ -81,10 +81,14 @@ internal static class SavedListSettingsProbe {
 		}
 		SavedPageSettingsRead rows = check.Rows;
 		if (rows?.Rows is not { Count: > 0 }) {
-			return SavedListSettingsOutcome.None;
+			// The rows read can all be other settings while this page's layouts are among the rest.
+			return rows?.IsTruncated == true
+				? new SavedListSettingsOutcome(null, PartialWarningPrefix + SavedListSettingsAnalyzer.TruncatedNote)
+				: SavedListSettingsOutcome.None;
 		}
 		try {
-			if (rows.ObjectDataFailure is not null) {
+			// Where the site refused the saved data, a row under the page's key names its owner without the page.
+			if (rows.ObjectDataFailure is not null && rows.Rows.All(row => row.ListKey is null)) {
 				return new SavedListSettingsOutcome(
 					SavedListSettingsAnalyzer.Analyze(rows, null, null, null, _ => null), null);
 			}
