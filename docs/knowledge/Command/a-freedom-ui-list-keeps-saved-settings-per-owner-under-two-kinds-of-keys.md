@@ -32,7 +32,10 @@ user has type 4 or 5). One owner can have several rows, and two kinds of keys ho
   name with the page's lists, or name people who never set up a list.
 - When both kinds exist for a list, the browser shows the one under the list's key, a role's included: after an
   administrator saves the defaults for everyone, a user's older layout under the page's key stays stored but is not
-  shown. clio leaves such a layout out.
+  shown. A selection window has the same order, `<Page>__<List>__<Object>` before `Schema__<Page>__<Object>`
+  (creatio-ui `lookup-page-data-grid-design-settings-profile-repository.service.ts`). clio leaves such a layout out.
+- .NET can fail on data the browser reads: `JSON.stringify` keeps half of a surrogate pair as `\ud800`, and
+  `System.Text.Json` throws when that string is read. Name the row's owner as unchecked, not as unaffected.
 - The diff is merged after the page's own parts (creatio-ui `schema-parts.service.ts`, `_setParts`), so the saved
   columns win. For newer columns the browser builds the row attribute from `modelMetadata`
   (`_applyDataGridColumns` in the shell bundle, `Resources/Shell`): that is how a column a user added works, an

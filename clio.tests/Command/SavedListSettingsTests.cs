@@ -108,8 +108,8 @@ public sealed class SavedListSettingsTests {
 		{"name":"","schema":{"viewConfigDiff":[{"operation":"merge","name":"DataTable",
 		 "values":{"_designOptions":{"designSettings":{"columns":[
 		   {"modelMetadata":{"name":"Id","path":"Id"}},
-		   {"viewMetadata":{"id":"1","code":"PDS_UsrName"},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
-		""" + string.Join(",", columns) + """
+		   {"viewMetadata":{"id":"1","code":"PDS_UsrName"},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}}
+		""" + string.Concat(columns.Select(column => "," + column)) + """
 		]}}}}],"viewModelConfig":{},"modelConfig":{}}}
 		""";
 
@@ -118,8 +118,8 @@ public sealed class SavedListSettingsTests {
 	private static string OwnKeyDesignSettings(params string[] columns) => """
 		{"columns":[
 		  {"viewModelMetadata":{"attributeName":"PDS_Id"},"modelMetadata":{"name":"Id","path":"Id"}},
-		  {"viewMetadata":{"id":"1","code":"PDS_UsrName","caption":"#ResourceString(PDS_UsrName)#","dataValueType":1,"width":344},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
-		""" + string.Join(",", columns) + """
+		  {"viewMetadata":{"id":"1","code":"PDS_UsrName","caption":"#ResourceString(PDS_UsrName)#","dataValueType":1,"width":344},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}}
+		""" + string.Concat(columns.Select(column => "," + column)) + """
 		],"sorting":[{"direction":"desc","columnCode":"PDS_UsrGoneSort"}],"resources":{"localizableStrings":{}}}
 		""";
 
@@ -366,7 +366,7 @@ public sealed class SavedListSettingsTests {
 		// Arrange
 		SavedPageSettingsRow underTheListsKey = OwnKeyRow("DataTable__UsrOrder", ReplacedAmount, GoneOldPrice);
 		SavedPageSettingsRow underThePagesKey = new("Manager", false,
-			DesignSettings(ReplacedAmount, GoneOldPrice), IsPageKeyOfSelectionWindow: true);
+			DesignSettings(ReplacedAmount, GoneOldPrice), WindowObject: "UsrOrder");
 
 		// Act
 		SavedListSettingsReport report = Analyze(underTheListsKey, underThePagesKey);
@@ -438,28 +438,77 @@ public sealed class SavedListSettingsTests {
 		], because: "another user's layout and a folder's do not replace an older general one");
 	}
 
+	[TestCase(false, TestName = "Analyze_ShouldIgnoreAnOlderWindowLayout_WhenTheOwnersNewerOneIsShown")]
+	[TestCase(true, TestName = "Analyze_ShouldIgnoreAnOlderWindowLayout_WhenARolesNewerOneIsShown")]
+	[Description("Review of clio#2215: in a selection window the browser looks under <Page>__<List>__<Object> first and uses the older Schema__<Page>__<Object> only without it, so the older one names nobody there either.")]
+	public void Analyze_ShouldIgnoreAnOlderWindowLayout_WhenANewerOneIsShownInstead(bool newerIsRoles) {
+		// Arrange
+		SavedPageSettingsRow older = new("Supervisor", false, DesignSettings(ReplacedAmount), WindowObject: "UsrOrder");
+		SavedPageSettingsRow newer = OwnKeyRow("DataTable__UsrOrder") with {
+			Owner = newerIsRoles ? "All employees" : "Supervisor", IsRole = newerIsRoles
+		};
+
+		// Act
+		SavedListSettingsReport superseded = Analyze(older, newer);
+		SavedListSettingsReport stillShown = Analyze(older, newer with { ListKey = "DataTable__Contact" },
+			newer with { ListKey = "DataTable" });
+
+		// Assert
+		superseded.Should().BeNull(because: "the newer layout is shown, and it has no replaced column");
+		stillShown.Replaced.Should().ContainSingle(because: "the owner's older layout of this window is still shown")
+			.Which.Owner.Should().Be("Supervisor",
+				because: "a layout for another object's window or for the page's own list is not used in this window");
+	}
+
+	[TestCase("not json", TestName = "Analyze_ShouldCheckTheOthers_WhenARowIsNoJson")]
 	[TestCase("""{"columns":[],"columns":[]}""", TestName = "Analyze_ShouldCheckTheOthers_WhenARowRepeatsAProperty")]
 	[TestCase("""{"columns":[{"viewMetadata":{"code":"\ud800"}}]}""",
 		TestName = "Analyze_ShouldCheckTheOthers_WhenARowHasABrokenSurrogatePair")]
-	[Description("Data the parser accepts but cannot read back leaves out only its own row, under either key: the other owners are still named.")]
+	[Description("Data that cannot be read leaves out only its own row, under either key: the other owners are still checked, and the row's owner is named as unchecked.")]
 	public void Analyze_ShouldCheckTheOtherOwners_WhenOneRowCannotBeRead(string designSettings) {
 		// Arrange
 		string diff = $$$$"""{"schema":{"viewConfigDiff":[{"name":"DataTable","values":{"_designOptions":{"designSettings":{{{{designSettings}}}}}}}]}}""";
 
 		// Act
 		SavedListSettingsReport report = Analyze(
-			new SavedPageSettingsRow("Unreadable", false, designSettings, ListKey: "DataTable"),
-			new SavedPageSettingsRow("Unreadable", false, diff),
+			new SavedPageSettingsRow("Unreadable list", false, designSettings, ListKey: "DataTable"),
+			new SavedPageSettingsRow("Unreadable page", true, diff),
+			new SavedPageSettingsRow("Unreadable page", true, diff, WindowObject: "UsrOrder"),
 			OwnKeyRow("DataTable", ReplacedAmount));
 
 		// Assert
 		report.Replaced.Should().ContainSingle(because: "one person's row must not turn the check off for everybody")
 			.Which.Owner.Should().Be("Supervisor", because: "this layout keeps the replaced column");
 		report.Broken.Should().BeNull(because: "nothing was read from the other rows");
+		report.UncheckedOwners.Should().Equal(["Unreadable list", "Unreadable page (role)"],
+			because: "clio does not know what these owners see, and each is named once");
+		report.Note.Should().Be($"{SavedListSettingsAnalyzer.ReplacedNote} {SavedListSettingsAnalyzer.UnreadableNote} "
+			+ $"{SavedListSettingsAnalyzer.FixNote} {SavedListSettingsAnalyzer.NobodyChangedNote}",
+			because: "the note says why these owners are unchecked and what they can do");
 	}
 
 	[Test]
-	[Description("Saved layouts that match the page, unreadable rows and a list that is gone from the page give no report.")]
+	[Description("An unreadable row is reported on its own as well, but only when the browser could show a layout from it: not for a key of no list on the page, an older layout every list has a newer one instead of, or a page without lists.")]
+	public void Analyze_ShouldNameTheOwnerOfAnUnreadableRow_OnlyWhenItsLayoutCanBeShown() {
+		// Arrange
+		SavedPageSettingsRow pagesKey = new("Supervisor", false, "not json");
+		SavedPageSettingsRow otherList = pagesKey with { ListKey = "OldBidsList" };
+
+		// Act
+		SavedListSettingsReport shown = Analyze(pagesKey);
+		SavedListSettingsReport notShown = Analyze(pagesKey, otherList, OwnKeyRow("DataTable"));
+		SavedListSettingsReport noLists = SavedListSettingsAnalyzer.Analyze(new SavedPageSettingsRead([pagesKey], null),
+			PageBefore(), null, WithLists(PageAfter(), []), _ => OrderColumns);
+
+		// Assert
+		shown.UncheckedOwners.Should().Equal(["Supervisor"], because: "nobody can tell what this owner sees");
+		shown.Replaced.Should().BeNull(because: "nothing was read");
+		notShown.Should().BeNull(because: "the list shows the owner's newer layout, and the page has no other list");
+		noLists.Should().BeNull(because: "a page without lists shows no saved layout");
+	}
+
+	[Test]
+	[Description("Saved layouts that match the page, rows of another shape or without data and a list that is gone from the page give no report.")]
 	public void Analyze_ShouldReportNothing_WhenNoSavedLayoutIsBrokenOrReplaced() {
 		// Arrange
 		string current = DesignSettings("""{"viewMetadata":{"id":"2","code":"UsrAmountShown"}}""");
@@ -470,11 +519,9 @@ public sealed class SavedListSettingsTests {
 		SavedListSettingsReport report = Analyze(
 			new SavedPageSettingsRow("Supervisor", false, current),
 			new SavedPageSettingsRow("Manager", false, goneList),
-			new SavedPageSettingsRow("Broken", false, "not json"),
 			new SavedPageSettingsRow("Shapeless", false, """{"schema":{"viewModelConfig":"x","viewConfigDiff":[{"name":"DataTable","values":{"_designOptions":5}}]}}"""),
 			new SavedPageSettingsRow("Empty", false, null),
 			OwnKeyRow("DataTable", UserAddedCreatedOn),
-			new SavedPageSettingsRow("Broken", false, "not json", ListKey: "DataTable"),
 			new SavedPageSettingsRow("Shapeless", false, """{"columns":{"viewMetadata":5}}""", ListKey: "DataTable"),
 			new SavedPageSettingsRow("Array", false, "[]", ListKey: "DataTable"),
 			new SavedPageSettingsRow("Empty", false, null, ListKey: "DataTable"));
@@ -686,7 +733,7 @@ public sealed class SavedListSettingsTests {
 		// Assert
 		read.Rows.Should().Equal([
 			new SavedPageSettingsRow("User 0", false, noColumns),
-			new SavedPageSettingsRow("User 1", false, noColumns, IsPageKeyOfSelectionWindow: true),
+			new SavedPageSettingsRow("User 1", false, noColumns, WindowObject: "UsrOrder"),
 			new SavedPageSettingsRow("User 2", false, noColumns, ListKey: "DataTable"),
 			new SavedPageSettingsRow("User 3", false, noColumns, ListKey: "DataTable__Folder__7f1c1a52"),
 			new SavedPageSettingsRow("User 4", false, noColumns, ListKey: "DataTable__UsrOrder"),

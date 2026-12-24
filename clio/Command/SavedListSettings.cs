@@ -89,10 +89,10 @@ public sealed record SavedListSettingsOwner(
 /// <param name="ListKey">For a row under a list's own key, what follows the page name in it (<c>DataTable</c>,
 /// <c>DataTable__Folder__&lt;Id&gt;</c>, <c>DataTable__&lt;Object&gt;</c>), and <paramref name="ObjectData"/> is that
 /// list's design settings; <see langword="null"/> for a row under the page's key, whose data is a diff of the page.</param>
-/// <param name="IsPageKeyOfSelectionWindow">Whether the row is under the page's key for a selection window,
-/// <c>Schema__&lt;Page&gt;__&lt;Object&gt;</c>.</param>
+/// <param name="WindowObject">For a row under the page's key for a selection window,
+/// <c>Schema__&lt;Page&gt;__&lt;Object&gt;</c>, that object; <see langword="null"/> for every other row.</param>
 public sealed record SavedPageSettingsRow(string Owner, bool IsRole, string ObjectData, bool NamesOwner = true,
-	string ListKey = null, bool IsPageKeyOfSelectionWindow = false);
+	string ListKey = null, string WindowObject = null);
 
 /// <summary>The rows saved for a page.</summary>
 /// <param name="Rows">The rows read, at most <see cref="SavedPageSettingsReader.MaxRows"/>.</param>
@@ -176,15 +176,15 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 	private static SavedPageSettingsRow ToSettings(Row row, string pageSchemaName) {
 		string pageKey = KeyPrefix + pageSchemaName;
 		string listKey = After(row.Key, pageSchemaName + KeySeparator);
-		bool isSelectionWindow = After(row.Key, pageKey + KeySeparator) is not null;
-		if (listKey is null && !isSelectionWindow
+		string windowObject = After(row.Key, pageKey + KeySeparator);
+		if (listKey is null && windowObject is null
 			&& !string.Equals(row.Key, pageKey, StringComparison.OrdinalIgnoreCase)) {
 			return null;
 		}
 		if (listKey is not null && row.ObjectData?.Contains("\"columns\"", StringComparison.Ordinal) == false) {
 			return null;
 		}
-		return OwnedBy(row) with { ListKey = listKey, IsPageKeyOfSelectionWindow = isSelectionWindow };
+		return OwnedBy(row) with { ListKey = listKey, WindowObject = windowObject };
 	}
 
 	// The case of a schema name is ignored: a site on MS SQL finds the page under any.
@@ -245,6 +245,10 @@ internal static class SavedListSettingsAnalyzer {
 		"The people in replaced set up this list their own way before this change (they sorted it, resized it or "
 		+ "picked its columns), so they still see the old columns instead of the new ones.";
 
+	internal const string UnreadableNote =
+		"clio could not read the saved settings of the people in unchecked-owners. If this save changed a list's "
+		+ "columns, they may still see the old columns, or \"Column not found\".";
+
 	internal const string FixNote =
 		"Each of them gets the current list by opening the list's settings and choosing \"Restore default "
 		+ "settings\", with the folder selected if they set up the list for one folder; for a role, an administrator "
@@ -298,19 +302,26 @@ internal static class SavedListSettingsAnalyzer {
 			pageBefore is null ? null : PageList.ReadAll(pageBefore), entityColumns);
 		var broken = new List<SavedListSettingsOwner>();
 		var replaced = new List<SavedListSettingsOwner>();
+		var uncheckedOwners = new List<string>();
 		ILookup<string, SavedPageSettingsRow> current = rows.Where(row => row.ListKey is not null)
 			.ToLookup(row => row.ListKey, StringComparer.Ordinal);
 		foreach (SavedPageSettingsRow row in rows) {
-			comparison.Classify(row, ReadLayouts(row, after).Where(layout => !IsSuperseded(row, layout, current)),
-				broken, replaced);
+			if (TryReadLayouts(row, after, out IReadOnlyList<SavedLayout> layouts)) {
+				comparison.Classify(row, layouts.Where(layout => !IsSuperseded(row, layout.ListName, current)),
+					broken, replaced);
+			} else if (MayHoldAShownLayout(row, after, current)) {
+				uncheckedOwners.Add(Describe(row));
+			}
 		}
-		if (broken.Count == 0 && replaced.Count == 0) {
+		if (broken.Count == 0 && replaced.Count == 0 && uncheckedOwners.Count == 0) {
 			return null;
 		}
 		return new SavedListSettingsReport {
 			Broken = broken.Count == 0 ? null : Merge(broken),
 			Replaced = replaced.Count == 0 ? null : Merge(replaced),
-			Note = ComposeNote(broken.Count > 0, replaced.Count > 0, Gaps(read, pageBefore, pageBeforeFailure))
+			UncheckedOwners = uncheckedOwners.Count == 0 ? null : uncheckedOwners.Distinct(StringComparer.Ordinal).ToList(),
+			Note = ComposeNote(broken.Count > 0, replaced.Count > 0, uncheckedOwners.Count > 0,
+				Gaps(read, pageBefore, pageBeforeFailure))
 		};
 	}
 
@@ -344,13 +355,16 @@ internal static class SavedListSettingsAnalyzer {
 		return gaps;
 	}
 
-	private static string ComposeNote(bool anyBroken, bool anyReplaced, IReadOnlyList<string> gaps) {
+	private static string ComposeNote(bool anyBroken, bool anyReplaced, bool anyUnchecked, IReadOnlyList<string> gaps) {
 		var note = new List<string>();
 		if (anyBroken) {
 			note.Add(BrokenNote);
 		}
 		if (anyReplaced) {
 			note.Add(ReplacedNote);
+		}
+		if (anyUnchecked) {
+			note.Add(UnreadableNote);
 		}
 		note.Add(FixNote);
 		note.AddRange(gaps);
@@ -368,30 +382,47 @@ internal static class SavedListSettingsAnalyzer {
 	private static string Describe(SavedPageSettingsRow row) => row.IsRole ? $"{row.Owner} (role)" : row.Owner;
 
 	// The browser shows a layout from a list's own key, the owner's or else a role's, and one from the page's key only
-	// without them. Which roles a user has is not read, so any role's layout counts: when in doubt, name nobody.
-	private static bool IsSuperseded(SavedPageSettingsRow row, SavedLayout layout,
+	// without them; in a selection window both keys end with the window's object. Which roles a user has is not read, so
+	// any role's layout counts: when in doubt, name nobody.
+	private static bool IsSuperseded(SavedPageSettingsRow row, string listName,
+		ILookup<string, SavedPageSettingsRow> current) {
+		if (row.ListKey is not null) {
+			return false;
+		}
+		string listKey = row.WindowObject is null
+			? KeyNameOf(listName)
+			: KeyNameOf(listName) + SavedPageSettingsReader.KeySeparator + row.WindowObject;
+		return current[listKey].Any(newer => newer.IsRole == row.IsRole ? newer.Owner == row.Owner : newer.IsRole);
+	}
+
+	// For a row whose data cannot be read: whether its key alone lets it hold a layout the browser shows on this page.
+	private static bool MayHoldAShownLayout(SavedPageSettingsRow row, IReadOnlyDictionary<string, PageList> lists,
 		ILookup<string, SavedPageSettingsRow> current) =>
-		row.ListKey is null && !layout.IsSelectionWindow && current[KeyNameOf(layout.ListName)].Any(newer =>
-			newer.IsRole == row.IsRole ? newer.Owner == row.Owner : newer.IsRole);
+		row.ListKey is null
+			? lists.Keys.Any(listName => !IsSuperseded(row, listName, current))
+			: ListsUnder(row.ListKey, lists).Count > 0;
 
 	// One owner's unreadable row never costs the others the check. A repeated property and a broken surrogate pair pass
 	// the parser and throw only when they are read.
-	private static IReadOnlyList<SavedLayout> ReadLayouts(SavedPageSettingsRow row,
-		IReadOnlyDictionary<string, PageList> lists) {
+	private static bool TryReadLayouts(SavedPageSettingsRow row, IReadOnlyDictionary<string, PageList> lists,
+		out IReadOnlyList<SavedLayout> layouts) {
 		try {
-			return SavedLayouts(row, lists).ToList();
-		} catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
-			return [];
+			layouts = SavedLayouts(row, lists).ToList();
+			return true;
+		} catch (Exception exception) when (exception is JsonException or ArgumentException
+			or InvalidOperationException) {
+			layouts = [];
+			return false;
 		}
 	}
 
 	/// <summary>The layouts of the page's lists that one row holds.</summary>
 	private static IEnumerable<SavedLayout> SavedLayouts(SavedPageSettingsRow row,
 		IReadOnlyDictionary<string, PageList> lists) {
-		JsonNode data = Parse(row.ObjectData);
+		JsonNode data = string.IsNullOrWhiteSpace(row.ObjectData) ? null : JsonNode.Parse(row.ObjectData);
 		if (row.ListKey is null) {
 			return SavedReferences(Child(data, "schema"), lists)
-				.Select(saved => new SavedLayout(saved.Key, row.IsPageKeyOfSelectionWindow, saved.Value));
+				.Select(saved => new SavedLayout(saved.Key, row.WindowObject is not null, saved.Value));
 		}
 		List<SavedReference> references = DesignSettingsColumns(data);
 		return ListsUnder(row.ListKey, lists)
@@ -460,17 +491,6 @@ internal static class SavedListSettingsAnalyzer {
 			part = new JsonObject { [Text(path[index])] = part };
 		}
 		return (JsonObject)part;
-	}
-
-	private static JsonNode Parse(string objectData) {
-		if (string.IsNullOrWhiteSpace(objectData)) {
-			return null;
-		}
-		try {
-			return JsonNode.Parse(objectData);
-		} catch (JsonException) {
-			return null;
-		}
 	}
 
 	// Both shapes a saved diff of the page has: columns with code and path, and _designOptions.designSettings.

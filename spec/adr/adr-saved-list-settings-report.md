@@ -20,7 +20,8 @@ over an automatic reset on 20 Dec 2026.
 **Contract.** One optional field on update-page and on each sync-pages page result, `saved-list-settings`:
 - `broken`: owners whose saved column has no row attribute any more, so they see "Column not found";
 - `replaced`: owners whose saved column was on the list before the save and is not after it, so they miss the change;
-- `unchecked-owners`: owners with saved settings on a site that does not return `ObjectData`;
+- `unchecked-owners`: owners whose saved settings clio could not read: everybody on a site that does not return
+  `ObjectData`, otherwise the owner of a row whose data cannot be read;
 - `note`: what this means and how a person gets the current list.
 
 The field is absent when it would name nobody. A check that failed or covered only a part (no page before the
@@ -50,8 +51,8 @@ toward them.
 ## Out of scope
 
 - Which roles a user has. A layout under a list's key, the owner's or a role's, is shown instead of an older one
-  under the page's key, so clio leaves the older one out when any role has one. A user outside that role still sees
-  the older layout and is not named.
+  under the page's key, on the page and in a selection window, so clio leaves the older one out when any role has one.
+  A user outside that role still sees the older layout and is not named.
 - On a site that does not return `ObjectData`, a row under the page's key can hold settings other than a list
   layout, so `unchecked-owners` can include somebody who never set up a list.
 
