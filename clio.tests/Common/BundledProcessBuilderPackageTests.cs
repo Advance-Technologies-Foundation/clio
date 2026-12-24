@@ -182,6 +182,18 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.295 carries over 1.6.6.293 is three merged changes. A page change of a Pre-configured page step:
+	/// modify names the branch, the step and the old button when the request removes a button that still chooses a
+	/// branch, and a saved edit gets notices about a lost button signal, a reader of a removed page parameter, a connected
+	/// object the new page does not use and a <c>PressedButtonCode</c> compared with a code no button returns. Activating
+	/// a version next to an active member in a read-only package is a success with a warning, describe reports the name of
+	/// the custom signal a start waits for, and the self-restart check takes such a start by its name. Replaced display
+	/// texts: a changed or cleared value of a process or a case no longer shows the text of the value it replaced. The
+	/// third change moves the end-of-request checks into classes of their own and keeps the behaviour. It is a script
+	/// cut at <c>aa647c25</c> (the compile-marker restamp), whose child <c>4d4221eb</c> stamps
+	/// the descriptor. 1.6.6.294 was stamped before two of the three merges and was not bundled. Describe gains one
+	/// response member and no operation or guard moves, so the two security counts stay. The create, modify and
+	/// modify-as-new-version floor stays at 1.6.6.290.</para>
 	/// <para>What 1.6.6.293 carries over 1.6.6.290 is the build outcome and the formula display text: a failed build
 	/// says in <c>outcome</c> what it left on the site, read from the database after a failed save; and a formula
 	/// mapping stores the formula itself as the value's display text, so a new version of the process does not show
@@ -351,7 +363,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"AA9E5DAEB4EC212E434C84CC9E79A5AA0791268747F3136FA3A63BB2FD45A21A";
+		"29CFB7749067E912FB3CDD1C773A930E463D42B4D0CBA152BB4DD4C8E2C982CE";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -379,7 +391,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.293";
+	private const string ExpectedArchiveVersion = "1.6.6.295";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -403,7 +415,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "94b0db099b563a0eff88dbdac3818726e53e2a2d";
+	private const string ExpectedProducingCommit = "aa647c25f66d18671f49b55f67753cb2a4407759";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -429,7 +441,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797940988000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798105390000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -444,7 +456,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797940988000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798105285000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

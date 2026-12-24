@@ -353,12 +353,13 @@ public sealed class ODataReadRoutingErrorE2ETests {
 		}, invalidQueryEntity: InvalidQueryEntity);
 	}
 
-	[Test]
+	[TestCase("MetaData", TestName = "ODataRead_Should_Recognize_A_Binary_Column_In_Select (.NET Framework wording)")]
+	[TestCase("Data", TestName = "ODataRead_Should_Recognize_A_Binary_Column_In_Select (.NET wording)")]
 	[AllureTag(ODataReadTool.ToolName)]
 	[AllureName("odata-read recognizes a binary column in select")]
-	[AllureDescription("Serves the HTTP 500 body Creatio returns for a $select naming a binary column (a null 'property' argument under innererror), and verifies odata-read reports server-reported-error with the binary-column hint and none of the server's wording.")]
-	[Description("Issue #1550 case 2: a select naming a binary column is reported as server-reported-error with the binary (Edm.Stream) column hint, a correlation-id and no server prose.")]
-	public async Task ODataRead_Should_Recognize_A_Binary_Column_In_Select() {
+	[AllureDescription("Serves the HTTP 500 body Creatio returns for a $select naming a binary column (a null 'property' argument under innererror, in the wording of .NET Framework and of .NET), and verifies odata-read reports server-reported-error with the binary-column hint and none of the server's wording.")]
+	[Description("Issue #1550 case 2 and APD-20112: on either runtime a select naming a binary column is reported as server-reported-error with the binary (Edm.Stream) column hint, a correlation-id and no server prose.")]
+	public async Task ODataRead_Should_Recognize_A_Binary_Column_In_Select(string binaryColumn) {
 		await RunAgainstRoutingErrorStubAsync(async (session, environmentName, _, cancellationToken) => {
 			// Act
 			CallToolResult callResult = await session.CallToolAsync(
@@ -367,7 +368,7 @@ public sealed class ODataReadRoutingErrorE2ETests {
 					["args"] = new Dictionary<string, object?> {
 						["environment-name"] = environmentName,
 						["entity"] = InvalidQueryEntity,
-						["select"] = new[] { "Id", "MetaData" },
+						["select"] = new[] { "Id", binaryColumn },
 						["top"] = 2
 					}
 				},
@@ -378,10 +379,10 @@ public sealed class ODataReadRoutingErrorE2ETests {
 			response.Success.Should().BeFalse(
 				because: "an OData error envelope is a failure, not a page of records");
 			response.ErrorCode.Should().Be("server-reported-error",
-				because: "the headline is the generic 'An error has occurred.', which classifies as a server fault, and the hint must not change that");
+				because: "the headline is the generic 'An error has occurred.' ('occured' on .NET), which classifies as a server fault, and the hint must not change that");
 			response.Error.Should().Contain("binary (Edm.Stream) column",
 				because: "issue #1550: nothing else in this HTTP 500 body tells the caller that a binary column in select is a known cause");
-			response.Error.Should().NotContainAny(["Value cannot be null", "An error has occurred."],
+			response.Error.Should().NotContainAny(["Value cannot be null", "An error has occur"],
 				because: "the matched server sentence itself stays out of the transcript");
 			response.CorrelationId.Should().NotBeNullOrWhiteSpace(
 				because: "the correlation-id is the only bridge from this response to clio's own log lines");

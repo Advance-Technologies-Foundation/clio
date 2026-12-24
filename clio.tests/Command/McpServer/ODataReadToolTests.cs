@@ -2321,6 +2321,12 @@ public sealed class ODataReadToolTests {
 				ODataReadErrorCodes.InvalidQuery,
 				"unknown property 'Foo' on 'SysSchema'")
 			.SetName("Issue 1550 - unknown column in select");
+		yield return new TestCaseData(
+				new ODataReadArgs { EnvironmentName = "dev", Entity = "SysImage", Select = Columns("Id", "Data") },
+				CreatioResponseErrorStructuredDetailTests.NetBinaryColumnSelectBody,
+				ODataReadErrorCodes.ServerReportedError,
+				"binary (Edm.Stream) column")
+			.SetName("APD-20112 - binary column in select on a .NET site");
 	}
 
 	[TestCaseSource(nameof(Issue1550Cases))]

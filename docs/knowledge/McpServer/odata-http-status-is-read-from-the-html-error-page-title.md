@@ -17,7 +17,9 @@ A status-bearing GET *does* exist — `ICreatioApplicationClient.ExecuteGetReque
 retries once after `ReauthExecutor.IsSessionExpiredResponse` recognises an expired session in the
 *body string*, while `ExecuteGetRequestAsync` only passes through `_loginDiagnostics.TrackRequestAsync`
 and has no such retry. Switching the read path to the async overload for the sake of the status would
-silently drop session recovery for every odata-* read.
+silently drop session recovery for every odata-* read. `SiteCall.Get`
+(`IStatusPreservingApplicationClient`) keeps both the status and the session recovery; the odata-* tools do not
+use it yet, `ODataModelFreshnessCheck` does.
 
 So `status-code` on `ODataReadResponse` is not the transport's status. It is the three digits parsed
 out of the IIS/proxy error page's own title — `<title>404 - File or directory not found.</title>`,
@@ -43,15 +45,13 @@ to graft it into its own template.
 **Why it is this way** — `core-rules` documents a legitimate 404 window: after
 `create-entity-schema`/`create-lookup` the entity's OData controller is rebuilt asynchronously
 (~1-2 min). A caller following that rule has to tell that transient 404 from an entity that is
-permanently not exposed over OData, and there is no other place in this process where the status is
-observable. Widening `IApplicationClient` to carry the status is a source-breaking change to a
+permanently not exposed over OData, and the string GET shows the status nowhere else. Widening `IApplicationClient` to carry the status is a source-breaking change to a
 public contract with implementations outside this repository — the same reason `ExecutePutRequest`
-was added as a defaulted member rather than an abstract one — and the async overload that already
-carries it cannot be used until it has the reauth wrapper's parity.
+was added as a defaulted member rather than an abstract one.
 
 **What breaks if you ignore it** — assume the status came from the transport and you will trust it
-where no HTML page was involved: a JSON routing error (`{"Message":...,"MessageDetail":...}`, which
-Creatio serves with HTTP 200) sets no `status-code`, and a caller that branches on
+where no HTML page was involved: a JSON routing error (`{"Message":...,"MessageDetail":...}`, measured as
+HTTP 404 on .NET Framework 10.2.1212, but the string GET does not show that) sets no `status-code`, and a caller that branches on
 `status-code == 404` alone will treat that path as a non-404 and skip the retry the async gap needs.
 The JSON branch carries `CreatioResponseError.UnregisteredEntityHint` in the message instead; both
 branches must be handled. Conversely, deriving a status from anything but the title — the presence

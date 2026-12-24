@@ -3851,6 +3851,10 @@ public sealed class ToolContractGetToolTests {
 			precondition.Contains("cliogate", StringComparison.Ordinal) &&
 			precondition.Contains("install-gate", StringComparison.Ordinal),
 			because: "restore-workspace should tell callers how to satisfy the cliogate prerequisite");
+		restore.Description.Should().Contain("the packages are restored without them",
+			because: "a missing cliogate is a warning on a successful restore, not a failure, and the caller must expect that");
+		restore.Description.Should().Contain("ask the user first",
+			because: "the install that the warning names restarts the site");
 		restore.Description.Should().Contain("workspaceSettings.json",
 			because: "the contract should not imply that restore-workspace downloads every package in the environment");
 		restore.Preconditions.Should().Contain(precondition =>
