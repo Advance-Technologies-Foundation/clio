@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
+using System.Threading.Tasks;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Common;
 using FluentAssertions;
@@ -23,6 +25,42 @@ public sealed class ODataModelFreshnessCheckTests {
 	private const string RunBuildUrl = Site + "ServiceModel/WorkspaceExplorerService.svc/RunODataBuild";
 	private const string ProbeUrl = Site + "odata/UsrVehicle?$select=Id,UsrRating,UsrOwnerId&$top=0";
 
+	/// <summary>
+	/// The page a .NET Framework site (10.2.1212) answered during a real rebuild with HTTP 404 for the entity set the
+	/// model did not have yet, and with HTTP 401 for a read without a session.
+	/// </summary>
+	private const string NetFrameworkErrorPage = """
+		<!DOCTYPE html>
+		<html>
+		<head>
+		    <title>Creatio</title>
+		    <meta name="viewport" content="width=device-width" />
+		    <style>
+		        body {font-family:"Verdana";font-weight:normal;font-size: .7em;color:black;}
+		        p {font-family:"Verdana";font-weight:normal;color:black;margin-top: -5px}
+		        b {font-family:"Verdana";font-weight:bold;color:black;margin-top: -5px}
+		        H1 { font-family:"Verdana";font-weight:normal;font-size:18pt;color:red }
+		        H2 { font-family:"Verdana";font-weight:normal;font-size:14pt;color:maroon }
+		    </style>
+		</head>
+		<body bgcolor="white">
+		    <H1>An error occurred</H1>
+		    <H3>The server encountered an  error and could not complete your request.<hr width=100% size=1 color=black></H3>
+		</body>
+		</html>
+		""";
+
+	/// <summary>
+	/// The other HTTP 404 the same .NET Framework site answered later in that rebuild, the one that made clio report an
+	/// access problem (only the host and the names are changed).
+	/// </summary>
+	private const string NetFrameworkRoutingMiss =
+		"""{"Message":"No HTTP resource was found that matches the request URI 'https://stand.example.local/0/odata/UsrVehicle?$select=Id,UsrRating,UsrOwnerId&$top=0'.","MessageDetail":"No type was found that matches the controller named 'UsrVehicle'."}""";
+
+	/// <summary>The HTTP 500 the same site answered while it loaded the rebuilt model (the stack trace is cut).</summary>
+	private const string NetFrameworkModelLoadFault =
+		"""{"Message":"An error has occurred.","ExceptionMessage":"Collection was modified; enumeration operation may not execute.","ExceptionType":"System.InvalidOperationException","StackTrace":""}""";
+
 	private IApplicationClient _client = null!;
 	private FakeDelay _retryDelay = null!;
 	private FakeClock _clock = null!;
@@ -34,12 +72,7 @@ public sealed class ODataModelFreshnessCheckTests {
 		_client = Substitute.For<IApplicationClient>();
 		_clock = new FakeClock();
 		_retryDelay = new FakeDelay(_clock);
-		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
-		urlBuilder.Build(Arg.Any<string>()).Returns(call => Site + call.Arg<string>());
-		_check = new ODataModelFreshnessCheck(_client, urlBuilder, new JsonConverter(), _retryDelay,
-			Substitute.For<ILogger>(), _clock);
-		// 8.3.4 has no status method: the default here is "unsupported" (an HTML 404 page).
-		StatusAnswers("<html><title>404 - Not Found</title></html>");
+		CreateCheck();
 	}
 
 	[Test]
@@ -223,6 +256,148 @@ public sealed class ODataModelFreshnessCheckTests {
 		_client.Received(1).ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
+	[TestCase(404, NetFrameworkErrorPage, TestName = "New entity - .NET Framework answers 404 with an error page")]
+	[TestCase(404, NetFrameworkRoutingMiss, TestName = "New entity - .NET Framework answers 404 with a JSON routing miss")]
+	[TestCase(404, "", TestName = "New entity - .NET answers 404 with no body")]
+	[TestCase(500, NetFrameworkModelLoadFault, TestName = "Model being loaded - .NET Framework answers 500 without an OData error")]
+	[TestCase(503, "", TestName = "Site restarting - 503 with no body")]
+	[TestCase(200, NetFrameworkRoutingMiss, TestName = "Routing miss behind a success status")]
+	[TestCase(200, "<html><head><title>404 - File or directory not found.</title></head></html>", TestName = "Error page behind a success status")]
+	[Description("APD-20112 QA: while the model is rebuilt it does not have the new entity set, and the site answers 404 with no OData body; that is a stale model, waited for until it answers.")]
+	public void WaitUntilFresh_ShouldWait_WhenTheHttpStatusMeansAStaleModel(int status, string body) {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus())
+			.Returns(new SiteHttpResponse(status, body), new SiteHttpResponse(200, Fresh200));
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Confirmed.Should().BeTrue(because: "the second probe answered a collection");
+		result.Unreachable.Should().BeEmpty(because: "a missing entity set is not a refused read");
+		_retryDelay.Waits.Should().Equal([ODataModelFreshnessCheck.PollInterval],
+			because: "one stale answer is followed by one pause and one more read");
+	}
+
+	[TestCase(NetFrameworkErrorPage, TestName = "Entity stays missing - .NET Framework page")]
+	[TestCase(NetFrameworkRoutingMiss, TestName = "Entity stays missing - .NET Framework routing miss")]
+	[TestCase("", TestName = "Entity stays missing - .NET empty body")]
+	[Description("APD-20112 QA: when the new entity set stays missing (404) for the whole budget, the entity is not confirmed and one more rebuild is requested; it is never reported as an access problem.")]
+	public void WaitUntilFresh_ShouldNotConfirm_WhenTheNewEntityStaysMissing(string body) {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus()).Returns(new SiteHttpResponse(404, body));
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.NotConfirmed.Should().ContainSingle(because: "the model never got the entity set")
+			.Which.Should().Be(Vehicle);
+		result.Unreachable.Should().BeEmpty(because: "the site answered; its model lacks the entity");
+		result.RebuildReRequested.Should().BeTrue(because: "a model that stays stale gets one more rebuild request");
+	}
+
+	[TestCase(401, NetFrameworkErrorPage, TestName = "Refused - .NET Framework answers 401 with the page it uses for 404")]
+	[TestCase(401, "", TestName = "Refused - .NET answers 401 with no body")]
+	[TestCase(403, "", TestName = "Refused - 403 with no body")]
+	[TestCase(403, """{"error":{"code":"","message":"Access is denied."}}""", TestName = "Refused - 403 with an OData error")]
+	[Description("APD-20112 QA: a refused read stays an access problem reported at once, even where its body is the same as the one of a missing entity set.")]
+	public void WaitUntilFresh_ShouldReportUnreachableAtOnce_WhenTheHttpStatusIsARefusal(int status, string body) {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus()).Returns(new SiteHttpResponse(status, body));
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Unreachable.Should().ContainSingle(because: "the site refused the read").Which.Should().Be(Vehicle);
+		result.NotConfirmed.Should().BeEmpty(because: "waiting cannot fix a read the site does not allow");
+		_retryDelay.Waits.Should().BeEmpty(because: "a refused read is reported at once");
+	}
+
+	[TestCase("<html><body>Sign in</body></html>", TestName = "Success status with a sign-in page")]
+	[TestCase("", TestName = "Success status with no body")]
+	[Description("APD-20112: a 200 that carries no OData says nothing about the model, so it is reported as an access problem at once.")]
+	public void WaitUntilFresh_ShouldReportUnreachableAtOnce_WhenASuccessStatusCarriesNoOData(string body) {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus()).Returns(new SiteHttpResponse(200, body));
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Unreachable.Should().ContainSingle(because: "OData did not answer the read")
+			.Which.Should().Be(Vehicle);
+		_retryDelay.Waits.Should().BeEmpty(because: "nothing says that the model is being rebuilt");
+	}
+
+	[Test]
+	[Description("APD-20112: a routing miss says in its body that the entity set has no controller yet, so it is a stale model even for a client that does not report the HTTP status.")]
+	public void WaitUntilFresh_ShouldWait_WhenARoutingMissComesWithoutAStatus() {
+		// Arrange
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NetFrameworkRoutingMiss, Fresh200);
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Confirmed.Should().BeTrue(because: "the second probe answered a collection");
+		result.Unreachable.Should().BeEmpty(because: "the body names a missing entity set, not a refused read");
+	}
+
+	[Test]
+	[Description("APD-20112: the client that keeps the status throws on a timeout instead of answering an empty body; a probe that used its whole timeout is still a slow site during the build.")]
+	public void WaitUntilFresh_ShouldNotConfirm_WhenTheProbeThrowsATimeout() {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus()).Returns(call => {
+			_clock.Advance(TimeSpan.FromMilliseconds(call.ArgAt<int>(3)));
+			throw new AggregateException(new TaskCanceledException("A task was canceled."));
+		});
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.NotConfirmed.Should().ContainSingle(because: "a slow site during the build is a stale model")
+			.Which.Should().Be(Vehicle);
+		result.Unreachable.Should().BeEmpty(because: "a timeout says nothing about access");
+	}
+
+	[Test]
+	[Description("APD-20112: a rejected sign-in is an access problem even when the slow site took the whole timeout to refuse it, so the rejected credentials are not sent again.")]
+	public void WaitUntilFresh_ShouldReportUnreachableAtOnce_WhenASlowSiteRejectsTheSignIn() {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus()).Returns(call => {
+			_clock.Advance(TimeSpan.FromMilliseconds(call.ArgAt<int>(3)));
+			throw new AggregateException(new UnauthorizedAccessException("The user name or password is not correct."));
+		});
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Unreachable.Should().ContainSingle(because: "the site refused the credentials")
+			.Which.Should().Be(Vehicle);
+		_retryDelay.Waits.Should().BeEmpty(because: "another probe would only repeat the rejected sign-in");
+	}
+
+	[Test]
+	[Description("APD-20112: a connection fault the client throws at once is an access problem, not waited for.")]
+	public void WaitUntilFresh_ShouldReportUnreachableAtOnce_WhenTheConnectionFails() {
+		// Arrange
+		ReadProbe(UseClientThatKeepsTheStatus())
+			.Throws(new AggregateException(new HttpRequestException("Connection refused")));
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Unreachable.Should().ContainSingle(because: "the site did not answer the read")
+			.Which.Should().Be(Vehicle);
+		_retryDelay.Waits.Should().BeEmpty(because: "a connection fault is not a rebuild to wait for");
+	}
+
 	[Test]
 	[Description("APD-20112 review #1: a single round probes once, requests one more rebuild when stale, and answers at once without asking the status.")]
 	public void WaitUntilFresh_SingleRound_ShouldProbeOnceAndReRequest_WithoutWaiting() {
@@ -380,6 +555,26 @@ public sealed class ODataModelFreshnessCheckTests {
 		act.Should().Throw<OperationCanceledException>();
 		stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
 	}
+
+	// The production client reports the HTTP status; the plain substitute of SetUp is one that does not.
+	private IStatusPreservingApplicationClient UseClientThatKeepsTheStatus() {
+		_client = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
+		CreateCheck();
+		return (IStatusPreservingApplicationClient)_client;
+	}
+
+	private void CreateCheck() {
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(Arg.Any<string>()).Returns(call => Site + call.Arg<string>());
+		_check = new ODataModelFreshnessCheck(_client, urlBuilder, new JsonConverter(), _retryDelay,
+			Substitute.For<ILogger>(), _clock);
+		// 8.3.4 has no status method: the default here is "unsupported" (an HTML 404 page).
+		StatusAnswers("<html><title>404 - Not Found</title></html>");
+	}
+
+	private static SiteHttpResponse ReadProbe(IStatusPreservingApplicationClient client) =>
+		client.SendKeepingStatus(SiteRequestVerb.Get, ProbeUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>(), Arg.Any<bool>());
 
 	private ODataModelFreshness Poll(params ODataModelExpectation[] expectations) =>
 		_check.WaitUntilFresh(expectations, ODataModelCheckMode.Poll, _ => { }, CancellationToken.None);

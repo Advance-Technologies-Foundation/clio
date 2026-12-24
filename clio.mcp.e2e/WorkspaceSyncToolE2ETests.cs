@@ -191,14 +191,14 @@ public sealed class WorkspaceSyncToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("Drives restore-workspace (a [RequiresPackage(\"cliogate\")] command) through the real clio MCP server against a sandbox where cliogate IS installed, and verifies the environment-scoped package-requirement gate does NOT false-positive: the tool runs to completion instead of refusing. "
-		+ "Residual gap: the 'package absent' refusal branch is NOT covered here because the sandbox arrange step (ArrangeSandboxWorkspaceAsync -> EnsureCliogateInstalledAsync) guarantees cliogate is present, and the invalid-environment tests fail during command resolution BEFORE the gate runs. Asserting a refusal would require a live environment that lacks cliogate, which the current harness cannot provision. The refusal branch is covered at the unit level in clio.tests/Command/McpServer/BaseToolTests.cs.")]
+	[Description("Drives restore-workspace through the real clio MCP server against a sandbox where cliogate IS installed, and verifies that it runs to completion and does not claim that cliogate is missing. "
+		+ "Residual gap: a site WITHOUT cliogate, where the tool restores the packages and warns, is not covered here, because the sandbox arrange step (ArrangeSandboxWorkspaceAsync -> EnsureCliogateInstalledAsync) guarantees cliogate is present. That case is covered at the unit level in clio.tests/Command/RestoreWorkspaceCliogateTests.cs.")]
 	[AllureTag(RestoreToolName)]
-	[AllureName("Restore workspace package-requirement gate does not false-positive when cliogate is installed")]
-	[AllureDescription("Uses the real clio MCP server to restore a previously pushed package into a sandbox where cliogate is installed, proving the environment-scoped [RequiresPackage] gate lets the command through rather than refusing. The 'package absent' refusal branch is documented as a residual harness gap and covered by unit tests.")]
-	public async Task RestoreWorkspace_PackageRequirementGate_Should_Not_Refuse_When_Cliogate_Is_Installed() {
+	[AllureName("Restore workspace does not report cliogate as missing when it is installed")]
+	[AllureDescription("Uses the real clio MCP server to restore a previously pushed package into a sandbox where cliogate is installed, proving that the command neither refuses nor warns about a missing cliogate. A site without cliogate is a documented harness gap, covered by unit tests.")]
+	public async Task RestoreWorkspace_Should_Not_Report_Missing_Cliogate_When_It_Is_Installed() {
 		// Arrange - reuse the package pushed once for the fixture (ENG-92459); this test only exercises the
-		// restore-workspace [RequiresPackage] gate, so the push assertions live in the dedicated push test.
+		// restore-workspace cliogate check, so the push assertions live in the dedicated push test.
 		await using WorkspaceSyncArrangeContext arrangeContext = await ArrangeSharedRestoreWorkspaceAsync();
 		string descriptorPath = FindPackageDescriptorPath(arrangeContext.WorkspacePath, arrangeContext.PackageName);
 		string packageDirectoryPath = Directory.GetParent(descriptorPath)!.FullName;
@@ -210,8 +210,11 @@ public sealed class WorkspaceSyncToolE2ETests : McpContractFixtureBase {
 		// Assert
 		AssertToolCallSucceeded(restoreResult);
 		AssertCommandExitCode(restoreResult, 0,
-			"with cliogate installed the [RequiresPackage] gate must let restore-workspace through instead of refusing");
+			"with cliogate installed restore-workspace has nothing to skip or refuse");
 		AssertGateDidNotRefuse(restoreResult, "cliogate");
+		(restoreResult.Execution.Output ?? []).Should().NotContain(
+			message => (message.Value ?? string.Empty).Contains(InstallGateTool.InstallGateToolName),
+			because: "an install offer on a site that has cliogate would restart it for nothing");
 	}
 
 	private async Task<WorkspaceSyncArrangeContext> ArrangeInvalidEnvironmentAsync(string toolPrefix) {
