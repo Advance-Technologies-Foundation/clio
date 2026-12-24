@@ -25,7 +25,7 @@ public sealed class ClientUnitSchemaCreateToolE2ETests : McpContractFixtureBase 
 	[AllureTag(ClientUnitSchemaCreateTool.ToolName)]
 	[AllureTag(GetClientUnitSchemaTool.ToolName)]
 	[AllureName("create-client-unit-schema reads the new module back by UId and refuses a duplicate name")]
-	[AllureDescription("Creates a disposable client module in the sandbox package, reads it by the returned schemaUId with get-client-unit-schema, and then creates a module with the same name again. The second create returns success=false with an error that names the schema, and the module keeps its UId. The module is deleted afterwards.")]
+	[AllureDescription("Creates a disposable client module in the sandbox package, reads it by the returned schemaUId with get-client-unit-schema, and then creates a module with the same name again. The second create returns success=false with an error that names the type, package and UId of the existing schema, and the module keeps its UId. The module is deleted afterwards.")]
 	public async Task CreateClientUnitSchema_Should_ReadBackByUId_AndRefuseDuplicateName() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
@@ -58,7 +58,9 @@ public sealed class ClientUnitSchemaCreateToolE2ETests : McpContractFixtureBase 
 			read.Success.Should().BeTrue(because: $"the module is readable by the UId create returned. Error: {read.Error}");
 			read.SchemaUId.Should().Be(created.SchemaUId, because: "the read-back module is the one create saved");
 			duplicate.Success.Should().BeFalse(because: "a second create with the same name is refused");
-			duplicate.Error.Should().Contain(schemaName, because: "the refusal names the schema that already exists");
+			duplicate.Error.Should().Contain($"ClientUnitSchemaManager schema '{schemaName}' in package '{packageName}'",
+				because: "the refusal names the type, name and package of the schema that already exists");
+			duplicate.Error.Should().Contain(created.SchemaUId, because: "the refusal names the UId of the schema that already exists");
 		} finally {
 			using CancellationTokenSource cleanupCts = new(TimeSpan.FromMinutes(2));
 			await ClioCliCommandRunner.RunAsync(
