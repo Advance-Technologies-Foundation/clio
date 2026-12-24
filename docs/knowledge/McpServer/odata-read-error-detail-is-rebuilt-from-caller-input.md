@@ -6,8 +6,8 @@ applies-to:
   - clio/Common/CreatioResponseError.cs
   - clio/Common/CreatioResponseError.StructuredDetail.cs
   - clio/Command/McpServer/Tools/ODataFileContract.cs
-ticket: GH-1407, GH-1550, ENG-107610
-date: 2026-09-30
+ticket: GH-1407, GH-1550, ENG-107610, APD-20112
+date: 2026-12-24
 ---
 
 **What is true** — issue #1407 was reported against a build whose `odata-read` still surfaced
@@ -25,7 +25,10 @@ built locally from these parts, and nothing else leaves `CreatioResponseError`:
   matching `^[A-Za-z0-9_.:-]{1,64}\z`, and the identifiers captured by four measured Creatio wordings -
   the unknown property and its entity, the column path and schema, the two `Edm.*` operand types and
   the operator of a mistyped comparison, and the null `property` argument that a binary column in
-  `select` produces. Each capture accepts only bounded ASCII identifiers; a message that matches no
+  `select` produces. The runtime words that last one: `Value cannot be null.\r\nParameter name: property`
+  on .NET Framework, `Value cannot be null. (Parameter 'property')` on .NET (measured on 10.3.1314,
+  APD-20112), so a pattern taken from one runtime misses the other. Each capture accepts only bounded
+  ASCII identifiers; a message that matches no
   pattern contributes nothing, so free-form wording, markup or an appended instruction yields no text
   at all. The foreign-key wordings are NOT read facts: the write tools use a separate extractor
   (`odata-write-fk-hint-is-a-separate-extractor-appended-after-redact.md`), and an FK body gives
