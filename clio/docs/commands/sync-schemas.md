@@ -93,9 +93,10 @@ from its stored result reads what that result left not confirmed or unreachable.
   one more `RunODataBuild` when the model is still stale, and answers at once: the read and the request
   together take at most 20 s.
 
-A read the site refuses (401/403), answers at once with no body or answers with something that is not
-OData is reported in `unreachable` at once: that is an access or connection problem, not a stale
-model. A read that used its whole timeout counts as stale (a slow site during the build). A
+An OData error, a 404 or a 5xx counts as stale: while the model is rebuilt it does not have the new
+column or entity yet. So does a read that used its whole timeout (a slow site during the build). A read
+the site refuses (401/403, a rejected sign-in), a connection fault or any other answer that is not OData
+is reported in `unreachable` at once: that is an access or connection problem, not a stale model. A
 same-name type or reference change cannot be confirmed by a read (the old model selects the column
 too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
 required-flag change does not alter the OData model and is not checked.
