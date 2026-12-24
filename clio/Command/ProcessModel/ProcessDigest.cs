@@ -414,7 +414,14 @@ internal static class ProcessDigest {
 		return entry;
 	}
 
+	// A start that waits for a custom signal has a name and no object or record change.
 	private static JsonObject SignalEntry(DescribedElement element) {
+		if (!string.IsNullOrEmpty(element.Signal.Name)) {
+			return new JsonObject {
+				["element"] = element.Name,
+				["name"] = element.Signal.Name
+			};
+		}
 		JsonObject entry = new() {
 			["element"] = element.Name,
 			["entity"] = element.Signal.Entity,
