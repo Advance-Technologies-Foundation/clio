@@ -60,7 +60,15 @@ public sealed record EntitySchemaPropertiesInfo(
 	[property: JsonPropertyName("use-deny-record-rights")] bool? UseDenyRecordRights,
 	[property: JsonPropertyName("use-live-editing")] bool? UseLiveEditing,
 	[property: JsonPropertyName("columns")] IReadOnlyList<EntitySchemaPropertyColumnInfo>? Columns = null,
-	[property: JsonPropertyName("primary-color-column-name")] string? PrimaryColorColumnName = null);
+	[property: JsonPropertyName("primary-color-column-name")] string? PrimaryColorColumnName = null) {
+	/// <summary>
+	/// The package layer's own title in every culture the site stores, keyed by culture name (case-insensitive);
+	/// <see langword="null"/> in merged mode, where only one culture is read. Not serialized: it lets a
+	/// <c>sync-schemas</c> create tell a rename from a replay (APD-21115).
+	/// </summary>
+	[JsonIgnore]
+	public IReadOnlyDictionary<string, string>? TitleLocalizations { get; init; }
+}
 
 /// <summary>
 /// Represents a structured snapshot of remote entity schema column properties.
