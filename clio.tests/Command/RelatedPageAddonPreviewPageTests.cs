@@ -512,6 +512,30 @@ public sealed class RelatedPageAddonPreviewPageTests {
 		rows[1]!.AsObject().ContainsKey("FutureKey").Should().BeTrue(because: "the typed row already existed");
 	}
 
+	[Test]
+	[Description("Create uses each existing row once: two rows of the same audience, type and default flag give their unknown keys to two different new rows.")]
+	public void Create_ShouldUseEachExistingRowOnce_WhenTwoRowsShareAPlace() {
+		// Arrange
+		_storedMetadata = $$"""
+			{"Pages":[
+				{"PageSchemaUId":"{{PageUId}}","IsDefault":false,"Actions":{"Add":true},"FirstKey":1},
+				{"PageSchemaUId":"{{PageUId}}","IsDefault":false,"Actions":{"Add":false},"SecondKey":2}
+			]}
+			""";
+		RelatedPageSpec otherRow = DefaultPage() with { IsDefault = false };
+
+		// Act
+		_service.Create(Request(null, DefaultPage(), otherRow with { IsAdd = true }, otherRow));
+
+		// Assert
+		JsonArray rows = Stored["Pages"]!.AsArray();
+		string[][] unknownKeys = rows.Select(row => row!.AsObject().Select(pair => pair.Key)
+			.Where(key => key is "FirstKey" or "SecondKey").ToArray()).ToArray();
+		unknownKeys.Should().BeEquivalentTo(new[] { Array.Empty<string>(), ["FirstKey"], ["SecondKey"] },
+			options => options.WithStrictOrdering(),
+			because: "a row that is used twice would copy a key to a second row and lose the key of the other one");
+	}
+
 	private static string DropPreviewKey(string metadata) {
 		JsonObject root = JsonNode.Parse(metadata)!.AsObject();
 		root.Remove(PreviewKey);
