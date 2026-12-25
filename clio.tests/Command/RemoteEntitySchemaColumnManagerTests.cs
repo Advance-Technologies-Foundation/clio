@@ -152,6 +152,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 					callInfo.ArgAt<string>(2),
 					callInfo.ArgAt<RemoteCommandOptions>(3),
 					callInfo.ArgAt<string?>(4)));
+		MissingReferenceSchemaExplainer missingReferenceExplainer = new(_designerClient, _dependencyResolver);
 		_manager = new RemoteEntitySchemaColumnManager(
 			_packageListProvider,
 			new EntitySchemaColumnResolvers(
@@ -159,9 +160,10 @@ internal class RemoteEntitySchemaColumnManagerTests
 				_lookupDefaultDisplayValueResolver,
 				_captionCultureResolver,
 				new CultureAvailabilityGuard(_cultureCatalog, _logger),
-				new InheritedLookupOverride(_designerClient, Substitute.For<IRetryDelay>()),
+				new InheritedLookupOverride(_designerClient, Substitute.For<IRetryDelay>(), missingReferenceExplainer),
 				new ReplacingLayerPermissionSwitches(_findEntitySchemaCommand, _runtimeEntitySchemaReader,
-					Substitute.For<IRetryDelay>())),
+					Substitute.For<IRetryDelay>()),
+				missingReferenceExplainer),
 			_designerClient,
 			_runtimeEntitySchemaReader,
 			_dependencyResolver,
@@ -4996,6 +4998,59 @@ internal class RemoteEntitySchemaColumnManagerTests
 				Arg.Any<Clio.Command.RemoteCommandOptions>())
 			.Returns(_ => MakeResponse());
 	}
+
+	[TestCase("add", "UsrOrder")]
+	[TestCase("modify", "UsrOwner")]
+	[Description("Adding or changing a lookup column names the package that holds the missing reference schema.")]
+	public void ModifyColumn_ShouldNameMissingDependency_WhenReferenceSchemaIsInAnotherPackage(string action,
+		string columnName) {
+		// Arrange
+		SetupSchemaWithLookupColumn();
+		_dependencyResolver.Resolve("Order", PackageUId, "UsrPkg")
+			.Returns(new EntitySchemaDependencyResolution(["CrtOrder"], 0, true, true));
+
+		// Act
+		Action act = () => _manager.ModifyColumn(CreateLookupOptions(action, columnName));
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(because: "the reference schema is not available to the package")
+			.WithMessage($"Reference schema 'Order' was not found for lookup column '{columnName}'.*package 'CrtOrder'*"
+				+ "add-package-dependency --package-name UsrPkg --dependencies CrtOrder",
+				because: "the error must name the missing dependency and the command that adds it");
+		_savedSchema.Should().BeNull(because: "the refusal must precede SaveSchema");
+	}
+
+	[TestCase("add", "UsrOrder")]
+	[TestCase("modify", "UsrOwner")]
+	[Description("Adding or changing a lookup column keeps the bare message when no package holds the reference schema.")]
+	public void ModifyColumn_ShouldKeepBareMessage_WhenReferenceSchemaDoesNotExist(string action, string columnName) {
+		// Arrange
+		SetupSchemaWithLookupColumn();
+
+		// Act
+		Action act = () => _manager.ModifyColumn(CreateLookupOptions(action, columnName));
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(because: "the reference schema does not exist")
+			.WithMessage($"Reference schema 'Order' was not found for lookup column '{columnName}'.",
+				because: "no dependency can supply a schema that no package holds");
+	}
+
+	private void SetupSchemaWithLookupColumn() {
+		_loadedSchema = CreateSchema(columns: [
+			CreateGuidColumn("Id", IdColumnUId),
+			new EntitySchemaColumnDto {
+				UId = Guid.NewGuid(), Name = "UsrOwner", DataValueType = 10,
+				ReferenceSchema = new EntityDesignSchemaDto { UId = Guid.NewGuid(), Name = "Contact" }
+			}
+		], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+	}
+
+	private static ModifyEntitySchemaColumnOptions CreateLookupOptions(string action, string columnName) => new() {
+		Package = "UsrPkg", SchemaName = "UsrVehicle", Action = action, ColumnName = columnName,
+		Type = "Lookup", Title = "Order", ReferenceSchemaName = "Order"
+	};
 
 	[Test]
 	[Description("Names the ranked candidate packages and the exact add-package-dependency call in the authoritative error when the designer answers with markup, so the fix reaches an MCP agent through the error itself and not only through a log warning (issue #722).")]

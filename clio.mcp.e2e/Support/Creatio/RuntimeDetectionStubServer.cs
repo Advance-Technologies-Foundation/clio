@@ -466,6 +466,33 @@ http.createServer((request, response) => {
       }, config.ZipPackagesAnswerDelayMilliseconds || 0);
       return;
     }
+    if (config.DesignerWithoutReferenceSchemas && request.method === "POST"
+      && url.includes("/ServiceModel/EntitySchemaDesignerService.svc/")) {
+      // Issue #2061: a designer that opens and creates schemas but lists no reference schema for the package.
+      if (url.endsWith("/GetAvailableReferenceSchemas")) {
+        sendJson(response, 200, { success: true, items: [] });
+        return;
+      }
+      if (url.endsWith("/CheckUniqueSchemaName")) {
+        sendJson(response, 200, { success: true, value: true });
+        return;
+      }
+      if (url.endsWith("/GetAvailableParentSchemas")) {
+        sendJson(response, 200, { success: true, items: [
+          { uId: "cccccccc-0000-0000-0000-000000000002", name: "BaseEntity", caption: "Base object" }
+        ] });
+        return;
+      }
+      if (url.endsWith("/CreateNewSchema") || url.endsWith("/AssignParentSchema") || url.endsWith("/GetSchemaDesignItem")) {
+        sendJson(response, 200, { success: true, schema: {
+          uId: "cccccccc-0000-0000-0000-000000000001",
+          name: "UsrStubVehicle",
+          package: { uId: "aaaaaaaa-0000-0000-0000-000000000001", name: config.DesignerPackageName },
+          columns: [], inheritedColumns: [], indexes: []
+        } });
+        return;
+      }
+    }
     if (config.DesignerPackageName && !config.AuthRejectedSelectQuerySchemaName && !config.HtmlSelectQuerySchemaName
       && request.method === "POST"
       && (url === "/DataService/json/SyncReply/SelectQuery" || url === "/0/DataService/json/SyncReply/SelectQuery")) {
@@ -477,6 +504,11 @@ http.createServer((request, response) => {
           { Id: "2", Name: "StubOwnerApp", UId: "aaaaaaaa-0000-0000-0000-000000000002", Maintainer: "Creatio", Version: "1.0.0" },
           { Id: "3", Name: "StubCoreOwner", UId: "aaaaaaaa-0000-0000-0000-000000000003", Maintainer: "Creatio", Version: "1.0.0" }
         ] });
+        return;
+      }
+      if (body.includes('"SysSchema"') && config.DesignerWithoutReferenceSchemas
+        && !body.includes('"' + config.DesignerSchemaName + '"')) {
+        sendJson(response, 200, { success: true, rows: [] });
         return;
       }
       if (body.includes('"SysSchema"')) {
@@ -1080,6 +1112,10 @@ http.createServer((request, response) => {
 /// When set, a DataService <c>SelectQuery</c> on <c>SysSchema</c> answers with this one form page, so page-smoke finds the
 /// page it opens.
 /// </param>
+/// <param name="DesignerWithoutReferenceSchemas">
+/// When set, the entity schema designer opens and creates schemas in <paramref name="DesignerPackageName"/> but lists no
+/// reference schema, and only <paramref name="DesignerSchemaName"/> is found in other packages.
+/// </param>
 internal sealed record RuntimeDetectionStubServerConfiguration(
 	bool NetCoreHealthEnabled,
 	bool NetFrameworkHealthEnabled,
@@ -1117,7 +1153,8 @@ internal sealed record RuntimeDetectionStubServerConfiguration(
 	bool ThemePackageLocked = false,
 	string? ZipPackagesAnswerBase64 = null,
 	int ZipPackagesAnswerDelayMilliseconds = 0,
-	string? FormPageSchemaName = null);
+	string? FormPageSchemaName = null,
+	bool DesignerWithoutReferenceSchemas = false);
 
 /// <summary>
 /// One request served by <see cref="RuntimeDetectionStubServer"/>, as reported by

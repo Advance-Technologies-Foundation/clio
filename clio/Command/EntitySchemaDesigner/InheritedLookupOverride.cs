@@ -36,7 +36,7 @@ internal interface IInheritedLookupOverride {
 }
 
 internal sealed class InheritedLookupOverride(IRemoteEntitySchemaDesignerClient designerClient,
-	IRetryDelay retryDelay) : IInheritedLookupOverride {
+	IRetryDelay retryDelay, IMissingReferenceSchemaExplainer missingReferenceExplainer) : IInheritedLookupOverride {
 
 	/// <summary>Upper bound on the parent hops followed from the requested schema.</summary>
 	internal const int MaxHierarchyDepth = 32;
@@ -133,20 +133,12 @@ internal sealed class InheritedLookupOverride(IRemoteEntitySchemaDesignerClient 
 
 	private EntitySchemaDesignerException CreateMissingTargetException(EntityDesignSchemaDto schema,
 		string columnName, string referenceSchemaName, RemoteCommandOptions options) {
-		AvailableEntitySchemasResponse withVirtual = designerClient.GetAvailableReferenceSchemas(
-			new GetAvailableSchemasRequestDto {
-				PackageUId = schema.Package?.UId ?? Guid.Empty,
-				UseFullHierarchy = false,
-				AllowVirtual = true
-			},
-			options);
-		bool isVirtual = (withVirtual.Items ?? []).Any(item =>
-			string.Equals(item.Name, referenceSchemaName, StringComparison.OrdinalIgnoreCase));
-		return new EntitySchemaDesignerException(isVirtual
-			? $"Reference schema '{referenceSchemaName}' is virtual; inherited column '{columnName}' can be "
-				+ "overridden only with a non-virtual schema."
-			: $"Reference schema '{referenceSchemaName}' was not found for the override of inherited column "
-				+ $"'{columnName}'.");
+		return new EntitySchemaDesignerException(missingReferenceExplainer.Explain(
+			new MissingReferenceSchema(referenceSchemaName, schema.Package?.UId ?? Guid.Empty,
+				schema.Package?.Name ?? string.Empty,
+				$"for the override of inherited column '{columnName}'",
+				$"inherited column '{columnName}' can be overridden only with a non-virtual schema"),
+			options));
 	}
 
 	// Reads the parent schema as seen from the schema's package, so a reference the parent itself redirects
