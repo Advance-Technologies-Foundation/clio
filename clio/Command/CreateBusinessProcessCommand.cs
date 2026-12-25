@@ -677,16 +677,16 @@ public class CreateBusinessProcessCommand(
 				// Resolve-only never reaches the package, so it cannot ask the package's own questions. A throw the
 				// user has not confirmed is the one it can foresee: the write is then refused for the user's yes.
 				// Neither answer says that every check passed: the package's own have not run.
+				const string packageChecksPending = "Columns, expressions and the graph are checked by the package only "
+					+ "in the real call, so the create can still be refused. BuildProcess was not called and nothing was "
+					+ "written.";
 				logger.WriteInfo(!options.ConfirmSignalThrow && ProcessWriteConsent.AddsSignalThrow(options.DescriptorJson)
 					? $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') passed the checks "
 						+ "clio runs before sending, but it adds a signal throw: the write will ask for the user's "
 						+ "confirmation (errorCode signal-throw-confirmation-required) and saves nothing until it is sent "
-						+ "again with confirm-signal-throw=true after the user said yes. BuildProcess was not called and "
-						+ "nothing was written."
+						+ "again with confirm-signal-throw=true after the user said yes. " + packageChecksPending
 					: $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
-						+ "passed the checks clio runs before sending. Columns, expressions and the graph are checked by "
-						+ "the package only in the real call, so the create can still be refused. BuildProcess was not "
-						+ "called and nothing was written.");
+						+ "passed the checks clio runs before sending. " + packageChecksPending);
 				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
 					logger.WriteWarning(warning);
 				}

@@ -145,7 +145,7 @@ internal static class ProcessDigest {
 	}
 
 	/// <summary>
-	/// The summary: elements as name + type + caption, flows as <c>from -&gt; to</c> with their kind and
+	/// The summary: elements as name + type + caption, with <c>message</c> on a message start, throw or wait, flows as <c>from -&gt; to</c> with their kind and
 	/// whether a condition is set, start signals, start timers, process parameters with their types (a merged one with its
 	/// <c>mergeFrom</c>), the version standing and the checksum - within <see cref="SummaryBudgetBytes"/> where the
 	/// process allows.

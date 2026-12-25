@@ -355,6 +355,8 @@ public sealed class MessageStartToolE2ETests {
 
 			// Assert
 			ShouldHaveLanded(renamed, "setElement changes the message in place");
+			LogText(renamed).Should().Contain($"\"message\":\"{renamedTo}\"",
+				because: "the write's own summary names the new message, so a rename needs no second read");
 			Text(block, "name").Should().Be(renamedTo, because: "the new message name is stored");
 			Text(afterRename, "uid").Should().Be(Text(Element(before, "Message1"), "uid"),
 				because: "a rename in place keeps the element");

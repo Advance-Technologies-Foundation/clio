@@ -643,6 +643,8 @@ public sealed class CreateBusinessProcessCommandTests {
 		string warning = JsonNode.Parse(DigestLine())!["summary"]!["versionReadWarning"]!.GetValue<string>();
 		warning.Should().StartWith("the package names could not be read",
 			because: "the standing stands beside the warning, so calling it unread would contradict the same reply");
+		warning.Should().EndWith("the summary and changes still confirm the write",
+			because: "a missing package name is no reason to describe the process again");
 	}
 
 	private static DescribeProcessResult DigestProcess(params string[] elements) => new() {
@@ -660,7 +662,7 @@ public sealed class CreateBusinessProcessCommandTests {
 	[TestCase(false, true, TestName = "Execute_ResolveOnly_ShouldSayTheWriteWillAskForTheThrow_WhenTheThrowIsNotConfirmed")]
 	[TestCase(true, false, TestName = "Execute_ResolveOnly_ShouldSayTheCreateCanStillBeRefused_WhenTheThrowIsConfirmed")]
 	[Category("Unit")]
-	[Description("Resolve-only never reaches the package, so with an unconfirmed signal throw it says the write will ask for the user's confirmation, and otherwise that the package checks only the real call and can still refuse the create")]
+	[Description("Resolve-only never reaches the package, so with an unconfirmed signal throw it says the write will ask for the user's confirmation; confirmed or not, it says that the package checks only the real call and can still refuse the create")]
 	public void Execute_ResolveOnly_ShouldNameTheThrowQuestion_OnlyWhenItIsStillOpen(bool confirmed, bool asks) {
 		// Arrange
 		CreateBusinessProcessOptions options = new() {
@@ -685,8 +687,8 @@ public sealed class CreateBusinessProcessCommandTests {
 			because: "only an unconfirmed throw leaves the package's question open");
 		info.Should().NotContain("passed every check",
 			because: "the package's own checks have not run, so the words would read as a green light");
-		info.Contains("the create can still be refused", StringComparison.Ordinal).Should().Be(!asks,
-			because: "with no open question the answer still says that the package checks only the real call");
+		info.Should().Contain("the create can still be refused",
+			because: "a yes to the throw settles only the throw: the package checks only the real call");
 		_createBusinessProcessService.DidNotReceive().BuildProcess(Arg.Any<string>(), Arg.Any<CreateBusinessProcessRequest>());
 	}
 }
