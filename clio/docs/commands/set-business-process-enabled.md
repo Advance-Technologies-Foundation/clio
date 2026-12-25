@@ -72,9 +72,12 @@ clio set-business-process-enabled --process-name UsrOrderApproval --enabled true
 | 1 | The arguments are not valid, the process library could not be read, the process was not found, the platform refused, or the requested state was not confirmed |
 
 A failed or lost answer does not prove that nothing changed, so the state is read back in that case too, and the
-message names it or says that it is unknown. When the message says that the start timers may not have been updated, the same call again
-changes nothing: set the opposite value and then the needed one. To repeat a
-disable this way, the process is enabled for a moment, and signals and timers can start it.
+message names it or says that it is unknown. After a lost answer the request may still complete, so check the
+state again before a retry. One read of the state takes at most 30 seconds.
+
+When the message says that the start timers may not have been updated, the same call again changes nothing: set
+the opposite value and then the needed one. To repeat a disable this way, the process is enabled for a moment,
+and signals and timers can start it.
 
 ## MCP
 

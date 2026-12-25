@@ -251,7 +251,7 @@ public sealed class ProcessEnabledServiceTests {
 			hang = true;
 			return Success;
 		});
-		ProcessEnabledService sut = new(provider, _client, _urls) { ReadBudget = TimeSpan.FromSeconds(5) };
+		ProcessEnabledService sut = new(provider, _client, _urls) { ReadBudget = TimeSpan.FromSeconds(afterTheWrite ? 5 : 1) };
 
 		// Act
 		Action act = () => sut.SetEnabled(new ProcessIdentity(Code, null, null), false);
@@ -264,16 +264,19 @@ public sealed class ProcessEnabledServiceTests {
 		release.Set();
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
+	[TestCase(null, true, "The request failed")]
+	[TestCase("{}", true, "not a result of this operation")]
+	[TestCase("<html>login</html>", true, "not a result of this operation")]
+	[TestCase("""{"success":false}""", false, "no detail was reported.")]
 	[Description("The old state after a lost answer is not final, because the request may still complete; after a refusal it is.")]
-	public void SetEnabled_ShouldSayTheRequestMayStillComplete_OnlyWhenThereWasNoAnswer(bool lost) {
+	public void SetEnabled_ShouldSayTheRequestMayStillComplete_OnlyWhenThereWasNoAnswer(string answer, bool mayComplete,
+			string reason) {
 		// Arrange
-		if (lost) {
+		if (answer is null) {
 			_client.ExecuteNonReplayablePostRequest(default, default)
 				.ThrowsForAnyArgs(new TimeoutException("timed out"));
 		} else {
-			Answer("""{"success":false}""", stateAfter: true);
+			Answer(answer, stateAfter: true);
 		}
 
 		// Act
@@ -282,9 +285,9 @@ public sealed class ProcessEnabledServiceTests {
 		// Assert
 		string message = act.Should().Throw<ProcessEnabledException>(because: "the state did not change").Which.Message;
 		message.Should().Contain("reports it as enabled", because: "the read-back shows the old state");
-		message.Contains("may still complete", StringComparison.Ordinal).Should().Be(lost,
+		message.Contains("may still complete", StringComparison.Ordinal).Should().Be(mayComplete,
 			because: "a client timeout does not stop the server");
-		message.Should().Contain(lost ? "The request failed" : "no detail was reported.",
+		message.Should().Contain(reason,
 			because: "the caller needs the reason, or to know that there is none");
 	}
 

@@ -62,7 +62,8 @@ EXIT CODES
     1    The arguments are not valid, the process library could not be read, the
          process was not found, the platform refused, or the requested state was
          not confirmed. After a sent request the message names the state the
-         environment reports, or says that it is unknown
+         environment reports, or says that it is unknown. After a lost answer
+         the request may still complete: check the state again before a retry
 
 REPORTING BUGS
     https://github.com/Advance-Technologies-Foundation/clio
