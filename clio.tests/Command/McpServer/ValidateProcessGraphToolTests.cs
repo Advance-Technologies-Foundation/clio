@@ -684,8 +684,8 @@ public sealed class ValidateProcessGraphToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The tool description - the ONE buildable-slice list - names timerStart as buildable, and both it and the prompt keep message starts, but no longer timer starts or intermediate events, in the not-buildable sentence (TC-U-16).")]
-	public void ValidateTool_ShouldNameTheTimerStartAsBuildable_WhenDescriptionIsRead() {
+	[Description("The tool description - the ONE buildable-slice list - names timerStart and messageStart as buildable, and the not-buildable sentence of both it and the prompt names no start and no intermediate event.")]
+	public void ValidateTool_ShouldNameTheTimerAndMessageStartsAsBuildable_WhenDescriptionIsRead() {
 		// Arrange
 		MethodInfo method = typeof(ValidateProcessGraphTool).GetMethod(nameof(ValidateProcessGraphTool.Validate));
 
@@ -694,16 +694,14 @@ public sealed class ValidateProcessGraphToolTests {
 		string prompt = Clio.Command.McpServer.Prompts.ProcessDesigner.ValidateProcessGraphPrompt.ProcessDesignGuidance();
 
 		// Assert
-		description.Should().Contain("build only startEvent/signalStart/timerStart/endEvent/",
+		description.Should().Contain("build only startEvent/signalStart/timerStart/messageStart/endEvent/",
 			because: "the canonical buildable list must carry every element type create-business-process builds");
-		description.Should().Contain("Still NOT buildable: inclusiveGateway, eventBasedGateway, message starts and boundary events",
-			because: "timer starts and the intermediate events left the not-buildable sentence; message starts stay");
-		prompt.Should().Contain("inclusiveGateway, eventBasedGateway, message starts and boundary events",
+		description.Should().Contain("Still NOT buildable: inclusiveGateway, eventBasedGateway and boundary events",
+			because: "the starts and the intermediate events left the not-buildable sentence; these three stay");
+		prompt.Should().Contain("inclusiveGateway, eventBasedGateway and boundary events",
 			because: "the prompt's out-of-reach list moves with the tool's");
-		prompt.Should().NotContain("message starts and intermediate events",
-			because: "the timer, signal and message intermediate events are buildable now");
-		prompt.Should().NotContain("timer/message starts",
-			because: "a timer start is buildable now");
+		prompt.Should().NotContain("message starts",
+			because: "a message start is buildable now");
 	}
 
 	[Test]

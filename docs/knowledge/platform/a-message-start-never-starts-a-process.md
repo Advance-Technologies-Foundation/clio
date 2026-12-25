@@ -3,6 +3,9 @@ description: a message start (ProcessSchemaStartMessageEvent, build token messag
 applies-to:
   - clio/Command/RunProcessCommand.cs
   - clio/Command/ProcessModel/Schema.cs
+  - clio/Command/McpServer/Prompts/ProcessDesigner/CreateBusinessProcessPrompt.cs
+  - clio/Command/McpServer/Prompts/ProcessDesigner/ModifyBusinessProcessPrompt.cs
+  - clio/Command/McpServer/Prompts/ProcessDesigner/DescribeProcessPrompt.cs
   - clio.tests/Command/McpServer/RunProcessToolTests.cs
 ticket: ENG-92720
 date: 2026-12-25

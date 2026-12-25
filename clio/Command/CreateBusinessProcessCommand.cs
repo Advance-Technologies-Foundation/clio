@@ -373,7 +373,9 @@ namespace Clio.Command;
 // Raised to 1.6.6.290 by ENG-92722 for the full review round: the throw question also gives that lower bound when a
 // name has more versions than the check reads or a missing version could not be confirmed, and a 'signal' block on
 // any operation but setSignal and addElement is told that only setSignal reads it.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
+// Raised to 1.6.6.296 by ENG-92720 for the messageStart element type and its block: an older server refuses the type,
+// in a message that does not say the package is behind, and gives none of the notices this command's texts promise.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.296",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

@@ -71,6 +71,9 @@ public static class ModifyBusinessProcessPrompt {
 		 `confirm-running-instances: true` only after their yes, or save the edit as a new version instead.
 		 `get-guidance name=process-intermediate-events` owns the five blocks and how to put one into an existing
 		 flow;
+		 a message start is `type:"messageStart"` with its `messageStart` block (`name`): a second entry of the SAME
+		 run, continued by a `messageThrow` of exactly that name and by nothing outside the run; `setElement` with
+		 that block renames its message in place (`get-guidance name=process-intermediate-events-details`);
 		 `setParameter` updates a parameter in place, `removeParameter` is dependency-checked — over mappings,
 		 execution-context parameters AND conditional-flow conditions, sub-processes included; `setFlowCondition`
 		 (`source` + `target` + a non-empty `condition`) turns an existing plain flow into a CONDITIONAL branch in
@@ -245,7 +248,12 @@ public static class ModifyBusinessProcessPrompt {
 		 object the element already holds - set or change it with `setElement.addData` / `changeData` /
 		 `deleteData`. Any failed operation aborts the whole edit
 		 (nothing is saved). Example — switch a process to start on record save: `removeElement` the start event,
-		 `addElement` a `signalStart`, then `addFlow` from it to the first task. Confirm destructive removals
+		 `addElement` a `signalStart`, then `addFlow` from it to the first task. Replace any start this way, in ONE call:
+		 `removeElement` also deletes the start's flow, so the `addFlow` is required. Before you replace the `startEvent`
+		 by ANY other start, tell the user what is lost: the process can no longer be run by hand or by API, and every
+		 process that already calls it hangs, even when a signal or timer start remains. Unless the user wants that,
+		 keep the `startEvent` and add the new start beside it. Never leave message starts as the only starts: nothing
+		 can begin a run then, so keep or add a `startEvent`, `signalStart` or `timerStart`. Confirm destructive removals
 		 (`removeElement` / `removeFlow` / `removeParameter` / `clearConnections`) with the user before proceeding.
 		 `setTracing` (`enabled`: true | false) switches process tracing for the process and every version of it:
 		 a traced run stores every parameter value, record data included, so read

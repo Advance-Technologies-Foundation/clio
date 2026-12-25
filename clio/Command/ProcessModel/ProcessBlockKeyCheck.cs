@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.290 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.296 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.290 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.296 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -218,9 +218,9 @@ internal static class ProcessBlockKeyCheck {
 	};
 
 	// The package's ProcessElementFactory.NotBuildableKinds, word for word; BundledProcessBuilderPackageTests pins it.
-	internal const string NotBuildableKinds = "Inclusive and event-based gateways, custom-signal starts, message "
-		+ "starts, event sub-processes and boundary or non-interrupting events are not buildable yet: tell the user "
-		+ "they can add them in the classic process designer.";
+	internal const string NotBuildableKinds = "Inclusive and event-based gateways, custom-signal starts, event "
+		+ "sub-processes and boundary or non-interrupting events are not buildable yet: tell the user they can add them "
+		+ "in the classic process designer.";
 
 	private const string SignalStartType = "signalstart";
 
@@ -230,7 +230,8 @@ internal static class ProcessBlockKeyCheck {
 		["signalwait"] = ("signalWait", "signal name"),
 		["signalthrow"] = ("signalThrow", "signal name"),
 		["messagewait"] = ("messageWait", "message name"),
-		["messagethrow"] = ("messageThrow", "message name")
+		["messagethrow"] = ("messageThrow", "message name"),
+		["messagestart"] = ("messageStart", "message name")
 	};
 
 	private static string TypeToken(JsonNode type) =>
@@ -478,10 +479,11 @@ internal static class ProcessBlockKeyCheck {
 				(Filter, "a record wait's filter is the element-level 'filter' (create) or setFilter (modify)")))
 		.With(SignalWaitRecordId);
 
-	// A throw signal, a catch message and a throw message carry a name only.
+	// A throw signal, a catch message, a throw message and a message start (ENG-92720) carry a name only.
 	private static readonly KeySet SignalThrowBlock = NameOnlyBlock("signalThrow");
 	private static readonly KeySet MessageWaitBlock = NameOnlyBlock("messageWait");
 	private static readonly KeySet MessageThrowBlock = NameOnlyBlock("messageThrow");
+	private static readonly KeySet MessageStartBlock = NameOnlyBlock("messageStart");
 
 	private static KeySet NameOnlyBlock(string label) => new("IntermediateEventNameDescriptor", label,
 		"DescribeIntermediateEventNameInfo", "name",
@@ -552,12 +554,14 @@ internal static class ProcessBlockKeyCheck {
 		ReadDataBlock, ChangeDataBlock, AddDataBlock, DeleteDataBlock, EmailBlock, TaskPerformer, AccessRightsBlock,
 		ApprovalBlock, FormulaBlock, OpenEditPageBlock, PreconfiguredPageBlock, SubProcessBlock, ScriptTaskBlock,
 		FileProcessingBlock, WebServiceBlock, ChatMessageBlock, CreatioAiBlock, TimerWaitBlock, SignalWaitBlock,
-		SignalThrowBlock, MessageWaitBlock, MessageThrowBlock
+		SignalThrowBlock, MessageWaitBlock, MessageThrowBlock, MessageStartBlock
 	];
 
-	// The intermediate event blocks are each ONE object on the server's contract (Q21), and so is signalWait.recordId.
-	private static readonly KeySet[] IntermediateEventObjects = [
-		TimerWaitBlock, SignalWaitBlock, SignalWaitRecordId, SignalThrowBlock, MessageWaitBlock, MessageThrowBlock
+	// The intermediate event blocks and the message start's block are each ONE object on the server's contract (Q21),
+	// and so is signalWait.recordId.
+	private static readonly KeySet[] EventBlockObjects = [
+		TimerWaitBlock, SignalWaitBlock, SignalWaitRecordId, SignalThrowBlock, MessageWaitBlock, MessageThrowBlock,
+		MessageStartBlock
 	];
 
 	private static readonly string BlockKeys = string.Join(" ", Blocks.Select(block => block.Label));
@@ -930,8 +934,8 @@ internal static class ProcessBlockKeyCheck {
 			if (child == TimerBlock) {
 				return RefusesTimerShape(value, where, path);
 			}
-			if (IntermediateEventObjects.Contains(child)) {
-				return RefusesIntermediateEventShape(child, value, where, path);
+			if (EventBlockObjects.Contains(child)) {
+				return RefusesEventBlockShape(child, value, where, path);
 			}
 			if (child == WebServiceBlock && value is JsonObject webService) {
 				RefuseFractionalTimeout(webService, where, path);
@@ -1068,21 +1072,22 @@ internal static class ProcessBlockKeyCheck {
 			return false;
 		}
 
-		// The intermediate event blocks (ENG-92722) and signalWait.recordId are each ONE object on the server's contract,
+		// The intermediate event blocks (ENG-92722), the messageStart block and signalWait.recordId are each ONE object
+		// on the server's contract,
 		// 'timerWait.value' an Int32? member, 'signalWait.changedColumns' a list of strings and every other member a
 		// string. A bare value there ("timerWait": 120, "recordId": "<guid>", "signalThrow": "Done") is not a key the
 		// contract drops: the serializer fails to read the WHOLE request, which reached the caller as an unreadable
 		// reply or an UNKNOWN create - so it is refused before sending, naming the path and the keys the object takes
 		// (decision Q21; ENG-106935's generic check keeps block-specific messages). A null reads as absent and is left
 		// alone. Returns whether the value is not an object at all, so there is nothing to walk.
-		private bool RefusesIntermediateEventShape(KeySet block, JsonNode value, string where, string path) {
+		private bool RefusesEventBlockShape(KeySet block, JsonNode value, string where, string path) {
 			if (value is null) {
 				return false;
 			}
 			if (value is not JsonObject node) {
 				RefuseShape($"{where}: '{path}' is {Echo(value)}, which the server cannot read: it takes ONE object "
 					+ $"with the keys {string.Join(", ", block.Keys.OrderBy(key => key, StringComparer.Ordinal))}, for "
-					+ $"example {IntermediateEventShapeExample(block)}.");
+					+ $"example {EventBlockShapeExample(block)}.");
 				return true;
 			}
 			if (!TryReadMembers(node, out List<KeyValuePair<string, JsonNode>> members)) {
@@ -1093,14 +1098,14 @@ internal static class ProcessBlockKeyCheck {
 				if (member is null || !block.Declares(key) || block.Children.ContainsKey(key)) {
 					continue;
 				}
-				RefuseIntermediateEventMember(block, key, member, where, $"{path}.{key}");
+				RefuseEventBlockMember(block, key, member, where, $"{path}.{key}");
 			}
 			return false;
 		}
 
-		// The example an intermediate event block's shape refusal shows; the throws and messageWait share the name-only
+		// The example an event block's shape refusal shows; the throws, messageWait and messageStart share the name-only
 		// form.
-		private static string IntermediateEventShapeExample(KeySet block) {
+		private static string EventBlockShapeExample(KeySet block) {
 			if (block == TimerWaitBlock) {
 				return "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}";
 			}
@@ -1115,9 +1120,9 @@ internal static class ProcessBlockKeyCheck {
 			return $"\"{block.Label}\": {{\"name\": \"...\"}}";
 		}
 
-		// One declared scalar member of an intermediate event block: timerWait.value is an Int32,
+		// One declared scalar member of an event block: timerWait.value is an Int32,
 		// signalWait.changedColumns a list of strings, and every other member one string.
-		private void RefuseIntermediateEventMember(KeySet block, string key, JsonNode member, string where,
+		private void RefuseEventBlockMember(KeySet block, string key, JsonNode member, string where,
 				string memberPath) {
 			if (block == TimerWaitBlock && key == "value") {
 				if (!ReadsAsInt32(member)) {

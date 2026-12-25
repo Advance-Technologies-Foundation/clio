@@ -81,11 +81,11 @@ public class ModifyBusinessProcessToolTests {
 		string prompt = ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess");
 
 		// Assert
-		description.Should().Contain("formula?, scriptTask?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?})",
-			because: "addElement takes the five blocks on the element it adds");
-		description.Should().Contain("creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (get-guidance",
-			because: "setElement changes the five blocks in place");
-		description.Should().Contain("name=process-intermediate-events the wait and throw blocks",
+		description.Should().Contain("formula?, scriptTask?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart?})",
+			because: "addElement takes the event blocks on the element it adds");
+		description.Should().Contain("creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (get-guidance",
+			because: "setElement changes the event blocks in place");
+		description.Should().Contain("name=process-intermediate-events the wait, throw and messageStart blocks",
 			because: "the setElement clause names the guide that owns the blocks");
 		description.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
@@ -929,12 +929,42 @@ public class ModifyBusinessProcessToolTests {
 			because: "the operation, its argument and its family-wide scope are what a caller decides at call time");
 		description.Should().Contain("get-guidance name=process-tracing",
 			because: "the data and volume costs live in the guide, and the contract must route there");
-		description.Should().Contain("this clio requires 1.6.6.290, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
+		description.Should().Contain("this clio requires 1.6.6.296, for caption, messageStart, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 		prompt.Should().Contain("`clearConnections`, or `setTracing`",
 			because: "the prompt's operation list must match its tool's contract");
 		prompt.Should().Contain("`get-guidance name=process-tracing`, tell the user",
 			because: "the prompt must make the agent explain the cost before switching tracing on");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The modify prompt names the message start's type and block, says that nothing outside the run continues it, renames its message through setElement, and gives the recipe that replaces a start - three operations in one call, because removeElement deletes the start's flow - with the warning that a process without its simple start can no longer be run by hand or by API and hangs its callers.")]
+	public void ModifyBusinessProcessPrompt_ShouldOfferTheMessageStartAndTheReplacementRecipe() {
+		// Arrange
+		const string processName = "UsrSampleProcess";
+
+		// Act
+		string prompt = ModifyBusinessProcessPrompt.PromptByProcess("sandbox", processName).ReplaceLineEndings(" ")
+			.Replace("\t", string.Empty);
+
+		// Assert
+		prompt.Should().Contain("a message start is `type:\"messageStart\"` with its `messageStart` block (`name`)",
+			because: "the prompt's element list must match its tool's contract");
+		prompt.Should().Contain("and by nothing outside the run",
+			because: "an agent must not add a message start as a trigger for an e-mail or another process");
+		prompt.Should().Contain("that block renames its message in place",
+			because: "a rename keeps the element, its UId and its flow");
+		prompt.Should().Contain("`removeElement` also deletes the start's flow, so the `addFlow` is required",
+			because: "a replacement without addFlow leaves a start that leads nowhere");
+		prompt.Should().Contain("Before you replace the `startEvent` by ANY other start, tell the user what is lost",
+			because: "a signal or timer start loses the manual launch and the callers just as a message start does");
+		prompt.Should().Contain("Never leave message starts as the only starts",
+			because: "replacing the last signal or timer start by a message start leaves a process nothing can run");
+		prompt.Should().Contain("the process can no longer be run by hand or by API",
+			because: "the user must hear what replacing the simple start costs before it is saved");
+		prompt.Should().Contain("process that already calls it hangs, even when a signal or timer start remains",
+			because: "a sub-process call needs the simple start, and the callers are not in the process being edited");
 	}
 
 	[Test]
@@ -951,7 +981,7 @@ public class ModifyBusinessProcessToolTests {
 		// Assert
 		description.Should().Contain("openEditPage, preconfiguredPage, fileProcessing, webService, sendChatMessage, callCreatioAi - and the same block as create-business-process",
 			because: "addElement applies the fileProcessing block only on its own element type");
-		description.Should().Contain("subProcess?, fileProcessing?, webService?, chatMessage?, creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (get-guidance",
+		description.Should().Contain("subProcess?, fileProcessing?, webService?, chatMessage?, creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (get-guidance",
 			because: "setElement reconfigures a Process file element in place through the same block");
 		description.Should().Contain("name=process-files the fileProcessing block",
 			because: "the contract must route the block to the guide that owns it");
@@ -1023,7 +1053,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the contract must route the block to the guide that owns it");
 		description.Should().Contain("by caption, record id or (Approval, callCreatioAi) outcome code",
 			because: "a branch from the element selects its status codes, not captions only");
-		description.Should().Contain("this clio requires 1.6.6.290, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
+		description.Should().Contain("this clio requires 1.6.6.296, for caption, messageStart, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("a Call Creatio.ai element is `type:\"callCreatioAi\"` with its",
 			because: "the prompt must match its tool's generic-route refusal");
@@ -1065,7 +1095,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "addElement applies the webService block only on its own element type");
 		description.Should().Contain("ProcessFileProcessingUserTask, WebServiceUserTask, SendChatMessageUserTask or ExecuteIntentUserTask is REFUSED",
 			because: "the Call web service task is refused on the generic route (Q1)");
-		description.Should().Contain("fileProcessing?, webService?, chatMessage?, creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (get-guidance",
+		description.Should().Contain("fileProcessing?, webService?, chatMessage?, creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (get-guidance",
 			because: "setElement reconfigures a Call web service element in place through the same block");
 		description.Should().Contain("name=process-web-service the webService block",
 			because: "the contract must route the block to the guide that owns it");
