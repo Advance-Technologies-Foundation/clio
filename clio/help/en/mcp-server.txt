@@ -161,8 +161,9 @@ DESCRIPTION
     callable through clio-run. The running MCP process hot
     reloads source updates and enablement without restart. Rejected updates retain last-known-good;
     a cold invalid cache returns guidance-unavailable for external guides. A process
-    that serves nothing yet waits up to 10 seconds while another clio process reads or
-    synchronizes the source. Reading a URI no active
+    that serves nothing yet from a Git source waits while another clio process reads or
+    synchronizes that source: up to 10 seconds in all, not per request. Bundle sources, such
+    as the default one, are read without this wait. Reading a URI no active
     library resolves is refused as resource-not-found with a guidance-not-found message, and a topic
     gated behind a disabled feature is refused identically to one nobody publishes. info-knowledge
     reads only local state unless CLI --check-updates or MCP checkUpdates=true is supplied.

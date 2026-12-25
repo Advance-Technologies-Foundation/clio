@@ -415,8 +415,8 @@ internal sealed record KnowledgeGitHubReleaseOptions(int TransportDeadlineMillis
 /// <summary>How the activator treats a source it cannot activate at once.</summary>
 /// <param name="FailureRetryMilliseconds">How long a failed activation is not repeated.</param>
 /// <param name="ColdStartLockWaitMilliseconds">
-/// How long an activation waits for another clio process that holds the source, while this process serves nothing from
-/// it. Zero does not wait. A source that is already served never waits.
+/// How long this process waits in all for another clio process that holds a Git source, while it serves nothing from
+/// that source. Zero does not wait. A source that is already served never waits.
 /// </param>
 internal sealed record KnowledgeBundleActivationOptions(
 	int FailureRetryMilliseconds,

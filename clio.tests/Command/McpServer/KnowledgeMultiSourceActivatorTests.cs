@@ -657,6 +657,27 @@ public sealed class KnowledgeMultiSourceActivatorTests {
 	}
 
 	[Test]
+	[Description("The cold-start wait is one budget for the source: once it is used up, a request tries the lock once and answers.")]
+	public void EnsureActivated_ShouldNotWaitAgain_WhenTheColdStartWaitIsUsedUp() {
+		// Arrange
+		using LockedGitSource source = new(coldStartLockWaitMilliseconds: 120, busyAttempts: int.MaxValue);
+		source.Activator.EnsureActivated();
+		int attemptsBefore = source.LockAttempts;
+
+		// Act
+		source.Activator.EnsureActivated();
+		int attemptsOfTheSecondRequest = source.LockAttempts - attemptsBefore;
+		source.BusyAttempts = 0;
+		source.Activator.EnsureActivated();
+
+		// Assert
+		attemptsOfTheSecondRequest.Should().Be(1,
+			because: "a long synchronization must not delay every request by the whole wait");
+		CountCalls(source.Runtime, nameof(IKnowledgeBundleRuntime.ActivateGitRepository), "partner").Should().Be(1,
+			because: "the source is still activated by the first request after the lock is free");
+	}
+
+	[Test]
 	[Description("A process that serves an older revision never waits for the lock: it answers from that revision.")]
 	public void EnsureActivated_ShouldNotWait_WhenAnOlderRevisionIsServed() {
 		// Arrange

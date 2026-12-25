@@ -63,7 +63,7 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[Category("McpE2E.Sandbox")]
-	[Description("On a live site the search follows continue-from to the end without a repeated schema, and an unknown page is refused.")]
+	[Description("On a live site the search follows continue-from to the end without a repeated schema, step-totals counts the steps of each reply, and an unknown page is refused.")]
 	[AllureTag(FindProcessPageUsagesTool.ToolName)]
 	[AllureName("find-process-page-usages searches a live site to the end")]
 	public async Task FindProcessPageUsages_ShouldReachTheEnd_WhenContinued() {
@@ -95,8 +95,19 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 			because: "the replies cover every process and case once");
 		replies.SelectMany(reply => reply.Usages ?? []).Select(usage => usage.UId).Should().OnlyHaveUniqueItems(
 			because: "no version is reported twice");
+		foreach (ProcessPageUsageResult reply in replies) {
+			(reply.StepTotals ?? []).Should().BeEquivalentTo(CountSteps(reply.Usages ?? []),
+				because: "the totals of a reply count its own usages, so a caller can add the replies up");
+		}
 		unknownPage.Success.Should().BeFalse(because: "an unknown page must not read as an unused one");
 	}
+
+	private static IEnumerable<ProcessPageStepTotal> CountSteps(IReadOnlyList<ProcessPageUsage> usages) =>
+		from usage in usages
+		from step in usage.Steps
+		group usage.UId by (step.PageUiType, usage.ActiveVersion) into steps
+		select new ProcessPageStepTotal(steps.Key.PageUiType, steps.Key.ActiveVersion, steps.Count(),
+			steps.Distinct().Count());
 
 	private static async Task<ProcessPageUsageResult> FindAsync(McpContractFixtureBase.ArrangeContext context,
 		Dictionary<string, object?> arguments) {
