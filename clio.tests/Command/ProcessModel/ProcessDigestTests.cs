@@ -358,6 +358,34 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("A message start, throw and wait carry the message name in the summary, so a rename is confirmed from the write's own reply; an element of another kind carries none.")]
+	public void BuildSummary_ShouldNameTheMessage_OfAMessageStartThrowAndWait() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement { Name = "Throw1", BuildType = "messagethrow",
+					MessageThrow = new DescribedIntermediateEventName { Name = "Order approved" } },
+				new DescribedElement { Name = "Message1", BuildType = "messagestart",
+					MessageStart = new DescribedIntermediateEventName { Name = "Order approved" } },
+				new DescribedElement { Name = "Wait1", BuildType = "messagewait",
+					MessageWait = new DescribedIntermediateEventName { Name = "Order paid" } }
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonArray elements = ProcessDigest.BuildSummary(process, "abc123")["elements"]!.AsArray();
+
+		// Assert
+		elements.Select(element => element!["message"]?.GetValue<string>()).Should().Equal(
+			[null, "Order approved", "Order approved", "Order paid"],
+			because: "the name joins a throw to its start or wait, and nothing else in the summary shows a rename");
+	}
+
+	[Test]
 	[Description("A process with no timer start carries no startTimers list in its summary (TC-U-10, negative case).")]
 	public void BuildSummary_ShouldOmitStartTimers_WhenTheProcessHasNoTimerStart() {
 		// Arrange

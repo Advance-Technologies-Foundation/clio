@@ -195,7 +195,8 @@ internal static class ProcessWriteDigest {
 			DescribeProcessResult saved = DescribeProcessCommand.OmitDecodedFilterPayloads(after.Value);
 			if (!versionFactsRead) {
 				saved.VersionReadWarning = null;
-			} else if (!string.IsNullOrWhiteSpace(saved.VersionReadWarning)) {
+			} else if (!string.IsNullOrWhiteSpace(saved.VersionReadWarning)
+				&& (saved.IsActiveVersion is null || saved.Versions is null)) {
 				// A best-effort read on a slow stand can miss its short budget. Said so that it does not read as a
 				// reason to describe the process again: only the version standing is missing, not the write.
 				saved.VersionReadWarning = $"{VersionStandingNotRead} ({saved.VersionReadWarning})";

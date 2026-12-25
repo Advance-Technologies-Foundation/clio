@@ -411,6 +411,9 @@ internal static class ProcessDigest {
 		if (element.EventSubProcess?.Elements is { Count: > 0 } nested) {
 			entry["nested"] = nested.Count;
 		}
+		// The name is what joins a throw to its start or wait, and a rename changes nothing else a summary shows.
+		AddIfPresent(entry, "message",
+			(element.MessageStart ?? element.MessageThrow ?? element.MessageWait)?.Name);
 		return entry;
 	}
 
