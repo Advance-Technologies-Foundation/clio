@@ -345,16 +345,20 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 	/// that no guidance exists, and an agent then goes on without the mandatory guides.
 	/// <para>The wait is one budget for the source, not for a request: a lookup that fails asks more than once, and a
 	/// long synchronization would delay every one of them. After it, each request tries the lock once.</para>
+	/// <para>Only an MCP host waits, because only there an agent reads the answer. An ordinary command tries once.</para>
 	/// </remarks>
 	private bool TryExecuteWithSourceLock(string alias, Action activation) {
 		while (!_store.TryExecuteWithSourceMutationLock(alias, activation)) {
-			if (_observed.ContainsKey(alias) || Environment.TickCount64 >= ColdStartWaitEnd(alias)) {
+			if (_observed.ContainsKey(alias) || !IsMcpHost() || Environment.TickCount64 >= ColdStartWaitEnd(alias)) {
 				return false;
 			}
 			Thread.Sleep(LockPollMilliseconds);
 		}
 		return true;
 	}
+
+	private bool IsMcpHost() =>
+		_options.HostTransportReader?.Invoke() is McpHostTransportKind.Stdio or McpHostTransportKind.Http;
 
 	private long ColdStartWaitEnd(string alias) {
 		if (!_coldStartWaitEnds.TryGetValue(alias, out long waitEnd)) {

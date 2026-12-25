@@ -160,7 +160,7 @@ DESCRIPTION
     and add/remove/enable/disable/list source commands. These commands are non-resident MCP tools
     callable through clio-run. The running MCP process hot
     reloads source updates and enablement without restart. Rejected updates retain last-known-good;
-    a cold invalid cache returns guidance-unavailable for external guides. A process
+    a cold invalid cache returns guidance-unavailable for external guides. A server
     that serves nothing yet from a Git source waits while another clio process reads or
     synchronizes that source: up to 10 seconds in all, not per request. Bundle sources, such
     as the default one, are read without this wait. Reading a URI no active

@@ -6,6 +6,7 @@ using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Clio.Command.McpServer;
 using Clio.Command.McpServer.Knowledge;
 using Clio.Tests.Infrastructure;
 using Clio.UserEnvironment;
@@ -656,6 +657,22 @@ public sealed class KnowledgeMultiSourceActivatorTests {
 			because: "the caller should learn why there is no guidance once the wait is over");
 	}
 
+	[TestCase(McpHostTransportKind.Unknown, false)]
+	[TestCase(McpHostTransportKind.Stdio, true)]
+	[TestCase(McpHostTransportKind.Http, true)]
+	[Description("Only an MCP host waits for the lock. An ordinary command, such as clio config, reads a guide too and must not be delayed on each run.")]
+	public void EnsureActivated_ShouldWaitOnlyInAnMcpHost_WhenTheLockIsBusy(McpHostTransportKind transport, bool waits) {
+		// Arrange
+		using LockedGitSource source = new(coldStartLockWaitMilliseconds: 30_000, busyAttempts: 1, transport);
+
+		// Act
+		source.Activator.EnsureActivated();
+
+		// Assert
+		source.LockAttempts.Should().Be(waits ? 2 : 1,
+			because: "an agent needs the guide, and a command does its work without it");
+	}
+
 	[Test]
 	[Description("The cold-start wait is one budget for the source: once it is used up, a request tries the lock once and answers.")]
 	public void EnsureActivated_ShouldNotWaitAgain_WhenTheColdStartWaitIsUsedUp() {
@@ -701,7 +718,8 @@ public sealed class KnowledgeMultiSourceActivatorTests {
 	private sealed class LockedGitSource : IDisposable {
 		private readonly ServiceProvider _container;
 
-		public LockedGitSource(int coldStartLockWaitMilliseconds, int busyAttempts) {
+		public LockedGitSource(int coldStartLockWaitMilliseconds, int busyAttempts,
+			McpHostTransportKind transport = McpHostTransportKind.Stdio) {
 			BusyAttempts = busyAttempts;
 			MockFileSystem fileSystem = TestFileSystem.MockFileSystem();
 			RepositoryPath = TestFileSystem.GetRootedPath("knowledge", "sources", "partner", "repository");
@@ -733,7 +751,8 @@ public sealed class KnowledgeMultiSourceActivatorTests {
 			configurationProvider.GetCurrent().Returns(Configuration(("partner", GitSource("com.example.partner", 100))));
 			ServiceCollection services = new();
 			services.AddSingleton(Runtime);
-			services.AddSingleton(new KnowledgeBundleActivationOptions(60_000, coldStartLockWaitMilliseconds));
+			services.AddSingleton(new KnowledgeBundleActivationOptions(
+				60_000, coldStartLockWaitMilliseconds, () => transport));
 			services.AddSingleton(store);
 			services.AddSingleton(configurationProvider);
 			services.AddSingleton(reader);
