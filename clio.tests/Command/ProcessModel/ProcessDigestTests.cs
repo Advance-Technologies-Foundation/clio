@@ -373,6 +373,33 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("A message start is listed in neither startSignals[] nor startTimers[]: its element entry already names the kind, and nothing outside the process triggers it.")]
+	public void BuildSummary_ShouldListAMessageStartInNeitherStartList() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement {
+					Name = "OrderChanged", Type = "ProcessSchemaStartMessageEvent", BuildType = "messagestart",
+					MessageStart = new DescribedIntermediateEventName { Name = "UsrOrderChanged" }
+				}
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary.ContainsKey("startSignals").Should().BeFalse(because: "a message start waits for no signal");
+		summary.ContainsKey("startTimers").Should().BeFalse(because: "a message start has no schedule");
+		summary["elements"]![1]!.ToJsonString().Should().Contain("messagestart",
+			because: "the element entry is where the summary names the kind");
+	}
+
+	[Test]
 	[Description("A start that waits for a custom signal is listed in startSignals[] by the signal's name, without the entity and trigger only a record signal has.")]
 	public void BuildSummary_ShouldListACustomSignalStartByItsName() {
 		// Arrange

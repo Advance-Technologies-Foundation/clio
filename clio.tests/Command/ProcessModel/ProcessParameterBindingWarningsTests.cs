@@ -519,8 +519,9 @@ public class ProcessParameterBindingWarningsTests {
 	}
 
 	[TestCase("timerstart", "ProcessSchemaStartTimerEvent", TestName = "ForOperations_ShouldCountADescribedTimerStartAsAStart")]
+	[TestCase("messagestart", "ProcessSchemaStartMessageEvent", TestName = "ForOperations_ShouldCountADescribedMessageStartAsAStart")]
 	[TestCase(null, "ProcessSchemaStartMessageEvent", TestName = "ForOperations_ShouldCountAMessageStartWithNoBuildTypeAsAStart")]
-	[Description("Start detection on the saved graph (TC-U-12): a described timer start (buildType timerstart) counts as a start, and so does an element the server reports with NO buildType whose runtime type is a start class - a message start from CrtProcessBuilder 1.6.6.187, which no longer describes it as startevent (ENG-91849, Q7) - so a binding the second start does not reach still warns.")]
+	[Description("Start detection on the saved graph (TC-U-12): a described timer start (buildType timerstart) and message start (buildType messagestart) count as starts, and so does an element the server reports with NO buildType whose runtime type is a start class - a message start from a CrtProcessBuilder that does not build it - so a binding the second start does not reach still warns.")]
 	public void ForOperations_ShouldCountTheSecondStart(string buildType, string runtimeType) {
 		// Arrange
 		DescribeProcessResult after = TwoStartProcess();

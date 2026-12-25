@@ -18,7 +18,7 @@ The core class is `ProcessSchemaStartMessageEvent`. Facts the design relies on, 
 - An ordinary launch skips a message start. A process with no other start cannot be run by hand or by API, and a process
   that calls it as a sub-process stays Running for ever.
 - A message throw continues every message start and every message wait of its name in the SAME instance. Names compare
-  case-sensitively. Nothing outside the instance can send a message to it.
+  case-sensitively, and nothing outside the instance can send a message to it (source).
 - A throw followed directly by an end loses the message branch: the end terminates the run, which still shows Completed.
 - A parallel gateway directly after a message start never fires, unless the start runs in the background.
 - A process that runs compiled does not reach a message start outside an event sub-process (source).

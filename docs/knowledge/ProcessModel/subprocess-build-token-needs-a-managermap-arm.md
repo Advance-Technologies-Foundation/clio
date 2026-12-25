@@ -6,7 +6,7 @@ applies-to:
   - spec/eng-92707-sub-process-element/
   - clio.tests/Command/ProcessModel/ManagerMapResolveDataIdTests.cs
 ticket: ENG-92707
-date: 2026-10-14
+date: 2026-12-25
 ---
 
 **What is true** — `ManagerMap.ResolveDataId` maps `"callactivity"` (the diagram-js data-id) to
@@ -28,6 +28,12 @@ never the alias (`ElementTypes.ProcessFile`, package source). The three data-ids
 ENG-91849 added `"timerstart"`, the Timer start's build token (CrtProcessBuilder 1.6.6.187), to the
 `starteventtimer` arm: every start token is an exact match (no prefix or suffix arm covers starts, `signalstart` has
 its own entry too), so a start token the table does not list resolves to `Unknown`.
+
+ENG-92720 added `"messagestart"`, the Message start's build token, to the `starteventmessage` arm, ahead of the package
+that first reports it. A start has a second trap: `ManagerMap.ResolveRuntimeType` recognises a message start by its
+runtime class, but `ProcessParameterBindingWarnings` asks it only when describe gives NO `buildType`. The first package
+that reports `buildType: messagestart` therefore switches that fallback off, and without the arm the element silently
+stops counting as a start.
 
 ENG-108506 added `"callcreatioai"`, the Call Creatio.ai element's build token (CrtProcessBuilder 1.6.6.268), to the
 user-task arm beside `"sendchatmessage"`; its data-id `ExecuteIntentUserTask` ends in the suffix and needs no entry.

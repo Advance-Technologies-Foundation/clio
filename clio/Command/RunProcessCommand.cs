@@ -316,7 +316,9 @@ public class RunProcessCommand(
 			return $"'{processCode}' cannot be launched: {detail}. Nothing was started. A process whose only "
 				+ "start events are automatic runs when its own trigger fires (a record signal, a timer, a "
 				+ "schedule) and has no manual entry point, so no run-process call can ever start it — cause "
-				+ "the trigger instead, or add a manual start event to the process.";
+				+ "the trigger instead, or add a manual start event to the process. A message start has no trigger "
+				+ "of its own to cause: its message comes only from a message throw in the same run, so a process "
+				+ "with nothing but message starts needs a simple, signal or timer start as well.";
 		}
 		return $"'{processCode}' was not started: {detail}."
 			+ DescribeErrorCode(errorCode);

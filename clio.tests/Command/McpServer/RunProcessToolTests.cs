@@ -1130,6 +1130,14 @@ public sealed class RunProcessToolTests {
 		response.ProcessId.Should().BeNull(because: "there is no instance to point at");
 		response.Error.Should().Contain("automatic",
 			because: "the caller must learn the process has no manual entry point at all");
+		response.Error.Should().Contain("has no manual entry point",
+			because: "the end-to-end cases recognise this refusal by that phrase");
+		response.Error.Should().Contain("A message start has no trigger of its own to cause: its message comes only from a "
+			+ "message throw in the same run",
+			because: "'cause the trigger instead' misleads on a process whose only starts are message starts: nothing "
+				+ "outside a run can send the message");
+		response.Error.Should().Contain("needs a simple, signal or timer start as well",
+			because: "the caller must learn which start makes such a process runnable");
 	}
 
 	[Test]

@@ -1184,7 +1184,10 @@ public static class ManagerMap{
 			// "timerstart" is the Timer start's build/describe token (ENG-91849, CrtProcessBuilder 1.6.6.187). Every start
 			// token is an exact match here (no prefix arm covers starts), so it needs its own entry, as "signalstart" does.
 			"starteventtimer" or "timerstart" => EventType.StartTimer,
-			"starteventmessage" => EventType.StartMessageEvent,
+			// "messagestart" is the Message start's build/describe token (ENG-92720). It has to be known before a package
+			// reports it: ResolveRuntimeType is asked only when describe gives no buildType, so an unknown token here would
+			// also stop the element counting as a start.
+			"starteventmessage" or "messagestart" => EventType.StartMessageEvent,
 			"endevent" => EventType.EndEvent,
 			"exclusivegateway" => EventType.ExclusiveGateway,
 			"parallelgateway" => EventType.ParallelGateway,
@@ -1249,9 +1252,10 @@ public static class ManagerMap{
 	/// </summary>
 	/// <remarks>
 	/// Only the start-event classes are mapped; anything else is <see cref="EventType.Unknown"/>. From CrtProcessBuilder
-	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a message start - which the package does
-	/// not build - is described with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback a caller that
-	/// decides "is a start" from the build token would stop counting a message start as one.
+	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a package that does not build the message
+	/// start describes one with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback a caller that
+	/// decides "is a start" from the build token would stop counting a message start as one. A package that builds it
+	/// reports <c>messagestart</c>, which <see cref="ResolveDataId"/> resolves (ENG-92720).
 	/// </remarks>
 	/// <param name="runtimeType">The element's runtime class name. <see langword="null"/>/empty is allowed.</param>
 	/// <returns>The matching start <see cref="EventType"/>, or <see cref="EventType.Unknown"/>.</returns>
