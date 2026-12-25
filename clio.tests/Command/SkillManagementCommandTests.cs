@@ -205,18 +205,74 @@ public sealed class SkillInstallServiceTests {
 	}
 
 	[Test]
-	[Description("The lock is released when the operation ends.")]
-	public void Update_ShouldReleaseTheLock_WhenOperationEnds() {
+	[Description("Install and delete are refused like update while another clio process runs a toolkit operation.")]
+	public void InstallAndDelete_ShouldFailWithoutDispatch_WhenAnotherOperationHoldsTheLock() {
 		// Arrange
+		ICodingAgent codex = StubAgent("codex", detected: true);
+		_operationLock.TryAcquire().Returns((IDisposable)null);
+		SkillInstallService sut = CreateService(codex);
+
+		// Act
+		SkillCommandResult install = sut.Install(target: null, repo: null);
+		SkillCommandResult delete = sut.Delete(target: null);
+
+		// Assert
+		install.ExitCode.Should().Be(1, because: "install drives the same agent CLI sequence as update");
+		install.Summary.Should().Be(SkillInstallService.OperationInProgressMessage,
+			because: "the caller must learn why nothing was installed");
+		delete.ExitCode.Should().Be(1, because: "a removal must not interleave with a running update");
+		delete.Summary.Should().Be(SkillInstallService.OperationInProgressMessage,
+			because: "the caller must learn why nothing was removed");
+		codex.DidNotReceive().Install(Arg.Any<AgentOperationContext>());
+		codex.DidNotReceive().Delete(Arg.Any<AgentOperationContext>());
+	}
+
+	[Test]
+	[Description("The lock is held while the agent is updated and released once the operation ends.")]
+	public void Update_ShouldHoldTheLockDuringDispatch_AndReleaseItAfterwards() {
+		// Arrange
+		bool released = false;
+		bool? releasedDuringUpdate = null;
 		IDisposable handle = Substitute.For<IDisposable>();
+		handle.When(lockHandle => lockHandle.Dispose()).Do(_ => released = true);
 		_operationLock.TryAcquire().Returns(handle);
-		SkillInstallService sut = CreateService(StubAgent("codex", detected: true));
+		ICodingAgent codex = StubAgent("codex", detected: true);
+		codex.Update(Arg.Any<AgentOperationContext>()).Returns(_ => {
+			releasedDuringUpdate = released;
+			return AgentOutcome.Succeeded("codex", "ok");
+		});
+		SkillInstallService sut = CreateService(codex);
 
 		// Act
 		sut.Update(target: null, repo: null);
 
 		// Assert
-		handle.Received(1).Dispose();
+		releasedDuringUpdate.Should().Be(false,
+			because: "a lock released before the agent CLI sequence would not keep two sequences apart");
+		released.Should().BeTrue(because: "the next toolkit operation must be able to start");
+	}
+
+	[Test]
+	[Description("One agent on the release commit does not stop an outdated agent from being updated and recorded.")]
+	public void Update_ShouldUpdateOnlyOutdatedAgent_WhenAnotherIsUpToDate() {
+		// Arrange
+		ICodingAgent claude = StubAgent("claude", detected: true);
+		ICodingAgent codex = StubAgent("codex", detected: true);
+		_installedVersions.ReadInstalledCommit("claude").Returns(ReleaseCommit);
+		_installedVersions.ReadInstalledCommit("codex").Returns(OlderCommit);
+		SkillInstallService sut = CreateService(claude, codex);
+
+		// Act
+		SkillCommandResult result = sut.Update(target: null, repo: null);
+
+		// Assert
+		claude.DidNotReceive().Update(Arg.Any<AgentOperationContext>());
+		codex.Received(1).Update(Arg.Any<AgentOperationContext>());
+		result.Summary.Should().Be(
+			$"Updated {ToolkitDistribution.PluginName} for: codex. "
+			+ $"{ToolkitDistribution.PluginName} is already up to date for: claude.",
+			because: "the summary must tell the updated agent from the one left untouched");
+		_manifest.Agents.Keys.Should().Equal(["codex"], because: "only the agent that was updated changed state");
 	}
 
 	private SkillInstallService CreateService(params ICodingAgent[] agents) =>

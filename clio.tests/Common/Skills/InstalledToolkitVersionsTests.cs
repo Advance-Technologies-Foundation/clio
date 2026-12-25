@@ -36,10 +36,12 @@ public sealed class InstalledToolkitVersionsTests {
 		IUserHomeProvider home = Substitute.For<IUserHomeProvider>();
 		home.GetAgentHome(Arg.Any<string>()).Returns(call => Path.Combine(Root, "." + call.Arg<string>()));
 		services.AddSingleton(home);
+		services.AddSingleton<ICodexTomlConfigEditor, CodexTomlConfigEditor>();
 		services.AddSingleton<IInstalledToolkitVersions, InstalledToolkitVersions>();
 		_provider = services.BuildServiceProvider();
 		_files = _provider.GetRequiredService<MockFileSystem>();
 		_sut = _provider.GetRequiredService<IInstalledToolkitVersions>();
+		WriteCodexConfig(PluginTable + ClioServerTable);
 	}
 
 	[TearDown]
@@ -140,6 +142,8 @@ public sealed class InstalledToolkitVersionsTests {
 	}
 
 	private const string Commit = "6b296e3929701ac438af71302681bfa96002e78e";
+	private const string PluginTable = "[plugins.\"creatio-ai-app-development-toolkit@creatio\"]\nenabled = true\n";
+	private const string ClioServerTable = "[mcp_servers.clio]\ncommand = \"clio\"\n";
 	private const string CodexPayload = "plugins/cache/creatio/creatio-ai-app-development-toolkit/1.16.0";
 
 	[Test]
@@ -153,6 +157,26 @@ public sealed class InstalledToolkitVersionsTests {
 
 		// Assert
 		commit.Should().Be(Commit, because: "the commit Claude recorded is what clio compares with the release commit");
+	}
+
+	[Test]
+	[Description("Project-scope entries never supply the installed commit: update-toolkit manages the user installation.")]
+	public void ReadInstalledCommit_ShouldIgnoreProjectEntries_WhenClaudeRegistryContainsSeveralScopes() {
+		// Arrange
+		string installPath = AddClaudePayload();
+		const string userCommit = "1111111111111111111111111111111111111111";
+		AddClaudeRegistry(new { scope = "project", installPath, gitCommitSha = Commit });
+
+		// Act
+		string projectOnly = _sut.ReadInstalledCommit("claude");
+		AddClaudeRegistry(
+			new { scope = "project", installPath, gitCommitSha = Commit },
+			new { scope = "user", installPath, gitCommitSha = userCommit });
+		string withUserEntry = _sut.ReadInstalledCommit("claude");
+
+		// Assert
+		projectOnly.Should().BeNull(because: "a project installation does not make the user installation up to date");
+		withUserEntry.Should().Be(userCommit, because: "only the user entry is the one update-toolkit refreshes");
 	}
 
 	[TestCase(null)]
@@ -251,12 +275,30 @@ public sealed class InstalledToolkitVersionsTests {
 	public void ReadInstalledCommit_ShouldReturnNull_WhenCodexHeadCannotBeResolved(string head) {
 		// Arrange
 		AddCodexGitFile("HEAD", head);
+		// Reachable only through the "ref: refs/../../escape" case, so that case fails without the path guard.
+		AddCodexGitFile("../escape", Commit + "\n");
 
 		// Act
 		string commit = _sut.ReadInstalledCommit("codex");
 
 		// Assert
 		commit.Should().BeNull(because: "only a full, resolvable commit may stand in for 'up to date'");
+	}
+
+	[TestCase(null)]
+	[TestCase(PluginTable)]
+	[TestCase(ClioServerTable)]
+	[Description("A cached Codex payload without its config.toml entries is an interrupted install, never up to date.")]
+	public void ReadInstalledCommit_ShouldReturnNull_WhenCodexConfigIsIncomplete(string config) {
+		// Arrange
+		AddCodexGitFile("HEAD", Commit + "\n");
+		WriteCodexConfig(config);
+
+		// Act
+		string commit = _sut.ReadInstalledCommit("codex");
+
+		// Assert
+		commit.Should().BeNull(because: "the next update must repair the configuration instead of skipping the agent");
 	}
 
 	[Test]
@@ -295,6 +337,15 @@ public sealed class InstalledToolkitVersionsTests {
 			[ToolkitDistribution.PluginSource] = entries
 		} });
 		_files.AddFile(Path.Combine(Root, ".claude", "plugins", "installed_plugins.json"), new MockFileData(registry));
+	}
+
+	private void WriteCodexConfig(string content) {
+		string path = Path.Combine(Root, ".codex", "config.toml");
+		if (content is null) {
+			_files.RemoveFile(path);
+			return;
+		}
+		_files.AddFile(path, new MockFileData(content));
 	}
 
 	private void AddCodexGitFile(string relative, string content) =>

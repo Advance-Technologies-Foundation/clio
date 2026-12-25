@@ -83,7 +83,7 @@ public sealed class AutomaticUpdateStartupTests {
 		settings.TryScheduleAutoupdate(Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>()).Returns(false);
 		IAppUpdater appUpdater = Substitute.For<IAppUpdater>();
 		IKnowledgeSourceManagementService knowledge = Substitute.For<IKnowledgeSourceManagementService>();
-		ISkillInstallService toolkit = Substitute.For<ISkillInstallService>();
+		IToolkitAutoUpdateLauncher toolkit = Substitute.For<IToolkitAutoUpdateLauncher>();
 		ServiceProvider services = new ServiceCollection()
 			.AddSingleton(settings)
 			.AddSingleton(appUpdater)
@@ -97,7 +97,7 @@ public sealed class AutomaticUpdateStartupTests {
 		// Assert
 		appUpdater.DidNotReceive().UpdateInBackgroundAsync();
 		knowledge.DidNotReceive().Update(null);
-		toolkit.DidNotReceiveWithAnyArgs().Update(default, default, default);
+		toolkit.DidNotReceive().Launch();
 	}
 
 	[TestCase("install-knowledge")]
@@ -140,7 +140,7 @@ public sealed class AutomaticUpdateStartupTests {
 		settings.IsAutoupdateDue(Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>()).Returns(true);
 		IAppUpdater appUpdater = Substitute.For<IAppUpdater>();
 		IKnowledgeSourceManagementService knowledge = Substitute.For<IKnowledgeSourceManagementService>();
-		ISkillInstallService toolkit = Substitute.For<ISkillInstallService>();
+		IToolkitAutoUpdateLauncher toolkit = Substitute.For<IToolkitAutoUpdateLauncher>();
 		string missingPage = Path.Combine(Path.GetTempPath(), $"clio-lint-{Guid.NewGuid():N}", "body.js");
 
 		// Act
@@ -155,7 +155,7 @@ public sealed class AutomaticUpdateStartupTests {
 		settings.DidNotReceive().TryScheduleAutoupdate(Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>());
 		appUpdater.DidNotReceive().UpdateInBackgroundAsync();
 		knowledge.DidNotReceive().Update(Arg.Any<string>());
-		toolkit.DidNotReceive().Update(Arg.Any<string>(), Arg.Any<string>());
+		toolkit.DidNotReceive().Launch();
 	}
 
 	[Test]

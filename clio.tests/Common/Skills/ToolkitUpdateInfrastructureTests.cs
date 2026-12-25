@@ -65,6 +65,10 @@ public sealed class ToolkitReleaseProbeTests {
 		captured.Timeout.Should().Be(ToolkitReleaseProbe.QueryTimeout, because: "a hung remote must not stall the update");
 		captured.EnvironmentVariables.Should().Contain("GIT_TERMINAL_PROMPT", "0",
 			because: "a credential prompt would wait forever under a detached or MCP caller");
+		captured.EnvironmentVariables.Should().Contain("GCM_INTERACTIVE", "never",
+			because: "a Git Credential Manager dialog would block an unattended update the same way");
+		captured.WorkingDirectory.Should().Be(Path.GetFullPath(SettingsRepository.AppSettingsFolderPath),
+			because: "a repository in the caller's directory would apply its own git configuration to the query");
 	}
 
 	[Test]
@@ -73,7 +77,9 @@ public sealed class ToolkitReleaseProbeTests {
 		// Arrange
 		IProcessExecutor failing = Substitute.For<IProcessExecutor>();
 		failing.ExecuteAndCaptureAsync(Arg.Any<ProcessExecutionOptions>())
-			.Returns(Task.FromResult(new ProcessExecutionResult { Started = true, ExitCode = 128 }));
+			.Returns(Task.FromResult(new ProcessExecutionResult {
+				Started = true, ExitCode = 128, StandardOutput = $"{Commit}\trefs/heads/release\n"
+			}));
 		IProcessExecutor timingOut = Substitute.For<IProcessExecutor>();
 		timingOut.ExecuteAndCaptureAsync(Arg.Any<ProcessExecutionOptions>())
 			.Returns(Task.FromResult(new ProcessExecutionResult {

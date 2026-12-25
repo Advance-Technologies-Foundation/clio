@@ -24,12 +24,13 @@ reported as up to date and left untouched.
 | Agent | Installed commit read from | Checked |
 |---|---|---|
 | Claude Code | `gitCommitSha` in `plugins/installed_plugins.json` | yes |
-| Codex | the active plugin cache checkout | yes |
+| Codex | the active plugin cache checkout, when `config.toml` also has the plugin and `mcp_servers.clio` tables | yes |
 | Cursor | (no git metadata) | no, always updated |
 | Copilot | (no git metadata) | no, always updated |
 
 The check only ever skips an update when it is sure. When either commit cannot be
-determined (git not on PATH, no network, unreadable agent metadata), the agent is
+determined (git not on PATH, no network, unreadable agent metadata, a Codex
+installation left incomplete by an interrupted update), the agent is
 updated as if there were no check. Use `--force` to reinstall regardless.
 
 Agents that need an update are refreshed with their own mechanism: Claude Code via
@@ -53,7 +54,7 @@ update-toolkit is idempotent and reports a per-agent outcome. A detected agent w
 CLI is not on PATH is skipped with a warning and does not fail the command. Only one
 toolkit install, update, or removal runs at a time on a machine; a second one started
 meanwhile fails immediately and changes nothing (if the lock file cannot be created
-at all, operations run unguarded instead).
+at all, operations run unguarded instead). Each agent CLI call is stopped after 10 minutes.
 
 ## Synopsis
 
@@ -73,7 +74,7 @@ clio update-toolkit [options]
 
 --force                             Reinstall even when an agent already has the latest
                                     release. Also restores the agent configuration an
-                                    update repairs (for example the clio MCP server entry).
+                                    update repairs (for example Claude marketplace auto-update).
                                     Default: false.
 ```
 

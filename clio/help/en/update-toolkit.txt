@@ -15,7 +15,8 @@ DESCRIPTION
     reported as up to date and left untouched. Claude Code and Codex record their
     installed commit; Cursor and Copilot do not, so they are always updated. When
     either commit cannot be determined (git not on PATH, no network, unreadable
-    agent metadata), the agent is updated as if there were no check. Use --force to
+    agent metadata, a Codex config.toml without the plugin or clio MCP server
+    entry), the agent is updated as if there were no check. Use --force to
     reinstall regardless.
 
     Agents that need an update are refreshed with their own mechanism: Claude Code
@@ -40,7 +41,8 @@ DESCRIPTION
     whose CLI is not on PATH is skipped with a warning and does not fail the command.
     Only one toolkit install, update, or removal runs at a time on a machine; a second
     one started meanwhile fails immediately and changes nothing (if the lock file cannot be
-    created at all, operations run unguarded instead).
+    created at all, operations run unguarded instead). Each agent CLI call is
+    stopped after 10 minutes.
 
 SYNOPSIS
     clio update-toolkit [options]
@@ -57,7 +59,7 @@ OPTIONS
     --force                             Reinstall even when an agent already has the
                                         latest release. Also restores the agent
                                         configuration an update repairs (for example
-                                        the clio MCP server entry). Default: false.
+                                        Claude marketplace auto-update). Default: false.
 
 EXAMPLES
     Update every detected agent that is behind the latest release:

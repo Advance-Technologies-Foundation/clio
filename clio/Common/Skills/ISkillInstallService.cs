@@ -38,7 +38,7 @@ public interface ISkillInstallService {
 	/// The up-to-date check applies only to the default source; a <paramref name="repo"/> override always
 	/// updates. It fails toward updating: when the published commit or the installed commit cannot be
 	/// determined, the agent is updated exactly as without the check. A skipped agent also skips the
-	/// configuration repairs its update performs (for example re-adding the clio MCP server entry); use
+	/// configuration repairs its update performs (for example enabling Claude marketplace auto-update); use
 	/// <paramref name="force"/> or install to restore them.
 	/// </remarks>
 	SkillCommandResult Update(string target, string repo, bool force = false);

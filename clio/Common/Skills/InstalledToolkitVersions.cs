@@ -8,7 +8,8 @@ using System.Management.Automation;
 namespace Clio.Common.Skills;
 
 /// <summary>Reads the installed toolkit metadata owned by each supported coding agent.</summary>
-public sealed class InstalledToolkitVersions(IFileSystem fileSystem, IUserHomeProvider homeProvider)
+public sealed class InstalledToolkitVersions(IFileSystem fileSystem, IUserHomeProvider homeProvider,
+	ICodexTomlConfigEditor codexConfig)
 	: IInstalledToolkitVersions {
 	private const string Unknown = "unknown (metadata unavailable)";
 	private const string Missing = "not installed";
@@ -46,7 +47,7 @@ public sealed class InstalledToolkitVersions(IFileSystem fileSystem, IUserHomePr
 		try {
 			return agentId switch {
 				ClaudeAgentId => ReadClaudeCommit(GetAgentHome(ClaudeAgentId)),
-				CodexAgentId => ReadGitHeadCommit(SelectCodexPayload(GetAgentHome(CodexAgentId))),
+				CodexAgentId => ReadCodexCommit(GetAgentHome(CodexAgentId)),
 				_ => null
 			};
 		}
@@ -110,6 +111,17 @@ public sealed class InstalledToolkitVersions(IFileSystem fileSystem, IUserHomePr
 		Array.Sort(directories, (left, right) => CompareCacheVersions(Path.GetFileName(left), Path.GetFileName(right)));
 		return directories.FirstOrDefault(path => Path.GetFileName(path) == "local") ?? directories[^1];
 	}
+
+	/// <summary>
+	/// Returns the active payload's commit only when <c>config.toml</c> is complete too. Codex writes the payload
+	/// first, so an update that failed or was killed afterwards leaves the new commit in the cache without a
+	/// working install; reporting that commit would make every later update skip the repair.
+	/// </summary>
+	private string ReadCodexCommit(string home) =>
+		codexConfig.HasPluginAndClioMcpServer(fileSystem.Combine(home, "config.toml"),
+			ToolkitDistribution.PluginName, ToolkitDistribution.MarketplaceName)
+			? ReadGitHeadCommit(SelectCodexPayload(home))
+			: null;
 
 	private string ReadClaudeCommit(string home) {
 		string path = fileSystem.Combine(home, PluginsDirectory, "installed_plugins.json");

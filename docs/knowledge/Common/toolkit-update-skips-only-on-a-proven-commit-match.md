@@ -12,7 +12,9 @@ date: 2026-11-15
 marketplace checkout each agent keeps follows `main`. On 2026-11-15 the marketplace was at `main` =
 `b9364c8` and both Claude and Codex had `release` = `6b296e3` installed. The up-to-date check must
 compare with `refs/heads/release`, and with the commit the AGENT recorded, not with
-`managed-skills.json`.
+`managed-skills.json`. For Codex the cached commit alone is not proof: `config.toml` must also hold the
+plugin and `mcp_servers.clio` tables, because the payload is written before them and an update that
+stops in between would otherwise report itself as up to date until the next release.
 
 **Why it is this way** — each agent's Update is really a reinstall ported from the toolkit's
 installer, where it migrates old file-copy installs: Codex runs legacy cleanup, `marketplace remove`,

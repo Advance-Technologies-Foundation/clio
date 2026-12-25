@@ -19,8 +19,9 @@ public interface IInstalledToolkitVersions {
 	/// </returns>
 	/// <remarks>
 	/// Only Claude (<c>gitCommitSha</c> in <c>installed_plugins.json</c>) and Codex (the active cache
-	/// payload, which is a git checkout) record a commit. Cursor's file copy and Copilot's install keep no
-	/// git metadata, so they always return <c>null</c>.
+	/// payload, which is a git checkout) record a commit. Codex's is reported only when <c>config.toml</c> also
+	/// registers the plugin and the clio MCP server, so an interrupted update is not taken for a finished one.
+	/// Cursor's file copy and Copilot's install keep no git metadata, so they always return <c>null</c>.
 	/// </remarks>
 	string ReadInstalledCommit(string agentId);
 }
