@@ -36,9 +36,9 @@ public enum ODataModelCheckMode {
 /// <param name="Confirmed">Every expected entity answered an OData read of its expected properties.</param>
 /// <param name="NotConfirmed">The expectations OData still did not serve when the check ended; empty when
 /// confirmed.</param>
-/// <param name="Unreachable">The expectations whose probe could not run: the site refused it (401/403), answered
-/// with no body (a connection fault) or with something that is not OData. Not a stale model, so they are not
-/// waited for.</param>
+/// <param name="Unreachable">The expectations whose probe could not run: the site refused it (401/403), did not
+/// answer (a connection fault) or answered with something that is not OData, a 404 and a 5xx aside. Not a stale
+/// model, so they are not waited for.</param>
 /// <param name="BuildStatusReadable">Whether the environment answered <c>IsODataBuildRunning</c> with a usable
 /// value at least once; <see langword="null"/> when the check did not ask (a single round). Platforms without the
 /// method (8.3.4 answers 404) report <see langword="false"/>; the probe still decides.</param>
@@ -47,6 +47,9 @@ public enum ODataModelCheckMode {
 /// <param name="Probed">Whether at least one OData read ran; <see langword="false"/> when the status reported a
 /// build running for the whole budget.</param>
 /// <param name="Mode">How the check ran.</param>
+/// <param name="Fault">Set by the caller, never by the check itself: the error on clio's side that stopped the check,
+/// redacted; <see langword="null"/> when it ran to its end. All expectations are then in
+/// <paramref name="NotConfirmed"/>, and the other values say nothing about the model or about access to the site.</param>
 public sealed record ODataModelFreshness(
 	bool Confirmed,
 	IReadOnlyList<ODataModelExpectation> NotConfirmed,
@@ -55,7 +58,8 @@ public sealed record ODataModelFreshness(
 	bool RebuildReRequested,
 	TimeSpan Waited,
 	bool Probed,
-	ODataModelCheckMode Mode);
+	ODataModelCheckMode Mode,
+	string? Fault = null);
 
 /// <summary>
 /// Waits, within a fixed budget, until the OData model serves the entities and columns a schema change added.
@@ -83,16 +87,17 @@ public interface IODataModelFreshnessCheck {
 /// <remarks>
 /// <c>RunODataBuild</c> only queues a background compilation, so a publish that requested it returns while OData
 /// still serves the old model: an OData read selecting a new column answers 400 "Could not find a property named
-/// 'X' on type '…'" (or a 500 while the build runs) until the build finishes. Measured on 8.3.4 (APD-20112): every
+/// 'X' on type '…'" (or a 500 while the build runs) until the build finishes, and a read of a new entity answers a
+/// 404 with no OData body, so the probe reads the HTTP status. Measured on 8.3.4 (APD-20112): every
 /// schema change was stale at once and fresh within 20-35 s; the first fresh answer takes 10-14 s, later ones
 /// 0.1 s; one site stayed stale for more than ten minutes. 8.3.4 has no <c>IsODataBuildRunning</c> (404), so the
 /// status method is only an optimisation here - while it says a build is running the probe is skipped - and never
 /// the signal. The budget (<see cref="Budget"/>) sits well above the measured norm and bounds the whole check: every
 /// request gets at most the time left. When the model is still stale once half the budget has passed, one more
 /// <c>RunODataBuild</c> is requested, the way the designer's "Save and Publish" does. A probe the site refuses
-/// (401/403), answers with no body (a connection fault) or answers with something that is not OData is reported as
-/// unreachable at once, not waited for. Every fault is absorbed: the schema change is already saved, and this
-/// check only decides what the caller is told about OData.
+/// (401/403), does not answer (a connection fault) or answers with something that is not OData, a 404 and a 5xx
+/// aside, is reported as unreachable at once, not waited for. Every fault of a request is absorbed: the schema
+/// change is already saved, and this check only decides what the caller is told about OData.
 /// </remarks>
 internal sealed partial class ODataModelFreshnessCheck(
 	IApplicationClient client,
@@ -122,8 +127,8 @@ internal sealed partial class ODataModelFreshnessCheck(
 	internal static readonly TimeSpan SingleRoundRebuildReserve = TimeSpan.FromSeconds(5);
 
 	/// <summary>
-	/// The share of its timeout after which an empty answer counts as a timeout (a slow site during the build,
-	/// stale) rather than a connection fault (unreachable).
+	/// The share of its timeout after which an empty answer or a thrown fault counts as a timeout (a slow site during
+	/// the build, stale) rather than a connection fault (unreachable).
 	/// </summary>
 	private const double TimedOutShare = 0.9;
 
@@ -286,44 +291,69 @@ internal sealed partial class ODataModelFreshnessCheck(
 		if (!IsIdentifier(expectation.EntityName)) {
 			return ProbeResult.Unreachable;
 		}
-		string body;
+		SiteHttpResponse answer;
 		long startedAt = timeProvider.GetTimestamp();
 		try {
-			body = client.ExecuteGetRequest(urlBuilder.Build(BuildProbePath(expectation)), timeoutMs,
+			answer = SiteCall.Get(client, urlBuilder.Build(BuildProbePath(expectation)), timeoutMs,
 				maxAttempts: 1, delaySec: 0);
 		} catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
-			return ProbeResult.Unreachable;
+			// A rejected sign-in is thrown, not answered with a 401. Polling a slow one would repeat it.
+			return TimedOut(startedAt, timeoutMs) && !AuthenticationFailureClassifier.IsAuthenticationFailure(exception)
+				? ProbeResult.Stale
+				: ProbeResult.Unreachable;
 		}
-		bool timedOut = timeProvider.GetElapsedTime(startedAt).TotalMilliseconds >= timeoutMs * TimedOutShare;
-		return ClassifyProbeAnswer(body, timedOut);
+		return ClassifyProbeAnswer(answer, TimedOut(startedAt, timeoutMs));
 	}
+
+	private bool TimedOut(long startedAt, int timeoutMs) =>
+		timeProvider.GetElapsedTime(startedAt).TotalMilliseconds >= timeoutMs * TimedOutShare;
 
 	/// <summary>
 	/// Reads a probe's answer. Fresh: an OData collection. Stale: an OData error (400 "Could not find a property",
-	/// 404 for an entity set the model does not have yet, 500 while the build runs), or no body after the request
-	/// used (nearly) its whole timeout - a slow site during the build. Unreachable: a 401/403 or other error page, no
-	/// body that came back early (the transport reports a connection or DNS fault that way), or anything else. The
-	/// transport reports a timeout as no body too, so the measured duration of the request tells the two apart.
+	/// 500 while the build runs), a 404 (the model does not have the entity set yet) or a 5xx without an OData body,
+	/// or no answer after the request used (nearly) its whole timeout - a slow site during the build. Unreachable: a
+	/// 401/403, no answer that came back early (a connection or DNS fault), or anything else.
 	/// </summary>
-	private static ProbeResult ClassifyProbeAnswer(string? body, bool timedOut) {
-		if (string.IsNullOrWhiteSpace(body)) {
-			return timedOut ? ProbeResult.Stale : ProbeResult.Unreachable;
+	/// <remarks>
+	/// The HTTP status decides where the body is not OData, because the body cannot (APD-20112): .NET Framework
+	/// answers a missing entity set (404) and a refused read (401) with the same "An error occurred" page, whose
+	/// title names no status, and .NET answers both with no body.
+	/// </remarks>
+	private static ProbeResult ClassifyProbeAnswer(SiteHttpResponse answer, bool timedOut) {
+		if (answer.StatusCode is 401 or 403) {
+			return ProbeResult.Unreachable;
 		}
-		if (CreatioResponseError.TryClassifyMarkupError(body, out int? status)) {
-			return status is 404 or >= 500 ? ProbeResult.Stale : ProbeResult.Unreachable;
+		bool empty = string.IsNullOrWhiteSpace(answer.Body);
+		if (!empty && ReadODataBody(answer.Body) is { } result) {
+			return result;
 		}
+		// The status a page states in its title counts where the client reports none, or a success for an error page.
+		int? status = answer.StatusCode;
+		if (!empty && status is null or < 300) {
+			CreatioResponseError.TryClassifyMarkupError(answer.Body, out status);
+		}
+		return status is 404 or >= 500 || (empty && timedOut) ? ProbeResult.Stale : ProbeResult.Unreachable;
+	}
+
+	// Fresh for an OData collection, stale for an OData error or for a routing miss that says the entity set has no
+	// controller, null for any other body.
+	private static ProbeResult? ReadODataBody(string body) {
 		try {
 			using JsonDocument document = JsonDocument.Parse(body);
 			JsonElement root = document.RootElement;
 			if (root.ValueKind != JsonValueKind.Object) {
-				return ProbeResult.Unreachable;
+				return null;
 			}
 			if (root.TryGetProperty("value", out JsonElement value) && value.ValueKind == JsonValueKind.Array) {
 				return ProbeResult.Fresh;
 			}
-			return root.TryGetProperty("error", out _) ? ProbeResult.Stale : ProbeResult.Unreachable;
+			if (root.TryGetProperty("error", out _)) {
+				return ProbeResult.Stale;
+			}
+			CreatioResponseError.TryClassify(root, CreatioResponseContext.ODataPayload, out bool isUnregisteredEntity);
+			return isUnregisteredEntity ? ProbeResult.Stale : null;
 		} catch (JsonException) {
-			return ProbeResult.Unreachable;
+			return null;
 		}
 	}
 

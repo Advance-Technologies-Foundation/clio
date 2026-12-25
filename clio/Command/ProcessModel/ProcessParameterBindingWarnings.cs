@@ -382,10 +382,11 @@ public static class ProcessParameterBindingWarnings {
 		internal static BindingGraph FromDescribed(DescribeProcessResult described) {
 			BindingGraph graph = new();
 			foreach (DescribedElement element in described.Elements ?? []) {
-				// A described signal start with no signal block is a named signal, not a record one: the server leaves
-				// the block out then, and such a start is not on any object, so it can never be merged.
+				// A named signal start is not on any object, so it can never be merged. The server describes it with a
+				// signal block that carries the name, or, before it reported the name, with no block at all.
 				graph.AddElement(element?.Name, element?.Uid, element?.BuildType, element?.Signal?.Entity,
-					mergeable: element?.Signal is not null, runtimeType: element?.Type);
+					mergeable: element?.Signal is { } signal && string.IsNullOrEmpty(signal.Name),
+					runtimeType: element?.Type);
 				graph.AddFormulaWriter(element?.Name, element?.Formula?.Target?.ResultProcessParameter);
 			}
 			foreach (DescribedFlow flow in described.Flows ?? []) {

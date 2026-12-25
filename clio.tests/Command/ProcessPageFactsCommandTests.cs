@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Common;
@@ -310,5 +311,83 @@ public sealed class ProcessPageFactsCommandTests {
 		response.Warnings.Should().ContainSingle(
 				because: "an empty candidate list is ambiguous and must not read as a clean answer")
 			.Which.Should().Contain("can never finish at run time");
+	}
+
+	private static JsonObject Menu(params (string Name, string Request)[] items) {
+		JsonArray menuItems = [];
+		foreach ((string name, string request) in items) {
+			menuItems.Add(new JsonObject {
+				["type"] = "crt.MenuItem",
+				["name"] = name,
+				["caption"] = name,
+				["clicked"] = new JsonObject { ["request"] = request }
+			});
+		}
+		return new JsonObject {
+			["type"] = "crt.Button",
+			["name"] = "ActionsButton",
+			["caption"] = "Actions",
+			["clickMode"] = "menu",
+			["menuItems"] = menuItems
+		};
+	}
+
+	[Test]
+	[Description("A menu item is left out of the candidates and named in a warning, so the caller knows why an action that saves the page is not offered. An item that would not be a candidate as a button either is not named.")]
+	public void TryGetFacts_ShouldNameTheMenuItemsLeftOutOfTheCandidates() {
+		// Arrange
+		StubPage(WebPage([
+			new JsonObject {
+				["type"] = "crt.Button",
+				["name"] = "SaveButton",
+				["caption"] = "Save",
+				["clicked"] = new JsonObject { ["request"] = "crt.SaveRecordRequest" }
+			},
+			Menu(("ApproveItem", "crt.SaveRecordRequest"), ("PrintItem", "crt.PrintRequest"))
+		]));
+
+		// Act
+		bool success = _command.TryGetFacts(Options(), out ProcessPageFactsResponse response);
+
+		// Assert
+		success.Should().BeTrue(because: "menu items are not an error");
+		response.CompletingButtonCandidates.Select(button => button.Name).Should().Equal(["SaveButton"],
+			because: "a menu item never completes a process step");
+		string warning = response.Warnings.Should().ContainSingle(because: "one fact is worth one warning").Subject;
+		warning.Should().Contain("'Actions | ApproveItem | ApproveItem'",
+			because: "the caption path is what the user sees on the page and in the process designer");
+		warning.Should().NotContain("PrintItem", because: "that item does not look like a completing button");
+	}
+
+	[Test]
+	[Description("On a page whose only completing action is a menu item, the warning says that the step could never finish and what to do. The 'no buttons or unknown shape' text would be wrong there: the page was read, and the reason is known.")]
+	public void TryGetFacts_ShouldExplainAPageWhoseOnlyActionIsAMenuItem() {
+		// Arrange
+		StubPage(WebPage([Menu(("ApproveItem", "crt.SaveRecordRequest"))]));
+
+		// Act
+		_command.TryGetFacts(Options(), out ProcessPageFactsResponse response);
+
+		// Assert
+		response.CompletingButtonCandidates.Should().BeEmpty(because: "the page has no completing button");
+		response.Warnings.Should().ContainSingle(because: "the two reasons for an empty list exclude each other")
+			.Which.Should().Contain("ApproveItem").And.Contain("can never finish at run time")
+			.And.Contain("add a separate button").And.NotContain("shape was not recognised",
+				because: "the caller needs the known reason and the repair");
+	}
+
+	[Test]
+	[Description("The menu-item mark is internal to clio and must not appear in the response of either serializer: the CLI prints with one and the MCP surface with the other.")]
+	public void ProcessPageButton_ShouldNotSerializeTheMenuItemMark() {
+		// Arrange
+		ProcessPageButton button = new() { Name = "ApproveItem", MenuItemType = "crt.MenuItem" };
+
+		// Act
+		string cli = Newtonsoft.Json.JsonConvert.SerializeObject(button);
+		string mcp = System.Text.Json.JsonSerializer.Serialize(button);
+
+		// Assert
+		cli.Should().NotContainEquivalentOf("menuItem", because: "the response shape has not changed");
+		mcp.Should().NotContainEquivalentOf("menuItem\"", because: "the response shape has not changed");
 	}
 }

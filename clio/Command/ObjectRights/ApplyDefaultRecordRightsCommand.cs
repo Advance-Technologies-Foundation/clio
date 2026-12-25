@@ -112,8 +112,8 @@ public class ApplyDefaultRecordRightsCommand : Command<ApplyDefaultRecordRightsO
 		}
 		// The launch is sent once and is not idempotent, so it goes out only while the call's deadline still covers one
 		// full request: a launch cut short by the deadline would leave it unknown whether the run started.
-		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, 1, schemaName, "launch", "the launch needs",
-				"nothing was started", _logger)) {
+		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, schemaName,
+				new TimedStep("launch", "the launch needs", Requests: 1), () => "nothing was started", _logger)) {
 			return 1;
 		}
 		RunProcessResponse started;

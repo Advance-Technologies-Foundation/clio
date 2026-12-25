@@ -23,3 +23,6 @@ for every key the derived schema does not set; an empty value is "not set" for t
 passes every unit test (they model no parent) and works on a process with no versions, and still leaves
 every new version showing the old text. CrtProcessBuilder 1.6.6.293 therefore stores a formula itself
 as its display value; the same applies to any other path that wants to clear display text on a version.
+Since 1.6.6.295 the package does this for every edit, before the save: on a version, a cleared value whose root
+still has a text gets one space as its display text, the shortest text the save keeps, and `describe` reports a
+blank text as absent.

@@ -487,10 +487,19 @@ public sealed record ToolInputSchemaContract(
 	[property: JsonPropertyName("validators")] IReadOnlyList<ToolContractValidator>? Validators = null
 );
 
+/// <param name="Name">The argument name.</param>
+/// <param name="Type">The JSON type of the argument.</param>
+/// <param name="Description">What the argument carries.</param>
+/// <param name="ItemRequired">
+/// For an array of objects, the keys every item must carry, read from the item type the tool binds; null when the
+/// contract publishes none.
+/// </param>
 public sealed record ToolContractField(
 	[property: JsonPropertyName("name")] string Name,
 	[property: JsonPropertyName("type")] string Type,
-	[property: JsonPropertyName("description")] string Description
+	[property: JsonPropertyName("description")] string Description,
+	[property: JsonPropertyName("item-required"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string>? ItemRequired = null
 );
 
 public sealed record ToolOutputContract(
@@ -842,6 +851,7 @@ internal static class ToolContractCatalog {
 		"Name of the package entities and pages were read from (see `package-role`).";
 	private const string RuleFieldName = "rule";
 	private const string RulesFieldName = "rules";
+	internal const string BusinessRuleUpdateMatchKey = "name";
 	private const string SectionCodeFieldName = "section-code";
 	private const string SectionsFieldName = "sections";
 	private const string DeleteEntitySchemaFieldName = "delete-entity-schema";
@@ -3503,7 +3513,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Target package name."),
 					Field(EntitySchemaNameFieldName, StringType, "Target entity schema name."),
-					Field(RulesFieldName, ArrayType, "Array of one or more entity business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more actions. Unary filled-in comparisons omit rightExpression. EITHER side of a condition may be an attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example LockEquipmentAfterSubmission; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported) — any pairing is allowed; type/reference-schema compatibility is the only constraint. Role-based logic: CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id. Relational comparisons only support numeric and date/time operands. Set values actions support Const assignments for text, number, boolean, Date, DateTime, Time, and Lookup targets, Formula assignments with simple numeric direct-field expressions such as Field1 + Field2, and AttributeValue assignments from same-typed direct or forward reference paths such as Owner.Age. Apply-filter actions target one lookup field and may use an empty condition group because the filter logic is expressed inside the action itself.")
+					RulesField(CreateRuleItemRequired(typeof(EntityBusinessRuleMcpContract)), "Array of one or more entity business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more actions. Unary filled-in comparisons omit rightExpression. EITHER side of a condition may be an attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example LockEquipmentAfterSubmission; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported) — any pairing is allowed; type/reference-schema compatibility is the only constraint. Role-based logic: CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id. Relational comparisons only support numeric and date/time operands. Set values actions support Const assignments for text, number, boolean, Date, DateTime, Time, and Lookup targets, Formula assignments with simple numeric direct-field expressions such as Field1 + Field2, and AttributeValue assignments from same-typed direct or forward reference paths such as Owner.Age. Apply-filter actions target one lookup field and may use an empty condition group because the filter logic is expressed inside the action itself.")
 				],
 				Validators: [
 					.. BusinessRuleConditionValidators(),
@@ -3768,7 +3778,7 @@ internal static class ToolContractCatalog {
 					Field(PackageNameFieldName, StringType, "Target package name where the page BusinessRule add-on will be saved."),
 					Field(PageSchemaNameFieldName, StringType, PageSchemaNameWithAliasDescription),
 					Field(SchemaNameFieldName, StringType, SchemaNameAliasDescription),
-					Field(RulesFieldName, ArrayType, "Array of one or more page business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more page actions. " + PageBusinessRuleContractText.ConditionAttributes + " EITHER side of a condition may be a page attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example DisableEquipmentDelivery; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported). A common visibility pattern is hiding a control when a Boolean system setting is enabled: SysSetting equal a Const true. For role-based or current-user visibility (e.g. 'show field only for administrators / for the supervisor') put CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id, or compare CurrentUser/CurrentUserContact/CurrentUserAccount to a Const id — use this instead of a HandleViewModelInitRequest handler. Action items must be page element names from recursive get-page bundle.viewConfig. Lookup constants are supported when supplied as stable GUID strings.")
+					RulesField(CreateRuleItemRequired(typeof(PageBusinessRuleMcpContract)), "Array of one or more page business-rule definitions saved together in a single batch (one configuration rebuild for the whole array; prefer one call over many). A failed rule does not abort the others. Each item is a rule with caption, one top-level condition group, and one or more page actions. " + PageBusinessRuleContractText.ConditionAttributes + " EITHER side of a condition may be a page attribute (type AttributeValue), a constant (type Const), a system variable (type SysValue with sysValueName such as CurrentDate, CurrentDateTime, CurrentTime, CurrentUser, CurrentUserContact, CurrentUserAccount, CurrentUserRoles), or a system setting (type SysSetting with sysSettingName set to the setting code, for example DisableEquipmentDelivery; the setting's value type is resolved from the environment, and Binary/SecureText settings are not supported). A common visibility pattern is hiding a control when a Boolean system setting is enabled: SysSetting equal a Const true. For role-based or current-user visibility (e.g. 'show field only for administrators / for the supervisor') put CurrentUserRoles (left) comparisonType contain/not-contain a Const SysAdminUnit role id, or compare CurrentUser/CurrentUserContact/CurrentUserAccount to a Const id — use this instead of a HandleViewModelInitRequest handler. Action items must be page element names from recursive get-page bundle.viewConfig. Lookup constants are supported when supplied as stable GUID strings.")
 				],
 				AnyOf: [
 					new[] { PageSchemaNameFieldName },
@@ -4053,7 +4063,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Target package name where the layered rule diff is stored."),
 					Field(EntitySchemaNameFieldName, StringType, "Target entity schema name."),
-					Field(RulesFieldName, ArrayType, "Full replacement definitions for existing rules. Each item uses the same contract as create-entity-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions/set-value items — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
+					RulesField(UpdateRuleItemRequired(typeof(EntityBusinessRuleMcpContract)), "Full replacement definitions for existing rules. Each item uses the same contract as create-entity-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions/set-value items — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
 				],
 				Validators: [
 					.. BusinessRuleUpdateValidators(ReadEntityBusinessRuleTool.ToolName),
@@ -4192,7 +4202,7 @@ internal static class ToolContractCatalog {
 					Field(PackageNameFieldName, StringType, "Target package name where the layered rule diff is stored."),
 					Field(PageSchemaNameFieldName, StringType, PageSchemaNameWithAliasDescription),
 					Field(SchemaNameFieldName, StringType, SchemaNameAliasDescription),
-					Field(RulesFieldName, ArrayType, "Full replacement definitions for existing rules. Each item uses the same contract as create-page-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
+					RulesField(UpdateRuleItemRequired(typeof(PageBusinessRuleMcpContract)), "Full replacement definitions for existing rules. Each item uses the same contract as create-page-business-rules plus: name (REQUIRED — case-insensitive match key from read), enabled (optional; omitted preserves the existing value), and optional block uIds on conditions/expressions/actions — pass the values from read to preserve unchanged-block identity so the platform stores a short diff; omitted blocks get fresh ids. An unknown name fails only that rule; the rest of the batch still saves.")
 				],
 				AnyOf: [
 					new[] { PageSchemaNameFieldName },
@@ -6667,7 +6677,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildListEntityClientSchemas() {
 		return new ToolContractDefinition(
 			ListEntityClientSchemasTool.ToolName,
-			"Resolves the page-role graph of an entity for a Classic to Freedom UI migration: its Classic sections, edit pages (including per-type pages) and add mini pages, each classified classic, freedom or unknown. " +
+			"Resolves the page roles of an entity. For a Classic to Freedom UI migration: its Classic sections, edit pages (including per-type pages) and add mini pages, each classified classic, freedom or unknown. " +
 			"One level only: call it per detail entity to recurse.",
 			new ToolInputSchemaContract(
 				[EntityNameFieldName],
@@ -6683,7 +6693,7 @@ internal static class ToolContractCatalog {
 				Field("entity", StringType, "The resolved entity schema name."),
 				Field("entityUId", StringType, "UId of the entity's base schema."),
 				Field(SectionsFieldName, ArrayType, "Classic sections bound to the entity, each with caption, code, sectionSchema, cardSchema, cardSchemaUId, template, kind (classic, freedom or unknown) and isTyped."),
-				Field("editPages", ArrayType, "Edit pages bound to the entity, each with typeColumnValue and typeColumnDisplayValue (per-type pages), cardSchema, cardSchemaUId, template, kind, and the add mini page fields miniPageSchema, miniPageSchemaUId, miniPageTemplate, miniPageKind and miniPageModes."),
+				Field("editPages", ArrayType, "Edit pages bound to the entity, each with typeColumnValue, typeColumnDisplayValue and typeColumnUId (the column the value belongs to; per-type pages), cardSchema, cardSchemaUId, template, kind, and the add mini page fields miniPageSchema, miniPageSchemaUId, miniPageTemplate, miniPageKind and miniPageModes."),
 				Field(WarningsFieldName, ArrayType, "Non-fatal warnings, e.g. a lookup that hit its row cap; the result may then be partial."),
 				Field("note", StringType, "Advisory note on the scope of the result and how to read an empty one."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
@@ -7024,6 +7034,29 @@ internal static class ToolContractCatalog {
 
 	private static ToolContractField Field(string name, string type, string description) {
 		return new ToolContractField(name, type, description);
+	}
+
+	// APD-21168: the keys a rule item must carry are read from the [Required] members of the item type the tool
+	// binds, so the contract follows the binding instead of a second hand-kept list.
+	private static ToolContractField RulesField(IReadOnlyList<string> itemRequired, string description) {
+		return new ToolContractField(RulesFieldName, ArrayType, description, itemRequired);
+	}
+
+	private static IReadOnlyList<string> CreateRuleItemRequired(Type itemType) {
+		return RequiredJsonKeys(itemType);
+	}
+
+	// An update matches the stored rule by name, which the service refuses to go without
+	// (BaseBusinessRuleService); the item type cannot mark it [Required] because create shares it.
+	private static IReadOnlyList<string> UpdateRuleItemRequired(Type itemType) {
+		return [.. RequiredJsonKeys(itemType).Append(BusinessRuleUpdateMatchKey).Distinct(StringComparer.Ordinal)];
+	}
+
+	internal static IReadOnlyList<string> RequiredJsonKeys(Type itemType) {
+		return itemType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+			.Where(property => property.IsDefined(typeof(System.ComponentModel.DataAnnotations.RequiredAttribute)))
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? property.Name)
+			.ToArray();
 	}
 
 	private static IReadOnlyDictionary<string, string> LocalizationMap(string enUs) {
@@ -7425,7 +7458,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildInstallGate() {
 		return new ToolContractDefinition(
 			InstallGateTool.InstallGateToolName,
-			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\" or warns that downloading libraries \"requires cliogate\". ASK THE USER BEFORE EVERY CALL: the install restarts the site for every connected user, so a refusal or warning that names this tool means the install is NEEDED, never that the user approved it. Warn them that the site restarts and ask whether to install now or postpone; if they postpone, do not call it and do not work around the missing cliogate - they can run `clio install-gate -e <ENV>` themselves later.",
+			"Installs (or updates) the bundled cliogate package into a registered Creatio environment. cliogate exposes the server-side API that workspace and package tooling depends on. Run this once per freshly deployed instance, or whenever a gate-dependent tool fails with \"you need to install the cliogate package version ... or higher\" or warns that downloading libraries, package dlls or Autogenerated package folders \"requires cliogate\". ASK THE USER BEFORE EVERY CALL: the install restarts the site for every connected user, so a refusal or warning that names this tool means the install is NEEDED, never that the user approved it. Warn them that the site restarts and ask whether to install now or postpone; if they postpone, do not call it and do not work around the missing cliogate - they can run `clio install-gate -e <ENV>` themselves later.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -7445,12 +7478,12 @@ internal static class ToolContractCatalog {
 					InstallGateTool.InstallGateToolName,
 					RestoreWorkspaceTool.RestoreWorkspaceToolName
 				],
-				"Ask the user first (the install restarts the site), install cliogate, then retry the gate-dependent tool (for example restore-workspace) that reported the missing-cliogate error."),
+				"Ask the user first (the install restarts the site), install cliogate, then retry the gate-dependent tool that refused or warned about the missing cliogate. A repeated restore-workspace overwrites the listed package directories, so confirm it first when they may hold local edits."),
 			[],
 			[],
 			Preconditions: [
 				"The target environment is registered (see list-environments / reg-web-app).",
-				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\", or this is a freshly deployed instance that has not yet had cliogate installed.",
+				"A gate-dependent tool reported \"you need to install the cliogate package version ... or higher\" or warned that a download requires cliogate, or this is a freshly deployed instance that has not yet had cliogate installed.",
 				"The user approved this install after being told it restarts the site for every connected user."
 			]);
 	}
@@ -7842,7 +7875,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildRestoreWorkspace() {
 		return new ToolContractDefinition(
 			RestoreWorkspaceTool.RestoreWorkspaceToolName,
-			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. Requires the cliogate package on the target environment; when it is missing, offer install-gate: it restarts the site, so ask the user first, then retry.",
+			"Restores packages listed in .clio/workspaceSettings.json at workspace-path from the specified Creatio environment. An empty eligible package list succeeds with a warning and does not clear or delete existing package directories. When the environment does not answer - a rejected login, a stopped site - the call fails with the reason and restores nothing; check the environment with ping-app. The Autogenerated package folders, which only a local C# build needs, come through the cliogate package; when it is missing, the packages are restored without them, the call succeeds and a warning names install-gate. Offer the install, but ask the user first: it restarts the site. After it, call restore-workspace again to get the folders; it overwrites the listed package directories, so confirm it first when they may hold local edits. To keep local edits, call download-configuration-by-environment instead; it does not add these folders for an environment registered with a local EnvironmentPath.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, WorkspacePathFieldName],
 				[
@@ -7869,7 +7902,7 @@ internal static class ToolContractCatalog {
 			[],
 			Preconditions: [
 				"The environment is registered (see list-environments / reg-web-app).",
-				"cliogate is installed on the target environment; if restore fails with a missing-cliogate error, offer install-gate (it restarts the site, so ask the user first) and retry.",
+				"For the Autogenerated package folders, cliogate is installed on the target environment; if restore warns that it is missing, offer install-gate (it restarts the site, so ask the user first).",
 				"workspace-path is a local absolute path to an existing directory (network-share paths are not supported).",
 				"Only packages eligible from .clio/workspaceSettings.json are downloaded; when none are eligible, the tool warns and does not clear or delete existing package directories."
 			]);

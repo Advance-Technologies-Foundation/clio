@@ -93,9 +93,12 @@ from its stored result reads what that result left not confirmed or unreachable.
   one more `RunODataBuild` when the model is still stale, and answers at once: the read and the request
   together take at most 20 s.
 
-A read the site refuses (401/403), answers at once with no body or answers with something that is not
-OData is reported in `unreachable` at once: that is an access or connection problem, not a stale
-model. A read that used its whole timeout counts as stale (a slow site during the build). A
+An OData error, a 404 or a 5xx counts as stale: while the model is rebuilt it does not have the new
+column or entity yet. So does a read that used its whole timeout (a slow site during the build). A read
+the site refuses (401/403, a rejected sign-in), a connection fault or any other answer that is not OData
+is reported in `unreachable` at once: that is an access or connection problem, not a stale model. When
+an error on clio's side stops the check, the entities are in `not-confirmed` and the warning names the
+error: it says nothing about the model or about access to the site. A
 same-name type or reference change cannot be confirmed by a read (the old model selects the column
 too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
 required-flag change does not alter the OData model and is not checked.
@@ -113,7 +116,8 @@ The reply reports the check in `odata-model`:
 }
 ```
 
-`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read).
+`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read, or an
+error on clio's side stopped the check).
 When an entity is not confirmed, the reply also carries a top-level `warnings` entry for it, starting
 with "the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it
 is rebuilt"; an unreachable entity gets a warning starting "the OData model of UsrVehicle could not be
@@ -422,7 +426,7 @@ Each per-operation result carries an additive `outcome` field (omitted for `seed
 | `created` | The schema (or column set) did not exist and was created. |
 | `reconciled` | The schema already existed; only the missing columns and the explicit changes were applied. |
 | `already-satisfied` | The requested shape was already present; no mutation was issued. |
-| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
+| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, a create carrying another title for an existing schema, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
 
 `reconciled` and `already-satisfied` are **successes**, not failures.
 
@@ -437,6 +441,13 @@ carries a `collision-info` object naming the owning package. It is raised when:
   replacement target and is classified `created` (not a collision); or
 - a same-package schema exists but its parent/kind is **incompatible** with the request (e.g. a
   `BaseEntity`-derived entity vs. the requested `BaseLookup`).
+- a same-package schema exists and the `create-lookup` / `create-entity` (without `extend-parent`)
+  carries an `en-US` title that differs from the stored `en-US` title (compared after trimming, case
+  included). A create converges the columns of an existing schema and never renames it, so the title
+  would otherwise be dropped while the operation reports `already-satisfied`. Rename with
+  `set-entity-schema-properties`. Other cultures are not compared, because the site can store the
+  parent schema's title in them. If the stored title cannot be read, the operation still converges the
+  columns and its `messages` carry a warning that the title was not compared.
 
 `create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
 they name a column that is already present with a **different** type. They are never turned into a

@@ -38,9 +38,9 @@ pins it without any environment at all.
 other. The scope belongs to the SDK, so clio cannot extend it, and the detached task belongs to clio,
 so the SDK cannot know it exists. The in-flight guard that does protect a long operation
 (`McpToolExecutionLock.MarkInUse` / `MarkAvailable`, taken inside the work delegate) pins the
-**session container** against eviction, not the request scope — a different provider entirely. Five
-tools detach this way: `create-app-section`, `compile-creatio`, `install-process-builder`,
-`run-process` and `restart-by-environment-name`.
+**session container** against eviction, not the request scope — a different provider entirely. Every
+tool that calls `RunWithProgressAndDeadlineAsync` detaches this way, for example `create-app-section`,
+`compile-creatio`, `run-process` and `sync-schemas`.
 
 **What breaks if you ignore it** — the failure is silent in the worst available way, because the
 response has already been sent and it says the work is fine. `create-app-section` answered
@@ -52,6 +52,9 @@ decides which half you see: after the `InsertQuery` the section exists and only 
 fails (15 attempts, every one `ObjectDisposedException`), so the same defect also presents as "the
 section is there but clio reported an error". The only trace either way is one line on `stderr` from
 `ObserveInBackground`, which no MCP client reads.
+
+The request's `CancellationToken` ends the same way:
+[detached-work-must-not-wait-on-the-request-token.md](detached-work-must-not-wait-on-the-request-token.md).
 
 Before adding any lazily-resolving factory, or any new tool that detaches past its deadline, assume the
 request scope is gone by the time the work needs anything: resolve eagerly, or resolve through

@@ -70,6 +70,26 @@ public sealed class ExecuteEsqFilterValidationE2ETests : McpContractFixtureBase 
 
 	[Test]
 	[AllureTag(ExecuteEsqTool.ToolName)]
+	[AllureName("execute-esq refuses an in filter with an empty value list")]
+	[AllureDescription("Sends an in filter whose rightExpressions is an empty array through the real MCP server and verifies the refusal names the member and asks for a non-empty array.")]
+	[Description("ENG-110748: execute-esq refuses an in filter with rightExpressions [], which the DataService turns into SQL the database refuses.")]
+	public async Task ExecuteEsq_Should_Refuse_An_In_Filter_With_An_Empty_Value_List() {
+		// Arrange
+		await using var arrange = Arrange(TimeSpan.FromMinutes(3));
+		string filters = "{\"filterType\":6,\"items\":{\"byName\":{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":"
+			+ Left + ",\"rightExpressions\":[]}}}";
+
+		// Act
+		ExecuteEsqResponse response = await CallAsync(arrange, filters, out _);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "an in filter with no values cannot be run");
+		response.Error.Should().Contain("'query.filters.items.byName.rightExpressions' must be a non-empty array of expressions",
+			because: "the refusal names the member and the shape that works, before the environment is reached");
+	}
+
+	[Test]
+	[AllureTag(ExecuteEsqTool.ToolName)]
 	[AllureName("execute-esq lets a buildable filter through to the environment")]
 	[AllureDescription("Sends a group holding one comparison through the real MCP server and verifies it passes the filter check and fails only on the unregistered environment.")]
 	[Description("execute-esq sends a well-formed filter group on, so the call fails on the missing environment, not on the filter.")]

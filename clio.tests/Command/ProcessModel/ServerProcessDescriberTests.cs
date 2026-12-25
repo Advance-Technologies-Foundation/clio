@@ -2360,6 +2360,31 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
+	[Description("Surfaces the custom signal a signal start waits for and writes it back out, so a reader can tell which signal starts the process. A record signal gains no name member.")]
+	public void Describe_ShouldReadTheCustomSignalName_WhenServerReportsIt() {
+		// Arrange
+		IApplicationClient client = ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"name\":\"OnRejected\",\"buildType\":\"signalstart\","
+			+ "\"signal\":{\"name\":\"UsrVacationRejected\",\"entity\":null,\"on\":null}},"
+			+ "{\"name\":\"OnOrder\",\"buildType\":\"signalstart\",\"signal\":{\"entity\":\"Order\",\"on\":\"added\"}}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		DescribedSignal custom = result.Value.Elements[0].Signal;
+		custom.Name.Should().Be("UsrVacationRejected", because: "the name connects this start to the element that throws it");
+		System.Text.Json.JsonSerializer.Serialize(custom).Should().Contain("\"name\":\"UsrVacationRejected\"",
+			because: "the caller reads the serialized graph");
+		System.Text.Json.JsonSerializer.Serialize(result.Value.Elements[1].Signal).Should().NotContain("\"name\"",
+			because: "a described record block is sent back as it is, and a write refuses the key");
+	}
+
+	[Test]
 	[Description("Leaves the signal's changedColumns null when the server omits them (an any-change signal), so the absent field serializes away cleanly.")]
 	public void Describe_ShouldLeaveSignalChangedColumnsNull_WhenServerOmitsThem() {
 		// Arrange — an any-change signalStart (no changedColumns)

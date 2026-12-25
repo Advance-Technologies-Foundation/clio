@@ -392,6 +392,8 @@ public sealed class WorkspaceSyncToolTests {
 			because: "the restore prompt should identify the package list that controls what is downloaded");
 		restorePrompt.Should().Contain("do not report that environment packages were restored",
 			because: "an MCP caller must not translate an empty-list warning into a misleading restore claim");
+		restorePrompt.Should().Contain("only after the user agrees",
+			because: "the missing-cliogate warning names an install that restarts the site");
 	}
 
 	private sealed class FakePushWorkspaceCommand : PushWorkspaceCommand {

@@ -411,11 +411,12 @@ internal static partial class CreatioResponseError {
 	private static partial Regex OperandTypeMismatchPattern();
 
 	/// <summary>
-	/// "Value cannot be null.\r\nParameter name: property" - measured as the whole innererror message (HTTP
-	/// 500, headline "An error has occurred.") for a $select naming the binary column SysSchema.MetaData.
-	/// Anchored at both ends so only that exact message counts.
+	/// The whole innererror message (HTTP 500) for a $select naming a binary column, in the two wordings the runtimes
+	/// give the same ArgumentNullException: "Value cannot be null.\r\nParameter name: property" on .NET Framework
+	/// (measured on SysSchema.MetaData) and "Value cannot be null. (Parameter 'property')" on .NET (measured on
+	/// SysImage.Data, APD-20112). Anchored at both ends so only these exact messages count.
 	/// </summary>
-	[GeneratedRegex(@"^Value cannot be null\.\s{1,4}Parameter name: property\s{0,4}\z",
+	[GeneratedRegex(@"^Value cannot be null\.(?:\s{1,4}Parameter name: property| \(Parameter 'property'\))\s{0,4}\z",
 		RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
 	private static partial Regex NullPropertyArgumentPattern();
 

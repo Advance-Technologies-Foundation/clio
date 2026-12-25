@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json.Serialization;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
@@ -127,6 +130,23 @@ public sealed class CreateRelatedPageAddonToolTests {
 		args.PreviewPageSchemaUId.Should().Be("preview-uid", because: "it is the published name of the page UId argument");
 		args.ClearPreviewPage.Should().BeTrue(because: "it is the published name of the clear argument");
 		args.ExtensionData.Should().BeNullOrEmpty(because: "a known argument must not land in the unknown-argument bag");
+	}
+
+	[Test]
+	[Description("The valid arguments named in a refusal are exactly the arguments the tool accepts, so a new argument cannot be missing from the text.")]
+	public void ValidArguments_ShouldNameEveryArgument_WhenComparedToTheArgsRecord() {
+		// Arrange
+		IEnumerable<string> accepted = typeof(CreateRelatedPageAddonArgs).GetProperties()
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name)
+			.Where(name => name is not null);
+
+		// Act
+		string[] listed = CreateRelatedPageAddonTool.ValidArguments
+			.Replace("Valid arguments: ", string.Empty).Replace(" as an emergency fallback", string.Empty)
+			.Split([',', ' ', '(', ')', '.'], StringSplitOptions.RemoveEmptyEntries);
+
+		// Assert
+		listed.Should().BeEquivalentTo(accepted, because: "the refusal must not hide a valid argument or name a wrong one");
 	}
 
 	[Test]

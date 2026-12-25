@@ -1,4 +1,5 @@
 using System;
+using Clio.Common;
 
 using static Clio.Command.SubAgentDesigner.SubAgentDesignSchema;
 
@@ -23,11 +24,12 @@ internal static class SubAgentPackages {
 	/// An <see cref="OperationCanceledException"/> is an HTTP timeout here, a failure like any other.
 	/// </summary>
 	/// <param name="editability">The editability check that reads the setting.</param>
+	/// <param name="requestOptions">The timeout and deadline of the read; <see langword="null"/> sets no limit.</param>
 	/// <returns>The setting, or the failure that stopped the read.</returns>
 	internal static (string Maintainer, string Failure) TryReadSystemMaintainer(
-		this IPackageEditabilityCheck editability) {
+		this IPackageEditabilityCheck editability, CreatioRequestOptions requestOptions = null) {
 		try {
-			return (editability.ReadSystemMaintainer(), null);
+			return (editability.ReadSystemMaintainer(requestOptions), null);
 		} catch (Exception exception) when (exception is not OutOfMemoryException) {
 			return (null, $"the Maintainer system setting could not be read ({Message(exception)})");
 		}
