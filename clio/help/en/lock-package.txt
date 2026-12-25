@@ -81,6 +81,10 @@ NOTES
       during a previous unlock; if no unlock was done the current maintainer
       is preserved unchanged
     - Use environment configuration for easier command usage
+    - Creatio caches per session whether a package is editable. With cliogate
+      2.0.0.56 or later the lock applies at once to the session that ran the
+      command; other sessions that already read the package can still save into
+      it until they sign in again or the site restarts
     - Always lock packages after completing development work
     - Include package locking as the final step in deployment pipelines
     - ClioGate must be installed on the target environment (version >= 2.0.0.42)

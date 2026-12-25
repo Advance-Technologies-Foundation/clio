@@ -88,6 +88,13 @@ NOTES
     - If the stored value would exceed 250 characters, only the human-readable
       description prefix is truncated; the maintainer marker remains complete
     - Use environment configuration for easier command usage
+    - Creatio caches per session whether a package is editable. With cliogate
+      2.0.0.56 or later the new state applies at once to the session that ran
+      the command; other sessions that already read the package keep the old
+      answer. If saves still fail with "It is either created by third-party
+      publisher or installed from the file archive", sign in again or run
+      clio restart-web-app -e <ENVIRONMENT_NAME>
+    - A package created with create-package is already editable
     - Remember to lock packages after completing changes
     - ClioGate must be installed on the target environment (version >= 2.0.0.48)
 

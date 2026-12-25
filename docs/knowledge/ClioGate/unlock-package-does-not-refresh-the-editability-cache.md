@@ -1,26 +1,31 @@
 ---
-description: clio lock-package / unlock-package rewrite SysPackage.InstallType directly - a session that already read the package keeps its old editability, the system connection's until the site restarts
+description: clio lock-package / unlock-package rewrite SysPackage.InstallType directly - cliogate drops the platform's editability cache only for the calling session and the system connection, so every other session that already read the package keeps its old answer
 applies-to:
   - cliogate/Files/cs/CreatioApiGateway.cs
 ticket: ENG-106400
-date: 2026-11-25
+date: 2026-12-25
 ---
 
 **What is true** — `lock-package` and `unlock-package` (ClioGate `LockPackages` / `UnlockPackages`) change
 `SysPackage.InstallType` with a direct `Update`. The platform decides whether a package is editable from
 `PackageEditabilityCache`, which lives in a session's `SessionData`: the first editability read in a session
-(`PackageDBProvider.GetIsPackageForeignByUId`) is kept for that session, and a direct update does not touch it. The
-system connection's session, which the platform's own version switch uses, lasts until the site restarts. Measured
-on `studio-16354310` (2026-11-25): after `unlock-package UsrPosV` the row read `InstallType = 0`, yet the package
-still read as not editable until `restart-web-app`. The lock looked immediate only because the site had just
-restarted, so no session had read the package yet.
+(`PackageDBProvider.GetIsPackageForeignByUId`) is kept for that session, and a direct update does not touch it.
+Since cliogate 2.0.0.56 (issue #2047) both endpoints remove that entry from the calling session and from the system
+connection, whose session otherwise lasts until the site restarts. Any other session keeps its old answer in both
+directions: measured on a 10.3.1119 .NET stand, a session that read the package before a lock still saved into the
+locked package, and a session that first read it while locked was still refused after the unlock.
+
+Separate clio processes can share one session. With an OAuth browser sign-in clio reuses the stored access token, and
+on .NET Framework the platform derives the session id from that token (`OAuthSessionIdManager`). With a login and
+password, .NET Framework can hand one session to many sign-ins of the same user, IP and user agent
+(`PreventMassSessionStartOfOneUser`, on by default). This is read from the platform source, not measured.
 
 **Why it is this way** — the platform caches editability per session so that schema saves do not query
-`SysPackage` each time; its own package operations update only the calling session's cache, and a ClioGate raw
-update updates none.
+`SysPackage` each time. The cache type is internal, so cliogate addresses it by its session data key
+(`"PackageEditabilityCache"`), and it has no way to reach the session data of other users' sessions.
 
-**What breaks if you ignore it** — after a lock or an unlock, a session that read the package before (the system
-connection above all) keeps the old answer: a save into the package, or a version switch that decides whether a
-member is foreign, behaves as if the package were unchanged. A test that locks a package to stage a foreign member
-it created there sees the switch treat the member as editable, and nothing reports it. Restart the site after
-`lock-package` or `unlock-package` before relying on the new state.
+**What breaks if you ignore it** — a new gate endpoint that writes `InstallType` or `Maintainer` without
+`ResetPackageEditabilityCache()` leaves its own caller with the old answer: saves fail with "It is either created by
+third-party publisher or installed from the file archive" although the row says editable, and nothing reports it. A
+test that locks a package in one session and writes in another must use a new session or restart the site first. If
+the platform renames the session data key, the reset silently does nothing.

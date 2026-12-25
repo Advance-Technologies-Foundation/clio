@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
-$cliogate_Version="2.0.0.55"
+$cliogate_Version="2.0.0.56"
 $clioPath="./clio/bin/Release/net10.0/clio.dll"
 
 # Update _gateVersion in InfoCommand.cs
