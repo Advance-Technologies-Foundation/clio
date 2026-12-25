@@ -583,10 +583,10 @@
 		// instead of looking like a clean check.
 		private string DescribeUndeclaredPageParameters(string body, EditableSchemaContext context, JArray ownParameters) {
 			if (context.SchemaType == PageSchemaType.Mobile) return null;
-			IReadOnlyList<string> bound = PageParameterMerger.FindBoundNames(body);
-			List<JObject> own = ownParameters?.OfType<JObject>().ToList() ?? [];
-			if (PageParameterMerger.DescribeUndeclared(bound, own) is null) return null;
 			try {
+				IReadOnlyList<string> bound = PageParameterMerger.FindBoundNames(body);
+				List<JObject> own = ownParameters?.OfType<JObject>().ToList() ?? [];
+				if (PageParameterMerger.DescribeUndeclared(bound, own) is null) return null;
 				IEnumerable<JObject> others = ownParameters is null
 					? ReadHierarchy(context).SelectMany(schema => schema.Parameters.OfType<JObject>())
 					: ReadInheritedPageParameters(context);

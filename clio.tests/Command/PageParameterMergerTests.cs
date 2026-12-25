@@ -202,24 +202,28 @@ public sealed class PageParameterMergerTests {
 	}
 
 	[Test]
-	[Description("A binding is found in every shape an attribute can be written in, each parameter once; another data source, the bare data source name and a text that is not a path are not bindings.")]
+	[Description("A binding is found in every shape an attribute can be written in, each parameter once; another data source, the bare data source name, a comment and the handlers are not bindings.")]
 	public void FindBoundNames_ShouldFindEveryOperationShape() {
 		// Arrange
 		const string body = """
-			[{"operation":"merge","path":["attributes"],"values":{"A":{"modelConfig":{"path":"PageParameters.InMerge"}}}},
+			define("UsrPage", [], function() { return {
+			viewModelConfig: /**SCHEMA_VIEW_MODEL_CONFIG*/{"attributes":{"H":{"modelConfig":{"path":"PageParameters.InFullConfig"}}}}/**SCHEMA_VIEW_MODEL_CONFIG*/,
+			viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[
+			 // {"operation":"merge","path":["attributes"],"values":{"X":{"modelConfig":{"path":"PageParameters.InComment"}}}},
+			 {"operation":"merge","path":["attributes"],"values":{"A":{"modelConfig":{"path":"PageParameters.InMerge"}}}},
 			 {"operation":"insert","path":["attributes"],"propertyName":"B","values":{"modelConfig":{"path":"PageParameters.InInsert"}}},
 			 {"operation":"insert","path":["attributes"],"propertyName":"C","values":{"modelConfig":{"path":"PageParameters.InSecondInsert"}}},
 			 {"operation":"merge","path":["attributes","D","modelConfig"],"values":{"path" : "PageParameters.InModelConfig"}},
 			 {"operation":"merge","path":["attributes"],"values":{"E":{"modelConfig":{"path":"PageParameters.InMerge"}},
-			  "F":{"modelConfig":{"path":"PDS.Other"}},"G":{"modelConfig":{"path":"PageParameters"}}}}]
-			{ modelConfig: { path: 'PageParameters.Unquoted' }, text: "PageParameters.NotAPath" }
+			  "F":{"modelConfig":{"path":"PDS.Other"}},"G":{"modelConfig":{"path":"PageParameters"}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/,
+			handlers: /**SCHEMA_HANDLERS*/[{ request: "crt.X", handler: () => ({ path: "PageParameters.InHandler" }) }]/**SCHEMA_HANDLERS*/ }; });
 			""";
 
 		// Act
 		IReadOnlyList<string> names = PageParameterMerger.FindBoundNames(body);
 
 		// Assert
-		names.Should().Equal(["InMerge", "InInsert", "InSecondInsert", "InModelConfig", "Unquoted"],
+		names.Should().Equal(["InFullConfig", "InMerge", "InInsert", "InSecondInsert", "InModelConfig"],
 			because: "a shape that is missed hides a mistyped parameter name");
 	}
 
