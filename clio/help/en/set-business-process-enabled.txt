@@ -1,0 +1,69 @@
+COMMAND TYPE
+    Development commands
+
+NAME
+    set-business-process-enabled - Enable or disable a business process, with all its versions
+
+SYNOPSIS
+    clio set-business-process-enabled [OPTIONS]
+
+DESCRIPTION
+    Switches a business process on or off with the operation of the Process
+    Library, then reads the state back from the environment. The switch belongs
+    to the whole version family: name any version, and every version is switched.
+
+    --enabled false
+        No new instance starts, by hand, by a signal or by a timer, for any
+        user. The start timers are removed from the schedule. Running instances
+        are not cancelled and continue.
+
+    --enabled true
+        The process can start again. Signals start it, and the start timers of
+        its active version are scheduled again, so it can run unattended. A timer
+        whose start is in the past may fire at once.
+
+    When the process is already in the requested state, nothing is sent and the
+    command succeeds.
+
+    The user of the environment needs the "Can manage process design"
+    permission. No clio package and no compilation are needed. A dynamic case is
+    not a business process and is not switched by this command.
+
+OPTIONS
+    --process-name                     Process code (schema name) of any version,
+                                       not the caption. Give this or
+                                       --process-uid
+
+    --process-uid                      Schema UId of any version. Give this or
+                                       --process-name
+
+    --enabled                          Required. true enables the process, false
+                                       disables it
+
+    --uri                    -u       Application uri
+
+    --Password               -p       User password
+
+    --Login                  -l       User login (administrator permission required)
+
+    --Environment            -e       Environment name
+
+    --Maintainer             -m       Maintainer name
+
+EXAMPLES
+    clio set-business-process-enabled --process-name UsrOrderApproval --enabled false -e dev
+        Disable the process
+
+    clio set-business-process-enabled --process-name UsrOrderApproval --enabled true -e dev
+        Enable it again
+
+EXIT CODES
+    0    The environment reports the requested state, also when it had it before
+    1    The process was not found, the platform refused, or the requested state
+         was not confirmed. The message says which state the environment reports
+
+REPORTING BUGS
+    https://github.com/Advance-Technologies-Foundation/clio
+
+SEE ALSO
+    find-process-page-usages - Find the processes and cases that open a page

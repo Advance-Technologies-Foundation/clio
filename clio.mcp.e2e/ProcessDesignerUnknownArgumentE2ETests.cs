@@ -21,7 +21,7 @@ namespace Clio.Mcp.E2E;
 /// <remarks>
 /// <para>
 /// The repository's AGENTS.md requires e2e coverage for every changed MCP tool and states that unit tests are
-/// necessary but insufficient. Nine tools changed; this fixture covers all nine over the real
+/// necessary but insufficient. This fixture covers the whole family over the real
 /// <c>clio mcp-server</c> process.
 /// </para>
 /// <para>
@@ -59,6 +59,7 @@ public sealed class ProcessDesignerUnknownArgumentE2ETests : McpContractFixtureB
 		yield return Case(ModifyBusinessProcessTool.ModifyBusinessProcessToolName);
 		yield return Case(ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName);
 		yield return Case(SetActiveProcessVersionTool.SetActiveProcessVersionToolName);
+		yield return Case(SetBusinessProcessEnabledTool.ToolName);
 		yield return Case(DescribeProcessTool.ToolName);
 		yield return Case(GetProcessSignatureTool.ToolName);
 		// run-process is the ONE family member whose args record declares a `required` member
