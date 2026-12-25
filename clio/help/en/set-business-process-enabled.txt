@@ -59,8 +59,10 @@ EXAMPLES
 
 EXIT CODES
     0    The environment reports the requested state, also when it had it before
-    1    The process was not found, the platform refused, or the requested state
-         was not confirmed. The message says which state the environment reports
+    1    The arguments are not valid, the process library could not be read, the
+         process was not found, the platform refused, or the requested state was
+         not confirmed. After a sent request the message names the state the
+         environment reports, or says that it is unknown
 
 REPORTING BUGS
     https://github.com/Advance-Technologies-Foundation/clio

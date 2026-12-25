@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ATF.Repository;
 using ATF.Repository.Providers;
 using Clio.Common;
@@ -43,19 +44,22 @@ public sealed class ProcessEnabledService(
 
 	internal const int RequestTimeoutMs = 60_000;
 
+	/// <summary>How long one read of the process library may take; the data provider has no timeout to set.</summary>
+	internal TimeSpan ReadBudget { get; init; } = TimeSpan.FromSeconds(30);
+
 	/// <inheritdoc />
 	public ProcessEnabledResult SetEnabled(ProcessIdentity process, bool enabled) {
 		VwProcessLib row = Find(process);
 		if (row.Enabled == enabled) {
 			return new ProcessEnabledResult(row.Name, row.UId, Changed: false);
 		}
-		string failure = Send(row.SysSchemaId, enabled);
+		string failure = Send(row.SysSchemaId, enabled, out bool answered);
 		bool? actual = ReadState(row.UId, out string readFailure);
 		if (failure is null && actual == enabled) {
 			return new ProcessEnabledResult(row.Name, row.UId, Changed: true);
 		}
 		throw new ProcessEnabledException(
-			Describe(row.Name, enabled, failure, actual, readFailure));
+			Describe(row.Name, enabled, failure, answered, actual, readFailure));
 	}
 
 	private VwProcessLib Find(ProcessIdentity process) {
@@ -65,24 +69,29 @@ public sealed class ProcessEnabledService(
 			if (!Guid.TryParse(process.UId, out Guid uid) || uid == Guid.Empty) {
 				throw new ProcessEnabledException("The process UId is not a valid GUID.");
 			}
-			row = ReadRow(uid);
+			row = Read(() => ReadRow(uid), Expired);
 		} else {
 			string name = process.Code.Trim();
-			row = Models().Where(item => item.Name == name).ToList()
-				.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
+			row = Read(() => Models().Where(item => item.Name == name).ToList()
+				.FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)), Expired);
 		}
 		if (row is null) {
 			throw new ProcessEnabledException("The process library has no business process with "
 				+ (hasUId ? $"UId {process.UId.Trim()}" : $"code '{process.Code.Trim()}'")
-				+ ". Give the process code or schema UId, not the caption.");
+				+ ", or this user cannot read it. Give the process code or schema UId, not the caption.");
 		}
 		// The endpoint takes the record Id of the schema. Without it the request would name no process.
 		if (row.SysSchemaId == Guid.Empty) {
-			throw new ProcessEnabledException($"The process library reports no schema Id for '{row.Name}', "
+			throw new ProcessEnabledException($"The process library reports no schema Id for {Label(row.Name)}, "
 				+ "so nothing was sent.");
 		}
 		return row;
 	}
+
+	private T Read<T>(Func<T> read, Func<T> onExpiry) => ProcessLibRead.WithinBudget(ReadBudget, read, onExpiry);
+
+	private VwProcessLib Expired() => throw new ProcessEnabledException(
+		$"The process library did not answer within {ReadBudget.TotalSeconds:0} seconds, so nothing was sent.");
 
 	private VwProcessLib ReadRow(Guid uid) =>
 		Models().Where(item => item.UId == uid).ToList().FirstOrDefault(item => item.UId == uid);
@@ -92,9 +101,15 @@ public sealed class ProcessEnabledService(
 		AppDataContextFactory.GetAppDataContext(dataProvider).Models<VwProcessLib>();
 
 	private bool? ReadState(Guid uid, out string failure) {
+		string expiry = null;
 		failure = null;
 		try {
-			return ReadRow(uid)?.Enabled;
+			bool? state = Read(() => ReadRow(uid)?.Enabled, () => {
+				expiry = $"no answer within {ReadBudget.TotalSeconds:0} seconds";
+				return null;
+			});
+			failure = expiry;
+			return state;
 		} catch (Exception exception) when (exception is not OutOfMemoryException) {
 			// The write is already sent: whatever the read threw, the caller must hear that the state is unknown.
 			failure = Detail(exception.Message);
@@ -103,8 +118,12 @@ public sealed class ProcessEnabledService(
 	}
 
 	/// <summary>Sends the request.</summary>
+	/// <param name="sysSchemaId">The record Id of the schema.</param>
+	/// <param name="enabled">The requested state.</param>
+	/// <param name="answered">Whether the operation answered; without an answer it may still be running.</param>
 	/// <returns><see langword="null"/> when the platform confirmed it, otherwise what went wrong.</returns>
-	private string Send(Guid sysSchemaId, bool enabled) {
+	private string Send(Guid sysSchemaId, bool enabled, out bool answered) {
+		answered = false;
 		string url = serviceUrlBuilder.Build(enabled
 			? ServiceUrlBuilder.KnownRoute.EnableProcess
 			: ServiceUrlBuilder.KnownRoute.DisableProcess) + $"?sysSchemaId={sysSchemaId:D}";
@@ -115,15 +134,17 @@ public sealed class ProcessEnabledService(
 			// The request may have reached the platform, so the caller still reads the state back.
 			return "The request failed: " + Detail(exception.Message);
 		}
-		return ReadFailure(response);
+		return ReadFailure(response, out answered);
 	}
 
-	private static string ReadFailure(string response) {
+	private static string ReadFailure(string response, out bool answered) {
+		answered = false;
 		try {
 			using JsonDocument document = JsonDocument.Parse(response ?? string.Empty);
 			JsonElement root = document.RootElement;
 			if (root.ValueKind == JsonValueKind.Object
 				&& root.TryGetProperty("success", out JsonElement success)) {
+				answered = true;
 				if (success.ValueKind == JsonValueKind.True) {
 					return null;
 				}
@@ -135,33 +156,49 @@ public sealed class ProcessEnabledService(
 						: null;
 				return "The platform refused the request: " + Detail(message);
 			}
-		} catch (JsonException) {
+		} catch (Exception exception) when (exception is JsonException or InvalidOperationException) {
+			// InvalidOperationException: a string JSON accepts and UTF-16 does not, such as a lone surrogate.
 			// Reported below with every other answer that is not the service's envelope.
 		}
 		return "The platform sent an answer that is not a result of this operation.";
 	}
 
-	private static string Describe(string name, bool requested, string failure, bool? actual, string readFailure) {
-		List<string> parts = [$"Process '{name}' was not confirmed as {Word(requested)}."];
+	private static string Describe(string name, bool requested, string failure, bool answered, bool? actual,
+			string readFailure) {
+		List<string> parts = [$"Process {Label(name)} was not confirmed as {Word(requested)}."];
 		if (failure is not null) {
 			parts.Add(failure);
 		}
 		if (actual is null) {
 			parts.Add("Its state could not be read back"
 				+ (readFailure is null ? "" : $" ({readFailure})")
-				+ ", so it is unknown. Read it with describe-business-process before you try again.");
+				+ ", so it is unknown. " + WhereToCheck + " before you try again.");
 		} else if (actual != requested) {
-			parts.Add($"The environment reports it as {Word(actual.Value)}.");
+			parts.Add($"The environment reports it as {Word(actual.Value)}."
+				+ (answered ? "" : " The request may still complete. " + WhereToCheck + " before you try again."));
 		} else {
 			// The platform stores the state first and updates the timer jobs after it.
 			parts.Add($"The environment reports it as {Word(actual.Value)}, but its start timers may not have been "
-				+ "updated. Another call with the same value changes nothing: check the timers with "
-				+ "describe-business-process, and set the opposite value and then this one to repeat the operation.");
+				+ "updated. Another call with the same value changes nothing. "
+				+ WhereToCheck + ". To repeat the operation, set the opposite value and then this one, each only "
+				+ "after the user's yes: "
+				+ (requested
+					? "every new start is refused in between."
+					: "while it is enabled in between, signals and timers can start it."));
 		}
 		return string.Join(" ", parts);
 	}
 
+	private const string WhereToCheck =
+		"Check it with the MCP tool describe-business-process, or in the Process Library";
+
 	private static string Word(bool enabled) => enabled ? "enabled" : "disabled";
+
+	/// <summary>Quotes a process code; stored text that is not a code is fenced, because an agent reads it.</summary>
+	internal static string Label(string name) =>
+		name is not null && Regex.IsMatch(name, @"\A\w{1,250}\z", RegexOptions.None, TimeSpan.FromSeconds(1))
+			? $"'{name}'"
+			: UntrustedText.Fenced(name) ?? "without a name";
 
 	private static string Detail(string message) =>
 		UntrustedText.Fenced(message) ?? "no detail was reported.";

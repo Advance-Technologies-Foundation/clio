@@ -59,10 +59,10 @@ public class SetBusinessProcessEnabledCommand(IProcessEnabledService service, IL
 		}
 		string state = enabled ? "enabled" : "disabled";
 		if (!result.Changed) {
-			logger.WriteInfo($"Process '{result.Name}' ({result.UId}) is already {state}. Nothing was changed.");
+			logger.WriteInfo($"Process {ProcessEnabledService.Label(result.Name)} ({result.UId}) is already {state}. Nothing was changed.");
 			return 0;
 		}
-		logger.WriteInfo($"Process '{result.Name}' ({result.UId}) is now {state}, with all its versions. "
+		logger.WriteInfo($"Process {ProcessEnabledService.Label(result.Name)} ({result.UId}) is now {state}, with all its versions. "
 			+ (enabled
 				? "Signals can start it again, and the start timers of its active version are scheduled again."
 				: "No new instance starts, and its start timers are not scheduled. Running instances continue."));

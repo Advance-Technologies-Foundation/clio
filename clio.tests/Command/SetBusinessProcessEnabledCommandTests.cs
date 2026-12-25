@@ -57,6 +57,20 @@ public sealed class SetBusinessProcessEnabledCommandTests : BaseCommandTests<Set
 		output.Should().Match($"*'UsrOrder'*{expected}*", because: "the caller learns what the switch did");
 	}
 
+	[Test]
+	[Description("A process named by its schema UId reaches the service as that UId.")]
+	public void Execute_ShouldPassTheUId_WhenTheProcessIsNamedByIt() {
+		// Arrange
+		_service.SetEnabled(new ProcessIdentity(null, UId.ToString(), null), true)
+			.Returns(new ProcessEnabledResult("UsrOrder", UId, true));
+
+		// Act
+		int exitCode = _sut.Execute(new SetBusinessProcessEnabledOptions { ProcessUid = UId.ToString(), Enabled = true });
+
+		// Assert
+		exitCode.Should().Be(0, because: "the service answers only for this exact UId");
+	}
+
 	[TestCase(null, null, true, "Give process-name or process-uid")]
 	[TestCase("UsrOrder", "22222222-2222-4222-8222-222222222222", true, "only one of")]
 	[TestCase("UsrOrder", null, null, "enabled is required")]

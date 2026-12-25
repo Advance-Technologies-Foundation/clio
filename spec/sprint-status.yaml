@@ -5726,7 +5726,7 @@ stories:
     title: "Enable or disable a business process from the CLI and MCP"
     feature: "set-business-process-enabled"
     repo: "clio"
-    size: M
+    size: S
     status: review
     jira: ENG-111613
     file: spec/stories/story-set-business-process-enabled-1.md

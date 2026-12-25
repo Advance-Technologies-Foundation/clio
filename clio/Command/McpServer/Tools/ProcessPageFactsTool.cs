@@ -44,7 +44,7 @@ public sealed class ProcessPageFactsTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Reads page facts for a process element. What a Pre-configured page element needs to know about a Freedom UI page: the buttons that can "
+		"Reads facts for a Pre-configured page. Returns what this process element needs to know about a Freedom UI page: the buttons that can "
 		+ "complete the page (with the caption the process designer records) and the page-scoped entity data "
 		+ "sources. Pass these verbatim into the process descriptor's preconfiguredPage.buttons / .dataSources — "
 		+ "they are page FACTS, not choices, and cannot be derived server-side because a page inherits buttons "

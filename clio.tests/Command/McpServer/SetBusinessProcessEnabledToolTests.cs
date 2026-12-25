@@ -52,16 +52,16 @@ public sealed class SetBusinessProcessEnabledToolTests {
 			because: "the switch changes what runs for every user, and a repeated call changes nothing");
 	}
 
-	[TestCase(true)]
-	[TestCase(false)]
+	[TestCase(true, "UsrOrder", null)]
+	[TestCase(false, null, "22222222-2222-4222-8222-222222222222")]
 	[Description("The arguments reach the command of the named environment.")]
-	public void SetEnabled_ShouldRunInTheEnvironment_WhenArgumentsAreValid(bool enabled) {
+	public void SetEnabled_ShouldRunInTheEnvironment_WhenArgumentsAreValid(bool enabled, string name, string uid) {
 		// Arrange
-		_service.SetEnabled(new ProcessIdentity("UsrOrder", null, null), enabled)
+		_service.SetEnabled(new ProcessIdentity(name, uid, null), enabled)
 			.Returns(new ProcessEnabledResult("UsrOrder", Guid.NewGuid(), true));
 
 		// Act
-		CommandExecutionResult result = _sut.SetEnabled(new SetBusinessProcessEnabledArgs("dev", enabled, "UsrOrder"));
+		CommandExecutionResult result = _sut.SetEnabled(new SetBusinessProcessEnabledArgs("dev", enabled, name, uid));
 
 		// Assert
 		result.ExitCode.Should().Be(0, because: "the environment confirmed the state");

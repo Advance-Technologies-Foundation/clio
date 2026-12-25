@@ -4,7 +4,7 @@
 **SPEC**: `spec/prd/spec-set-business-process-enabled.md`
 **Jira**: ENG-111613, GitHub issue 2062
 **Status**: review
-**Size**: M
+**Size**: S
 
 ## As a / I want / So that
 
