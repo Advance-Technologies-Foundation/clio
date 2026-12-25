@@ -16,7 +16,9 @@ with the message starts drawn in the designer; what was only read in the core so
   send that message (both source);
 - a process whose only start is a message start is refused by a run by hand and by `run-process`
   (`ProcessCannotBeManuallyStartedException`, status `not-started`). Called as a sub-process it creates an instance that
-  never moves, and the caller stays Running with it;
+  never moves, and the caller stays Running with it. Two exceptions, read in the source and not measured, because the
+  launch check counts ANY element without an incoming flow: beside an event sub-process the run is accepted, does nothing
+  and stays Running, and beside an ordinary element without an incoming flow the run starts from that element;
 - a throw followed directly by an end loses the message branch: the end terminates the whole run, which still shows
   Completed;
 - a parallel gateway directly after a message start never fires and the run stays Running, unless the start has

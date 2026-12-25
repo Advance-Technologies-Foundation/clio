@@ -419,8 +419,8 @@ public static class ProcessParameterBindingWarnings {
 		}
 
 		// The build token and the describe buildType resolve through the same table the graph validator uses. A described
-		// element with no buildType - a message start from a CrtProcessBuilder that does not build it (ENG-91849, Q7) -
-		// falls back to its runtime class, so it still counts as a start.
+		// element with no buildType - a message start from a CrtProcessBuilder from 1.6.6.187 on that does not build it
+		// (ENG-91849, Q7) - falls back to its runtime class, so it still counts as a start.
 		private void AddElement(string? name, string? uid, string? type, string? signalObject, bool mergeable = true,
 				string? runtimeType = null) {
 			if (string.IsNullOrWhiteSpace(name)) {

@@ -1496,7 +1496,7 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
-	[Description("Deserializes a top-level message start's messageStart block into its declared member, keeps a member this model does not declare in the block's overflow bag, and forwards the block verbatim under the describe command's own options, a block with no name included, so the read-back replays unchanged.")]
+	[Description("Deserializes a top-level message start's messageStart block into its declared member, keeps a member this model does not declare in the block's overflow bag, and forwards the block verbatim under the describe command's own options, a block with no name included, so clio neither drops nor invents a member.")]
 	[TestCase("{\"name\":\"UsrOrderChanged\",\"futureNameFact\":2}", "UsrOrderChanged",
 		TestName = "Describe_ShouldReadTheMessageStartBlock_WhenServerReportsIt")]
 	[TestCase("{}", null, TestName = "Describe_ShouldKeepAMessageStartBlockWithoutAName_WhenTheElementHasNone")]
