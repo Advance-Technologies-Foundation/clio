@@ -17,6 +17,10 @@ For each entry it reports the page schema `UId` and the resolved page schema nam
 resolved role name (for the standard `All employees` / `All external users` audiences), the `is-default` /
 `is-add` / `is-ssp-default` flags, and any `type-column-value`, plus the top-level `type-column-uid`.
 
+When the object has a record preview page (the card shown when a user hovers a link to a record), the response
+also has `previewPageSchemaUId` and, when the page can be resolved, `previewPageSchemaName`. Both are absent when
+no preview page is bound.
+
 **Read-only** — it performs no save and changes nothing. Use it before
 [`create-related-page-addon`](create-related-page-addon.md) for a safe read-modify-write: `create` **replaces**
 the whole configuration, so read the current pages, modify the set, then send the full set back — otherwise the

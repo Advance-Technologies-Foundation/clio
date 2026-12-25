@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json.Serialization;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
@@ -90,6 +93,95 @@ public sealed class CreateRelatedPageAddonToolTests {
 			null,
 			null,
 			schemaType);
+
+	[TestCase("UsrOrderPreview", null, null)]
+	[TestCase(null, "dd000000-0000-0000-0000-00000000000d", null)]
+	[TestCase(null, null, true)]
+	[TestCase("", null, null)]
+	[Description("Maps each preview argument to the same preview change the CLI builds.")]
+	public void CreateRelatedPageAddon_ShouldMapPreviewArguments_WhenTheyArePassed(string name, string uId, bool? clear) {
+		// Arrange
+		CreateRelatedPageAddonArgs args = Args() with {
+			PreviewPageSchemaName = name, PreviewPageSchemaUId = uId, ClearPreviewPage = clear
+		};
+
+		// Act
+		_tool.CreateRelatedPageAddon(args);
+
+		// Assert
+		_captured.Preview.Should().Be(new RelatedPagePreviewSpec(name, uId, clear ?? false),
+			because: "the MCP arguments must reach the service unchanged");
+	}
+
+	[Test]
+	[Description("Binds the preview arguments by their published kebab-case names.")]
+	public void CreateRelatedPageAddonArgs_ShouldBindPreviewArguments_WhenPublishedNamesAreUsed() {
+		// Arrange
+		const string json = """
+			{"entity-schema-name":"UsrOrder","package-name":"Custom","pages":[],"preview-page-schema-name":"UsrOrderPreview",
+			"preview-page-schema-uid":"preview-uid","clear-preview-page":true}
+			""";
+
+		// Act
+		CreateRelatedPageAddonArgs args = System.Text.Json.JsonSerializer.Deserialize<CreateRelatedPageAddonArgs>(json);
+
+		// Assert
+		args.PreviewPageSchemaName.Should().Be("UsrOrderPreview", because: "it is the published name of the page name argument");
+		args.PreviewPageSchemaUId.Should().Be("preview-uid", because: "it is the published name of the page UId argument");
+		args.ClearPreviewPage.Should().BeTrue(because: "it is the published name of the clear argument");
+		args.ExtensionData.Should().BeNullOrEmpty(because: "a known argument must not land in the unknown-argument bag");
+	}
+
+	[Test]
+	[Description("The valid arguments named in a refusal are exactly the arguments the tool accepts, so a new argument cannot be missing from the text.")]
+	public void ValidArguments_ShouldNameEveryArgument_WhenComparedToTheArgsRecord() {
+		// Arrange
+		IEnumerable<string> accepted = typeof(CreateRelatedPageAddonArgs).GetProperties()
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name)
+			.Where(name => name is not null);
+
+		// Act
+		string[] listed = CreateRelatedPageAddonTool.ValidArguments
+			.Replace("Valid arguments: ", string.Empty).Replace(" as an emergency fallback", string.Empty)
+			.Split([',', ' ', '(', ')', '.'], StringSplitOptions.RemoveEmptyEntries);
+
+		// Assert
+		listed.Should().BeEquivalentTo(accepted, because: "the refusal must not hide a valid argument or name a wrong one");
+	}
+
+	[Test]
+	[Description("Refuses an unknown argument before the write: a misspelled preview argument must not end as a success that kept the old preview page.")]
+	public void CreateRelatedPageAddon_ShouldRefuseUnknownArgument() {
+		// Arrange
+		CreateRelatedPageAddonArgs args = Args() with {
+			ExtensionData = new Dictionary<string, System.Text.Json.JsonElement> {
+				["preview-page-name"] = System.Text.Json.JsonSerializer.SerializeToElement("UsrOrderPreview")
+			}
+		};
+
+		// Act
+		CreateRelatedPageAddonResponse response = _tool.CreateRelatedPageAddon(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the caller asked for a change the tool did not understand");
+		response.Error.Should().Contain("preview-page-name").And.Contain("preview-page-schema-name",
+			because: "the error names the wrong argument and the valid ones");
+		_service.DidNotReceive().Create(Arg.Any<RelatedPageAddonRequest>());
+	}
+
+	[TestCase(null)]
+	[TestCase(false)]
+	[Description("Sends no preview change when the preview arguments are omitted or clear-preview-page is false.")]
+	public void CreateRelatedPageAddon_ShouldSendNoPreviewChange_WhenPreviewArgumentsAreOmitted(bool? clear) {
+		// Arrange
+		CreateRelatedPageAddonArgs args = Args() with { ClearPreviewPage = clear };
+
+		// Act
+		_tool.CreateRelatedPageAddon(args);
+
+		// Assert
+		_captured.Preview.Should().BeNull(because: "a call without a preview page must keep the current one");
+	}
 
 	[Test]
 	[Description("Resolves the command for the requested environment, maps the args onto the command options, and returns the resolved command's response.")]

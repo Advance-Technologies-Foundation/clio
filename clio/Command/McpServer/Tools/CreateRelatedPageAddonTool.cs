@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Command.RelatedPages;
 using Clio.Common;
@@ -19,6 +20,10 @@ public sealed class CreateRelatedPageAddonTool(
 
 	internal const string ToolName = "create-related-page-addon";
 
+	internal const string ValidArguments =
+		"Valid arguments: entity-schema-name, package-name, pages, type-column-uid, schema-type, preview-page-schema-name, "
+		+ "preview-page-schema-uid, clear-preview-page, environment-name (uri, login, password as an emergency fallback).";
+
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
@@ -30,13 +35,14 @@ public sealed class CreateRelatedPageAddonTool(
 	[Description("Configure the RelatedPage add-on for an object (entity schema): which Freedom UI pages open by default and for adding records, optionally per audience and per type.  Returns entitySchemaUId as the base/root entity identity resolved by Creatio, shared across replacing layers." +
 		"Per-page role-name 'All external users' binds the PORTAL (self-service) audience and 'All employees' the internal one. " +
 		"Writes the RelatedPage add-on via AddonSchemaDesignerService and rebuilds static content. " +
-		"The pages list fully REPLACES the object's current related-page configuration; an EMPTY pages list clears all bindings (reset to inline — the effective delete). " +
+		"The pages list fully REPLACES the object's current related-page configuration; an EMPTY pages list clears all page bindings (reset to inline — the effective delete). " +
 		"A GENERAL base default page is MANDATORY: always include an is-default entry with no type-column-value scoped to the general audience — the 'All employees' role (or no role) — as the page opened for a record and the fallback for any record TYPE with no dedicated set (the general base is the INTERNAL audience; portal users still need their own 'All external users' default). The default page also serves record creation, so add a separate is-add page only when you want a DIFFERENT add page. Portal ('All external users') and type-specific pages layer on top; never bind only portal, only typed, or only add pages without the general base. " +
 		"Set schema-type=mobile to write the MobileRelatedPage add-on instead (the object's default mobile edit page in the Creatio Mobile app) — pass a single is-default page with no role and no type-column-value; roles, record types and portal audiences are web-only. Used at the end of a web→mobile conversion to register the converted mobile form page. " +
+			"Optional preview-page-schema-name / preview-page-schema-uid binds the record preview card shown when a user hovers a record link; omit both to keep the current one (an empty pages list keeps it too), clear-preview-page=true removes it. To change ONLY the preview page, read the pages with get-related-page-addon and send the full set back. " +
 			"Resolve page-schema-name values with list-pages and the object/package with get-app-info. " +
 		"Call get-guidance with name related-page-binding to learn the full flow. Prefer environment-name; keep direct connection args for emergency fallback only.")]
 	public CreateRelatedPageAddonResponse CreateRelatedPageAddon(
-		[Description("Parameters: entity-schema-name, package-name, pages (required); type-column-uid optional; environment-name preferred; uri/login/password emergency fallback only.")]
+		[Description("Parameters: entity-schema-name, package-name, pages (required); type-column-uid, preview-page-schema-name, preview-page-schema-uid, clear-preview-page optional; environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required] CreateRelatedPageAddonArgs args) {
 		if (string.IsNullOrWhiteSpace(args?.EntitySchemaName)) {
 			return new CreateRelatedPageAddonResponse { Success = false, Error = RelatedPageAddonMessages.EntitySchemaNameRequired };
@@ -51,11 +57,21 @@ public sealed class CreateRelatedPageAddonTool(
 			return new CreateRelatedPageAddonResponse { Success = false, Error = RelatedPageAddonMessages.PagesEntryRequired };
 		}
 
+		// A misspelled optional key ("preview-page-name") would otherwise be dropped by the binder: the pages would be
+		// replaced and the call would report success without the requested change.
+		string? argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(args.ExtensionData, ValidArguments);
+		if (!string.IsNullOrWhiteSpace(argumentError)) {
+			return new CreateRelatedPageAddonResponse { Success = false, Error = argumentError };
+		}
+
 		CreateRelatedPageAddonOptions options = new() {
 			EntitySchemaName = args.EntitySchemaName,
 			PackageName = args.PackageName,
 			TypeColumnUId = args.TypeColumnUId,
 			SchemaType = args.SchemaType,
+			PreviewPageSchemaName = args.PreviewPageSchemaName,
+			PreviewPageSchemaUId = args.PreviewPageSchemaUId,
+			ClearPreviewPage = args.ClearPreviewPage ?? false,
 			Pages = args.Pages
 				.Select(p => new RelatedPageSpec(
 					p.PageSchemaName,
@@ -101,7 +117,7 @@ public sealed record CreateRelatedPageAddonArgs(
 	string PackageName,
 
 	[property: JsonPropertyName("pages")]
-	[property: Description("Related-page entries. Fully replaces the object's current configuration. Mark exactly one entry per role/type bucket with is-default=true (the page opened on a record) and one with is-add=true (the page used to add a record); the same page may serve both. A general base default entry is MANDATORY — always include one with is-default=true, no type-column-value, and the 'All employees' role (or no role): the main record page and the fallback for any record TYPE. Portal ('All external users') users need their own default entry — the internal base is not a substitute for the portal audience. The default also serves adding, so add a separate is-add entry only for a DIFFERENT add page. Portal ('All external users') and type-specific pages layer on top; never bind only portal, only typed, or only add pages without the general base. Send an EMPTY list to clear ALL bindings (reset to inline) — that is the effective delete; the base-default rule does not apply to an intentional clear.")]
+	[property: Description("Related-page entries. Fully replaces the object's current configuration. Mark exactly one entry per role/type bucket with is-default=true (the page opened on a record) and one with is-add=true (the page used to add a record); the same page may serve both. A general base default entry is MANDATORY — always include one with is-default=true, no type-column-value, and the 'All employees' role (or no role): the main record page and the fallback for any record TYPE. Portal ('All external users') users need their own default entry — the internal base is not a substitute for the portal audience. The default also serves adding, so add a separate is-add entry only for a DIFFERENT add page. Portal ('All external users') and type-specific pages layer on top; never bind only portal, only typed, or only add pages without the general base. Send an EMPTY list to clear ALL page bindings (reset to inline) — that is the effective delete; the base-default rule does not apply to an intentional clear.")]
 	[property: Required]
 	IReadOnlyList<RelatedPageArg> Pages,
 
@@ -127,8 +143,24 @@ public sealed record CreateRelatedPageAddonArgs(
 
 	[property: JsonPropertyName("schema-type")]
 	[property: Description("Target UI: 'web' (RelatedPage add-on, default) or 'mobile' (MobileRelatedPage add-on — the page opened for a record in the Creatio Mobile app). For 'mobile' pass a single is-default page with no role and no type-column-value (the object's default mobile edit page); roles, record types and portal audiences are web-only concepts.")]
-	string? SchemaType = null
-);
+	string? SchemaType = null,
+
+	[property: JsonPropertyName("preview-page-schema-name")]
+	[property: Description("Optional page schema name of the record preview card (a page based on BasePreviewPageTemplate). Omit to keep the current preview page. Web only.")]
+	string? PreviewPageSchemaName = null,
+
+	[property: JsonPropertyName("preview-page-schema-uid")]
+	[property: Description("Optional page schema UId of the record preview card; wins over preview-page-schema-name. Omit to keep the current preview page. Web only.")]
+	string? PreviewPageSchemaUId = null,
+
+	[property: JsonPropertyName("clear-preview-page")]
+	[property: Description("When true, removes the object's preview page. Cannot be combined with preview-page-schema-name or preview-page-schema-uid. Default false. Web only.")]
+	bool? ClearPreviewPage = null
+) {
+	/// <summary>Overflow bag for unknown JSON fields; a non-empty bag refuses the call.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 public sealed record RelatedPageArg(
 	[property: JsonPropertyName("page-schema-name")]

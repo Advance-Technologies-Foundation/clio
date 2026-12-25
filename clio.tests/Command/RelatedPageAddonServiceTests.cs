@@ -59,7 +59,8 @@ public sealed class RelatedPageAddonServiceTests {
 		_service = new RelatedPageAddonService(
 			_applicationClient, _serviceUrlBuilder, _addonSchemaDesignerClient,
 			new EntityAddonTargetResolver(_applicationClient, _serviceUrlBuilder, _entitySchemaDesignerClient),
-			_pageSchemaResolver, _logger);
+			_pageSchemaResolver,
+			new RelatedPagePreviewResolver(_applicationClient, _serviceUrlBuilder), _logger);
 	}
 
 	// Single-schema hierarchy whose effective (element [0]) UId is the given value — what the page resolver returns.

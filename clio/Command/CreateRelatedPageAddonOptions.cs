@@ -55,6 +55,15 @@ namespace Clio.Command {
 		[Option("schema-type", Required = false, HelpText = "Target UI: 'web' (RelatedPage add-on, default) or 'mobile' (MobileRelatedPage add-on — the page opened for a record in the Creatio Mobile app)")]
 		public string SchemaType { get; set; }
 
+		[Option("preview-page-schema-name", Required = false, HelpText = "Page schema name of the record preview card shown when a user hovers a link to a record. Omit to keep the current preview page. Web only")]
+		public string PreviewPageSchemaName { get; set; }
+
+		[Option("preview-page-schema-uid", Required = false, HelpText = "Page schema UId of the record preview card; wins over preview-page-schema-name when both are set. Web only")]
+		public string PreviewPageSchemaUId { get; set; }
+
+		[Option("clear-preview-page", Required = false, HelpText = "Remove the object's preview page; cannot be combined with preview-page-schema-name or preview-page-schema-uid. Web only")]
+		public bool ClearPreviewPage { get; set; }
+
 		/// <summary>
 		/// Full set of related-page entries to store. When non-null this fully replaces the page list and
 		/// the scalar <see cref="DefaultPage"/>/<see cref="AddPage"/> options are ignored. Populated by the
@@ -100,7 +109,9 @@ namespace Clio.Command {
 					options.EntitySchemaName,
 					pages,
 					options.TypeColumnUId,
-					RelatedPageSchemaTypeParser.Parse(options.SchemaType));
+					RelatedPageSchemaTypeParser.Parse(options.SchemaType),
+					RelatedPagePreviewSpec.FromArguments(
+						options.PreviewPageSchemaName, options.PreviewPageSchemaUId, options.ClearPreviewPage));
 
 				RelatedPageAddonResult result = _relatedPageAddonService.Create(request);
 
@@ -112,6 +123,7 @@ namespace Clio.Command {
 					PackageUId = result.PackageUId,
 					AddonName = result.AddonName,
 					PageCount = result.PageCount,
+					PreviewPageSchemaUId = result.PreviewPageSchemaUId,
 					Warning = result.Warning
 				};
 				return true;
@@ -165,6 +177,12 @@ namespace Clio.Command {
 		[JsonProperty("pageCount")]
 		[JsonPropertyName("pageCount")]
 		public int PageCount { get; set; }
+
+		/// <summary>The object's preview page after the write; absent when there is none or the read-back failed (see <see cref="Warning"/>).</summary>
+		[DataMember(Name = "previewPageSchemaUId")]
+		[JsonProperty("previewPageSchemaUId", NullValueHandling = NullValueHandling.Ignore)]
+		[JsonPropertyName("previewPageSchemaUId")]
+		public string PreviewPageSchemaUId { get; set; }
 
 		[DataMember(Name = "warning")]
 		[JsonProperty("warning", NullValueHandling = NullValueHandling.Ignore)]

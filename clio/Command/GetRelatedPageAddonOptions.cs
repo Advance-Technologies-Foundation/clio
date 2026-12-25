@@ -67,6 +67,8 @@ namespace Clio.Command {
 					PackageUId = result.PackageUId,
 					AddonName = result.AddonName,
 					TypeColumnUId = result.TypeColumnUId,
+					PreviewPageSchemaUId = result.PreviewPageSchemaUId,
+					PreviewPageSchemaName = result.PreviewPageSchemaName,
 					PageCount = result.PageCount,
 					Pages = result.Pages.Select(page => new RelatedPageEntryDto {
 						PageSchemaUId = page.PageSchemaUId,
@@ -130,6 +132,18 @@ namespace Clio.Command {
 		[JsonProperty("typeColumnUId", NullValueHandling = NullValueHandling.Ignore)]
 		[JsonPropertyName("typeColumnUId")]
 		public string TypeColumnUId { get; set; }
+
+		/// <summary>The object's record preview page; absent when none is bound.</summary>
+		[DataMember(Name = "previewPageSchemaUId")]
+		[JsonProperty("previewPageSchemaUId", NullValueHandling = NullValueHandling.Ignore)]
+		[JsonPropertyName("previewPageSchemaUId")]
+		public string PreviewPageSchemaUId { get; set; }
+
+		/// <summary>Resolved name of the preview page; absent when it cannot be resolved.</summary>
+		[DataMember(Name = "previewPageSchemaName")]
+		[JsonProperty("previewPageSchemaName", NullValueHandling = NullValueHandling.Ignore)]
+		[JsonPropertyName("previewPageSchemaName")]
+		public string PreviewPageSchemaName { get; set; }
 
 		[DataMember(Name = "pageCount")]
 		[JsonProperty("pageCount")]
