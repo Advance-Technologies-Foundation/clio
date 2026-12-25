@@ -52,7 +52,7 @@ public static class DescribeProcessPrompt {
 		   A `preconfiguredPage` element also carries its `preconfiguredPage` block: the page it shows, its
 		   completing `buttons`, and `dataSources[]` — where `parameter` names the element parameter that
 		   receives the id of the record the page saved, the handle later steps map from. The page's own
-		   parameters are in the element's `parameters`, set or not; a CrtProcessBuilder up to 1.6.6.295
+		   parameters are in the element's `parameters`, set or not; an older CrtProcessBuilder
 		   lists only those with a value, so a missing one there is not proof that the element lacks it. Read `inSync` and `shadowedPageParameters` there too: `inSync: true` means "nothing
 		   left to synchronize", not "the element carries every page parameter".
 		   A `fileProcessing` element (the designer's "Process file") carries its `fileProcessing` block: the ONE
