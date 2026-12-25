@@ -43,6 +43,17 @@ packagesNamesToCompile=[Custom]`) in 1 min 27 s – 1 min 36 s. The compiled pro
 `Publish the "<name>" process before starting it` until the application was restarted: the reload that is
 enough on .NET Framework is not enough on a .NET host.
 
+The same `CompileProcess` on a full configuration (2026-12-25, GH-2182): 10.2.825, .NET Framework 4.8, MSSQL,
+494 packages (239 general), 12,070 schemas, a 23 MB `Terrasoft.Configuration.dll` generated from 5,426 files (62 MB).
+Four compiles of processes in `AutoTest`, `FileImport` and `CrtNUI` took 52, 67, 68 and 74 s from request to answer,
+46-50 s of it reported by the server. For the first one `Build.log` gives 9.6 s to initialize content, 27.8 s to build
+the shared assembly and about 7 s for the OData project. The host was a mostly idle 32-thread Ryzen 9 5950X with
+64 GB, which is the likely reason a full configuration was faster than the 3 min 21 s above. clio's
+10-minute bound on the request (`CompileBusinessProcessService.CompileTimeoutMs`) rests on both measurements: it is
+about three times the 3 min 21 s, the longest process compile seen. A full configuration on a slow or heavily loaded
+server was not measured. A compile that outlasts the bound is reported as `outcome-unconfirmed` while it still runs,
+and a new one is then no longer blocked by clio, so raise the bound if a stand comes close to it.
+
 A package is marked by other events too: deleting a schema from it (`PackageSchemaDeleted`) and a designer's
 entity save both did on this stand. That is why the first `Build` after a create DID pick a new process up
 (an E2E cleanup had deleted processes from `Custom` that morning) while the `Build` after an edit did not.
