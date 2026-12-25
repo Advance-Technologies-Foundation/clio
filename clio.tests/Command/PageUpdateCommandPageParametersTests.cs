@@ -129,6 +129,28 @@ public sealed class PageUpdateCommandPageParametersTests {
 	}
 
 	[Test]
+	[Description("The object of a Lookup parameter is looked up by its base schema: an object that packages replace has a SysSchema row per layer, and the server cannot generate a page that references a replacing one.")]
+	public void TryUpdatePage_ShouldResolveBaseSchema_WhenParameterIsLookup() {
+		// Arrange
+		PageUpdateOptions options = CreateOptions("[{\"name\":\"UsrOwner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\"}]");
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the object exists. Error: {response.Error}");
+		JObject query = _applicationClient.ReceivedCalls()
+			.Where(call => call.GetArguments().FirstOrDefault() as string == SelectQueryUrl)
+			.Select(call => JObject.Parse((string)call.GetArguments()[1]))
+			.Single(body => body.ToString().Contains("\"Contact\""));
+		JToken filter = query["filters"]["items"].Children<JProperty>().Select(property => property.Value)
+			.SingleOrDefault(item => item["leftExpression"]?["columnPath"]?.ToString() == "ExtendParent");
+		filter.Should().NotBeNull(because: "without it the first layer the server returns wins");
+		filter["rightExpression"]?["parameter"]?["value"]?.Value<bool>().Should().BeFalse(
+			because: "only the base row has ExtendParent = false");
+	}
+
+	[Test]
 	[Description("A replace-mode dry run reports the parameter the save would add and writes nothing.")]
 	public void TryUpdatePage_ShouldReportParameterWithoutSaving_WhenDryRun() {
 		// Arrange

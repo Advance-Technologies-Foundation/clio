@@ -421,6 +421,15 @@ namespace Clio.Command {
 			return row?["Name"]?.ToString();
 		}
 
+		/// <summary>
+		/// Resolves an object name to the <c>UId</c> of its base schema. An object has one <c>SysSchema</c> row per
+		/// package that replaces it, and only the base row's UId (<c>ExtendParent = false</c>) is a valid reference: the
+		/// server fails to generate a page that points at a replacing layer.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="entitySchemaName">The object name.</param>
+		/// <returns>The base schema UId, or the error that prevented the lookup.</returns>
 		internal static (string uId, string error) QueryEntitySchemaUId(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
@@ -429,7 +438,8 @@ namespace Clio.Command {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, entitySchemaName)),
-					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, "EntitySchemaManager"))),
+					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, "EntitySchemaManager")),
+					("byBaseLayer", BuildEqFilter(ClassicEntitySchemaQuery.ExtendParentColumn, 12, false))),
 				[ColumnsKey] = BuildUIdColumnSelection(),
 				[RowCountKey] = 1
 			};
