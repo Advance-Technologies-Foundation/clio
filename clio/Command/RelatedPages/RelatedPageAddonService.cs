@@ -40,20 +40,24 @@ public static class RelatedPageSchemaTypeParser {
 /// <summary>
 /// Input for configuring the <c>RelatedPage</c> / <c>MobileRelatedPage</c> add-on of an object.
 /// <see cref="Pages"/> fully replaces the object's current related-page configuration. <see cref="SchemaType"/>
-/// selects which add-on is written (default <see cref="RelatedPageSchemaType.Web"/>).
+/// selects which add-on is written (default <see cref="RelatedPageSchemaType.Web"/>). <see cref="Preview"/> changes
+/// the object's record preview page; <c>null</c> keeps the current one, also when <see cref="Pages"/> is empty.
 /// </summary>
 public sealed record RelatedPageAddonRequest(
 	string PackageName,
 	string EntitySchemaName,
 	IReadOnlyList<RelatedPageSpec> Pages,
 	string TypeColumnUId,
-	RelatedPageSchemaType SchemaType = RelatedPageSchemaType.Web);
+	RelatedPageSchemaType SchemaType = RelatedPageSchemaType.Web,
+	RelatedPagePreviewSpec Preview = null);
 
 /// <summary>
 /// Outcome of a <see cref="IRelatedPageAddonService.Create"/> call.
 /// </summary>
 /// <param name="EntitySchemaUId">The base/root entity UId resolved by the add-on service, shared across
 /// replacing layers, rather than an unsaved designer or replacing schema's UId.</param>
+/// <param name="PreviewPageSchemaUId">The preview page bound after the write, or <c>null</c> when there is none or
+/// a requested change could not be verified (then <paramref name="Warning"/> says so).</param>
 public sealed record RelatedPageAddonResult(
 	string EntitySchemaUId,
 	string PackageUId,
@@ -61,7 +65,8 @@ public sealed record RelatedPageAddonResult(
 	string AddonName,
 	// Non-fatal warning surfaced to the caller (e.g. a fail-soft type-column check that could not be verified
 	// because the fetched schema exposed no columns). Null when the write completed with nothing to flag.
-	string Warning = null);
+	string Warning = null,
+	string PreviewPageSchemaUId = null);
 
 /// <summary>
 /// Identifies the object whose current <c>RelatedPage</c> configuration should be read.
@@ -78,6 +83,8 @@ public sealed record RelatedPageAddonReadRequest(
 /// </summary>
 /// <param name="EntitySchemaUId">The base/root entity UId resolved by the add-on service, shared across
 /// replacing layers, rather than an unsaved designer or replacing schema's UId.</param>
+/// <param name="PreviewPageSchemaUId">The object's record preview page, or <c>null</c> when none is bound.</param>
+/// <param name="PreviewPageSchemaName">Best-effort name of the preview page; <c>null</c> when not resolvable.</param>
 public sealed record RelatedPageAddonReadResult(
 	string EntitySchemaName,
 	string EntitySchemaUId,
@@ -86,7 +93,9 @@ public sealed record RelatedPageAddonReadResult(
 	string AddonName,
 	string TypeColumnUId,
 	int PageCount,
-	IReadOnlyList<RelatedPageEntry> Pages);
+	IReadOnlyList<RelatedPageEntry> Pages,
+	string PreviewPageSchemaUId = null,
+	string PreviewPageSchemaName = null);
 
 /// <summary>
 /// One decoded entry of the <c>RelatedPage</c> add-on's page set. Raw UIds are always returned (for a safe
@@ -111,7 +120,10 @@ public interface IRelatedPageAddonService {
 	/// <summary>
 	/// Resolves the object/package/pages, then performs the add-on round-trip:
 	/// <c>GetSchema</c> (the server auto-provisions the descriptor), replace the <c>Pages</c> metadata,
-	/// <c>SaveSchema</c>, reset the client script cache, and rebuild static configuration.
+	/// <c>SaveSchema</c>, reset the client script cache, and rebuild static configuration. A requested preview page
+	/// change is written in the same save and then read back, because an environment without that field drops it
+	/// silently; a change that was not stored fails the call even though the page set is already saved. Row keys this
+	/// tool does not model are carried over to the new row of the same audience, record type and default flag.
 	/// </summary>
 	RelatedPageAddonResult Create(RelatedPageAddonRequest request);
 
@@ -130,6 +142,7 @@ internal sealed class RelatedPageAddonService(
 	IAddonSchemaDesignerClient addonSchemaDesignerClient,
 	IEntityAddonTargetResolver targetResolver,
 	IPageSchemaResolver pageSchemaResolver,
+	IRelatedPagePreviewResolver previewResolver,
 	ILogger logger)
 	: IRelatedPageAddonService {
 
@@ -139,6 +152,9 @@ internal sealed class RelatedPageAddonService(
 	// by RelatedPageAddonRequest/RelatedPageAddonReadRequest.SchemaType == Mobile (used by the mobile conversion flow
 	// to register a converted mobile form page as the object's default mobile edit page).
 	private const string MobileRelatedPageAddonName = "MobileRelatedPage";
+	private const string PagesKey = "Pages";
+	private const string ActionsKey = "Actions";
+	private const string PreviewPageSchemaUIdKey = "PreviewPageSchemaUId";
 
 	// Maps the requested UI target to the platform add-on name written into the schema-designer request.
 	private static string AddonNameFor(RelatedPageSchemaType schemaType) =>
@@ -186,6 +202,7 @@ internal sealed class RelatedPageAddonService(
 		if (request.Pages is null) {
 			throw new ArgumentException(RelatedPageAddonMessages.PagesRequired);
 		}
+		request.Preview?.Validate(request.SchemaType);
 		if (request.Pages.Count == 0) {
 			// An explicitly empty page set is a deliberate reset-to-inline: it clears every related-page binding.
 			// This is the effective delete — the platform has no add-on delete, and an unconfigured object also
@@ -415,25 +432,33 @@ internal sealed class RelatedPageAddonService(
 
 		IReadOnlyDictionary<string, string> roleByName = ResolveRoleNames(request.Pages);
 		JsonArray pages = BuildPages(request.Pages, roleByName, packageId);
+		string requestedPreviewUId = request.Preview is null or { Clear: true }
+			? null
+			: previewResolver.ResolveRootSchemaUId(request.Preview);
 
 		string addonName = AddonNameFor(request.SchemaType);
 		AddonGetRequestDto addonRequest = BuildAddonGetRequest(entitySchema, packageId, addonName);
 		AddonSchemaDto schema = addonSchemaDesignerClient.GetSchema(addonRequest);
 		string entitySchemaUId = ReadTargetSchemaUId(schema);
-		// Start from the FETCHED metadata and replace only the two keys this tool owns (Pages, TypeColumnUId), so
-		// any OTHER top-level field survives the write. The RelatedPage MetaData is exactly
-		// {"Pages":[...],"TypeColumnUId":...} today (verified backend contract), but preserving unknown top-level
-		// keys keeps the tool safe if the platform later adds a field and this tool is not updated in lockstep — a
-		// wholesale rebuild would silently drop it. Pages and TypeColumnUId are still FULLY replaced (replace-not-
-		// merge for the configuration this tool manages).
+		// Start from the FETCHED metadata and replace only the keys this tool owns (Pages, TypeColumnUId and, only on
+		// request, PreviewPageSchemaUId), so any OTHER top-level field survives the write: a wholesale rebuild would
+		// silently drop a field the platform adds before this tool learns about it. Pages and TypeColumnUId are still
+		// FULLY replaced (replace-not-merge for the configuration this tool manages); a row that keeps its place in
+		// the configuration also keeps the keys this tool does not model.
 		JsonObject metadata = ParseMetadataObject(schema.MetaData);
-		metadata["Pages"] = pages;
+		CarryOverUnknownPageKeys(metadata[PagesKey] as JsonArray, pages);
+		metadata[PagesKey] = pages;
 		// A reset-to-inline (empty page set) carries no typed page sets, and the empty-clear path early-returns from
 		// ValidateRequest before the TypeColumnUId GUID guard — so drop any TypeColumnUId here instead of persisting
 		// an unvalidated value that could never apply to an empty configuration.
 		metadata["TypeColumnUId"] = request.Pages.Count == 0 || string.IsNullOrWhiteSpace(request.TypeColumnUId)
 			? null
 			: NormalizeGuid(request.TypeColumnUId);
+		if (request.Preview is { Clear: true }) {
+			metadata.Remove(PreviewPageSchemaUIdKey);
+		} else if (requestedPreviewUId is not null) {
+			metadata[PreviewPageSchemaUIdKey] = requestedPreviewUId;
+		}
 		schema.MetaData = metadata.ToJsonString();
 
 		addonSchemaDesignerClient.SaveSchema(schema);
@@ -444,10 +469,91 @@ internal sealed class RelatedPageAddonService(
 		// than silently dropped.
 		string resetWarning = addonSchemaDesignerClient.ResetClientScriptCache();
 		string buildWarning = addonSchemaDesignerClient.BuildConfiguration();
+		string saveWarning = CombineWarnings(typeColumnWarning, resetWarning, buildWarning);
+		(string previewUId, string previewWarning) = request.Preview is null
+			? (ReadPreviewPageSchemaUId(metadata), null)
+			: VerifyStoredPreview(addonRequest, requestedPreviewUId, saveWarning);
 
 		return new RelatedPageAddonResult(
 			entitySchemaUId, packageUId, pages.Count, addonName,
-			CombineWarnings(typeColumnWarning, resetWarning, buildWarning));
+			CombineWarnings(saveWarning, previewWarning),
+			previewUId);
+	}
+
+	// Reads the add-on back after a requested preview change and compares it with the expected value (null = cleared).
+	// A mismatch throws: reporting success would claim a binding that does not exist. A read-back that itself fails
+	// proves nothing about the committed save, so it is a warning. The error carries the warnings of the save itself:
+	// the caller gets no result to read them from.
+	private (string previewUId, string warning) VerifyStoredPreview(
+		AddonGetRequestDto addonRequest, string expectedPreviewUId, string saveWarning) {
+		string storedPreviewUId;
+		try {
+			AddonSchemaDto stored = addonSchemaDesignerClient.GetSchema(addonRequest);
+			// Not ParseMetadataObject: it reads unusable metadata as an empty object, which looks like "no preview page".
+			if (string.IsNullOrWhiteSpace(stored.MetaData) || JsonNode.Parse(stored.MetaData) is not JsonObject metadata) {
+				throw new InvalidOperationException("the environment returned the add-on without metadata");
+			}
+			storedPreviewUId = ReadPreviewPageSchemaUId(metadata);
+		} catch (Exception exception) {
+			string warning =
+				"The add-on was saved, but the preview page change could not be verified: " + exception.Message
+				+ ". Check it with get-related-page-addon.";
+			logger.WriteWarning(warning);
+			return (null, warning);
+		}
+		if (storedPreviewUId == expectedPreviewUId) {
+			return (storedPreviewUId, null);
+		}
+		string error = RelatedPageAddonMessages.PreviewPageNotCleared;
+		if (expectedPreviewUId is not null) {
+			error = storedPreviewUId is null
+				? RelatedPageAddonMessages.PreviewPageNotStored
+				: RelatedPageAddonMessages.AnotherPreviewPageStored(storedPreviewUId);
+		}
+		throw new InvalidOperationException(CombineWarnings(error, saveWarning));
+	}
+
+	// The bound preview page in canonical form. The platform treats an empty GUID as "no preview", so does this.
+	private static string ReadPreviewPageSchemaUId(JsonObject metadata) =>
+		Guid.TryParse(ReadString(metadata, PreviewPageSchemaUIdKey), out Guid previewUId) && previewUId != Guid.Empty
+			? previewUId.ToString("D")
+			: null;
+
+	// Copies the keys this tool does not model from each existing row to the new row that takes its place: the same
+	// audience, record type and default flag. The page and the add flag are not compared, so replacing the page of a
+	// row, or moving record creation to a separate page, does not lose its other settings. An existing row is used once.
+	private static void CarryOverUnknownPageKeys(JsonArray existingPages, JsonArray newPages) {
+		List<JsonObject> existingRows = existingPages?.OfType<JsonObject>().ToList() ?? [];
+		foreach (JsonObject newRow in newPages.OfType<JsonObject>()) {
+			var place = PagePlace(newRow);
+			JsonObject existingRow = existingRows.Find(row => PagePlace(row) == place);
+			if (existingRow is null) {
+				continue;
+			}
+			existingRows.Remove(existingRow);
+			CopyMissingKeys(existingRow, newRow);
+			if (existingRow[ActionsKey] is JsonObject existingActions && newRow[ActionsKey] is JsonObject newActions) {
+				CopyMissingKeys(existingActions, newActions);
+			}
+		}
+	}
+
+	// A new row always carries every key this tool models, so a key it lacks is one the tool does not know.
+	private static void CopyMissingKeys(JsonObject source, JsonObject target) {
+		foreach ((string key, JsonNode value) in source) {
+			if (!target.ContainsKey(key)) {
+				target[key] = value?.DeepClone();
+			}
+		}
+	}
+
+	// A role-less row and an "All employees" row are the same general audience, as in AudienceTypeCell.
+	private static (string role, string type, bool isDefault) PagePlace(JsonObject row) {
+		string role = ReadString(row, "Role");
+		return (
+			string.IsNullOrWhiteSpace(role) ? KnownPlatformRoleIds[EmployeesRoleName] : NormalizeGuid(role),
+			NormalizeTypeColumnValue(ReadString(row, "TypeColumnValue")),
+			ReadBool(row, "IsDefault"));
 	}
 
 	public RelatedPageAddonReadResult Get(RelatedPageAddonReadRequest request) {
@@ -467,11 +573,16 @@ internal sealed class RelatedPageAddonService(
 		// Read-only: GetSchema returns the (server auto-provisioned) add-on with its current metadata; no save.
 		AddonSchemaDto schema = addonSchemaDesignerClient.GetSchema(addonRequest);
 		string entitySchemaUId = ReadTargetSchemaUId(schema);
-		IReadOnlyList<RelatedPageEntry> pages = DecodePages(schema.MetaData, out string typeColumnUId);
+		// Parsed defensively, like on the write path: a malformed body or a non-object root yields an empty object, and
+		// every field is read tolerantly, so a wrong-typed payload decodes to what it can instead of failing the read.
+		JsonObject metadata = ParseMetadataObject(schema.MetaData);
+		IReadOnlyList<RelatedPageEntry> pages = DecodePages(metadata);
+		string typeColumnUId = ReadString(metadata, "TypeColumnUId");
+		string previewUId = ReadPreviewPageSchemaUId(metadata);
 
 		return new RelatedPageAddonReadResult(
 			request.EntitySchemaName, entitySchemaUId, request.PackageName, packageUId,
-			addonName, typeColumnUId, pages.Count, pages);
+			addonName, typeColumnUId, pages.Count, pages, previewUId, ResolvePageName(previewUId));
 	}
 
 	// Keep the fetched wire payload intact: the designer UId may identify an unsaved replacement,
@@ -481,22 +592,13 @@ internal sealed class RelatedPageAddonService(
 		?? throw new InvalidOperationException(RelatedPageAddonMessages.TargetSchemaUIdInvalid);
 
 	/// <summary>
-	/// Decodes the add-on's <c>metaData</c> JSON string into the page set, mirroring the shape
+	/// Decodes the add-on's parsed <c>metaData</c> into the page set, mirroring the shape
 	/// <see cref="BuildPages"/> writes. Raw UIds are preserved; page and role names are best-effort reverse
 	/// resolutions (null when not resolvable). Returns an empty list for a never-configured object.
 	/// </summary>
-	private IReadOnlyList<RelatedPageEntry> DecodePages(string metaData, out string typeColumnUId) {
-		typeColumnUId = null;
+	private IReadOnlyList<RelatedPageEntry> DecodePages(JsonObject root) {
 		var entries = new List<RelatedPageEntry>();
-		if (string.IsNullOrWhiteSpace(metaData)) {
-			return entries;
-		}
-		// Parse defensively (mirrors the write path's ParseMetadataObject): a malformed body or a non-object root
-		// yields an empty object, and every field below is read tolerantly, so a wrong-typed payload decodes to what
-		// it can rather than throwing a raw framework exception out of a read.
-		JsonObject root = ParseMetadataObject(metaData);
-		typeColumnUId = ReadString(root, "TypeColumnUId");
-		if (root["Pages"] is not JsonArray pages) {
+		if (root[PagesKey] is not JsonArray pages) {
 			return entries;
 		}
 		// Reverse-resolve every DISTINCT PageSchemaUId to its name ONCE, then look up locally — mirroring the write
@@ -510,7 +612,7 @@ internal sealed class RelatedPageAddonService(
 			}
 			string pageSchemaUId = ReadString(pageObject, "PageSchemaUId");
 			string role = ReadString(pageObject, "Role");
-			bool isAdd = pageObject["Actions"] is JsonObject actions && ReadBool(actions, "Add");
+			bool isAdd = pageObject[ActionsKey] is JsonObject actions && ReadBool(actions, "Add");
 			entries.Add(new RelatedPageEntry(
 				pageSchemaUId,
 				pageSchemaUId is not null && pageNameByUId.TryGetValue(pageSchemaUId, out string pageName) ? pageName : null,
@@ -688,7 +790,7 @@ internal sealed class RelatedPageAddonService(
 				["PageSchemaUId"] = ResolvePageUId(spec, pageUIdByName),
 				["IsDefault"] = spec.IsDefault,
 				["IsSspDefault"] = spec.IsSspDefault,
-				["Actions"] = new JsonObject { ["Add"] = spec.IsAdd },
+				[ActionsKey] = new JsonObject { ["Add"] = spec.IsAdd },
 				["Role"] = string.IsNullOrWhiteSpace(role) ? null : role,
 				["TypeColumnValue"] = NormalizeTypeColumnValue(spec.TypeColumnValue)
 			});

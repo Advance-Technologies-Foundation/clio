@@ -1,6 +1,7 @@
 namespace Clio.Tests.Command;
 
 using System;
+using System.Linq;
 using Clio.Command;
 using Clio.Command.RelatedPages;
 using Clio.Common;
@@ -52,6 +53,38 @@ public sealed class GetRelatedPageAddonCommandTests : BaseCommandTests<GetRelate
 			because: "the decoded page count is carried into the response");
 		response.Pages.Should().ContainSingle(page => page.PageSchemaName == "UsrDeliveryItemFormPage",
 			because: "the decoded entry is mapped into the response DTO");
+	}
+
+	[Test]
+	[Description("Execute prints the preview page UId and name when a preview page is bound.")]
+	public void Execute_ShouldPrintPreviewPage_WhenItIsBound() {
+		// Arrange
+		_service.Get(Arg.Any<RelatedPageAddonReadRequest>()).Returns(SampleResult() with {
+			PreviewPageSchemaUId = "dd000000-0000-0000-0000-00000000000d", PreviewPageSchemaName = "UsrDeliveryItemPreview"
+		});
+
+		// Act
+		_command.Execute(Options());
+
+		// Assert
+		_logger.ReceivedCalls().SelectMany(call => call.GetArguments()).OfType<string>().Should().Contain(
+			message => message.Contains("\"previewPageSchemaUId\":\"dd000000-0000-0000-0000-00000000000d\"")
+				&& message.Contains("\"previewPageSchemaName\":\"UsrDeliveryItemPreview\""),
+			because: "the CLI output must carry the same preview fields as the MCP response");
+	}
+
+	[Test]
+	[Description("Execute leaves the preview fields out when no preview page is bound.")]
+	public void Execute_ShouldOmitPreviewPage_WhenNoneIsBound() {
+		// Arrange
+		_service.Get(Arg.Any<RelatedPageAddonReadRequest>()).Returns(SampleResult());
+
+		// Act
+		_command.Execute(Options());
+
+		// Assert
+		_logger.ReceivedCalls().SelectMany(call => call.GetArguments()).OfType<string>().Should().NotContain(
+			message => message.Contains("previewPage"), because: "an absent binding is reported by absent fields");
 	}
 
 	[Test]
