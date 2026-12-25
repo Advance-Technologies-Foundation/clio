@@ -29,7 +29,7 @@ public sealed class RelatedPageAddonServiceTests {
 	private IServiceUrlBuilder _serviceUrlBuilder;
 	private IAddonSchemaDesignerClient _addonSchemaDesignerClient;
 	private IRemoteEntitySchemaDesignerClient _entitySchemaDesignerClient;
-	private IPageSchemaResolver _pageSchemaResolver;
+	private IRelatedPageSchemaResolver _pageSchemaResolver;
 	private ILogger _logger;
 	private RelatedPageAddonService _service;
 	private AddonSchemaDto _savedSchema;
@@ -41,11 +41,11 @@ public sealed class RelatedPageAddonServiceTests {
 		_addonSchemaDesignerClient = Substitute.For<IAddonSchemaDesignerClient>();
 		_entitySchemaDesignerClient = Substitute.For<IRemoteEntitySchemaDesignerClient>();
 		_logger = Substitute.For<ILogger>();
-		_pageSchemaResolver = Substitute.For<IPageSchemaResolver>();
-		// Default: resolve any page name to a single-schema hierarchy whose effective UId is deterministic by name
-		// (PageBUId for an add page, PageAUId otherwise) — mirrors the UIds the old flat lookup returned positionally.
-		_pageSchemaResolver.ResolveHierarchy(Arg.Any<string>(), Arg.Any<Guid>())
-			.Returns(callInfo => PageHierarchy(PageUIdForName(callInfo.Arg<string>())));
+		_pageSchemaResolver = Substitute.For<IRelatedPageSchemaResolver>();
+		// Default: any page name resolves to a UId that is deterministic by name (PageBUId for an add page, PageAUId
+		// otherwise), and no schema has the UId a request passes.
+		_pageSchemaResolver.ResolveByName(Arg.Any<string>()).Returns(call => PageUIdForName(call.Arg<string>()));
+		_pageSchemaResolver.FindByUId(Arg.Any<string>()).Returns((string)null);
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_addonSchemaDesignerClient.GetSchema(Arg.Any<AddonGetRequestDto>())
 			.Returns(new AddonSchemaDto { AdditionalData = TargetData(), MetaData = """{"Pages":[],"TypeColumnUId":null}""" });
@@ -59,13 +59,8 @@ public sealed class RelatedPageAddonServiceTests {
 		_service = new RelatedPageAddonService(
 			_applicationClient, _serviceUrlBuilder, _addonSchemaDesignerClient,
 			new EntityAddonTargetResolver(_applicationClient, _serviceUrlBuilder, _entitySchemaDesignerClient),
-			_pageSchemaResolver,
-			new RelatedPagePreviewResolver(_applicationClient, _serviceUrlBuilder), _logger);
+			_pageSchemaResolver, _logger);
 	}
-
-	// Single-schema hierarchy whose effective (element [0]) UId is the given value — what the page resolver returns.
-	private static IReadOnlyList<PageDesignerHierarchySchema> PageHierarchy(string uId) =>
-		new[] { new PageDesignerHierarchySchema { UId = uId } };
 
 	// Deterministic name -> UId used by the default resolver stub (matches the positional UIds the old lookup gave).
 	private static string PageUIdForName(string pageName) =>
@@ -416,7 +411,7 @@ public sealed class RelatedPageAddonServiceTests {
 	public void Create_ShouldThrowWithoutSaving_WhenPageNotFound() {
 		// Arrange — package + object resolve, then the page resolver reports the page as not found.
 		StubSelectQueue(Rows(PackageUId));
-		_pageSchemaResolver.ResolveHierarchy("UsrMissingPage", Arg.Any<Guid>())
+		_pageSchemaResolver.ResolveByName("UsrMissingPage")
 			.Returns(_ => throw new InvalidOperationException("Page schema 'UsrMissingPage' not found."));
 
 		// Act
@@ -671,7 +666,7 @@ public sealed class RelatedPageAddonServiceTests {
 			because: "the default entry uses the single resolved page UId");
 		pages[1]!["PageSchemaUId"]!.GetValue<string>().Should().Be(PageAUId,
 			because: "the add entry reuses the same resolved page UId without a second query");
-		_pageSchemaResolver.Received(1).ResolveHierarchy("UsrDeliveryItemFormPage", Arg.Any<Guid>());
+		_pageSchemaResolver.Received(1).ResolveByName("UsrDeliveryItemFormPage");
 	}
 
 	[Test]
@@ -767,25 +762,6 @@ public sealed class RelatedPageAddonServiceTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>().WithMessage("*not a valid GUID*",
 			because: "a malformed package UId must fail before any object or add-on call");
-		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().GetSchema(default!);
-		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
-	}
-
-	[Test]
-	[Description("Rejects a resolved page UId that is present but not a GUID, without saving the add-on.")]
-	public void Create_ShouldThrow_WhenResolvedPageUidIsNotAGuid() {
-		// Arrange — the page resolver returns a schema whose UId is present but not a GUID.
-		StubSelectQueue(Rows(PackageUId));
-		_pageSchemaResolver.ResolveHierarchy("UsrDeliveryItemFormPage", Arg.Any<Guid>())
-			.Returns(PageHierarchy("not-a-guid"));
-
-		// Act
-		Action act = () => _service.Create(Request(new RelatedPageSpec("UsrDeliveryItemFormPage", IsDefault: true)));
-
-		// Assert
-		act.Should().Throw<InvalidOperationException>().WithMessage("*not a valid GUID*",
-			because: "a malformed page UId must be rejected rather than written into the saved metadata");
-		// Page resolution happens before the add-on round-trip, so neither GetSchema nor SaveSchema runs.
 		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().GetSchema(default!);
 		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
 	}
@@ -1211,10 +1187,9 @@ public sealed class RelatedPageAddonServiceTests {
 	}
 
 	[Test]
-	[Description("A page given by explicit page-schema-uid is written verbatim without any name resolution, so a page whose name no longer resolves still round-trips.")]
+	[Description("A page-schema-uid that no schema has is written as passed, without any name resolution, so a page that no longer exists still round-trips.")]
 	public void Create_ShouldUsePageSchemaUId_WithoutResolvingName() {
-		// Arrange — ONLY the package is queried; a page-schema-uid must not trigger a page-name SelectQuery (if it
-		// did, the queue would be exhausted and Dequeue would throw).
+		// Arrange
 		const string pageUId = "cc000000-0000-0000-0000-0000000000ff";
 		StubSelectQueue(Rows(PackageUId));
 
@@ -1226,13 +1201,52 @@ public sealed class RelatedPageAddonServiceTests {
 		// Assert
 		result.PageCount.Should().Be(1, because: "a page identified by UId is written without a name lookup");
 		JsonNode.Parse(_savedSchema.MetaData)!["Pages"]!.AsArray()[0]!["PageSchemaUId"]!.GetValue<string>()
-			.Should().Be(pageUId, because: "the explicit page-schema-uid is stored verbatim");
+			.Should().Be(pageUId, because: "an unknown page-schema-uid is stored as passed");
+		_pageSchemaResolver.DidNotReceiveWithAnyArgs().ResolveByName(default!);
+	}
+
+	[TestCase(RelatedPageSchemaType.Web)]
+	[TestCase(RelatedPageSchemaType.Mobile)]
+	[Description("A page-schema-uid of a replacing schema is stored as the root schema UId and looked up once, so replaying an affected configuration repairs it.")]
+	public void Create_ShouldStoreRootSchemaUId_WhenPageSchemaUIdIsReplacing(RelatedPageSchemaType schemaType) {
+		// Arrange
+		const string replacingUId = "cc000000-0000-0000-0000-0000000000ff";
+		StubSelectQueue(Rows(PackageUId));
+		_pageSchemaResolver.FindByUId(replacingUId).Returns(PageAUId);
+
+		// Act
+		_service.Create(new RelatedPageAddonRequest("Custom", "UsrDeliveryItem", [
+			new RelatedPageSpec("UsrDeliveryItemFormPage", IsDefault: true, PageSchemaUId: replacingUId),
+			new RelatedPageSpec(null, IsAdd: true, PageSchemaUId: replacingUId)
+		], null, schemaType));
+
+		// Assert
+		JsonNode.Parse(_savedSchema.MetaData)!["Pages"]!.AsArray().Select(page => page!["PageSchemaUId"]!.GetValue<string>())
+			.Should().Equal([PageAUId, PageAUId], because: "Creatio does not find a page by the UId of a replacing schema");
+		_pageSchemaResolver.Received(1).FindByUId(replacingUId);
+	}
+
+	[Test]
+	[Description("A failed lookup of a page-schema-uid fails the write without saving, instead of storing a UId that may never open.")]
+	public void Create_ShouldFailWithoutSaving_WhenPageSchemaUIdLookupFails() {
+		// Arrange
+		StubSelectQueue(Rows(PackageUId));
+		_pageSchemaResolver.FindByUId(Arg.Any<string>())
+			.Returns(_ => throw new InvalidOperationException("Failed to query schema metadata"));
+
+		// Act
+		Action act = () => _service.Create(Request(new RelatedPageSpec(null, IsDefault: true, PageSchemaUId: PageAUId)));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*Failed to query schema metadata*",
+			because: "the caller can repeat the call once the environment answers");
+		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
 	}
 
 	[Test]
 	[Description("When a page sets both page-schema-uid and page-schema-name, the explicit UId wins and no name resolution is issued.")]
 	public void Create_ShouldPreferPageSchemaUId_OverName() {
-		// Arrange — only the package is queried; no page-name lookup should happen.
+		// Arrange
 		const string pageUId = "cc000000-0000-0000-0000-0000000000ff";
 		StubSelectQueue(Rows(PackageUId));
 
@@ -1251,7 +1265,7 @@ public sealed class RelatedPageAddonServiceTests {
 	[Description("End-to-end read-modify-write of a page whose name no longer resolves: Get returns its raw pageSchemaUId with a null name; replaying via page-schema-uid re-sends it, so the binding is NOT silently dropped by the replace-not-merge write.")]
 	public void GetThenCreate_ShouldRoundTripUnresolvablePage_ViaPageSchemaUId() {
 		// Arrange — Get: the page-name reverse lookup returns no rows (name unresolvable) → PageSchemaName null, raw
-		// UId survives. Create: only the package is queried (the UId short-circuits name resolution).
+		// UId survives. Create: no schema has this UId, so it is kept.
 		StubAddonMetadata(
 			"""{"Pages":[{"UId":"u1","PageSchemaUId":"cc000000-0000-0000-0000-0000000000ff","IsDefault":true,"Actions":{"Add":false},"Role":"a29a3ba5-4b0d-de11-9a51-005056c00008"}],"TypeColumnUId":null}""");
 		StubSelectQueue(Rows(PackageUId), """{"success": true, "rows": []}""", Rows(PackageUId));
@@ -1321,12 +1335,12 @@ public sealed class RelatedPageAddonServiceTests {
 	}
 
 	[Test]
-	[Description("A page-resolution failure (e.g. the expired-session lookup error the page resolver surfaces from a non-JSON response — see PageSchemaResolverTests) propagates out of Create cleanly and without saving.")]
+	[Description("A page-resolution failure (e.g. the expired-session lookup error the page resolver surfaces from a non-JSON response — see RelatedPageSchemaResolverTests) propagates out of Create cleanly and without saving.")]
 	public void Create_ShouldSurfaceResolverFailure_WithoutSaving() {
 		// Arrange — the page resolver fails with a clean lookup error (the resolver itself turns an HTML / expired-
-		// session response into this via the guarded ExecuteSelectQuery; that conversion is covered by PageSchemaResolverTests).
+		// session response into this via the guarded ExecuteSelectQuery; that conversion is covered by RelatedPageSchemaResolverTests).
 		StubSelectQueue(Rows(PackageUId));
-		_pageSchemaResolver.ResolveHierarchy(Arg.Any<string>(), Arg.Any<Guid>())
+		_pageSchemaResolver.ResolveByName(Arg.Any<string>())
 			.Returns(_ => throw new InvalidOperationException("Failed to query schema metadata"));
 
 		// Act
