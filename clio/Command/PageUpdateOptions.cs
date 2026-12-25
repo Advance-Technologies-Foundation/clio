@@ -552,7 +552,7 @@
 				ValidateInsertedWidgetCaptionsResolve(options, schemaToSave, bodyToWrite, context);
 			prepared = new PreparedWrite(schemaToSave, bodyToWrite, projection, registeredKeys, updatedKeys,
 				downgradeWarnings, inertWarnings, configMergeReport, captionGateFailure, widgetFilterReport,
-				resourceRemoval, pageParameters, DescribeUndeclaredPageParameters(bodyToWrite, schemaToSave, context));
+				resourceRemoval, pageParameters, DescribeUndeclaredPageParameters(bodyToWrite, context, schemaToSave["parameters"] as JArray));
 			return true;
 		}
 
@@ -578,16 +578,19 @@
 		private List<JObject> ReadInheritedPageParameters(EditableSchemaContext context) =>
 			GetInheritedHierarchy(context).SelectMany(schema => schema.Parameters.OfType<JObject>()).ToList();
 
-		// Advisory. The page's own parameters are already in hand; the parents are read only when those do not settle
-		// every binding, and a read that fails says so instead of looking like a clean check.
-		private string DescribeUndeclaredPageParameters(string body, JObject schemaToSave, EditableSchemaContext context) {
+		// Advisory. A save has the page's own parameters in hand and reads the parents only when those do not settle
+		// every binding; a replace dry run (null) has neither and reads the whole hierarchy. A read that fails says so
+		// instead of looking like a clean check.
+		private string DescribeUndeclaredPageParameters(string body, EditableSchemaContext context, JArray ownParameters) {
 			if (context.SchemaType == PageSchemaType.Mobile) return null;
-			Dictionary<string, string> paths = SchemaValidationService.CollectViewModelPaths(body);
-			List<JObject> own = (schemaToSave["parameters"] as JArray)?.OfType<JObject>().ToList() ?? [];
-			string undeclaredHere = PageParameterMerger.DescribeUndeclared(paths, own);
-			if (undeclaredHere is null) return null;
+			IReadOnlyList<string> bound = PageParameterMerger.FindBoundNames(body);
+			List<JObject> own = ownParameters?.OfType<JObject>().ToList() ?? [];
+			if (PageParameterMerger.DescribeUndeclared(bound, own) is null) return null;
 			try {
-				return PageParameterMerger.DescribeUndeclared(paths, own.Concat(ReadInheritedPageParameters(context)));
+				IEnumerable<JObject> others = ownParameters is null
+					? ReadHierarchy(context).SelectMany(schema => schema.Parameters.OfType<JObject>())
+					: ReadInheritedPageParameters(context);
+				return PageParameterMerger.DescribeUndeclared(bound, own.Concat(others));
 			} catch (Exception ex) {
 				return "The bindings to page parameters were not checked: "
 					+ (SensitiveErrorTextRedactor.RedactUntrustedOrNull(ex.Message) ?? ex.GetType().Name);
@@ -599,8 +602,7 @@
 			response.UpdatedPageParameters = merge.Updated.Count > 0 ? merge.Updated.ToList() : null;
 		}
 
-		private static List<string> UndeclaredPageParameterWarnings(PreparedWrite prepared) =>
-			prepared.UndeclaredPageParameterWarning is { } warning ? [warning] : [];
+		private static List<string> UndeclaredPageParameterWarnings(string warning) => warning is null ? [] : [warning];
 
 		/// <summary>
 		/// Applies <see cref="PageUpdateOptions.RemoveResources"/> to the merged <c>localizableStrings</c> of the
@@ -732,19 +734,25 @@
 			if (context.InheritedHierarchy is not null) {
 				return context.InheritedHierarchy;
 			}
-			string uid = context.IsCreateReplacing ? context.TemplateSchemaUId : context.EditableSchemaUId;
-			string package = context.DesignPackageUId ?? _hierarchyClient.GetDesignPackageUId(uid);
-			IReadOnlyList<PageDesignerHierarchySchema> hierarchy = context.ResolvedHierarchy ?? _hierarchyClient.GetParentSchemas(uid, package);
-			if (hierarchy is null || hierarchy.Count == 0)
-				throw new InvalidOperationException("Cannot read the page's parent schemas: page hierarchy is unavailable.");
+			IReadOnlyList<PageDesignerHierarchySchema> hierarchy = ReadHierarchy(context);
 			IEnumerable<PageDesignerHierarchySchema> inherited = hierarchy;
 			if (!context.IsCreateReplacing) {
-				int own = hierarchy.ToList().FindIndex(x => SchemaUIdsMatch(x.UId, uid));
+				int own = hierarchy.ToList().FindIndex(x => SchemaUIdsMatch(x.UId, context.EditableSchemaUId));
 				if (own < 0) throw new InvalidOperationException("Cannot read the page's parent schemas: target schema is missing from the hierarchy.");
 				inherited = hierarchy.Skip(own + 1);
 			}
 			context.InheritedHierarchy = inherited.ToList();
 			return context.InheritedHierarchy;
+		}
+
+		// The page's chain, its own schema included unless this write creates that schema.
+		private IReadOnlyList<PageDesignerHierarchySchema> ReadHierarchy(EditableSchemaContext context) {
+			string uid = context.IsCreateReplacing ? context.TemplateSchemaUId : context.EditableSchemaUId;
+			string package = context.DesignPackageUId ?? _hierarchyClient.GetDesignPackageUId(uid);
+			IReadOnlyList<PageDesignerHierarchySchema> hierarchy = context.ResolvedHierarchy ?? _hierarchyClient.GetParentSchemas(uid, package);
+			if (hierarchy is null || hierarchy.Count == 0)
+				throw new InvalidOperationException("Cannot read the page's parent schemas: page hierarchy is unavailable.");
+			return hierarchy;
 		}
 
 		private bool TryCompleteDryRun(
@@ -768,6 +776,8 @@
 						() => _persistedResourceKeyReader.Read(options, () => ReadPersistedResourceKeys(context))?.Keys),
 					PageInertOperationDetector.Detect(options.Body),
 					ConfigMergeWarningsForDryRun(DetectUnresolvedConfigMerges(options.Body, context)),
+					UndeclaredPageParameterWarnings(
+						DescribeUndeclaredPageParameters(options.Body, context, ownParameters: null)),
 					WidgetFilterWarningsForDryRun(ValidateWidgetFiltersForReplaceDryRun(options, context)));
 				return true;
 			}
@@ -797,7 +807,7 @@
 				WithAppendModeHint(ConfigMergeWarningsForDryRun(prepared.ConfigMergeReport), options,
 					prepared.ConfigMergeReport.Errors.Count > 0),
 				WidgetFilterWarningsForDryRun(prepared.WidgetFilterReport),
-				UndeclaredPageParameterWarnings(prepared),
+				UndeclaredPageParameterWarnings(prepared.UndeclaredPageParameterWarning),
 				RemovalWarnings(prepared.ResourceRemoval));
 			return true;
 		}
@@ -859,7 +869,7 @@
 					|| prepared.ResourceRemoval is { Removed.Count: > 0 }
 					|| prepared.PageParameters.Added.Count + prepared.PageParameters.Updated.Count > 0
 					? new List<string> { ResourceWorkspaceCaptureWarning } : null,
-				UndeclaredPageParameterWarnings(prepared),
+				UndeclaredPageParameterWarnings(prepared.UndeclaredPageParameterWarning),
 				RemovalWarnings(prepared.ResourceRemoval));
 			PopulatePostSaveChecksum(options, context, response);
 			AppendDesignerPresenceWarning(options, response);

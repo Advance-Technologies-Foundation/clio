@@ -99,6 +99,7 @@ DESCRIPTION
     - Rejected: a binding to a data source that neither the body nor the
       page's inherited modelConfig declares -- an attribute's
       modelConfig.path, a dataSourceName, or the primaryDataSourceName.
+      On a web page PageParameters needs no declaration.
       Templates never declare PDS, so a replace write that drops the
       page's own PDS is rejected (ENG-102161). Keep the web
       SCHEMA_MODEL_CONFIG section (or the dataSources and

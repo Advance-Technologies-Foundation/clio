@@ -72,6 +72,10 @@ internal static class PageParameterMerger {
 	private static readonly Regex NamePattern =
 		new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+	private static readonly Regex BindingPattern =
+		new($@"\bpath[""']?\s*:\s*[""']{DataSourceName}\.([A-Za-z0-9_]+)",
+			RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
 	/// <summary>Parses the <c>page-parameters</c> argument without touching the network.</summary>
 	/// <param name="payload">The JSON array, or <c>null</c>/blank for no parameters.</param>
 	/// <param name="parameters">The requested parameters in request order; empty when there are none.</param>
@@ -160,20 +164,24 @@ internal static class PageParameterMerger {
 	}
 
 	/// <summary>
+	/// Finds the page parameters the body binds, each once. Reads the text, not the operations: a <c>path</c> value
+	/// names its parameter the same way in every shape an attribute can be written in.
+	/// </summary>
+	/// <param name="body">The page body.</param>
+	/// <returns>The names in body order.</returns>
+	internal static IReadOnlyList<string> FindBoundNames(string body) =>
+		BindingPattern.Matches(body ?? string.Empty).Select(match => match.Groups[1].Value)
+			.Distinct(StringComparer.Ordinal).ToList();
+
+	/// <summary>
 	/// Builds the warning for attributes bound to a parameter the page does not have: the binding resolves to nothing.
 	/// </summary>
-	/// <param name="attributePaths">The body's attributes and their <c>modelConfig.path</c>.</param>
+	/// <param name="bound">The parameter names the body binds, from <see cref="FindBoundNames"/>.</param>
 	/// <param name="declared">Every parameter of the page, its own and the inherited ones.</param>
 	/// <returns>The warning, or <c>null</c> when every binding has its parameter.</returns>
-	internal static string DescribeUndeclared(IReadOnlyDictionary<string, string> attributePaths,
-		IEnumerable<JObject> declared) {
+	internal static string DescribeUndeclared(IReadOnlyCollection<string> bound, IEnumerable<JObject> declared) {
 		var names = declared.Select(parameter => parameter[NameKey]?.ToString()).ToHashSet(StringComparer.Ordinal);
-		List<string> missing = attributePaths.Values
-			.Select(path => path.Split('.'))
-			.Where(path => path.Length > 1 && path[0] == DataSourceName && !names.Contains(path[1]))
-			.Select(path => path[1])
-			.Distinct(StringComparer.Ordinal)
-			.ToList();
+		List<string> missing = bound.Where(name => !names.Contains(name)).ToList();
 		return missing.Count == 0
 			? null
 			: $"The body binds attributes to page parameters the page does not have: {string.Join(", ", missing)}. "

@@ -202,18 +202,33 @@ public sealed class PageParameterMergerTests {
 	}
 
 	[Test]
-	[Description("Only bindings to page parameters that are not declared are reported, once each and case-sensitively, as the client resolves them.")]
-	public void DescribeUndeclared_ShouldNameOnlyMissingParameters() {
+	[Description("A binding is found in every shape an attribute can be written in, each parameter once; another data source, the bare data source name and a text that is not a path are not bindings.")]
+	public void FindBoundNames_ShouldFindEveryOperationShape() {
 		// Arrange
-		var paths = new Dictionary<string, string> {
-			["A"] = "PageParameters.UsrOwner", ["B"] = "PageParameters.UsrMissing", ["C"] = "PageParameters.UsrMissing",
-			["D"] = "PDS.UsrOther", ["E"] = "PageParameters", ["F"] = "PageParameters.usrowner"
-		};
+		const string body = """
+			[{"operation":"merge","path":["attributes"],"values":{"A":{"modelConfig":{"path":"PageParameters.InMerge"}}}},
+			 {"operation":"insert","path":["attributes"],"propertyName":"B","values":{"modelConfig":{"path":"PageParameters.InInsert"}}},
+			 {"operation":"insert","path":["attributes"],"propertyName":"C","values":{"modelConfig":{"path":"PageParameters.InSecondInsert"}}},
+			 {"operation":"merge","path":["attributes","D","modelConfig"],"values":{"path" : "PageParameters.InModelConfig"}},
+			 {"operation":"merge","path":["attributes"],"values":{"E":{"modelConfig":{"path":"PageParameters.InMerge"}},
+			  "F":{"modelConfig":{"path":"PDS.Other"}},"G":{"modelConfig":{"path":"PageParameters"}}}}]
+			{ modelConfig: { path: 'PageParameters.Unquoted' }, text: "PageParameters.NotAPath" }
+			""";
 
 		// Act
-		string warning = PageParameterMerger.DescribeUndeclared(paths, [Parameter("UsrOwner", 1)]);
-		string clean = PageParameterMerger.DescribeUndeclared(
-			new Dictionary<string, string> { ["A"] = "PageParameters.UsrOwner" }, [Parameter("UsrOwner", 1)]);
+		IReadOnlyList<string> names = PageParameterMerger.FindBoundNames(body);
+
+		// Assert
+		names.Should().Equal(["InMerge", "InInsert", "InSecondInsert", "InModelConfig", "Unquoted"],
+			because: "a shape that is missed hides a mistyped parameter name");
+	}
+
+	[Test]
+	[Description("Only bindings to page parameters that are not declared are reported, case-sensitively, as the client resolves them.")]
+	public void DescribeUndeclared_ShouldNameOnlyMissingParameters() {
+		// Act
+		string warning = PageParameterMerger.DescribeUndeclared(["UsrOwner", "UsrMissing", "usrowner"], [Parameter("UsrOwner", 1)]);
+		string clean = PageParameterMerger.DescribeUndeclared(["UsrOwner"], [Parameter("UsrOwner", 1)]);
 
 		// Assert
 		warning.Should().Contain(": UsrMissing, usrowner.", because: "each missing name is listed once");
