@@ -201,7 +201,8 @@ the last-known-good generation active for that source.
 Clio contains the delivery and resolution mechanics only; article text, stable item/topic identities,
 titles, descriptions, and legacy URI declarations belong to the knowledge libraries.
 Deleting or invalidating the disk cache stops in-memory external serving on the next lookup. With
-no verified active bundle, external guide lookups return typed `guidance-unavailable`; guidance that
+no verified active bundle, external guide lookups return typed `guidance-unavailable`. A process that serves nothing yet first waits up to
+10 seconds while another clio process reads or synchronizes the source. Guidance that
 is unavailable from active knowledge libraries has no embedded article fallback. CLI help and other
 mechanical resources remain available from Clio itself.
 Reading a URI no active library resolves is refused with the protocol's resource-not-found code and a

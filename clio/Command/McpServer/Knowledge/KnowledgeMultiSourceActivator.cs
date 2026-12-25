@@ -77,6 +77,7 @@ internal sealed class KnowledgeRuntimeConfigurationProvider : IKnowledgeRuntimeC
 }
 
 internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator {
+	private const int LockPollMilliseconds = 50;
 	private readonly IKnowledgeBundleRuntime _runtime;
 	private readonly IKnowledgeSourceInstallationStore _store;
 	private readonly IKnowledgeRuntimeConfigurationProvider _configurationProvider;
@@ -112,6 +113,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 			?? throw new ArgumentNullException(nameof(trustFingerprintService));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		ArgumentOutOfRangeException.ThrowIfNegative(options.FailureRetryMilliseconds);
+		ArgumentOutOfRangeException.ThrowIfNegative(options.ColdStartLockWaitMilliseconds);
 	}
 
 	public string? LastDiagnostic { get; private set; }
@@ -313,7 +315,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 				diagnostics.Add(backoffDiagnostic);
 				return;
 			}
-			bool lockAcquired = _store.TryExecuteWithSourceMutationLock(
+			bool lockAcquired = TryExecuteWithSourceLock(
 				alias,
 				() => ActivateRepositoryUnderLock(alias, source, transport, repositoryPath, identity, diagnostics));
 			if (!lockAcquired && !_observed.ContainsKey(alias)) {
@@ -331,6 +333,25 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 			HandleGitFailure(alias, source, $"git:{source.LibraryId}:error", diagnostics,
 				$"Git knowledge source '{alias}' could not be refreshed: {exception.Message}");
 		}
+	}
+
+	/// <summary>
+	/// Runs the activation under the source lock, waiting for the lock only while nothing is served from the source.
+	/// </summary>
+	/// <remarks>
+	/// Reading a checkout takes the same lock as synchronizing it, so clio processes that start together exclude each
+	/// other for a moment. A process that serves an older snapshot answers from it. One that serves nothing would answer
+	/// that no guidance exists, and an agent then goes on without the mandatory guides.
+	/// </remarks>
+	private bool TryExecuteWithSourceLock(string alias, Action activation) {
+		long waitUntil = Environment.TickCount64 + _options.ColdStartLockWaitMilliseconds;
+		while (!_store.TryExecuteWithSourceMutationLock(alias, activation)) {
+			if (_observed.ContainsKey(alias) || Environment.TickCount64 >= waitUntil) {
+				return false;
+			}
+			Thread.Sleep(LockPollMilliseconds);
+		}
+		return true;
 	}
 
 	private void ActivateRepositoryUnderLock(

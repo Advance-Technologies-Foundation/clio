@@ -626,6 +626,114 @@ public sealed class KnowledgeMultiSourceActivatorTests {
 			because: "the caller should receive a retryable explanation instead of waiting on the command lock");
 	}
 
+	[Test]
+	[Description("A process that serves nothing yet waits for the lock another clio process holds, instead of answering that there is no guidance.")]
+	public void EnsureActivated_ShouldActivate_WhenLockIsReleasedDuringColdStart() {
+		// Arrange
+		using LockedGitSource source = new(coldStartLockWaitMilliseconds: 30_000, busyAttempts: 2);
+
+		// Act
+		source.Activator.EnsureActivated();
+
+		// Assert
+		CountCalls(source.Runtime, nameof(IKnowledgeBundleRuntime.ActivateGitRepository), "partner").Should().Be(1,
+			because: "clio servers that start together hold the lock for a moment only, and guidance is mandatory reading");
+		source.Activator.LastDiagnostic.Should().BeNull(because: "the source is served, so there is nothing to report");
+	}
+
+	[Test]
+	[Description("The cold-start wait is bounded: a lock that stays busy ends in the synchronizing diagnostic.")]
+	public void EnsureActivated_ShouldReportSynchronizing_WhenLockStaysBusyDuringColdStart() {
+		// Arrange
+		using LockedGitSource source = new(coldStartLockWaitMilliseconds: 120, busyAttempts: int.MaxValue);
+
+		// Act
+		source.Activator.EnsureActivated();
+
+		// Assert
+		source.LockAttempts.Should().BeGreaterThan(1, because: "the lock was asked for again during the wait");
+		source.Activator.LastDiagnostic.Should().Contain("synchronizing",
+			because: "the caller should learn why there is no guidance once the wait is over");
+	}
+
+	[Test]
+	[Description("A process that serves an older revision never waits for the lock: it answers from that revision.")]
+	public void EnsureActivated_ShouldNotWait_WhenAnOlderRevisionIsServed() {
+		// Arrange
+		using LockedGitSource source = new(coldStartLockWaitMilliseconds: 30_000, busyAttempts: 0);
+		source.Activator.EnsureActivated();
+		source.Transport.GetCurrentRevision(source.RepositoryPath).Returns(new string('2', 40));
+		source.BusyAttempts = int.MaxValue;
+		int attemptsBefore = source.LockAttempts;
+
+		// Act
+		source.Activator.EnsureActivated();
+
+		// Assert
+		(source.LockAttempts - attemptsBefore).Should().Be(1,
+			because: "a request that can be answered must not wait for another process");
+		CountCalls(source.Runtime, nameof(IKnowledgeBundleRuntime.DeactivateLibrary), "partner").Should().Be(0,
+			because: "the older revision stays served");
+	}
+
+	/// <summary>A Git source whose lock is busy for a number of attempts.</summary>
+	private sealed class LockedGitSource : IDisposable {
+		private readonly ServiceProvider _container;
+
+		public LockedGitSource(int coldStartLockWaitMilliseconds, int busyAttempts) {
+			BusyAttempts = busyAttempts;
+			MockFileSystem fileSystem = TestFileSystem.MockFileSystem();
+			RepositoryPath = TestFileSystem.GetRootedPath("knowledge", "sources", "partner", "repository");
+			fileSystem.AddDirectory(RepositoryPath);
+			IKnowledgeSourceInstallationStore store = Substitute.For<IKnowledgeSourceInstallationStore>();
+			store.GetInstalledGitRepositoryPath("partner").Returns(RepositoryPath);
+			store.TryExecuteWithSourceMutationLock("partner", Arg.Any<Action>()).Returns(call => {
+				LockAttempts++;
+				if (LockAttempts <= BusyAttempts) {
+					return false;
+				}
+				call.ArgAt<Action>(1)();
+				return true;
+			});
+			Transport.Type.Returns(KnowledgeSourceType.Git);
+			Transport.GetCurrentRevision(RepositoryPath).Returns(new string('1', 40));
+			KnowledgeGitRepositorySnapshot snapshot = GitSnapshot(sequence: 1, digest: "DIGEST-A");
+			IKnowledgeGitRepositoryReader reader = Substitute.For<IKnowledgeGitRepositoryReader>();
+			reader.TryRead(RepositoryPath, "com.example.partner", out Arg.Any<KnowledgeGitRepositorySnapshot?>(),
+				out Arg.Any<string?>()).Returns(call => {
+				call[2] = snapshot;
+				call[3] = null;
+				return true;
+			});
+			Runtime.ActivateGitRepository(
+				"partner", 100, KnowledgeSourceParticipation.Authoritative, snapshot).Returns(Activated(1));
+			IKnowledgeRuntimeConfigurationProvider configurationProvider =
+				Substitute.For<IKnowledgeRuntimeConfigurationProvider>();
+			configurationProvider.GetCurrent().Returns(Configuration(("partner", GitSource("com.example.partner", 100))));
+			ServiceCollection services = new();
+			services.AddSingleton(Runtime);
+			services.AddSingleton(new KnowledgeBundleActivationOptions(60_000, coldStartLockWaitMilliseconds));
+			services.AddSingleton(store);
+			services.AddSingleton(configurationProvider);
+			services.AddSingleton(reader);
+			services.AddSingleton(Transport);
+			services.AddSingleton<IFileSystem>(fileSystem);
+			services.AddSingleton(Substitute.For<IKnowledgeTrustFingerprintService>());
+			services.AddSingleton<IKnowledgeBundleActivator, KnowledgeMultiSourceActivator>();
+			_container = services.BuildServiceProvider();
+			Activator = _container.GetRequiredService<IKnowledgeBundleActivator>();
+		}
+
+		public IKnowledgeBundleActivator Activator { get; }
+		public IKnowledgeBundleRuntime Runtime { get; } = Substitute.For<IKnowledgeBundleRuntime>();
+		public IKnowledgeRepositoryTransport Transport { get; } = Substitute.For<IKnowledgeRepositoryTransport>();
+		public string RepositoryPath { get; }
+		public int BusyAttempts { get; set; }
+		public int LockAttempts { get; private set; }
+
+		public void Dispose() => _container.Dispose();
+	}
+
 	[TestCase(true, 100, TestName = "EnsureActivated_ShouldWithdrawGitContent_WhenLocationChangesAndValidationFails")]
 	[TestCase(false, 10, TestName = "EnsureActivated_ShouldWithdrawGitContent_WhenPriorityChangesAndValidationFails")]
 	[Description("A Git source configuration change withdraws old content when the replacement checkout is invalid.")]

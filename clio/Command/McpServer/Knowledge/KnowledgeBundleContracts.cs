@@ -412,7 +412,15 @@ internal sealed record KnowledgeBundleNuGetOptions(int TransportDeadlineMillisec
 /// <param name="TransportDeadlineMilliseconds">The absolute wall-clock ceiling for one retrieval.</param>
 internal sealed record KnowledgeGitHubReleaseOptions(int TransportDeadlineMilliseconds);
 
-internal sealed record KnowledgeBundleActivationOptions(int FailureRetryMilliseconds);
+/// <summary>How the activator treats a source it cannot activate at once.</summary>
+/// <param name="FailureRetryMilliseconds">How long a failed activation is not repeated.</param>
+/// <param name="ColdStartLockWaitMilliseconds">
+/// How long an activation waits for another clio process that holds the source, while this process serves nothing from
+/// it. Zero does not wait. A source that is already served never waits.
+/// </param>
+internal sealed record KnowledgeBundleActivationOptions(
+	int FailureRetryMilliseconds,
+	int ColdStartLockWaitMilliseconds = 0);
 
 internal sealed class NoOpKnowledgeBundleActivator : IKnowledgeBundleActivator {
 	public string? LastDiagnostic => null;
