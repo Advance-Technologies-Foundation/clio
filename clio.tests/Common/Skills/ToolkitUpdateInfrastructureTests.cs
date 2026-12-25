@@ -156,6 +156,49 @@ public sealed class ToolkitOperationLockTests {
 		handle.Should().NotBeNull(because: "a broken lock location is not another running operation");
 		second.Should().NotBeNull(because: "an unusable lock must not block every later toolkit operation either");
 	}
+
+	[Test]
+	[Description("An I/O error on an existing lock file that is not a sharing violation runs the operation unguarded instead of reporting another running operation.")]
+	public void TryAcquire_ShouldProceedUnguarded_WhenExistingLockFileFailsWithoutContention() {
+		// Arrange
+		const int diskFailure = unchecked((int)0x8007045D);
+		ToolkitOperationLock sut = CreateLockWhoseExistingFileFailsWith(diskFailure);
+
+		// Act
+		using IDisposable handle = sut.TryAcquire();
+
+		// Assert
+		handle.Should().NotBeNull(
+			because: "a disk error repeats on every run, so it must not be reported as another running operation");
+	}
+
+	[Test]
+	[Description("A sharing violation of the current platform on the lock file is reported as another running operation.")]
+	public void TryAcquire_ShouldRefuse_WhenOpenFailsWithSharingViolation() {
+		// Arrange
+		int sharingViolation = OperatingSystem.IsWindows() ? unchecked((int)0x80070020)
+			: OperatingSystem.IsMacOS() ? 35
+			: 11;
+		ToolkitOperationLock sut = CreateLockWhoseExistingFileFailsWith(sharingViolation);
+
+		// Act
+		using IDisposable handle = sut.TryAcquire();
+
+		// Assert
+		handle.Should().BeNull(because: "a sharing violation means another clio process holds the lock file");
+	}
+
+	private ToolkitOperationLock CreateLockWhoseExistingFileFailsWith(int hResult) {
+		System.IO.Abstractions.IFileSystem fileSystem = Substitute.For<System.IO.Abstractions.IFileSystem>();
+		string path = Path.Combine(_clioDir, ToolkitOperationLock.LockFileName);
+		fileSystem.Path.Combine(_clioDir, ToolkitOperationLock.LockFileName).Returns(path);
+		fileSystem.File.Exists(path).Returns(true);
+		fileSystem.File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+			.Returns(_ => throw new IOException("open failed", hResult));
+		IUserHomeProvider home = Substitute.For<IUserHomeProvider>();
+		home.GetClioDir().Returns(_clioDir);
+		return new ToolkitOperationLock(fileSystem, home);
+	}
 }
 
 [TestFixture]

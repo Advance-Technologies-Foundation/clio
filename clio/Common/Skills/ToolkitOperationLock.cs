@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Clio.Common.ObjectRights;
 
 namespace Clio.Common.Skills;
 
@@ -29,7 +30,7 @@ public interface IToolkitOperationLock {
 	/// </summary>
 	/// <returns>
 	/// A handle to dispose when the operation ends, or <c>null</c> when another clio process holds the lock.
-	/// When the lock file cannot be created at all, a no-op handle is returned and the operation runs
+	/// When the lock file cannot be created or opened for any other reason, a no-op handle is returned and the operation runs
 	/// unguarded rather than being refused.
 	/// </returns>
 	IDisposable TryAcquire();
@@ -50,12 +51,13 @@ public sealed class ToolkitOperationLock(IFileSystem fileSystem, IUserHomeProvid
 			// deleted.
 			return fileSystem.File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 		}
-		catch (IOException) when (fileSystem.File.Exists(path)) {
-			// The sentinel exists as a file but cannot be opened exclusively: another clio process holds it.
+		catch (IOException exception) when (AdministratedObjectWriteLease.IsLockContention(exception)) {
+			// Only a sharing/lock violation means another clio process holds the sentinel. A disk error on an
+			// existing file repeats on every run, so reporting it as "already running" would never clear.
 			return null;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-			// The sentinel cannot be created at all (read-only home, full disk, a directory in its place).
+			// The sentinel cannot be used at all (read-only home, full or failing disk, a directory in its place).
 			// Refusing every toolkit operation for as long as that lasts would be worse than the race the
 			// lock guards against, so proceed unguarded.
 			return NoLock.Instance;
