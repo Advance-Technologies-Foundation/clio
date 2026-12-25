@@ -45,6 +45,12 @@ internal sealed class McpE2ESettings {
 	/// </summary>
 	public Implementation? ClientInfo { get; set; }
 
+	/// <summary>
+	/// The MCP protocol version the harness client asks for. <c>null</c> (the default) lets the SDK client negotiate
+	/// its newest one; set this to test what a client on an older protocol sees (APD-20112).
+	/// </summary>
+	public string? ProtocolVersion { get; set; }
+
 	public SandboxSettings Sandbox { get; set; } = new();
 
 	public DataForgeSettings DataForge { get; set; } = new();

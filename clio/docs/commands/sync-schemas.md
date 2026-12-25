@@ -96,7 +96,9 @@ from its stored result reads what that result left not confirmed or unreachable.
 An OData error, a 404 or a 5xx counts as stale: while the model is rebuilt it does not have the new
 column or entity yet. So does a read that used its whole timeout (a slow site during the build). A read
 the site refuses (401/403, a rejected sign-in), a connection fault or any other answer that is not OData
-is reported in `unreachable` at once: that is an access or connection problem, not a stale model. A
+is reported in `unreachable` at once: that is an access or connection problem, not a stale model. When
+an error on clio's side stops the check, the entities are in `not-confirmed` and the warning names the
+error: it says nothing about the model or about access to the site. A
 same-name type or reference change cannot be confirmed by a read (the old model selects the column
 too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
 required-flag change does not alter the OData model and is not checked.
@@ -114,7 +116,8 @@ The reply reports the check in `odata-model`:
 }
 ```
 
-`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read).
+`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read, or an
+error on clio's side stopped the check).
 When an entity is not confirmed, the reply also carries a top-level `warnings` entry for it, starting
 with "the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it
 is rebuilt"; an unreachable entity gets a warning starting "the OData model of UsrVehicle could not be

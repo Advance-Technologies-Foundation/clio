@@ -2020,7 +2020,7 @@ public sealed class SchemaSyncToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Propagates OperationCanceledException from enrichment instead of degrading it into a dataforge: warning and letting the batch continue, and confirms the exact caller-supplied token — not CancellationToken.None — reaches Enrich (review #1143 on PR #1143).")]
+	[Description("Propagates OperationCanceledException from enrichment instead of degrading it into a dataforge: warning and letting the batch continue, and confirms a token that is cancelled with the caller's — not CancellationToken.None — reaches Enrich (review #1143 on PR #1143, APD-20112).")]
 	public async Task SchemaSync_Should_Propagate_Cancellation_From_Enrichment_Instead_Of_Continuing_Batch() {
 		// Arrange
 		var fakeCreateCommand = new FakeCreateEntitySchemaCommand();
@@ -2028,21 +2028,19 @@ public sealed class SchemaSyncToolTests {
 		commandResolver.Resolve<CreateEntitySchemaCommand>(Arg.Any<CreateEntitySchemaOptions>())
 			.Returns(fakeCreateCommand);
 		using CancellationTokenSource cts = new();
+		TaskCompletionSource<bool> enrichTokenCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		ISchemaEnrichmentService enrichmentService = Substitute.For<ISchemaEnrichmentService>();
-		// Configured against the EXACT token (not Arg.Any<CancellationToken>()) on purpose: if SchemaSync
-		// ever regresses to forwarding CancellationToken.None instead of the caller-supplied token, this
-		// setup silently stops matching, Enrich returns the NSubstitute default (null) instead of throwing,
-		// and the assertions below fail — catching exactly the wiring regression this test guards against.
-		// The mock actually cancels cts before throwing (rather than just constructing an already-"canceled"
-		// exception without ever cancelling the source) so cancellationToken.IsCancellationRequested is
-		// genuinely true when SchemaSyncTool's `when (cancellationToken.IsCancellationRequested)` filter
-		// runs — this is what distinguishes real caller cancellation from an unrelated OperationCanceledException
+		// The work gets a token of its own source linked to the caller's (APD-20112), so the mock proves the link by
+		// behavior: it cancels the CALLER's source and records whether that cancelled the token Enrich received.
+		// The source is really cancelled (rather than only an already-"canceled" exception constructed), so
+		// SchemaSyncTool's `when (cancellationToken.IsCancellationRequested)` filter sees it genuinely true — this is what distinguishes real caller cancellation from an unrelated OperationCanceledException
 		// (e.g. TaskCanceledException from an independent enrichment-side timeout), which must NOT propagate
 		// (see SchemaSync_Should_Degrade_Independent_Enrichment_Timeout_Into_Warning_When_CallerToken_Is_Not_Canceled).
 		enrichmentService
-			.Enrich(Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyList<string>?>(), cts.Token)
-			.Returns(_ => {
+			.Enrich(Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyList<string>?>(), Arg.Any<CancellationToken>())
+			.Returns(call => {
 				cts.Cancel();
+				enrichTokenCancelled.TrySetResult(call.Arg<CancellationToken>().IsCancellationRequested);
 				throw new OperationCanceledException(cts.Token);
 			});
 		SchemaSyncTool tool = new(commandResolver, ConsoleLogger.Instance, new OptionSuggestionService(), Convergence(), enrichmentService);
@@ -2056,6 +2054,8 @@ public sealed class SchemaSyncToolTests {
 		// Assert
 		await act.Should().ThrowAsync<OperationCanceledException>(
 			because: "cancellation must propagate rather than be degraded into a dataforge: warning that lets the batch continue");
+		(await enrichTokenCancelled.Task.WaitAsync(TimeSpan.FromSeconds(10))).Should().BeTrue(
+			because: "the token Enrich receives must be cancelled with the caller's, not be CancellationToken.None");
 		fakeCreateCommand.CapturedOptions.Should().BeNull(
 			because: "the batch must never reach the tenant lock or execute an operation once enrichment observes cancellation");
 	}
@@ -2078,7 +2078,8 @@ public sealed class SchemaSyncToolTests {
 		unrelatedTimeoutCts.Cancel();
 		ISchemaEnrichmentService enrichmentService = Substitute.For<ISchemaEnrichmentService>();
 		enrichmentService
-			.Enrich(Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyList<string>?>(), callerCts.Token)
+			.Enrich(Arg.Any<string?>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<IReadOnlyList<string>?>(),
+				Arg.Is<CancellationToken>(token => token.CanBeCanceled))
 			.Throws(new TaskCanceledException("Data Forge request timed out", null, unrelatedTimeoutCts.Token));
 		SchemaSyncTool tool = new(commandResolver, ConsoleLogger.Instance, new OptionSuggestionService(), Convergence(), enrichmentService);
 		SchemaSyncArgs args = new(

@@ -193,6 +193,114 @@ public sealed class SchemaSyncODataModelTests {
 	}
 
 	[Test]
+	[Description("APD-20112 retest: the MCP SDK disposes the request's token source as soon as the call answers IN PROGRESS; the OData check that goes on after it must still be able to pause on its token.")]
+	public async Task SchemaSync_ShouldLetTheCheckPauseOnItsToken_AfterTheRequestEnded() {
+		// Arrange
+		using ManualResetEventSlim requestEnded = new(false);
+		TaskCompletionSource<Exception?> pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => {
+				requestEnded.Wait(TimeSpan.FromSeconds(10));
+				pause.SetResult(Caught(() => ThreadSleepRetryDelay.Shared.Wait(TimeSpan.FromMilliseconds(1),
+					call.Arg<CancellationToken>())));
+				return new ODataModelFreshness(true, [], [], false, false, TimeSpan.Zero, true, ODataModelCheckMode.Poll);
+			});
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create));
+		tool.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(200);
+		CancellationTokenSource request = new();
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle(), request.Token);
+		request.Dispose();
+		requestEnded.Set();
+		Exception? fault = await pause.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+		// Assert
+		response.InProgress.Should().NotBeNull(because: "the check outlives the response deadline");
+		fault.Should().BeNull(
+			because: "the work goes on after the call answered, so its token must not depend on the request's disposed source");
+	}
+
+	[Test]
+	[Description("APD-20112 retest: the batch still ends early when its request is cancelled, although the work has a token of its own.")]
+	public async Task SchemaSync_ShouldCancelTheCheck_WhenTheRequestIsCancelled() {
+		// Arrange
+		using CancellationTokenSource request = new();
+		TaskCompletionSource<bool> cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => {
+				request.Cancel();
+				CancellationToken token = call.Arg<CancellationToken>();
+				cancelled.SetResult(token.IsCancellationRequested);
+				throw new OperationCanceledException(token);
+			});
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create));
+
+		// Act
+		Func<Task> act = () => tool.SchemaSync(CreateVehicle(), request.Token);
+
+		// Assert
+		await act.Should().ThrowAsync<OperationCanceledException>(because: "the caller cancelled the request");
+		(await cancelled.Task).Should().BeTrue(because: "the work's own token is linked to the request's");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("APD-20112 retest: an internal fault of the batch's own OData check leaves the model not confirmed and names the fault; it is not reported as an access problem and does not send the caller after the URL and credentials.")]
+	public async Task SchemaSync_ShouldNotCallAnInternalFaultAnAccessProblem_WhenTheCheckFaults(bool faultInResolve) {
+		// Arrange
+		if (faultInResolve) {
+			_resolver.Resolve<IODataModelFreshnessCheck>(Arg.Any<EnvironmentOptions>())
+				.Returns(_ => throw new ObjectDisposedException(null, "The provider has been disposed."));
+		}
+		else {
+			_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+					Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+				.Returns(_ => throw new ObjectDisposedException(null, "The provider has been disposed."));
+		}
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create)).SchemaSync(CreateVehicle());
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the schema change itself is saved and published");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "a check that stopped confirms nothing");
+		response.ODataModel.Unreachable.Should().BeNull(because: "clio's own fault says nothing about access to the site");
+		response.ODataModel.NotConfirmed.Should().BeEquivalentTo([Vehicle()],
+			because: "the same batch sent again reads the entities listed here once more");
+		response.Warnings.Should().ContainSingle(because: "the batch names one entity").Which.Should()
+			.StartWith("the OData model of UsrVehicle is not confirmed; ", because: "nothing is known about the model")
+			.And.Contain("The check stopped on an error on clio's side (ObjectDisposedException: The provider has been disposed), "
+				+ "not on an answer from the site, so clio does not know whether OData serves those columns.",
+				because: "the caller needs the real error")
+			.And.Contain("submit this sync-schemas batch again", because: "that repeat reads OData again")
+			.And.NotContainAny(["access or connection problem", "credentials", "clio waited"],
+				because: "the site refused nothing and clio does not know how long the check waited");
+	}
+
+	[Test]
+	[Description("APD-20112 retest: a timeout inside the OData check, with the request still alive, does not fail the saved and published batch; only the request's own cancellation does.")]
+	public async Task SchemaSync_ShouldKeepTheBatchSuccessful_WhenTheCheckTimesOutOnItsOwn() {
+		// Arrange
+		using CancellationTokenSource request = new();
+		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+			.Returns(_ => throw new TaskCanceledException("the read timed out"));
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create))
+			.SchemaSync(CreateVehicle(), request.Token);
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the schema change itself is saved and published");
+		response.ODataModel!.NotConfirmed.Should().BeEquivalentTo([Vehicle()],
+			because: "a check that timed out on its own confirms nothing");
+		response.ODataModel.Unreachable.Should().BeNull(because: "the site refused nothing");
+	}
+
+	[Test]
 	[Description("APD-20112: sync-schemas runs under the response-deadline envelope and is declared like the other tools whose call builds the configuration.")]
 	public void SchemaSync_ShouldBeDeclaredParentKillExtended() {
 		// Arrange
@@ -709,6 +817,16 @@ public sealed class SchemaSyncODataModelTests {
 				new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 18, 12, 1, 30, DateTimeKind.Utc),
 				Response: stored));
 		return journal;
+	}
+
+	private static Exception? Caught(Action action) {
+		try {
+			action();
+			return null;
+		}
+		catch (Exception exception) {
+			return exception;
+		}
 	}
 
 	private static SchemaSyncODataEntity Vehicle() => new("UsrVehicle", ["UsrRating", "UsrOwnerId"]);
