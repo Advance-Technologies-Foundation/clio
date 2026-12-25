@@ -129,6 +129,9 @@ public class RemotePackageCreatorTests
 		yield return new TestCaseData(new HttpRequestException("connection reset",
 				new SocketException((int)SocketError.ConnectionReset)))
 			.SetArgDisplayNames("ConnectionReset");
+		yield return new TestCaseData(new HttpRequestException("no data",
+				new SocketException((int)SocketError.NoData)))
+			.SetArgDisplayNames("NoData");
 		yield return new TestCaseData(new WebException("connection reset", new HttpRequestException("connection reset"),
 				WebExceptionStatus.ConnectFailure, null))
 			.SetArgDisplayNames("WebExceptionWrappingAReset");
@@ -145,6 +148,9 @@ public class RemotePackageCreatorTests
 		yield return new TestCaseData(new HttpRequestException("unknown host",
 				new SocketException((int)SocketError.HostNotFound)))
 			.SetArgDisplayNames("HostNotFound");
+		yield return new TestCaseData(new HttpRequestException("name resolution failed for now",
+				new SocketException((int)SocketError.TryAgain)))
+			.SetArgDisplayNames("TryAgain");
 		yield return new TestCaseData(new HttpRequestException(HttpRequestError.NameResolutionError, "unknown host"))
 			.SetArgDisplayNames("NameResolutionError");
 		yield return new TestCaseData(new WebException("refused",

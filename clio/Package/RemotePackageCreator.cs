@@ -198,12 +198,14 @@ internal sealed class RemotePackageCreator : IRemotePackageCreator
 	/// <remarks>
 	/// A <see cref="WebException"/> status counts only without an inner exception: creatio.client reports every
 	/// <see cref="HttpRequestException"/> of its sign-in step as <see cref="WebExceptionStatus.ConnectFailure"/>.
+	/// <see cref="SocketError.TryAgain"/> comes only from name resolution. <see cref="SocketError.NoData"/> is left out:
+	/// on Unix .NET also maps the socket error <c>ENODATA</c> to it, so it can follow a request that was sent.
 	/// </remarks>
 	private static bool WasNeverSent(Exception exception) => exception switch {
 		null => false,
 		AggregateException { InnerExceptions.Count: > 0 } aggregate => aggregate.InnerExceptions.All(WasNeverSent),
 		SocketException socket => socket.SocketErrorCode
-			is SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain,
+			is SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.TryAgain,
 		HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => true,
 		WebException { InnerException: null } web => web.Status
 			is WebExceptionStatus.ConnectFailure or WebExceptionStatus.NameResolutionFailure,
