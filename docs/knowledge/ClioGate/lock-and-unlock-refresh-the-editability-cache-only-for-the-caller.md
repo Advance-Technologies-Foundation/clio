@@ -15,10 +15,14 @@ connection, whose session otherwise lasts until the site restarts. Any other ses
 directions: measured on a 10.3.1119 .NET stand, a session that read the package before a lock still saved into the
 locked package, and a session that first read it while locked was still refused after the unlock.
 
-Separate clio processes can share one session. With an OAuth browser sign-in clio reuses the stored access token, and
-on .NET Framework the platform derives the session id from that token (`OAuthSessionIdManager`). With a login and
-password, .NET Framework can hand one session to many sign-ins of the same user, IP and user agent
-(`PreventMassSessionStartOfOneUser`, on by default). This is read from the platform source, not measured.
+Separate clio processes can share one session. On .NET Framework, once one user has signed in
+`PreventMassSessionCheckCount` times (4) within `PreventMassSessionCheckIntervalMinutes` (1) from one IP and user agent,
+further sign-ins get the same session (`BaseSessionIdManager`, `PreventMassSessionStartOfOneUser`, on by default).
+Measured on 10.0.0.858 .NET Framework with a login and password: with cliogate 2.0.0.55 a busy script was still refused
+right after a successful `unlock-package`, and an edit passed about 100 s later in a new session; with 2.0.0.56 the edit
+passed at once. A slow script never reaches the limit and does not show the problem. With an OAuth browser sign-in clio
+reuses the stored access token, and .NET Framework derives the session id from that token (`OAuthSessionIdManager`);
+this part is read from the platform source, not measured.
 
 **Why it is this way** — the platform caches editability per session so that schema saves do not query
 `SysPackage` each time. The cache type is internal, so cliogate addresses it by its session data key
