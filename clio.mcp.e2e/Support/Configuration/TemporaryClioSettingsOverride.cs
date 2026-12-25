@@ -24,6 +24,7 @@ internal sealed class TemporaryClioSettingsOverride : IDisposable {
 		string? clioProcessPath = null,
 		IReadOnlyDictionary<string, string?>? processEnvironmentVariables = null) {
 		string appSettingsPath = GetClioAppSettingsPath(clioProcessPath, processEnvironmentVariables);
+		RefuseSharedClioHome(appSettingsPath);
 		string originalContent = ReadWithRetry(appSettingsPath);
 		JObject settings = JObject.Parse(originalContent);
 		settings["workspaces-root"] = workspacesRoot;
@@ -36,6 +37,7 @@ internal sealed class TemporaryClioSettingsOverride : IDisposable {
 		string? clioProcessPath = null,
 		IReadOnlyDictionary<string, string?>? processEnvironmentVariables = null) {
 		string appSettingsPath = GetClioAppSettingsPath(clioProcessPath, processEnvironmentVariables);
+		RefuseSharedClioHome(appSettingsPath);
 		bool fileExisted = File.Exists(appSettingsPath);
 		string? originalContent = fileExisted ? ReadWithRetry(appSettingsPath) : null;
 		Directory.CreateDirectory(Path.GetDirectoryName(appSettingsPath)!);
@@ -92,6 +94,20 @@ internal sealed class TemporaryClioSettingsOverride : IDisposable {
 			""",
 			clioProcessPath,
 			processEnvironmentVariables);
+	}
+
+	/// <summary>
+	/// Fails when the settings file about to be overwritten belongs to the clio home the whole suite shares.
+	/// </summary>
+	/// <param name="appSettingsPath">The settings file clio resolved for the fixture.</param>
+	/// <exception cref="InvalidOperationException">The file lies in the shared home.</exception>
+	internal static void RefuseSharedClioHome(string appSettingsPath) {
+		if (TestConfiguration.IsInSharedClioHome(appSettingsPath)) {
+			throw new InvalidOperationException(
+				$"'{appSettingsPath}' is in the clio home every fixture shares, so overwriting it changes the environments "
+				+ $"other tests see. Give this test its own home with {nameof(IsolatedClioHome)}: setting HOME or "
+				+ "LOCALAPPDATA alone has no effect, because CLIO_HOME wins.");
+		}
 	}
 
 	// clio mutates appsettings.json under a cross-process lock with an atomic replace, and retries a publish
