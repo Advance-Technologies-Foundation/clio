@@ -7,19 +7,15 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
-using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
-using Clio.Mcp.E2E.Support;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
-using Clio.Package;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using static Clio.Mcp.E2E.Support.Mcp.IntermediateEventsE2ESupport;
 using static Clio.Mcp.E2E.Support.Mcp.ProcessDesignerE2ESupport;
-using static Clio.Mcp.E2E.Support.Mcp.ProcessDesignerStoredReads;
 
 namespace Clio.Mcp.E2E;
 
@@ -48,13 +44,6 @@ public sealed class IntermediateEventsToolE2ETests {
 
 	private const string CreateToolName = CreateBusinessProcessTool.CreateBusinessProcessToolName;
 	private const string ModifyToolName = ModifyBusinessProcessTool.ModifyBusinessProcessToolName;
-
-	/// <summary>
-	/// The SysProcessStatus value of a finished run: the lookup's code, not its caption, which is translated on a stand
-	/// whose user culture is not English.
-	/// </summary>
-	private const string CompletedStatusValue = "2";
-	private const string CancelledStatusValue = "4";
 
 	#region Methods: Tests - create and describe
 
@@ -229,10 +218,10 @@ public sealed class IntermediateEventsToolE2ETests {
 		new[] { "useBackgroundMode" }, true, TestName = "Background signal throw")]
 	[TestCase("""{ "name": "Ev1", "type": "signalWait", "signalWait": { "entity": "Contact", "recordId": "c4ed336c-3e9b-40fe-8b82-5632650b9d14" } }""",
 		new[] { "recordId" }, true, TestName = "recordId as a string")]
-	[TestCase("""{ "name": "Ev1", "type": "messageStart" }""", new[] { "messageStart" }, true, TestName = "Message start token")]
+	[TestCase("""{ "name": "Ev1", "type": "messageStart" }""", new[] { "requires a 'messageStart' block" }, true, TestName = "Message start without its block")]
 	[TestCase("""{ "name": "Ev1", "type": "messageWait", "messageWait": { "name": "{name}" } }""",
 		new[] { "not reachable from a start event" }, false, TestName = "Unreached message wait")]
-	[Description("TC-I-06: A missing block, a zero wait, a month unit, a blank or quoted name, a record wait without recordId, useBackgroundMode false on a timerWait or true on a signalThrow, a recordId sent as a string, a message start token and a messageWait nothing leads to (on create, by the build's reachability check) are each refused, naming what to correct. Nothing is created in any case: describe of the process name answers that it was not found.")]
+	[Description("TC-I-06: A missing block, a zero wait, a month unit, a blank or quoted name, a record wait without recordId, useBackgroundMode false on a timerWait or true on a signalThrow, a recordId sent as a string, a message start without its block and a messageWait nothing leads to (on create, by the build's reachability check) are each refused, naming what to correct. Nothing is created in any case: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses an unusable intermediate event and creates nothing")]
 	[AllureDescription("Sends one unusable intermediate event per case and checks the refusal and that nothing was saved.")]
@@ -1228,115 +1217,6 @@ public sealed class IntermediateEventsToolE2ETests {
 
 	private static Dictionary<string, object?> GraphEdge(string source, string target) =>
 		new() { ["source"] = source, ["target"] = target, ["flow-kind"] = "sequence" };
-
-	private static void IgnoreUnlessDestructiveTestsAreAllowed(string what) {
-		if (!TestConfiguration.Load().AllowDestructiveMcpTests) {
-			Assert.Ignore($"Set McpE2E:AllowDestructiveMcpTests=true to run {what}.");
-		}
-	}
-
-	/// <summary>Runs the process through clio-run; <paramref name="wait"/> false answers right after the launch.</summary>
-	private static async Task<RunProcessEnvelope> RunAsync(ProcessDesignerArrangeContext context, string processName,
-			int waitTimeout, bool wait = true) {
-		Dictionary<string, object?> args = new() {
-			["environment-name"] = context.EnvironmentName,
-			["process-name"] = processName,
-			["wait"] = wait,
-			["wait-timeout"] = waitTimeout
-		};
-		CallToolResult result = await context.Session.CallToolAsync(ClioRunTool.ToolName,
-			new Dictionary<string, object?> { ["command"] = RunProcessTool.ToolName, ["args"] = args },
-			context.CancellationTokenSource.Token);
-		return EntitySchemaStructuredResultParser.Extract<RunProcessEnvelope>(result);
-	}
-
-	/// <summary>
-	/// Remembers a run the test leaves parked, so the test cancels it rather than leave it waiting forever; the run must
-	/// name its process id.
-	/// </summary>
-	private static void AddParkedRun(List<string> parked, RunProcessEnvelope run) {
-		run.ProcessId.Should().NotBeNullOrEmpty(
-			because: $"the run must name its process id, or the test could neither read its log nor cancel it "
-				+ $"(status {run.Status}, error {run.Error})");
-		parked.Add(run.ProcessId!);
-	}
-
-	/// <summary>
-	/// Cancels the parked run <paramref name="processId"/> through ProcessEngineService CancelExecution and returns its
-	/// SysProcessLog status once it is cancelled, the last status read after a minute, or why the cancel request
-	/// failed. The run leaves <paramref name="parked"/> only once the request was accepted, so a failed request leaves
-	/// it for <see cref="CancelLeftoverRunsAsync"/>. Deleting the process is not relied on to cancel its runs.
-	/// </summary>
-	private static async Task<string> CancelParkedRunAsync(ProcessDesignerArrangeContext context, List<string> parked,
-			string processId) {
-		McpE2ESettings settings = TestConfiguration.Load();
-		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		ClioCliCommandResult cancel = await ClioCliCommandRunner.RunAsync(settings,
-			["call-service", "--service-path", "ServiceModel/ProcessEngineService.svc/CancelExecution", "-m", "POST",
-				"-b", $$"""{ "processDataIds": "{{processId}}" }""", "-e", context.EnvironmentName],
-			cancellationToken: context.CancellationTokenSource.Token);
-		if (cancel.ExitCode != 0) {
-			return $"cancel failed: {cancel.StandardOutput} {cancel.StandardError}";
-		}
-		parked.Remove(processId);
-		return await WaitForStatusAsync(context, processId, CancelledStatusValue, TimeSpan.FromMinutes(1));
-	}
-
-	/// <summary>
-	/// The finally block's cleanup: cancels, without asserting, every run still in <paramref name="parked"/> - one a
-	/// failed assertion left before the test's own cancel - and reports any that did not turn cancelled, so a run left
-	/// waiting on the stand is never silent.
-	/// </summary>
-	private static async Task CancelLeftoverRunsAsync(ProcessDesignerArrangeContext context, List<string> parked) {
-		foreach (string id in parked.ToList()) {
-			try {
-				string status = await CancelParkedRunAsync(context, parked, id);
-				if (status != CancelledStatusValue) {
-					await TestContext.Error.WriteLineAsync($"The parked run {id} was not cancelled: {status}");
-				}
-			} catch (Exception exception) {
-				await TestContext.Error.WriteLineAsync($"Could not cancel the parked run {id}: {exception.Message}");
-			}
-		}
-	}
-
-	/// <summary>
-	/// The <c>SysProcessElementLog</c> status codes of one schema element in one process instance, one per time it ran;
-	/// empty when it never ran (or the element is not logged, which the caller rules out with a positive control).
-	/// </summary>
-	private static async Task<IReadOnlyList<string>> ElementLogStatusesAsync(ProcessDesignerArrangeContext context,
-			string processId, string elementUId) {
-		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysProcessElementLog",
-			[new SelectQueryHelper.SelectQueryColumnDefinition("Status.Value", "StatusValue")],
-			[
-				new SelectQueryHelper.SelectQueryFilterDefinition("SysProcess", processId, SelectQueryHelper.GuidDataValueType),
-				new SelectQueryHelper.SelectQueryFilterDefinition("SchemaElementUId", elementUId,
-					SelectQueryHelper.GuidDataValueType)
-			],
-			rowCount: 50), "the run's element log rows");
-		return [.. rows.EnumerateArray().Select(row => TextOf(row, "StatusValue"))];
-	}
-
-	/// <summary>
-	/// Reads a process instance's <c>SysProcessLog</c> status code until it is <paramref name="expected"/> or
-	/// <paramref name="timeout"/> passes, and returns the last status read.
-	/// </summary>
-	private static async Task<string> WaitForStatusAsync(ProcessDesignerArrangeContext context, string processId,
-			string expected, TimeSpan timeout) {
-		Stopwatch elapsed = Stopwatch.StartNew();
-		string status = string.Empty;
-		while (true) {
-			JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysProcessLog",
-				[new SelectQueryHelper.SelectQueryColumnDefinition("Status.Value", "StatusValue")],
-				[new SelectQueryHelper.SelectQueryFilterDefinition("Id", processId, SelectQueryHelper.GuidDataValueType)],
-				rowCount: 1), "the waiting instance's SysProcessLog row");
-			status = rows.GetArrayLength() == 0 ? string.Empty : TextOf(rows[0], "StatusValue");
-			if (status == expected || elapsed.Elapsed >= timeout) {
-				return status;
-			}
-			await Task.Delay(TimeSpan.FromSeconds(3), context.CancellationTokenSource.Token);
-		}
-	}
 
 	#endregion
 

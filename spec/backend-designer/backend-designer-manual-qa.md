@@ -319,7 +319,8 @@ runtime check · expected result · must NOT work (known gaps).
 
 - **Business task for AI:**
   > "Create a process that runs every morning at 9:00."
-- **Expected result:** timer start is not built — a clear error/refusal. Same for message start.
+- **Expected result:** outdated: both starts are built now. See the test plans of ENG-91849 (timer start) and
+  ENG-92720 (message start).
 
 ## TC-D-03 — Signal filter / data-operation config request `[P4]`
 

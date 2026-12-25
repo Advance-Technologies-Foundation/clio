@@ -28,7 +28,8 @@ an existing process is changed in place, and the user hears when the change leav
 
 - AC1: the modify contract and prompt name the block for `addElement` and `setElement`, and the prompt carries the
   replacement recipe with its warning about the last manual start (TC-U-08).
-- AC2: a described message start counts as a start in the parameter-binding warnings (TC-U-06).
+- AC2: the parameter-binding warnings never say that a run was started by a message start, and follow a throw to the
+  message start of its name (TC-U-06).
 - AC3: e2e: a rename keeps the UId and the name; each replacement leaves one start of the new kind with one outgoing
   flow; the package notices reach the caller (TC-I-03..05).
 

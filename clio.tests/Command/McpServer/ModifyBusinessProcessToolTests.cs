@@ -957,6 +957,8 @@ public class ModifyBusinessProcessToolTests {
 			because: "a rename keeps the element, its UId and its flow");
 		prompt.Should().Contain("`removeElement` also deletes the start's flow, so the `addFlow` is required",
 			because: "a replacement without addFlow leaves a start that leads nowhere");
+		prompt.Should().Contain("first point whatever reads a record signal start's `RecordId` at another source",
+			because: "removeElement keeps the readers of the removed start, and the save says nothing about them");
 		prompt.Should().Contain("Before you replace the `startEvent` by ANY other start, tell the user what is lost",
 			because: "a signal or timer start loses the manual launch and the callers just as a message start does");
 		prompt.Should().Contain("Never leave message starts as the only starts",

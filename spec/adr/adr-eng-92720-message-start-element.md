@@ -1,7 +1,7 @@
 # ADR: Message start element (ENG-92720)
 
-**Status**: Accepted, except D1 (scope), which the task owner confirms before the package is cut. The other decisions
-were closed on source reading, a count over the shipped packages and stand probes.
+**Status**: Accepted. The scope (D1) follows the task owner's decision of 2026-12-25; the other decisions were
+closed on source reading, a count over the shipped packages and stand probes.
 **Date**: 2026-12-25
 **Jira**: ENG-92720 Message start element
 **Spec**: [spec-eng-92720-message-start-element.md](../prd/spec-eng-92720-message-start-element.md)
@@ -30,8 +30,8 @@ The core class is `ProcessSchemaStartMessageEvent`. Facts the design relies on, 
 ## Decisions
 
 **D1 - Scope: the top-level message start.** The acceptance criteria name exactly this. Building an event sub-process
-and a custom-signal start are separate work. *Open for the owner*: whether either is added to this delivery. Every
-option contains this one.
+and a custom-signal start are separate work. The task owner put the event sub-process into a ticket of its own on
+2026-12-25; the custom-signal start is treated the same way. The package was cut as 1.6.6.296 with this scope.
 
 **D2 - A process whose only start is a message start gets a notice, not a refusal.** The designer saves it, and a
 refusal would block "replace the existing start". Silence would hide that nothing can launch the process.

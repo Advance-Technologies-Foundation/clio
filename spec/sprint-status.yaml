@@ -5738,7 +5738,7 @@ stories:
       - story-eng-92720-message-start-element-2
       - story-eng-92720-message-start-element-3
     note: >-
-      ENG-92720 Message start element, scope = the top-level message start (the owner confirms it before the package cut).
+      ENG-92720 Message start element, scope = the top-level message start; the event sub-process gets a ticket of its own (owner, 2026-12-25).
       Three PRs (package, clio, knowledge); the BMAD set ships in the clio PR. Merge order (human merges): package ->
       clio -> knowledge right after the clio PR, before the clio release.
   - id: story-eng-92720-message-start-element-2

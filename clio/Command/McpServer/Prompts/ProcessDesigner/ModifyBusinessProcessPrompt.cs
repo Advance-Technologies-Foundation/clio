@@ -249,7 +249,9 @@ public static class ModifyBusinessProcessPrompt {
 		 `deleteData`. Any failed operation aborts the whole edit
 		 (nothing is saved). Example — switch a process to start on record save: `removeElement` the start event,
 		 `addElement` a `signalStart`, then `addFlow` from it to the first task. Replace any start this way, in ONE call:
-		 `removeElement` also deletes the start's flow, so the `addFlow` is required. Before you replace the `startEvent`
+		 `removeElement` also deletes the start's flow, so the `addFlow` is required. It leaves the bindings that read the start's
+		 outputs dangling, so first point whatever reads a record signal start's `RecordId` at another source; when
+		 nothing else holds that record, tell the user before you go on. Before you replace the `startEvent`
 		 by ANY other start, tell the user what is lost: the process can no longer be run by hand or by API, and every
 		 process that already calls it hangs, even when a signal or timer start remains. Unless the user wants that,
 		 keep the `startEvent` and add the new start beside it. Never leave message starts as the only starts: nothing

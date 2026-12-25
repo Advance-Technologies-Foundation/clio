@@ -6,7 +6,7 @@
 [2](../stories/story-eng-92720-message-start-element-2.md) (rename, replace a start, notices),
 [3](../stories/story-eng-92720-message-start-element-3.md) (guidance, e2e and run-time proof)
 **Test plan**: [tp-eng-92720-message-start-element.md](../test-plans/tp-eng-92720-message-start-element.md)
-**Status**: decided on 2026-12-25, except the scope (D1), which the task owner confirms before the package is cut. The
+**Status**: decided on 2026-12-25; built on CrtProcessBuilder 1.6.6.296. The
 analysis, the designer captures and the stand probes are kept with the team's research notes outside this repository;
 this file and the ADR carry every decision the clio side depends on.
 
@@ -54,7 +54,8 @@ mode, message starts in processes that run compiled (reported by a notice only),
   `signal` block before sending (TC-U-02, TC-U-03).
 - Describe reads the block and keeps unknown members; a nested message start keeps a null `buildType` (TC-U-04).
 - The graph validator accepts several message starts, alone or beside one simple start (TC-U-05).
-- A described message start counts as a start in the parameter-binding warnings (TC-U-06) and is in neither
+- The parameter-binding warnings do not count a message start as a start that begins a run, and follow a throw to the
+  message start of its name (TC-U-06). A message start is in neither
   `startSignals` nor `startTimers` (TC-U-11).
 - The descriptions and prompts name the type and the block, and the prompts say that a message comes from a throw in
   the same process (TC-U-07, TC-U-08); the budgets hold (TC-U-09).
