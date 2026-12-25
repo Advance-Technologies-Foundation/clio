@@ -47,6 +47,9 @@ public enum ODataModelCheckMode {
 /// <param name="Probed">Whether at least one OData read ran; <see langword="false"/> when the status reported a
 /// build running for the whole budget.</param>
 /// <param name="Mode">How the check ran.</param>
+/// <param name="Fault">Set by the caller, never by the check itself: the error on clio's side that stopped the check,
+/// redacted; <see langword="null"/> when it ran to its end. All expectations are then in
+/// <paramref name="NotConfirmed"/>, and the other values say nothing about the model or about access to the site.</param>
 public sealed record ODataModelFreshness(
 	bool Confirmed,
 	IReadOnlyList<ODataModelExpectation> NotConfirmed,
@@ -55,7 +58,8 @@ public sealed record ODataModelFreshness(
 	bool RebuildReRequested,
 	TimeSpan Waited,
 	bool Probed,
-	ODataModelCheckMode Mode);
+	ODataModelCheckMode Mode,
+	string? Fault = null);
 
 /// <summary>
 /// Waits, within a fixed budget, until the OData model serves the entities and columns a schema change added.
@@ -92,8 +96,8 @@ public interface IODataModelFreshnessCheck {
 /// request gets at most the time left. When the model is still stale once half the budget has passed, one more
 /// <c>RunODataBuild</c> is requested, the way the designer's "Save and Publish" does. A probe the site refuses
 /// (401/403), does not answer (a connection fault) or answers with something that is not OData, a 404 and a 5xx
-/// aside, is reported as unreachable at once, not waited for. Every fault is absorbed: the schema change is already
-/// saved, and this check only decides what the caller is told about OData.
+/// aside, is reported as unreachable at once, not waited for. Every fault of a request is absorbed: the schema
+/// change is already saved, and this check only decides what the caller is told about OData.
 /// </remarks>
 internal sealed partial class ODataModelFreshnessCheck(
 	IApplicationClient client,
