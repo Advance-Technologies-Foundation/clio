@@ -512,6 +512,12 @@ OPTIONS
                                        e.g. '[{"key":"entitySchemaName",
                                        "value":"UsrMyEntity"}]'
 
+    --page-parameters                  JSON array of {name, type,
+                                       entitySchemaName?, caption?, required?}
+                                       page parameters to add or update, e.g.
+                                       '[{"name":"UsrOwner","type":"Lookup",
+                                       "entitySchemaName":"Contact"}]'
+
     --expected-checksum                Baseline SysSchema checksum of the
                                        editable schema (from get-page). Blocks
                                        the save with a conflict error when the

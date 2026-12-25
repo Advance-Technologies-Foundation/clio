@@ -31,6 +31,7 @@ public interface IPageDataSourceReferenceValidator {
 /// Declarations follow the bundle builder (ENG-102161): a non-empty <c>modelConfigDiff</c> is applied over the base and
 /// the full <c>modelConfig</c> is ignored, otherwise the full config is deep-merged into the base. Templates never
 /// declare <c>PDS</c>, so a generated page holds it in its own body and a replace write without it drops it.
+/// <c>PageParameters</c> needs no declaration on a web page: the client puts it into every model config.
 /// </remarks>
 internal sealed class PageDataSourceReferenceValidator(IPageSchemaBodyParser parser) : IPageDataSourceReferenceValidator {
 
@@ -53,7 +54,7 @@ internal sealed class PageDataSourceReferenceValidator(IPageSchemaBodyParser par
 		if (!TryParse(body, out PageParsedSchemaBody parsed)) {
 			return result;
 		}
-		Dictionary<string, List<string>> references = CollectReferences(parsed);
+		Dictionary<string, List<string>> references = CollectReferences(parsed, body);
 		List<string> unsettled = Undeclared(parsed, references, baseModelConfig: null);
 		if (unsettled.Count == 0) {
 			return result;
@@ -89,7 +90,7 @@ internal sealed class PageDataSourceReferenceValidator(IPageSchemaBodyParser par
 	/// <inheritdoc />
 	public bool NeedsResolvedBase(string body) =>
 		TryParse(body, out PageParsedSchemaBody parsed)
-		&& Undeclared(parsed, CollectReferences(parsed), baseModelConfig: null).Count > 0;
+		&& Undeclared(parsed, CollectReferences(parsed, body), baseModelConfig: null).Count > 0;
 
 	private bool TryParse(string body, out PageParsedSchemaBody parsed) {
 		parsed = null;
@@ -105,7 +106,7 @@ internal sealed class PageDataSourceReferenceValidator(IPageSchemaBodyParser par
 		return parsed is not null;
 	}
 
-	private static Dictionary<string, List<string>> CollectReferences(PageParsedSchemaBody parsed) {
+	private static Dictionary<string, List<string>> CollectReferences(PageParsedSchemaBody parsed, string body) {
 		var references = new Dictionary<string, List<string>>(StringComparer.Ordinal);
 		if (parsed.ViewModelConfigDiff is JArray { Count: > 0 } viewModelOperations) {
 			foreach (JObject operation in viewModelOperations.OfType<JObject>()) {
@@ -127,6 +128,9 @@ internal sealed class PageDataSourceReferenceValidator(IPageSchemaBodyParser par
 			}
 		} else if (parsed.ModelConfig is JObject inlineModelConfig) {
 			AddPrimaryDataSourceReference(inlineModelConfig, references);
+		}
+		if (PageSchemaTypeExtensions.FromBody(body) != PageSchemaType.Mobile) {
+			references.Remove(PageParameterMerger.DataSourceName);
 		}
 		return references;
 	}
