@@ -41,6 +41,21 @@ public class PlaceSectionInWorkplaceToolTests {
 	}
 
 	[Test]
+	[Description("States in the published description that a role bound only outside the dependencies is refused before any write.")]
+	public void PlaceSectionInWorkplaceTool_ShouldStateTheUnbindableRoleRefusal() {
+		// Arrange & Act
+		string description = typeof(PlaceSectionInWorkplaceTool)
+			.GetMethod(nameof(PlaceSectionInWorkplaceTool.PlaceSectionInWorkplace))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!
+			.Description;
+
+		// Assert
+		string.Join(" ", description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)).Should().Contain(
+			"a role bound only in packages that package-name does not depend on is refused before any write, naming add-package-dependency",
+			because: "the caller learns from the tool description that such a role is refused, not half-written");
+	}
+
+	[Test]
 	[Description("Is not resident in tools/list, so the byte budget of the resident surface is unaffected.")]
 	public void PlaceSectionInWorkplaceTool_ShouldNotBeResident() {
 		// Act

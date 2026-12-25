@@ -87,7 +87,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "setElement changes the five blocks in place");
 		description.Should().Contain("name=process-intermediate-events the wait and throw blocks",
 			because: "the setElement clause names the guide that owns the blocks");
-		description.Should().Contain("A signalThrow reaches other processes: ask the user to confirm its name first.",
+		description.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
 		prompt.Should().Contain("`setSignal` and `setTimer` serve the START events only",
 			because: "the start-event operations refuse a wait, so the prompt routes the wait to setElement");
@@ -95,6 +95,27 @@ public class ModifyBusinessProcessToolTests {
 			because: "a record wait's filter is set with the filter operations, not inside its block");
 		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns",
 			because: "the guide owns the five blocks and how to put one into an existing flow");
+	}
+
+	[Test]
+	[Description("Both consent flags are set only after the user's yes: the confirm-running-instances description fits a refusal that counted the runs and one that could not, and the prompt says each flag goes only after their yes.")]
+	public void ModifyBusinessProcess_ConsentTexts_ShouldAskForTheUsersYesFirst() {
+		// Arrange
+		PropertyInfo runningInstances = typeof(ModifyBusinessProcessArgs).GetProperties()
+			.Single(property => property.GetCustomAttribute<System.Text.Json.Serialization.JsonPropertyNameAttribute>()?.Name
+				== "confirm-running-instances");
+
+		// Act
+		string description = runningInstances.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
+		string prompt = ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess");
+
+		// Assert
+		description.Should().Be("Only after a user yes to the refusal's running-instances question; never unasked.",
+			because: "the refusal asks one question whether or not it could count the runs, and the flag answers that question only");
+		prompt.Should().Contain("`confirm-signal-throw: true` only after their",
+			because: "the throw flag follows the user's yes to the signal's reach, never a guess");
+		prompt.Should().Contain("`confirm-running-instances: true` only after their yes",
+			because: "the running-instances flag follows the user's yes to stranding the runs");
 	}
 
 	[Test]
@@ -908,7 +929,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the operation, its argument and its family-wide scope are what a caller decides at call time");
 		description.Should().Contain("get-guidance name=process-tracing",
 			because: "the data and volume costs live in the guide, and the contract must route there");
-		description.Should().Contain("this clio requires 1.6.6.278, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
+		description.Should().Contain("this clio requires 1.6.6.290, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 		prompt.Should().Contain("`clearConnections`, or `setTracing`",
 			because: "the prompt's operation list must match its tool's contract");
@@ -1002,7 +1023,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the contract must route the block to the guide that owns it");
 		description.Should().Contain("by caption, record id or (Approval, callCreatioAi) outcome code",
 			because: "a branch from the element selects its status codes, not captions only");
-		description.Should().Contain("this clio requires 1.6.6.278, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
+		description.Should().Contain("this clio requires 1.6.6.290, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("a Call Creatio.ai element is `type:\"callCreatioAi\"` with its",
 			because: "the prompt must match its tool's generic-route refusal");
@@ -1134,4 +1155,80 @@ public class ModifyBusinessProcessToolTests {
 			because: "the always-loaded contract must say a green build is no evidence the rights changed, and route to the guide that names that configuration");
 	}
 
+
+	[Test]
+	[Category("Unit")]
+	[Description("confirm-signal-throw and confirm-running-instances bind from their declared kebab-case names and reach the command options each on its own; the server's camelCase wire names do not bind. The refusals the server sends name exactly the declared spellings.")]
+	public void ModifyBusinessProcess_Should_Forward_Each_Consent_From_Its_Declared_Name() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyBusinessProcessCommand>(Arg.Any<ModifyBusinessProcessOptions>())
+			.Returns(new FakeModifyBusinessProcessCommand());
+		ModifyBusinessProcessTool tool = new(new FakeModifyBusinessProcessCommand(), ConsoleLogger.Instance, commandResolver);
+		const string prefix = "{\"environment-name\":\"docker_fix2\",\"process-name\":\"UsrSampleProcess\",\"operations\":[]";
+		ModifyBusinessProcessArgs signal = JsonSerializer.Deserialize<ModifyBusinessProcessArgs>(
+			prefix + ",\"confirm-signal-throw\":true}")!;
+		ModifyBusinessProcessArgs running = JsonSerializer.Deserialize<ModifyBusinessProcessArgs>(
+			prefix + ",\"confirm-running-instances\":true}")!;
+		ModifyBusinessProcessArgs wireNames = JsonSerializer.Deserialize<ModifyBusinessProcessArgs>(
+			prefix + ",\"confirmSignalThrow\":true,\"confirmRunningInstances\":true}")!;
+
+		// Act
+		tool.ModifyBusinessProcess(signal);
+		tool.ModifyBusinessProcess(running);
+
+		// Assert
+		commandResolver.Received(1).Resolve<ModifyBusinessProcessCommand>(Arg.Is<ModifyBusinessProcessOptions>(
+			options => options.ConfirmSignalThrow && !options.ConfirmRunningInstances));
+		commandResolver.Received(1).Resolve<ModifyBusinessProcessCommand>(Arg.Is<ModifyBusinessProcessOptions>(
+			options => !options.ConfirmSignalThrow && options.ConfirmRunningInstances));
+		wireNames.ConfirmSignalThrow.Should().BeNull(
+			because: "the server's wire spelling is not the argument, so it must not carry a consent");
+		wireNames.ConfirmRunningInstances.Should().BeNull(
+			because: "the server's wire spelling is not the argument, so it must not carry a consent");
+		ModifyBusinessProcessTool.ValidArgsHint.Should().Contain("confirm-signal-throw",
+				because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds")
+			.And.Contain("confirm-running-instances",
+				because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("modify-business-process declares its one write, so a refusal the server asks before the save reaches the caller as side-effect none with advice to do what the refusal asks.")]
+	public void ModifyBusinessProcess_Should_Report_No_Side_Effect_When_The_Server_Asks_Before_The_Save() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyBusinessProcessCommand>(Arg.Any<ModifyBusinessProcessOptions>())
+			.Returns(new RefusedBeforeWriteModifyCommand());
+		ModifyBusinessProcessTool tool = new(new FakeModifyBusinessProcessCommand(), ConsoleLogger.Instance,
+			commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.ModifyBusinessProcess(
+			new ModifyBusinessProcessArgs("docker_fix2", JsonArgument.Text(SampleOperations), "UsrSampleProcess", null));
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the edit was refused");
+		result.SiteResponse.Should().NotBeNull(because: "the refusal is the site's own answer");
+		result.Diagnostic.SideEffect.Should().Be("none",
+			because: "the server asked before saving and the call sends no other write");
+		result.Diagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
+			because: "the next step is the user's answer, not a fix of the request's shape");
+	}
+
+	private sealed class RefusedBeforeWriteModifyCommand : ModifyBusinessProcessCommand {
+		public RefusedBeforeWriteModifyCommand()
+			: base(Substitute.For<IModifyBusinessProcessService>(), Substitute.For<IProcessDescriber>(),
+				Substitute.For<ILogger>()) {
+		}
+
+		public override int Execute(ModifyBusinessProcessOptions options) {
+			SiteResponseCapture.RecordRefusalThatLeftNothing(new SiteHttpResponse(200,
+				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1,
+				DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			return 1;
+		}
+	}
 }

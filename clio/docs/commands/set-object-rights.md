@@ -96,8 +96,12 @@ the same id. In file system development mode the binding reaches the
 database only; `pkg-to-file-system` writes it into the package folder.
 
 **A role that no package carries.** Creatio refuses the binding while a role that the rows name is in no package of
-the site, so a role created on this site is bound first. `--preview` and the error name each such role with its id and
-`SysAdminUnitTypeValue`:
+the site, so a role created on this site is bound first: create it with `manage-role --action create --package <app>`,
+which binds it in the same call. A call that adds a row for a role the object has no row for checks that role before
+its first write and refuses, writing nothing, when no package carries it: a functional role is bound first, and an
+organizational role or a user, which no package carries, is replaced by a functional role. A row the object already
+holds is left to the binding, so a move, a revoke or the removal of such a row is never blocked by it. When the check cannot be read the call goes on with a warning. `--preview` and the refusal name each such role with its id and `SysAdminUnitTypeValue`;
+the error of a binding that fails after the write names it too:
 
 - A functional role (6): bind it with `create-data-binding-db` on `SysAdminUnit`, naming `Id`, `Name`,
   `SysAdminUnitTypeValue`, `ParentRole`, `ConnectionType` and `Active` (the message gives the rows; an unbound
@@ -105,8 +109,13 @@ the site, so a role created on this site is bound first. `--preview` and the err
   arrives without its type and parent. A row is matched by `Name` before `Id`, and users are in the same table: check
   the match first with the MCP tool's `resolve-only`.
 - An organizational role (0 to 3), or a functional one under it: do not rely on a package for it. An install adds a role before it sets its parent,
-  and the target's database can refuse an organizational role without one. Give the rights to a functional role instead.
-- A user (4, 5, 7): never bind it. Give the rights to a functional role instead.
+  and the target's database can refuse an organizational role without one. Give the rights instead to a functional role
+  under All employees, All external users or another such functional role (`manage-role --package` creates the app's
+  roles).
+- A user (4, 5, 7): never bind it. Give the rights instead to such a functional role.
+
+Rights that need not travel are set by hand (Object permissions in Creatio): on the other site once they are saved here,
+and on this site too when the call was refused, since this command always saves them to a package.
 
 The roles every site has (`All employees`, `All external users`, `System administrators`) and a role that another
 package carries need nothing. A role that a package installed is removed when that package is uninstalled.
@@ -128,7 +137,8 @@ package carries need nothing. A role that a package installed is removed when th
   not be read, the list holds the roles found and the error or output says that the check was incomplete.
 
 `success: false` with `site-change: applied` and `package-binding: failed` means that the rights work on this site and
-do not travel with the app. A repeat that fails the same way answers `none` with `failed`.
+do not travel with the app. A repeat that fails the same way answers `none` with `failed`. A call refused for a role in
+no package answers `none` with `not-attempted` and names the roles in `unbound-roles`.
 
 **Destructive.** In a non-interactive run it refuses to apply unless `--confirm` is passed; in an interactive run
 it shows the planned change and asks for a `y/n` confirmation. `--preview` writes nothing and shows the planned
@@ -193,7 +203,8 @@ it, a grant on an object that does not use operation permissions is refused (exi
 that would start to decide. Alone it turns them on with the stored rows as they are. The switch is also stored in the
 object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call
 is refused before any write), and the configuration is published, which can take minutes; no compile or restart is
-needed beyond that. The call succeeds only once `get-object-rights` reads the switch back. Not valid with --revoke.
+needed beyond that. The call succeeds only once `get-object-rights` reads the switch back and the object runs with it.
+Not valid with --revoke.
 
 --disable-operation-permissions
 Turn the object's operation permissions OFF, keeping every row as it is, operations included: the object becomes
@@ -302,8 +313,14 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   folder, then the temp folder), the write goes on without the lease and warns: the read under it still guards.
 - Under the lease the object is read again: if any of its three switches (column, operation, record permissions), its
   schema UId or an operation row changed since the plan read it, nothing is saved; otherwise the save goes out from that fresh
-  read, so it sends the switches as they are. A switch the call does not change that differs on the read-back was
-  changed by another client after the save: that is a warning after the call's own result.
+  read.
+- The plan goes by the switches the object **runs** with. The rights service can list another value; the preview, the
+  result and a refusal then name both. So a grant on an object that is listed ON but runs OFF needs
+  `--enable-operation-permissions`. A save sends the running values for every switch the call does not turn. They are read
+  for the plan and again right before the save: if they cannot be read, or one changed in between, nothing is saved.
+  After the save they are read once more: if the object does not run with operation permissions as planned, the call
+  fails; another switch that differs may have been changed by another client or by a publish of the object, and the
+  command warns about it after its own result.
 - Backed by `RightManagementService.svc/GetAdministratedObject` + `SaveAdministratedObject` (a
   read-modify-write). The untouched record, column and entity-operation collections are sent as null.
 - The output and the exit code come from the planned change and the read-back, compared row by row (grantee,

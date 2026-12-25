@@ -410,6 +410,72 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
+	[Description("APD-21125: a rule whose title went into name and whose caption is missing is refused before the add-on save, the refusal says why, and the batch answer counts it as failed but not unverified and its diagnostic says not-attempted, so the caller knows the site has none of it. A rehearsal made this call.")]
+	[AllureTag(ToolName)]
+	[AllureName("Entity business-rule MCP tool refuses a rule without caption before the save and counts it not unverified")]
+	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Calls create-entity-business-rules for Contact with one rule that has name and no caption, then verifies the batch answer reports one failure, unverified 0, and an error that names caption and quotes the given name.")]
+	public async Task BusinessRuleCreate_Should_Refuse_A_Rule_Without_Caption_Before_The_Save_And_Not_Count_It_Unverified() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping destructive create-entity-business-rule test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string packageName = ResolvePackageName(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		// The rehearsal's call: the title users should see went into name, and caption was left out.
+		string titleInName = $"MCP E2E title in name {Guid.NewGuid():N}";
+		Dictionary<string, object?> rule = new(CreateContactEntityRule(string.Empty));
+		rule.Remove("caption");
+		rule["name"] = titleInName;
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["package-name"] = packageName,
+					["entity-schema-name"] = "Contact",
+					["rules"] = new object[] { rule }
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		BusinessRuleBatchResponse? batchResponse = null;
+
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
+			// Assert
+			batchResponse.Succeeded.Should().Be(0,
+				because: "a rule without caption must not be saved");
+			batchResponse.Failed.Should().Be(1,
+				because: "the one rule in the batch is refused");
+			batchResponse.Unverified.Should().Be(0,
+				because: "the rule was refused before the add-on save, so the site cannot have kept any of it");
+			BusinessRuleResultDto refused = batchResponse.Results.Should().ContainSingle(
+				because: "the batch had one rule").Subject;
+			refused.Diagnostic.Should().NotBeNull(because: "a failed rule says what its write got to");
+			refused.Diagnostic!.WriteAttempted.Should().BeFalse(because: "the rule was refused before the add-on save");
+			refused.Diagnostic.SideEffect.Should().Be("not-attempted",
+				because: "nothing was sent, so the site has none of the rule");
+			refused.Diagnostic.ItemIndex.Should().Be(0, because: "the diagnostic names the rule's position in rules");
+			refused.Error.Should().Contain("rule.caption is required",
+				because: "the refusal names the missing field");
+			refused.Error.Should().Contain(titleInName,
+				because: "the refusal quotes the name the caller gave, so the caller can move that text to caption");
+		} finally {
+			// Only a regression saves the rule; remove it then, by the name the caller gave.
+			if (batchResponse is null || batchResponse.Succeeded > 0) {
+				await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, titleInName, batchResponse,
+					titleInName);
+			}
+		}
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
 	[Description("ENG-95270: an apply-static-filter rule is checked on the environment before it is saved, and the result says how many records of the target lookup its filter keeps.")]
 	[AllureTag(ToolName)]
 	[AllureName("Entity business-rule MCP tools report the static filter's match count on create and update")]

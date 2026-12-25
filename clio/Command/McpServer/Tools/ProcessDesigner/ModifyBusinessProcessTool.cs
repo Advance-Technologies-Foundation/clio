@@ -25,7 +25,8 @@ public class ModifyBusinessProcessTool(
 	// spelling (confirmLayoutChange) lands in ExtensionData, is told the argument is unknown, and reads
 	// here that the flag it needs does not exist - so the consent the user gave cannot be acted on.
 	internal const string ValidArgsHint =
-		"Valid: environment-name, process-name, process-uid, operations, confirm-layout-change.";
+		"Valid: environment-name, process-name, process-uid, operations, confirm-layout-change, confirm-signal-throw, "
+		+ "confirm-running-instances.";
 
 	/// <summary>
 	/// Refusal for a call whose whole argument object is absent (ENG-98566, Sonar S2259).
@@ -64,7 +65,7 @@ public class ModifyBusinessProcessTool(
 		 + "(process-modeling owns both branches). "
 		 + "BEFORE CALLING with an accessRights block: that block changes who can read, edit or delete LIVE records. Show the user the target object, the record filter deciding WHICH records are affected, and every grantee with its operations and level - calling out level:delegate as onward re-sharing, level:restrict as the platform Deny level, which is DESTRUCTIVE rather than inert: it DOWNGRADES an existing Allow row to Deny, and a fresh insert denies the two operations you did not name. Call out a remove entry as a revoke, and a supplied add/remove as a REPLACEMENT dropping every entry it does not restate - and get an explicit yes; the element has no output parameters. The SAME confirmation is required for a clearFilter on a Change access rights element even with no accessRights block: it acts on EVERY record with record permissions disabled - name the element and object, and get an explicit yes. "
 		 + "A timerStart runs unattended: ask the user to confirm its schedule first. "
-		 + "A signalThrow reaches other processes: ask the user to confirm its name first. "
+		 + "A signalThrow reaches other processes: ask the user first. "
 		 + "Identify the process by name (schema code) or uid; each operation is an object with an "
 		 + "op: addElement (element:{name (the element handle/local code), type, caption, "
 		 + "userTaskName?, useBackgroundMode? (element-level; process-element-catalog owns where it acts), "
@@ -122,8 +123,8 @@ public class ModifyBusinessProcessTool(
 		 + "the build path with flows[].results. get-guidance name=process-branch-conditions routes to the rule's owner "
 		 + "and says what to tell the user first), "
 		 + "A FLOW 'label' is the text the designer draws ON the connector, and on setFlow its three states "
-		 + "are different: OMIT it and the flow keeps the label it has - which is what you want, because "
-		 + "designer-authored conditional flows usually carry one; pass an EMPTY string to clear it; pass text to replace it. Since 'kind' is mandatory on "
+		 + "are different: OMIT it to keep the label it has (designer-authored "
+		 + "conditional flows usually carry one); pass an EMPTY string to clear it; pass text to replace it. Since 'kind' is mandatory on "
 		 + "setFlow, relabelling alone means passing the kind the flow ALREADY has - that is a no-op for the "
 		 + "kind and still applies the label. Name the OUTCOME ('Approved', 'User Not Found'), not "
 		 + "the condition. describe-business-process reports each flow's 'label', so read before you write: "
@@ -146,7 +147,7 @@ public class ModifyBusinessProcessTool(
 		 + "nested under a target object: a target of either targetProcessParameter or elementName + "
 		 + "elementParameter, and one source of {sourceElement, sourceElementParameter (+ sourceColumn)} "
 		 + "| processParameter | value | expression; parameter-to-parameter mappings require compatible types; "
-		 + "an expression is a formula the PLATFORM evaluates, not C#: it is an expression interpreter over a "
+		 + "an expression is a formula the PLATFORM evaluates, not C#: an interpreter over a "
 		 + "flat, case-sensitive name registry - no namespace-qualified names (Math.Round yes, System.Math.Round "
 		 + "no), no lambdas, no generics, no 'new'. Helpers live on FormulaUtilities and DateTimeUtilities and "
 		 + "get-guidance name=process-formulas owns that list - check it before answering that the platform "
@@ -158,14 +159,14 @@ public class ModifyBusinessProcessTool(
 		 + "[#BooleanValue.True#]. An expression is VALIDATED, by the PLATFORM, at the pre-save gate - so a bad "
 		 + "one aborts the whole edit with 'Process validation failed' and nothing is saved, rather than being "
 		 + "attributed to the one operation that carried it, which is why such a refusal reports NO "
-		 + "failedOperationIndex while one caused by a single operation reports its zero-based index (CrtProcessBuilder 1.6.6.278+: this clio requires 1.6.6.278, for caption, "
+		 + "failedOperationIndex while one caused by a single operation reports its zero-based index (CrtProcessBuilder 1.6.6.290+: this clio requires 1.6.6.290, for caption, "
 		 + "timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing, the meta-path checks, sourceColumn, scriptTask, addUsing/removeUsing/setMethods and subProcess.multiInstanceOptions; "
 		 + "1.4.0.41 is where the PACKAGE stopped validating formulas itself). It must parse, every parameter "
 		 + "reference must resolve in THIS process - a UId meta path exactly as the platform does (every segment "
 		 + "dot-separated, prefix optional), on a column the read loads - its result must fit the target parameter's DECLARED type (so a "
 		 + "fractional formula into an Integer parameter is refused), and every [#...#] macro family must be one a "
 		 + "converter resolves where you used it - an invented family and the real [#ColumnValue...#] and "
-		 + "[#SamplingColumnValue...#] are all three refused over a mapping onto a plain process parameter, measured. "
+		 + "[#SamplingColumnValue...#] are all three refused over a mapping onto a plain process parameter. "
 		 + "A refusal always names the parametrized element or the parameter. The character index comes with a "
 		 + "PARSE fault only - a syntax error, 'Expression expected', 'No applicable method' - so do not wait "
 		 + "for one on a type mismatch ('Cannot convert type X to Y') or an unknown identifier ('Parameter X "
@@ -422,13 +423,17 @@ public class ModifyBusinessProcessTool(
 			ProcessName = args.ProcessName ?? string.Empty,
 			ProcessUid = args.ProcessUid ?? string.Empty,
 			OperationsJson = operationsJson,
-			ConfirmLayoutChange = args.ConfirmLayoutChange ?? false
+			ConfirmLayoutChange = args.ConfirmLayoutChange ?? false,
+			ConfirmSignalThrow = args.ConfirmSignalThrow == true,
+			ConfirmRunningInstances = args.ConfirmRunningInstances == true
 		};
 		// An edit that leaves no new C# behind needs no compile, and the deterministic post-op note says so
 		// (ENG-95706). An edit that adds a script task, replaces its body or changes a using does need one: the
 		// server then warns that the process cannot run "until the configuration is compiled", and the gate
 		// drops the note rather than contradict it (ENG-92711). The gate appends, so a command-set note stays.
-		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options);
+		// One modify-business-process call sends one write, ModifyProcess: the describe and page reads come before it,
+		// and the describe read after it runs only when it succeeded.
+		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options, soleWriteCall: true);
 		return ProcessToolArgumentAliases.WithWarnings(
 			result.ExitCode != 0 ? result : result.WithCompileNotRequiredNote(), identity.Warnings);
 	}
@@ -447,21 +452,29 @@ public sealed record ModifyBusinessProcessArgs(
 	// JsonElement, not string: the array itself is the natural call, and a string holding the same JSON keeps
 	// working. McpToolArgumentSupport.TryReadJsonDocumentArgument says why (ENG-100153).
 	[property: JsonPropertyName("operations")]
-	[property: Description("The operations as a JSON array, e.g. [{\"op\":\"removeElement\",\"elementName\":\"NotifyAccountOwner\"}]. A string holding the same JSON is also accepted.")]
+	[property: Description("A JSON array of {op, ...}. A string holding the same JSON is also accepted.")]
 	[property: Required]
 	JsonElement Operations,
 
 	[property: JsonPropertyName("process-name")]
-	[property: Description("Process code (schema Name) to edit; provide exactly one of process-name or process-uid.")]
+	[property: Description("Process code (schema Name) to edit.")]
 	string? ProcessName = null,
 
 	[property: JsonPropertyName("process-uid")]
-	[property: Description("Process schema UId to edit; provide exactly one of process-name or process-uid.")]
+	[property: Description("Process schema UId to edit, instead of process-name.")]
 	string? ProcessUid = null,
 
 	[property: JsonPropertyName("confirm-layout-change")]
 	[property: Description("LEAVE IT OUT: an edit that would RE-DRAW the diagram is refused unapplied; offer modify-business-process-as-new-version first.")]
-	bool? ConfirmLayoutChange = null) {
+	bool? ConfirmLayoutChange = null,
+
+	[property: JsonPropertyName("confirm-signal-throw")]
+	[property: Description(ProcessWriteConsentDescriptions.SignalThrowDescription)]
+	bool? ConfirmSignalThrow = null,
+
+	[property: JsonPropertyName("confirm-running-instances")]
+	[property: Description(ProcessWriteConsentDescriptions.RunningInstancesDescription)]
+	bool? ConfirmRunningInstances = null) {
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

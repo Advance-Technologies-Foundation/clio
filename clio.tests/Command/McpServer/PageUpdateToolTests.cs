@@ -1,13 +1,16 @@
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
 using NSubstitute.Core;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command.McpServer;
@@ -519,4 +522,188 @@ public sealed class PageUpdateToolTests {
 		(await CaptureExcludeOwnBodyForModeAsync("append")).Should().BeFalse(
 			because: "append mode keeps the current own body, so the base must NOT exclude it");
 	}
+
+	[Test]
+	[Description("APD-21135: a save that landed names the owners whose saved list settings for the page could break; here the site refuses ObjectData, so they come back unchecked with the site's reason. The settings are read once, before the save, so the report can compare the page before and after it.")]
+	public async Task UpdatePage_ShouldNameOwnersWithSavedListSettings_AfterASave() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("Supervisor", false, null)], "SelectQuery failed: NotSupportedException"));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Error}");
+		response.SavedListSettings.Should().NotBeNull(
+			because: "the agent has to tell the author who may see 'Column not found' after a list change");
+		response.SavedListSettings.UncheckedOwners.Should().Equal(["Supervisor"],
+			because: "the site refused ObjectData, so the owner is named as unchecked");
+		reader.Received(1).Read(SchemaName);
+		Received.InOrder(() => {
+			reader.Read(SchemaName);
+			_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+				Arg.Any<int>());
+		});
+	}
+
+	[TestCase(true, new[] { "UsrGone", "PDS_UsrOld" })]
+	[TestCase(false, new[] { "UsrGone" })]
+	[Description("APD-21135, review of f2512b159: update-page compares the page get-page reads before the save with the one it reads after it, and judges a saved column with its own path by the object's columns; when those cannot be read, that column is not judged and the rest still is.")]
+	public async Task UpdatePage_ShouldReportBrokenAndReplaced_FromThePageBeforeAndAfterTheSave(
+		bool objectColumnsReadable, string[] broken) {
+		// Arrange
+		ArrangeListPageThatTheSaveChanges();
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("Supervisor", false, SavedLayout)], null));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		IRuntimeEntitySchemaReader schemaReader = Substitute.For<IRuntimeEntitySchemaReader>();
+		if (objectColumnsReadable) {
+			schemaReader.GetByName("UsrOrder").Returns(new RuntimeEntitySchemaResult(Guid.Empty, "UsrOrder",
+				Guid.Empty, null, null, [ObjectColumn("UsrName"), ObjectColumn("UsrAmount")]));
+		} else {
+			schemaReader.GetByName("UsrOrder").Throws(new InvalidOperationException("schema is not available"));
+		}
+		_commandResolver.Resolve<IRuntimeEntitySchemaReader>(Arg.Any<EnvironmentOptions>()).Returns(schemaReader);
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Error}");
+		(response.Warnings ?? []).Should().NotContain(
+			warning => warning.StartsWith(SavedListSettingsProbe.WarningPrefix, StringComparison.Ordinal),
+			because: "both page reads worked");
+		response.SavedListSettings.Should().NotBeNull(because: "Supervisor's layout names columns the save took off the list");
+		response.SavedListSettings.Broken.Should().ContainSingle(because: "one owner, one list")
+			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", broken),
+				because: "UsrGone has no row attribute, and UsrOld is no column of the object when its columns are known");
+		response.SavedListSettings.Replaced.Should().ContainSingle(because: "one owner, one list")
+			.Which.Should().BeEquivalentTo(new SavedListSettingsOwner("Supervisor", "user", "DataTable", ["PDS_UsrAmount"]),
+				because: "the list showed PDS_UsrAmount before the save and does not after it");
+	}
+
+	// The saved layout of a list that showed the name and the bid: one column with no row attribute, one built from an
+	// object column that no longer exists, and the two the page had.
+	private const string SavedLayout = """
+		{"schema":{"viewConfigDiff":[{"operation":"merge","name":"DataTable","values":{"_designOptions":{"designSettings":{"columns":[
+			{"viewMetadata":{"code":"PDS_UsrName"},"modelMetadata":{"path":"UsrName"}},
+			{"viewMetadata":{"code":"PDS_UsrAmount"},"modelMetadata":{"path":"UsrAmount"}},
+			{"viewMetadata":{"code":"UsrGone"}},
+			{"viewMetadata":{"code":"PDS_UsrOld"},"modelMetadata":{"path":"UsrOld"}}]}}}}]}}
+		""";
+
+	private static RuntimeEntitySchemaColumnResult ObjectColumn(string name) =>
+		new(Guid.Empty, name, null, null, 1, false, false, null);
+
+	private static string ListPageBody(string columns) =>
+		"define(\"Test_FormPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { "
+		+ "viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"insert\",\"name\":\"DataTable\",\"values\":"
+		+ "{\"type\":\"crt.DataGrid\",\"items\":\"$Items\",\"columns\":[" + columns + "]}}]/**SCHEMA_VIEW_CONFIG_DIFF*/, "
+		+ "viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"attributes\":"
+		+ "{\"Items\":{\"isCollection\":true,\"modelConfig\":{\"path\":\"PDS\"},\"viewModelConfig\":{\"attributes\":{"
+		+ "\"PDS_UsrName\":{\"modelConfig\":{\"path\":\"PDS.UsrName\"}},\"PDS_UsrAmount\":{\"modelConfig\":{\"path\":\"PDS.UsrAmount\"}}"
+		+ "}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, "
+		+ "modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"dataSources\":"
+		+ "{\"PDS\":{\"type\":\"crt.EntityDataSource\",\"config\":{\"entitySchemaName\":\"UsrOrder\"}}}}}]/**SCHEMA_MODEL_CONFIG_DIFF*/, "
+		+ "handlers: /**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/, "
+		+ "converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, "
+		+ "validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+	// get-page reads a list with the name and the bid until the save lands, and with the name only after it.
+	private void ArrangeListPageThatTheSaveChanges() {
+		const string nameColumn = "{\"id\":\"1\",\"code\":\"PDS_UsrName\"}";
+		const string amountColumn = "{\"id\":\"2\",\"code\":\"PDS_UsrAmount\"}";
+		bool saved = false;
+		_applicationClient.ExecutePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				saved = true;
+				return """{"success": true}""";
+			});
+		IApplicationClient pageClient = Substitute.For<IApplicationClient>();
+		pageClient.ExecutePostRequest(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success": true, "rows": [{"Name": "{{SchemaName}}", "UId": "{{SchemaUId}}", "PackageName": "TestPkg", "PackageUId": "test-pkg-uid", "ParentSchemaName": "BasePage"}]}""");
+		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
+		hierarchyClient.GetDesignPackageUId(Arg.Any<string>()).Returns("test-pkg-uid");
+		hierarchyClient.GetParentSchemas(Arg.Any<string>(), Arg.Any<string>()).Returns(_ => [
+			new PageDesignerHierarchySchema {
+				UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid", PackageName = "TestPkg",
+				SchemaVersion = 1, Body = ListPageBody(saved ? nameColumn : nameColumn + "," + amountColumn)
+			}
+		]);
+		PageGetCommand getCommand = new(pageClient, Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>(),
+			hierarchyClient, new PageSchemaBodyParser(),
+			new PageBundleBuilder(() => new JsonDiffApplier(), () => new JsonPathDiffApplier()),
+			Substitute.For<IPageFileWriter>(), Substitute.For<IPageLayerInspector>());
+		_commandResolver.Resolve<PageGetCommand>(Arg.Any<PageGetOptions>()).Returns(getCommand);
+	}
+
+	[Test]
+	[Description("APD-21135, review of 71c6919: a saved-settings read that times out never fails the save: the save lands, the answer has no saved-list-settings, and its warnings say the check could not run and why.")]
+	public async Task UpdatePage_ShouldStillSave_WhenTheSavedSettingsReadTimesOut() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Throws(new TaskCanceledException(
+			"The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"a read for the report must not stop the save: {response.Error}");
+		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(),
+			Arg.Any<int>(), Arg.Any<int>());
+		response.SavedListSettings.Should().BeNull(because: "a check that could not run names nobody");
+		response.Warnings.Should().ContainSingle(
+				warning => warning.StartsWith(SavedListSettingsProbe.FailureWarningPrefix),
+				because: "the answer's warnings say the saved settings could not be checked")
+			.Which.Should().Contain("HttpClient.Timeout", because: "the warning says why");
+	}
+
+	[Test]
+	[Description("APD-21135: a save the site refused changed no list, so the answer carries no saved-list-settings, even when somebody saved settings for the page.")]
+	public async Task UpdatePage_ShouldNotReportSavedListSettings_WhenTheSaveFails() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("Supervisor", false, null)], "SelectQuery failed: NotSupportedException"));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		_applicationClient.ExecutePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": false, "errorInfo": {"message": "Save refused"}}""");
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the site refused the save");
+		response.SavedListSettings.Should().BeNull(because: "a page nobody saved has no list whose columns changed");
+	}
+
+	[Test]
+	[Description("APD-21135: a dry run saved nothing, so it looks nobody up.")]
+	public async Task UpdatePage_ShouldNotLookUpSavedListSettings_OnADryRun() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageUpdateArgs args = new(SchemaName, ValidBody, DryRun: true) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.SavedListSettings.Should().BeNull(because: "a dry run saved nothing");
+		reader.DidNotReceiveWithAnyArgs().Read(default);
+	}
+
 }

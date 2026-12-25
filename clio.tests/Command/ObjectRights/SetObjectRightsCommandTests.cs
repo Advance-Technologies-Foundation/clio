@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using CommandLine;
 using FluentAssertions;
@@ -27,6 +28,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 	private SetObjectRightsCommand _command;
 	private IObjectRightsReader _reader;
+	private RunningAsListedReader _rights;
+	private IRuntimeEntitySchemaReader _runtimeReader;
 	private IObjectRightsWriter _writer;
 	private IGranteeLookup _granteeLookup;
 	private IObjectRightsPackageBinder _binder;
@@ -47,6 +50,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 	public override void TearDown() {
 		_reader.ClearReceivedCalls();
+		_runtimeReader.ClearReceivedCalls();
 		_writer.ClearReceivedCalls();
 		_granteeLookup.ClearReceivedCalls();
 		_binder.ClearReceivedCalls();
@@ -59,10 +63,12 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
 		_reader = Substitute.For<IObjectRightsReader>();
+		_rights = new RunningAsListedReader(_reader);
+		_runtimeReader = _rights.RuntimeReader;
 		_writer = Substitute.For<IObjectRightsWriter>();
 		_saved = null;
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
-			.Returns(call => { _saved = (ObjectRightsState)call[1]; return ObjectRightsSaveResult.Saved; });
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+			.Returns(call => { _saved = (ObjectRightsState)call[2]; return ObjectRightsSaveResult.Saved; });
 		_granteeLookup = Substitute.For<IGranteeLookup>();
 		_granteeLookup.ResolveGranteeName(Arg.Any<Guid>(), Arg.Any<CreatioRequestOptions>()).Returns("Grantee");
 		_console = Substitute.For<IInteractiveConsole>();
@@ -73,7 +79,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
 		_logger.When(l => l.WriteWarning(Arg.Any<string>())).Do(call => _warnings.Add((string)call[0]));
-		containerBuilder.AddTransient(_ => _reader);
+		containerBuilder.AddTransient<IObjectRightsReader>(_ => _rights);
+		containerBuilder.AddTransient(_ => _runtimeReader);
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _granteeLookup);
 		_binder = ObjectRightsBinderStub.Binding();
@@ -102,6 +109,14 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 			.Returns(_ => before, _ => before,
 				_ => readBack ?? (_saved is null ? before : Info(_saved.AdministratedByOperations, _saved.Roles.ToArray())));
 
+	// The running object: read for the plan and right before the save, then after it.
+	private void RunsWith(RuntimeEntitySchemaResult beforeSave, params RuntimeEntitySchemaResult[] afterSave) =>
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(beforeSave, [beforeSave, .. afterSave]);
+
+	private ObjectPermissionSwitches SentSwitches(string method) =>
+		(ObjectPermissionSwitches)ReceivedCallLog.CallsTo(_writer, method).Should().ContainSingle(
+			because: "the change is saved once").Which[1];
+
 	private static SetObjectRightsOptions Options(string operations, Action<SetObjectRightsOptions> tweak = null) {
 		SetObjectRightsOptions options = new() {
 			EntitySchemaName = "UsrFoo", Grantee = GranteeText, Operations = operations, Confirm = true
@@ -123,7 +138,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		_errors.Should().Contain(message => message.Contains(text), because: because);
 
 	private void NothingSaved() =>
-		_writer.DidNotReceiveWithAnyArgs().Save(default, default, default);
+		_writer.DidNotReceiveWithAnyArgs().Save(default, default, default, default);
 
 	// ---- the flow ----
 
@@ -176,7 +191,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		ReceivedCallLog.CallsTo(_writer, nameof(IObjectRightsWriter.Save)).Should().ContainSingle(because: "the change is saved")
-			.Which[0].Should().BeSameAs(fresh.Snapshot, because: "the switches go out as they are right before the save");
+			.Which[0].Should().BeSameAs(fresh.Snapshot, because: "the rows go out as they are right before the save");
 	}
 
 	[TestCase("row", TestName = "Execute_ShouldRefuse_WhenAnOperationRowChangedBeforeTheSave")]
@@ -226,13 +241,11 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	}
 
 	[Test]
-	[Description("A switch the call does not change that differs only on the read-back was changed after the save by another client: the call reports its own result and binds first, then warns.")]
+	[Description("A switch the call does not change that the object runs with another value for after the save: the call reports its own result and binds first, then warns.")]
 	public void Execute_ShouldWarnAfterTheResult_WhenASwitchMovedAfterTheSave() {
 		// Arrange
-		ObjectRightsInfo before = Info(true, Row(AllEmployees, 0, "RCED")) with { AdministratedByColumns = false };
-		ObjectRightsInfo readBack = Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "RE"))
-			with { AdministratedByColumns = true };
-		ObjectIs(before, readBack);
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false), ObjectRightsBinderStub.Running(true, true, false));
 
 		// Act
 		int exitCode = _command.Execute(Options("read,edit"));
@@ -242,7 +255,325 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ReceivedCallLog.CallsTo(_binder, nameof(IObjectRightsPackageBinder.Bind)).Should().ContainSingle(
 			because: "the binding is written before the warning");
 		_warnings.Should().Contain(m => m.Contains("after the save, column permissions are ON (were OFF)")
-			&& m.Contains("another client changed them after the save"), because: "the moved switch is a separate warning");
+			&& m.Contains("This call did not change them: it sent them as they were right before the save.")
+			&& m.Contains("Another client or a publish of the object may have changed them since."),
+			because: "the moved switch is a separate warning");
+	}
+
+	[Test]
+	[Description("A grant, a move and an exclusive grant on an object that runs with operation permissions ON send every switch as the object runs with it, also when the rights service lists the opposite values before and after the save, and report no change after the save.")]
+	public void Execute_ShouldSendTheRunningSwitches_WhenTheServiceListsOtherValues(
+		[Values("grant", "move", "exclusive")] string shape, [Values] bool columns, [Values] bool records) {
+		// Arrange
+		ObjectRightsInfo before = Info(false, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R"))
+			with { AdministratedByColumns = !columns, AdministratedByRecords = !records };
+		string method = shape switch {
+			"grant" => nameof(IObjectRightsWriter.Save),
+			"move" => nameof(IObjectRightsWriter.SaveRowLayout),
+			_ => nameof(IObjectRightsWriter.SaveRows)
+		};
+		_writer.SaveRowLayout(default, default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[2];
+			return ObjectRightsSaveResult.Saved;
+		});
+		_writer.SaveRows(default, default, default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[2];
+			return ObjectRightsSaveResult.Saved;
+		});
+		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(_ => before, _ => before,
+			_ => before with { Roles = _saved.Roles });
+		RunsWith(ObjectRightsBinderStub.Running(true, columns, records));
+		SetObjectRightsOptions options = shape == "move"
+			? Options(null, o => o.Position = 0)
+			: Options("read,edit", o => o.Exclusive = shape == "exclusive");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the rows landed as planned");
+		SentSwitches(method).Should().Be(new ObjectPermissionSwitches(true, columns, records),
+			because: "the platform applies what it is sent, so a value the object does not run with would change it");
+		_infos.Should().Contain(m => m.Contains("operation permissions are ON, listed OFF")
+			&& m.Contains($"column permissions are {(columns ? "ON, listed OFF" : "OFF, listed ON")}")
+			&& m.Contains($"record permissions are {(records ? "ON, listed OFF" : "OFF, listed ON")}"),
+			because: "get-object-rights shows other values than the call goes by");
+		_warnings.Should().NotContain(m => m.Contains("after the save"), because: "the running switches did not move");
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("A grant on an object the rights service lists ON but that runs OFF is refused without --enable-operation-permissions, naming both values and the flag: its rows would restrict nobody.")]
+	public void Execute_ShouldRefuseTheGrant_WhenTheObjectIsListedOnButRunsOff(bool exclusive) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(false, false, false));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit", o => o.Exclusive = exclusive));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call would describe rows as deciding access that decide nothing");
+		_errors.Should().ContainSingle(because: "the refusal is one message").Which.Should()
+			.Contain("Re-run with --enable-operation-permissions", because: "the flag that makes the rows decide is named")
+			.And.Contain("operation permissions are OFF, listed ON", because: "both values are named");
+		NothingSaved();
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("With --enable-operation-permissions the same grant plans the enable: the preview and the result say the switch is turned ON and name both values, and the save sends it ON.")]
+	public void Execute_ShouldPlanTheEnable_WhenTheObjectIsListedOnButRunsOff(bool preview) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(false, false, false), ObjectRightsBinderStub.Running(true, false, false));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit", o => {
+			o.EnableOperationPermissions = true;
+			o.Preview = preview;
+			o.Confirm = !preview;
+		}));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the enable is named");
+		_infos.Should().Contain(m => m.Contains("are turned ON: from then on its rows decide"),
+			because: "for the running object the switch changes");
+		_infos.Should().Contain(m => m.Contains("operation permissions are OFF, listed ON"), because: "both values are named");
+		if (preview) {
+			NothingSaved();
+			return;
+		}
+		SentSwitches(nameof(IObjectRightsWriter.Save)).Operations.Should().BeTrue(because: "the call turns the switch on");
+		StoreReceived(value: true, publishWhenStored: true);
+	}
+
+	[Test]
+	[Description("A move on an object that runs OFF is planned as on an object whose rows decide nothing, and the save leaves the switch OFF, whatever the rights service lists.")]
+	public void Execute_ShouldLeaveTheSwitchOff_WhenMovingARowOfAnObjectListedOnThatRunsOff() {
+		// Arrange
+		_writer.SaveRowLayout(default, default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[2];
+			return ObjectRightsSaveResult.Saved;
+		});
+		ObjectRightsInfo before = Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R"));
+		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(_ => before, _ => before,
+			_ => before with { Roles = _saved.Roles });
+		RunsWith(ObjectRightsBinderStub.Running(false, false, false));
+
+		// Act
+		int exitCode = _command.Execute(Options(null, o => o.Position = 0));
+
+		// Assert
+		exitCode.Should().Be(0, because: "a row can be moved while the rows decide nothing");
+		SentSwitches(nameof(IObjectRightsWriter.SaveRowLayout)).Operations.Should().BeFalse(
+			because: "a call that does not name the switch must not turn it on");
+		_infos.Should().Contain(m => m.Contains("operation permissions are OFF, listed ON"), because: "both values are named");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A switch call that finds the object running with the value it asks for still saves and publishes when the rights service lists the other one, so get-object-rights reads it back.")]
+	public void Execute_ShouldSaveTheSwitch_WhenOnlyTheListedValueDiffers(bool on) {
+		// Arrange
+		ObjectIs(Info(!on, Row(AllEmployees, 0, "RCED")), Info(on, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(on, false, false));
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on));
+
+		// Assert
+		exitCode.Should().Be(0, because: "both values are as asked after the call");
+		SentSwitches(nameof(IObjectRightsWriter.Save)).Operations.Should().Be(on, because: "the call names the switch");
+		StoreReceived(value: on, publishWhenStored: true);
+	}
+
+	[Test]
+	[Description("A virtual object the rights service lists without record permissions is sent with them OFF: the service refuses a save that sends them ON, whatever the running schema holds.")]
+	public void Execute_ShouldSendRecordPermissionsOff_WhenTheObjectAllowsNone() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")) with { RecordPermissionsUnavailable = true });
+		RunsWith(ObjectRightsBinderStub.Running(true, false, true));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the grant landed");
+		SentSwitches(nameof(IObjectRightsWriter.Save)).Records.Should().BeFalse(because: "the service refuses ON for it");
+		_infos.Should().NotContain(m => m.Contains("listed"), because: "OFF is what applies to such an object");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A call that turns operation permissions sends the value it was asked for and the other two switches as the object runs with them; its own switch is never reported as one it does not change.")]
+	public void Execute_ShouldSendTheRequestedOperationSwitch_WhenTheCallTurnsIt(bool on) {
+		// Arrange
+		ObjectIs(Info(!on, Row(AllEmployees, 0, "RCED")) with { AdministratedByColumns = false },
+			Info(on, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(!on, true, true), ObjectRightsBinderStub.Running(on, true, true));
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the switch was turned as asked");
+		SentSwitches(nameof(IObjectRightsWriter.Save)).Should().Be(new ObjectPermissionSwitches(on, Columns: true, Records: true),
+			because: "only the named switch changes");
+		_warnings.Should().NotContain(m => m.Contains("after the save"), because: "the call checks the switch it turns on its own");
+	}
+
+	[Test]
+	[Description("On a call that changes rows only, an operation switch that moved in the running object after the save fails the call: the rows it reports would decide nothing.")]
+	public void Execute_ShouldFail_WhenTheOperationSwitchMovedAfterARowSave() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false), ObjectRightsBinderStub.Running(false, false, false));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows apply only while that switch is on");
+		ErrorContains("operation permissions are OFF, the plan left them ON", because: "the error names the difference");
+		_warnings.Should().NotContain(m => m.Contains("after the save"), because: "the error already says it");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A call that turns the switch fails when get-object-rights reads it as asked but the object does not run with it.")]
+	public void Execute_ShouldFail_WhenTheObjectDoesNotRunWithTheTurnedSwitch(bool on) {
+		// Arrange
+		ObjectIs(Info(!on, Row(AllEmployees, 0, "RCED")), Info(on, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(!on, false, false));
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the switch the object runs with is the one that decides access");
+		ErrorContains($"operation permissions are {(on ? "OFF" : "ON")}, the plan turned them {(on ? "ON" : "OFF")}",
+			because: "the error names the difference");
+	}
+
+	[TestCase("operation")]
+	[TestCase("column")]
+	[TestCase("record")]
+	[Description("A switch the object runs with that changed between the plan and the save refuses the call: the plan was made on the other value.")]
+	public void Execute_ShouldNotSave_WhenARunningSwitchChangedSinceThePlan(string moved) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(ObjectRightsBinderStub.Running(true, true, true),
+			ObjectRightsBinderStub.Running(moved != "operation", moved != "column", moved != "record"));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the plan no longer describes the object");
+		_errors.Should().ContainSingle(line => line.Contains($"{moved} permissions") && line.Contains("changed after the call read it"),
+			because: "the refusal names what changed");
+		NothingSaved();
+	}
+
+	[Test]
+	[Description("When the switches the object runs with cannot be read for the plan, or again right before the save, nothing is sent and the error says why.")]
+	public void Execute_ShouldNotSave_WhenTheRunningSwitchesCannotBeRead(
+		[Values("failed", "operations", "columns", "records")] string missing, [Values] bool forThePlan) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RuntimeEntitySchemaResult Unread() => missing == "failed"
+			? throw new System.Net.WebException("The connection was closed")
+			: ObjectRightsBinderStub.Running(missing == "operations" ? null : true, missing == "columns" ? null : true,
+				missing == "records" ? null : true);
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(
+			_ => forThePlan ? Unread() : ObjectRightsBinderStub.Running(true, false, false), _ => Unread());
+		string reason = missing == "failed" ? "The connection was closed" : "does not contain all three";
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(1, because: "a save with a guessed switch could turn permissions on or off");
+		_errors.Should().ContainSingle(m => m.Contains("the permission switches 'Foo' (UsrFoo) runs with could not be read")
+			&& m.Contains(reason) && m.Contains("nothing was changed"), because: "the refusal names what was not read");
+		NothingSaved();
+	}
+
+	[Test]
+	[Description("When the running switches cannot be read after the save, the call keeps its own result and warns that the check did not run.")]
+	public void Execute_ShouldKeepItsResultAndWarn_WhenTheRunningSwitchesCannotBeReadBack() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(_ => ObjectRightsBinderStub.Running(true, false, true),
+			_ => ObjectRightsBinderStub.Running(true, false, true),
+			_ => throw new System.Net.WebException("The connection was closed"));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the call's own change was read back as planned");
+		_warnings.Should().ContainSingle(m => m.Contains("could not be read back (The connection was closed)")
+			&& m.Contains("was not checked"), because: "a check that did not run is said, not taken for a pass");
+	}
+
+	[Test]
+	[Description("When the read-back of the object uses up the call's time limit, the running switches are not requested any more: the call keeps its own result and warns that the check did not run.")]
+	public void Execute_ShouldKeepItsResultAndWarn_WhenNoTimeIsLeftToReadTheRunningSwitchesBack() {
+		// Arrange
+		ObjectRightsInfo before = Info(true, Row(AllEmployees, 0, "RCED"));
+		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(_ => before, _ => before,
+			call => {
+				RequestDeadline deadline = ((CreatioRequestOptions)call[1]).Deadline;
+				System.Threading.SpinWait.SpinUntil(() => deadline.IsSpent);
+				return before with { Roles = _saved.Roles };
+			});
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit", o => {
+			o.TimeOut = 100;
+			o.CallBudget = TimeSpan.FromSeconds(2);
+		}));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the call's own change was read back as planned");
+		ReceivedCallLog.CallsTo(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Should().HaveCount(2,
+			because: "a request past the time limit is not sent");
+		_warnings.Should().ContainSingle(m => m.Contains("time limit of 2 s is spent") && m.Contains("was not checked"),
+			because: "a check that did not run is said, not taken for a pass");
+	}
+
+	[Test]
+	[Description("When the object itself cannot be read back, the running switches still are: a switch the call does not change that moved is said after the failure.")]
+	public void Execute_ShouldStillReadTheRunningSwitches_WhenTheObjectCannotBeReadBack() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")), ObjectRightsInfo.ReadFailed("UsrFoo", "HTTP 500", false));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false), ObjectRightsBinderStub.Running(true, true, false));
+
+		// Act
+		int exitCode = _command.Execute(Options("read,edit"));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the change was not verified");
+		ErrorContains("saved, but NOT verified", because: "the failed read-back is the call's result");
+		_warnings.Should().ContainSingle(m => m.Contains("after the save, column permissions are ON (were OFF)"),
+			because: "a failed read of the rows does not hide what was read");
+	}
+
+	[Test]
+	[Description("Every read of the running switches is bounded by the call's request timeout.")]
+	public void Execute_ShouldBoundTheRunningSwitchReads_WhenSaving() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		_command.Execute(Options("read,edit", o => o.TimeOut = 20_000));
+
+		// Assert
+		ReceivedCallLog.CallsTo(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Select(call => call[1])
+			.Should().Equal(new object[] { 20_000, 20_000, 20_000 },
+				because: "a hung read must not outlast the caller's limit");
 	}
 
 	[Test]
@@ -399,7 +730,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		exitCode.Should().Be(0, because: "the rows were saved, the switch was stored and the read-back matches");
 		StoreReceived(value: true, publishWhenStored: true);
 		Received.InOrder(() => {
-			_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>());
+			_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>());
 			_switchStore.Write("UsrFoo", ObjectRightsBinderStub.PackageName, Arg.Any<Guid>(), true, true,
 				Arg.Any<CreatioRequestOptions>());
 			_binder.Bind(Arg.Any<ObjectRightsBindingTarget>(), "UsrFoo", Arg.Any<Guid>());
@@ -463,7 +794,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 			});
 		Clio.Command.EntitySchemaDesigner.IEntitySchemaPublisher publisher =
 			Substitute.For<Clio.Command.EntitySchemaDesigner.IEntitySchemaPublisher>();
-		SetObjectRightsCommand command = new(_reader, _writer, new ObjectRightsPlanner(), _granteeLookup,
+		SetObjectRightsCommand command = new(_rights, _runtimeReader, _writer, new ObjectRightsPlanner(), _granteeLookup,
 			new ObjectRightsReadBackVerifier(), _binder, _unboundRoles, _lease, new OperationPermissionsSwitchStore(designer, publisher),
 			_console, _logger);
 
@@ -599,25 +930,103 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		StoreReceived(value: false, publishWhenStored: true);
 	}
 
-	[Test]
+	[TestCase(true, true, "The object runs with operation permissions ON now, so it is restricted by its rows.")]
+	[TestCase(true, false, "The object still runs with operation permissions OFF now, so it is open to all internal users.")]
+	[TestCase(false, false, "The object runs with operation permissions OFF now, so it is open to all internal users.")]
+	[TestCase(false, true, "The object still runs with operation permissions ON now, so it is restricted by its rows.")]
 	[Category("Unit")]
-	[Description("Round 3 M2: a refused schema save fails the call, says the switch was NOT stored and nothing was published, warns that the running application may already treat the object as restricted, and binds nothing.")]
-	public void Execute_ShouldSayNotStoredAndRuntimeMayHoldIt_WhenTheSchemaSaveIsRefused() {
+	[Description("A refused schema save fails the call and binds nothing. The error says the package layer was not written, the rows were saved, what the object runs with now as read after the save, and that nobody knows whether a reload keeps it.")]
+	public void Execute_ShouldSayWhatTheObjectRunsWith_WhenTheSchemaSaveIsRefused(bool enable, bool running, string now) {
 		// Arrange
-		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		ObjectIs(Info(!enable, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(!enable, false, false), ObjectRightsBinderStub.Running(running, false, false));
+		StoreAnswers(OperationPermissionsSwitchStatus.NotStored, "SaveSchema answered success: false");
+		string requested = enable ? "ON" : "OFF";
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(enable));
+
+		// Assert
+		exitCode.Should().Be(1, because: "a switch that is not in the package layer is not stored");
+		_errors.Should().ContainSingle(because: "the failure is one message").Which.Should()
+			.Contain($"switch was NOT stored {requested} in the object's schema layer in package 'UsrApp': "
+				+ "SaveSchema answered success: false. Nothing was published and the rows are not bound.",
+				because: "the reader learns what did not happen and why")
+			.And.Contain($"The rows were saved, and with them the request to turn operation permissions {requested}. {now} "
+				+ "Whether that lasts after the application reloads is not known.",
+				because: "access follows the switch the object runs with, and what a reload does depends on the version")
+			.And.NotContain("undoes", because: "a reload does not restore the old value on every version");
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Category("Unit")]
+	[Description("When the schema save is refused and the object's running switch cannot be read either, the error says so, names both possible states and the read that tells.")]
+	public void Execute_ShouldSayTheRunningSwitchIsUnread_WhenTheSchemaSaveIsRefusedAndTheReadFails(bool enable) {
+		// Arrange
+		ObjectIs(Info(!enable, Row(AllEmployees, 0, "RCED")));
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(_ => ObjectRightsBinderStub.Running(!enable, false, false),
+			_ => ObjectRightsBinderStub.Running(!enable, false, false),
+			_ => throw new System.Net.WebException("The connection was closed"));
 		StoreAnswers(OperationPermissionsSwitchStatus.NotStored, "SaveSchema answered success: false");
 
 		// Act
-		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+		int exitCode = _command.Execute(SwitchOptions(enable));
 
 		// Assert
-		exitCode.Should().Be(1, because: "an object whose switch is not stored is not restricted");
-		ErrorContains("switch was NOT stored ON", because: "the failure names what did not happen");
-		ErrorContains("SaveSchema answered success: false", because: "the designer's refusal reaches the caller");
-		ErrorContains("Nothing was published", because: "the caller learns the publish did not run");
-		ErrorContains("may already treat the object as restricted by its rows. Its next reload undoes that: the layer still holds OFF.",
-			because: "SaveAdministratedObject already changed the running application's copy, and the layer still holds the old value");
-		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+		exitCode.Should().Be(1, because: "the switch is not stored");
+		ErrorContains("clio could not read whether the object runs with them ON or OFF now (The connection was closed): it "
+			+ "may be restricted by its rows or open to all internal users. Read it with get-entity-schema-properties "
+			+ "without package-name.", because: "an unread state is not guessed, and the open one is named");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("When the row save used up the time the schema save and the publish need, the refusal says the rows were saved and what the object runs with now.")]
+	public void Execute_ShouldSayWhatTheObjectRunsWith_WhenNoTimeIsLeftForTheSchemaSave() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(true, false, false), ObjectRightsBinderStub.Running(false, false, false));
+		TimeSpan requestTimeout = TimeSpan.FromMilliseconds(100);
+		TimeSpan storeNeeds = requestTimeout * (OperationPermissionsSwitchStore.DesignerRequests + 1)
+			+ OperationPermissionsSwitchStore.PublishCost;
+		_writer.Save(default, default, default, default).ReturnsForAnyArgs(call => {
+			RequestDeadline deadline = ((CreatioRequestOptions)call[3]).Deadline;
+			System.Threading.SpinWait.SpinUntil(() => deadline.Remaining < storeNeeds);
+			return ObjectRightsSaveResult.Saved;
+		});
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on: false, o => {
+			o.TimeOut = (int)requestTimeout.TotalMilliseconds;
+			o.CallBudget = storeNeeds + requestTimeout + TimeSpan.FromSeconds(2);
+		}));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the switch was not stored");
+		ErrorContains("The schema save of the switch was not sent — the switch was not stored. The rows were saved, and with "
+			+ "them the request to turn operation permissions OFF. The object runs with operation permissions OFF now, so it "
+			+ "is open to all internal users. Whether that lasts after the application reloads is not known. The rows are "
+			+ "not bound. Re-run the call.", because: "the reader must see that the object is open");
+		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A call whose switch is stored reads the running switches three times, for the plan, right before the save and after it: the read for the failure text is not made.")]
+	public void Execute_ShouldReadTheRunningSwitchesThreeTimes_WhenTheSwitchIsStored() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on: false));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the switch was stored and read back");
+		ReceivedCallLog.CallsTo(_runtimeReader, nameof(IRuntimeEntitySchemaReader.GetByName)).Should().HaveCount(3,
+			because: "a request nobody needs costs the call's time");
 	}
 
 	[Test]
@@ -649,6 +1058,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	public void Execute_ShouldSayOutcomeUnknown_WhenTheSchemaSaveTimesOut() {
 		// Arrange
 		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		RunsWith(ObjectRightsBinderStub.Running(false, false, false), ObjectRightsBinderStub.Running(true, false, false));
 		StoreAnswers(OperationPermissionsSwitchStatus.OutcomeUnknown, "The operation has timed out.");
 
 		// Act
@@ -659,6 +1069,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ErrorContains("got no usable answer", because: "the failure says no answer came");
 		ErrorContains("may or may not be stored", because: "the caller must not assume either way");
 		ErrorContains("get-entity-schema-properties package-name='UsrApp'", because: "the read that tells is named");
+		ErrorContains("The object runs with operation permissions ON now, so it is restricted by its rows. Whether that lasts "
+			+ "after the application reloads is not known.", because: "the state now is read, and what a reload does is not known");
 	}
 
 	[Test]
@@ -695,6 +1107,44 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		exitCode.Should().Be(1, because: "a switch the rights service does not read is not in effect");
 		ErrorContains("get-object-rights reads operation permissions OFF", because: "the read-back decides");
 		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("When the unchanged-rows path publishes and get-object-rights reads the switch as asked, the call still fails when the object runs with the other value after the publish.")]
+	public void Execute_ShouldFail_WhenUnchangedRowsPathPublishesButTheObjectRunsOff() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(ObjectRightsBinderStub.Running(true, false, false),
+			ObjectRightsBinderStub.Running(false, false, false));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows decide nothing while the object runs with the switch OFF");
+		ErrorContains("but the object runs with operation permissions OFF", because: "the read-back decides");
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("When the unchanged-rows path publishes and the running switch cannot be read afterwards, the call keeps its result and warns that the check did not run.")]
+	public void Execute_ShouldWarn_WhenUnchangedRowsPathPublishesAndTheRunningSwitchIsNotRead() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		_runtimeReader.GetByName("UsrFoo", Arg.Any<int>()).Returns(_ => ObjectRightsBinderStub.Running(true, false, false),
+			_ => throw new System.Net.WebException("The connection was closed"));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(0, because: "get-object-rights reads the switch as asked");
+		_warnings.Should().ContainSingle(m => m.Contains("after the publish was not checked: The connection was closed"),
+			because: "a check that did not run is said, not taken for a pass");
 	}
 
 	[Test]
@@ -1141,7 +1591,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	public void Execute_ShouldFail_WhenSaveFails() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(new ObjectRightsSaveResult("no rights to save"));
 
 		// Act
@@ -1158,9 +1608,9 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	public void Execute_ShouldSucceed_WhenSaveReportsAnErrorButTheReadBackMatchesThePlan() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(call => {
-				_saved = (ObjectRightsState)call[1];
+				_saved = (ObjectRightsState)call[2];
 				return new ObjectRightsSaveResult("the request timed out", OutcomeUnknown: true);
 			});
 
@@ -1180,7 +1630,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")),
 			new ObjectRightsInfo(true, "UsrFoo", null, false, Array.Empty<RoleOperationRights>(), ReadError: "timeout"));
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(new ObjectRightsSaveResult("the request timed out", OutcomeUnknown: true));
 
 		// Act
@@ -1199,7 +1649,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectRightsInfo before = Info(true, Row(AllEmployees, 0, "RCED"));
 		ObjectIs(before, readBack: before);
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(new ObjectRightsSaveResult("A task was canceled.", OutcomeUnknown: true));
 
 		// Act
@@ -1219,7 +1669,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectRightsInfo before = Info(true, Row(AllEmployees, 0, "RCED"));
 		ObjectIs(before, readBack: before);
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(new ObjectRightsSaveResult("no rights to save"));
 
 		// Act
@@ -1301,7 +1751,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	public void Execute_ShouldReadBackWithOneAttempt_WhenTheSaveFailed() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(new ObjectRightsSaveResult("A task was canceled.", OutcomeUnknown: true));
 
 		// Act
@@ -1407,7 +1857,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		RoleOperationRights someone = new(Guid.NewGuid(), "Someone", 2, true, false, false, false);
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")),
 			readBack: Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R"), someone));
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(new ObjectRightsSaveResult("the request timed out", OutcomeUnknown: true));
 
 		// Act
@@ -1919,13 +2369,18 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	private void RolesAreUnbound(params UnboundRole[] roles) =>
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult(roles));
 
+	// The check before the write finds every role carried; the one after the failed binding does not: a role whose
+	// binding was removed in between, or a cause the check cannot see.
+	private void RolesAreUnboundOnlyAtTheBinding(UnboundRolesResult atTheBinding) =>
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([]), atTheBinding);
+
 	[Test]
 	[Description("A binding refused because a functional role is in no package names that role and how to bind it — every column it needs — and only then the repeat; the report says the site changed and the package part failed.")]
 	public void Execute_ShouldNameTheRoleToBindFirst_WhenAFunctionalRoleIsInNoPackage() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
-		RolesAreUnbound(Unbound(6));
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([Unbound(6)]));
 		SetObjectRightsOptions options = Options("read");
 
 		// Act
@@ -1956,7 +2411,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
-		RolesAreUnbound(Unbound(type));
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([Unbound(type)]));
 
 		// Act
 		_command.Execute(Options("read"));
@@ -1990,7 +2445,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
-		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([], "The request timed out."));
 
 		SetObjectRightsOptions options = Options("read");
 
@@ -2010,8 +2465,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	public void Execute_ShouldNameTheSwitchCall_WhenTheBindingOfARemovalFails(bool switchOn, string expected) {
 		// Arrange
 		ObjectIs(Info(switchOn, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
-		_writer.SaveRowLayout(default, default, default).ReturnsForAnyArgs(call => {
-			_saved = (ObjectRightsState)call[1];
+		_writer.SaveRowLayout(default, default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[2];
 			return ObjectRightsSaveResult.Saved;
 		});
 		BindingFails();
@@ -2032,8 +2487,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ObjectIs(Info(switchOn, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
 		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
 			"Custom", Guid.NewGuid(), ObjectRightsPackageBinder.BindingNameOf("UsrFoo"), ["CrtBase"]));
-		_writer.SaveRowLayout(default, default, default).ReturnsForAnyArgs(call => {
-			_saved = (ObjectRightsState)call[1];
+		_writer.SaveRowLayout(default, default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[2];
 			return ObjectRightsSaveResult.Saved;
 		});
 		BindingFails();
@@ -2054,8 +2509,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
 		Guid division = Guid.NewGuid();
-		RolesAreUnbound(new UnboundRole(division, "Sales division", 1, AllEmployees, 0, true, ParentOnly: true),
-			Unbound(6) with { ParentId = division });
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([new UnboundRole(division, "Sales division", 1, AllEmployees, 0, true, ParentOnly: true),
+			Unbound(6) with { ParentId = division }]));
 
 		// Act
 		_command.Execute(Options("read"));
@@ -2154,8 +2609,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		exitCode.Should().Be(0, because: "a preview only shows");
-		_warnings.Should().ContainSingle(m => m.Contains("the binding would FAIL") && m.Contains("'HR advisers'")
-			&& m.Contains("create-data-binding-db"), because: "the blocker is known before the first write");
+		_warnings.Should().ContainSingle(m => m.Contains("would be refused before any write") && m.Contains("'HR advisers'")
+			&& m.Contains("create-data-binding-db"), because: "the real call refuses a functional role it adds");
 		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Single()[0]).Should()
 			.Contain(Grantee, because: "the roles of the planned rows are checked, the new one included");
 		options.Report.UnboundRoles.Should().HaveCount(1, because: "the caller gets the blocker as data");
@@ -2217,7 +2672,9 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		exitCode.Should().Be(0, because: "a preview only shows");
 		options.Report.UnboundRoles.Should().BeNull(because: "an empty list would say that none is missing");
 		_warnings.Should().ContainSingle(m => m.Contains("could not be read (The request timed out.)"),
-			because: "an unread check is not a passed one");
+			because: "an unread check is not a passed one")
+			.Which.Should().Contain("may refuse the call before any write",
+				because: "the real call's own check can go unanswered too, and then the call goes on");
 	}
 
 	[Test]
@@ -2239,8 +2696,183 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		change.Report.UnboundRoles.Should().NotBeNull(because: "a saved binding is the proof").And.BeEmpty();
 		repeat.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "the row was already in place");
 		repeat.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.Bound, because: "the repeat binds");
+		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().HaveCount(1,
+			because: "only the call that adds the grantee's row checks it, and a written binding needs no second check");
+	}
+
+	[Test]
+	[Description("A grant to a role that no package carries is refused before the first write: the rights are not saved, nothing is bound, the error names the role and how to bind it, and the report says that nothing changed.")]
+	public void Execute_ShouldRefuseBeforeWriting_WhenAGranteeIsInNoPackage() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RolesAreUnbound(Unbound(6));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows could not be bound");
+		string error = _errors.Should().ContainSingle(because: "one refusal is reported once").Which;
+		error.Should().Contain($"'HR advisers' ({Grantee}, functional role, type 6)", because: "the role is named")
+			.And.Contain("create-data-binding-db with package-name=UsrApp, schema-name=SysAdminUnit",
+				because: "the next step is to bind the role")
+			.And.Contain("Then make this call.", because: "the call goes through once the role is bound")
+			.And.EndWith("Nothing was changed.", because: "the call stops before its first write");
+		error.Should().NotContain("Run the same call again", because: "a repeat does not bind the role");
+		NothingSaved();
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+		_console.DidNotReceiveWithAnyArgs().Prompt(default);
+		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "nothing was written");
+		options.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.NotAttempted,
+			because: "the call ended before the package part");
+		options.Report.UnboundRoles.Should().Equal(new[] { Unbound(6) }, because: "the caller gets the cause as data");
+	}
+
+	[TestCase(0, "Do not rely on a package for the role(s) 'HR advisers'")]
+	[TestCase(4, "Never bind the user(s) 'HR advisers'")]
+	[Description("A grant to an organizational role or a user that no package carries is refused before the write too: the call refuses rather than half-applies, and the advice sends the grant to a functional role.")]
+	public void Execute_ShouldRefuseBeforeWriting_WhenTheUnboundGranteeIsNoFunctionalRole(int type, string expected) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RolesAreUnbound(Unbound(type));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows could not be bound");
+		string error = _errors.Should().ContainSingle(because: "one refusal is reported once").Which;
+		error.Should().Contain(expected, because: "the next step depends on what the unit is")
+			.And.Contain("instead to a functional role under All employees, All external users or another such functional role",
+				because: "the grant goes to a functional role that travels")
+			.And.EndWith("Nothing was changed.", because: "the call stops before its first write");
+		error.Should().NotContain("create-data-binding-db", because: "this unit is not bound");
+		NothingSaved();
+		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "nothing was written");
+	}
+
+	[TestCase(0)]
+	[TestCase(4)]
+	[Description("The preview of a grant to an organizational role or a user in no package predicts the refusal, as the real call does.")]
+	public void Execute_ShouldPredictTheRefusal_WhenPreviewingAGrantToANonFunctionalRole(int type) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RolesAreUnbound(Unbound(type));
+
+		// Act
+		_command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
+
+		// Assert
+		_warnings.Should().ContainSingle(m => m.Contains("would be refused before any write"),
+			because: "the real call refuses a role it adds that no package carries");
+	}
+
+	[Test]
+	[Description("The preview of a call that adds no row predicts a failed binding for a stored row in no package, not a refusal.")]
+	public void Execute_ShouldPredictAFailedBinding_WhenPreviewingAStoredRowInNoPackage() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+		RolesAreUnbound(Unbound(6));
+
+		// Act
+		_command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
+
+		// Assert
+		_warnings.Should().ContainSingle(m => m.Contains("the binding would FAIL"),
+			because: "the stored row is left to the binding, which fails");
+	}
+
+	[Test]
+	[Description("Before the write only the roles the call adds are checked: a role the object already has a row for is left to the binding.")]
+	public void Execute_ShouldCheckOnlyTheRolesTheCallAdds_BeforeWriting() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		_command.Execute(Options("read"));
+
+		// Assert
+		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).First()[0]).Should()
+			.Equal([Grantee], because: "All employees already has its row, and the new row is the grantee's");
+	}
+
+	[Test]
+	[Description("Of two rows whose roles no package carries, either can be removed: a removal adds no role, so it is not checked before the write and another unbound row cannot block it.")]
+	public void Execute_ShouldRemoveARow_WhenAnotherRowIsInNoPackageToo() {
+		// Arrange
+		Guid other = Guid.NewGuid();
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R"), Row(other, 2, "R")));
+		_writer.SaveRowLayout(default, default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[2];
+			return ObjectRightsSaveResult.Saved;
+		});
+		RolesAreUnbound(Unbound(6), new UnboundRole(other, "Records", 6, AllEmployees, 0, true));
+
+		// Act
+		int exitCode = _command.Execute(Options(null, o => { o.RemoveRow = true; }));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the row was removed and the binding stub accepts the rest");
+		_writer.ReceivedWithAnyArgs(1).SaveRowLayout(default, default, default, default);
+		_errors.Should().BeEmpty(because: "the removal is the way out, so it is not refused");
+	}
+
+	[Test]
+	[Description("A confirmed call that changes no row adds no role, so it is not checked before it binds the rows.")]
+	public void Execute_ShouldNotCheckBeforeTheBindingRepair() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+		RolesAreUnbound(Unbound(6));
+
+		// Act
+		int exitCode = _command.Execute(Options("read"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the binding stub accepts the rows");
+		_binder.ReceivedWithAnyArgs(1).Bind(default, default, default);
 		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(
-			because: "the check runs only for a preview and for a failed binding");
+			because: "the repair adds no role, and a written binding needs no check");
+	}
+
+	[Test]
+	[Description("A role check that cannot be read does not block the grant: the rights are saved, and a warning says the check was not made.")]
+	public void Execute_ShouldSaveWithAWarning_WhenTheRoleCheckCannotBeRead() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the role may well be in a package, and the binding then proves it");
+		_warnings.Should().ContainSingle(m => m.Contains("could not be read (The request timed out.)"),
+			because: "an unread check is not a passed one");
+		_saved.Should().NotBeNull(because: "the grant is saved");
+	}
+
+	[Test]
+	[Description("When a binding made by hand holds the rows, no binding is written, so the roles are not checked before the write.")]
+	public void Execute_ShouldNotCheckTheRolesBeforeWriting_WhenAnotherBindingHoldsTheRows() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"UsrApp", Guid.NewGuid(), "SysEntitySchemaOperationRight_UsrFoo", ["UsrApp"],
+			Existing: new ExistingObjectRightsBinding("Manual", "Custom")));
+		_binder.Bind(default, default, default).ReturnsForAnyArgs(
+			new ObjectRightsBindingResult(ObjectRightsBindingStatus.LeftToExisting));
+		RolesAreUnbound(Unbound(6));
+
+		// Act
+		int exitCode = _command.Execute(Options("read"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the rows are saved and the hand-made binding is reported");
+		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(
+			because: "no binding is written, so no role can block it");
 	}
 
 	[Test]

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -413,4 +414,143 @@ public sealed class ModifyBusinessProcessServiceTests {
 			because: "the parser failure is kept for a developer who does want it, just not as the message");
 	}
 
+
+	[Test]
+	[Description("confirmSignalThrow and confirmRunningInstances are posted only when the caller confirmed each, and never as false: a package that predates the gates refuses an undeclared key, and an absent member is false to the server.")]
+	public void ModifyProcess_ShouldPostEachConsent_OnlyWhenConfirmed() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		System.Collections.Generic.List<string> posted = [];
+		client.ExecutePostRequest(ModifyUrl, Arg.Do<string>(posted.Add)).Returns(
+			"{\"ModifyProcessResult\":{\"success\":true,\"schemaName\":\"UsrProc\",\"appliedOperations\":1}}");
+		ModifyBusinessProcessService service = CreateService(client);
+
+		// Act
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations,
+			ConfirmSignalThrow: true));
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations,
+			ConfirmRunningInstances: true));
+
+		// Assert
+		JsonObject plain = Wrapped(posted[0])!.AsObject();
+		plain.ContainsKey("confirmSignalThrow").Should().BeFalse(because: "an unconfirmed edit sends no signal consent");
+		plain.ContainsKey("confirmRunningInstances").Should().BeFalse(
+			because: "an unconfirmed edit sends no running-instances consent");
+		Wrapped(posted[1])!["confirmSignalThrow"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes to the throw is posted");
+		Wrapped(posted[1])!.AsObject().ContainsKey("confirmRunningInstances").Should().BeFalse(
+			because: "one consent does not carry the other");
+		Wrapped(posted[2])!["confirmRunningInstances"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes to stranding the runs is posted");
+		Wrapped(posted[2])!.AsObject().ContainsKey("confirmSignalThrow").Should().BeFalse(
+			because: "one consent does not carry the other");
+	}
+
+	[Test]
+	[Description("An edit refused for the user's consent reports the server's sentence with its errorCode, so a caller can tell a question for the user from a fault to fix.")]
+	public void ModifyProcess_ShouldReportTheErrorCode_WhenTheServerRefusesForConsent() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(ModifyUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessResult\":{\"success\":false,\"errorCode\":\"running-instances-confirmation-required\","
+			+ "\"errorMessage\":\"This write removes the wait 'W' (1 run(s) stopped at it) while 2 run(s) of this process version are still running. Nothing was saved. Tell the user how many runs would be stranded (or that they could not be counted), and that a stranded run stays Running until someone cancels it. Send the same request again with confirm-running-instances=true only after the user said yes; or take the edit as a new version, which leaves the running instances on this one.\"}}");
+		ModifyBusinessProcessService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().StartWith("This write removes the wait 'W'",
+				because: "the server's own sentence leads the message")
+			.And.Contain("(errorCode: running-instances-confirmation-required)",
+				because: "the code names the refusal as a question for the user");
+	}
+
+	[TestCase("running-instances-confirmation-required", null, true, true,
+		TestName = "ModifyProcess_ShouldProveNothingApplied_WhenTheServerAsksAboutRunningInstancesBeforeTheSave")]
+	[TestCase("signal-throw-confirmation-required", null, true, true,
+		TestName = "ModifyProcess_ShouldProveNothingApplied_WhenTheServerAsksForTheThrowBeforeTheSave")]
+	[TestCase("running-instances-confirmation-required", null, false, false,
+		TestName = "ModifyProcess_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
+	[TestCase("running-instances-confirmation-required", "5c58c4c4-134b-4744-9c67-96d9c69c9d55", true, false,
+		TestName = "ModifyProcess_ShouldNotProve_WhenTheRefusalNamesASavedSchema")]
+	[Description("An edit refused for the user's yes, asked before the save, records the site's answer as applying nothing")]
+	public void ModifyProcess_ShouldProveNothingApplied_OnlyForAQuestionAskedBeforeTheSave(string errorCode,
+		string schemaUId, bool declared, bool proves) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200, "{\"ModifyProcessResult\":{\"success\":false"
+				+ $",\"errorCode\":\"{errorCode}\""
+				+ (schemaUId is null ? "" : $",\"schemaUId\":\"{schemaUId}\"")
+				+ ",\"errorMessage\":\"This edit removes the wait 'W'. Nothing was saved.\"}}"));
+		ModifyBusinessProcessService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: declared);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("This edit removes the wait 'W'*",
+			because: "the server's sentence is the failure either way");
+		capture.LastProvesNothingApplied.Should().Be(proves,
+			because: "only a pre-save question answered to the one write proves the edit wrote nothing");
+		(capture.Last is not null).Should().Be(schemaUId is null,
+			because: "a pre-save refusal is recorded even when it proves nothing, and one naming a saved schema is not");
+		if (proves) {
+			capture.LastDiagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
+				because: "the next step is the user's answer, not a fix of the request");
+		}
+	}
+
+	[Test]
+	[Description("An edit refused without a pre-save code records no site answer, so the result says nothing it cannot prove")]
+	public void ModifyProcess_ShouldRecordNothing_WhenTheRefusalIsNotAPreSaveQuestion() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Element 'X' not found.\"}}"));
+		ModifyBusinessProcessService service = CreateService(client);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("Element 'X' not found.*",
+			because: "the server's sentence is the failure");
+		capture.Last.Should().BeNull(because: "only a refusal asked before the save is recorded on this path");
+	}
+
+	[Test]
+	[Description("APD-21134: an edit the platform refused for a name its formula engine does not know (TimeZoneInfo in a rehearsal) carries the remedy after the platform's own sentence.")]
+	public void ModifyProcess_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(ModifyUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":"
+			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.TimeZoneRefusal) + ",\"failedOperationIndex\":1}}");
+		ModifyBusinessProcessService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(ProcessFormulaRefusalTests.TimeZoneRefusal,
+			because: "the platform's verdict leads");
+		message.Should().Contain("script task",
+			because: "no formula can convert time zones, so the caller is told where the conversion can live");
+		message.Should().EndWith(ProcessFormulaRefusal.UsableNamesSentence,
+			because: "the remedy comes last");
+		message.IndexOf("The operation at index 1 is the one that refused.", StringComparison.Ordinal).Should()
+			.BeInRange(ProcessFormulaRefusalTests.TimeZoneRefusal.Length,
+				message.IndexOf("script task", StringComparison.Ordinal),
+				because: "the operation index stays next to the platform's verdict, before the longer remedy");
+	}
 }

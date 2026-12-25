@@ -13,7 +13,7 @@ namespace Clio.Command;
 [Verb("export-schema", Aliases = ["schema-export"],
 	HelpText = "Export a single schema from a Creatio environment into a reviewable bundle folder")]
 [RequiresPackage("cliogate", "2.0.0.46",
-	Hint = "Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) to install/update cliogate.")]
+	Hint = ClioGateInstallHint.Text)]
 public class ExportSchemaOptions : EnvironmentOptions {
 
 	/// <summary>Gets or sets the name of the schema to export.</summary>

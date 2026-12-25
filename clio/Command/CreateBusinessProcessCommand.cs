@@ -336,9 +336,44 @@ namespace Clio.Command;
 // Raised to 1.6.6.278 by ENG-92722 for the timer read-back: a timer with no wait of its own (a stored zero that a
 // script assigns) reads back as an empty timerWait block, which create, addElement and setElement accept; an older
 // server reads it back as a zero wait and then refuses that wait when it is sent back.
+// Raised to 1.6.6.279 by ENG-92722 for the write confirmations: a write that adds or renames a signalThrow, and an
+// in-place edit that removes a wait while runs of the version are parked, are refused until the request carries the
+// user's yes (confirmSignalThrow / confirmRunningInstances, with errorCode on the refusal). An older server has
+// neither member - it saves both writes without asking and refuses the confirmation itself as an undeclared key.
+// Raised to 1.6.6.280 by ENG-92722 for the confirmation texts: a wait removal whose running instances cannot be
+// counted is refused too, a write missing both confirmations asks both questions in one refusal, and every refusal
+// tells an agent whose clio lacks the argument to update clio. An older server saves a wait removal it could not
+// count and asks the two questions one call at a time.
+// Raised to 1.6.6.281 by ENG-92722 for the reworded refusals: the throw question says the signal reaches the whole
+// environment, the combined refusal says what each decline leads to, and a removal on a schema with no SysSchema.Id
+// is refused as uncounted. 1.6.6.280 saves that removal without asking.
+// Raised to 1.6.6.282 by ENG-92722 for the narrowed near matches of the unknown-type refusal: a customSignalStart or
+// startCustomSignal token gets no "did you mean signalstart", and a token naming an unbuildable kind is offered only
+// candidates of the same kind; the refusal texts are those of 1.6.6.281.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.278",
+// Raised to 1.6.6.283 by ENG-92722 for the final review of the confirmation gates: the signal-throw gate
+// and the running-instances reader are required by every write handler, several throws are asked about
+// in one question with one grouped waiting count, a declined throw is dropped rather than renamed, the
+// running-instances refusal names the runs it would strand, and the timer-unit hint names what
+// 'expression' holds.
+// Raised to 1.6.6.284 by ENG-92722 for the uncounted-runs wording: the running-instances refusal also says
+// when the runs could not be counted, and on MSSQL written signal names that differ only in letter case all
+// read the waiting count of the one group the database folds them into.
+// Raised to 1.6.6.287 by ENG-92722 for the retest fixes: the throw question also counts the enabled processes
+// that start on the signal and words a rename as a rename, the running-instances refusal reminds that a stranded
+// run stays Running until someone cancels it, the terminate notice names captions and covers a throw inside its
+// own inner parallel join, and a custom-signal start is refused as not buildable.
+// Raised to 1.6.6.288 by ENG-92722 for the custom-signal narrowing: only a signal start whose 'signal' block names no
+// record is refused as a custom-signal start; a wait, a throw or a record start that carries a signal name gets the
+// ordinary key refusal, a wait or throw pointed at its own block. ProcessBlockKeyCheck gives the same answers.
+// Raised to 1.6.6.289 by ENG-92722 for the start-count lower bound: when a run check fails for another reason than a
+// missing version, the throw question says "at least N" processes start on the signal, or leaves the start count out
+// when N is 0, instead of a count that read short; setSignal alone looks its target up by name.
+// Raised to 1.6.6.290 by ENG-92722 for the full review round: the throw question also gives that lower bound when a
+// name has more versions than the check reads or a missing version could not be confirmed, and a 'signal' block on
+// any operation but setSignal and addElement is told that only setSignal reads it.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>
@@ -352,6 +387,13 @@ public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// package floor - and stops there: nothing is written.
 	/// </summary>
 	public bool ResolveOnly { get; set; }
+
+	/// <summary>
+	/// Says the user agreed to the signals this write throws. Without it the server refuses a write that adds a
+	/// signalThrow or renames one, because a throw reaches every run and signal start on the environment that waits
+	/// for that name; nothing is saved and the answer carries <c>errorCode</c> signal-throw-confirmation-required.
+	/// </summary>
+	public bool ConfirmSignalThrow { get; set; }
 }
 
 /// <summary>
@@ -445,6 +487,7 @@ public sealed class CreateBusinessProcessService(
 
 	public CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request) {
 		JsonObject descriptor = PrepareDescriptor(environmentName, request, out EnvironmentSettings environmentSettings);
+		ProcessWriteConsent.Apply(descriptor, ProcessWriteConsent.SignalThrowMember, request.ConfirmSignalThrow);
 		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildProcess, environmentSettings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the descriptor is wrapped under a "request" property.
@@ -462,11 +505,40 @@ public sealed class CreateBusinessProcessService(
 		try {
 			return ReadBuildProcessAnswer(answer.Body);
 		}
-		catch (InvalidOperationException) {
+		catch (InvalidOperationException exception) {
 			// Every refusal below is this answer failing the call, so it is what the tool reports as the site's.
-			SiteResponseCapture.RecordRefusal(answer);
+			if (exception is BuildProcessRefusedException { SaysNothingWasLeft: true } refused) {
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, BuildProcessAttempts,
+					refused.AsksForConfirmation
+						? DataWriteDiagnostic.ConfirmationRequiredAdvice
+						: DataWriteDiagnostic.ApplicationLeftNothingAdvice);
+			} else {
+				SiteResponseCapture.RecordRefusal(answer);
+			}
 			throw;
 		}
+	}
+
+	/// <summary>
+	/// Whether a failed BuildProcess answer proves that the call left nothing on the site: a confirmation gate
+	/// refused before any save, or the builder's <c>outcome</c> says that no save was attempted or that the database
+	/// holds no row of the process after the save failed. The message never decides, and neither does an answer
+	/// without an outcome or with one clio does not know. An answer that names a schema came after a save, so it
+	/// never counts.
+	/// </summary>
+	private static bool LeftNothing(BuildProcessResultDto result, bool asksForConfirmation) =>
+		asksForConfirmation
+		|| (string.IsNullOrWhiteSpace(result.SchemaUId)
+			&& result.Outcome is DynamicCaseOutcomes.Refused or DynamicCaseOutcomes.FailedRolledBack);
+
+	/// <summary>
+	/// A BuildProcess answer that refused the build, with whether it says the call left nothing and whether the
+	/// refusal is a question for the user.
+	/// </summary>
+	private sealed class BuildProcessRefusedException(string message, bool leftNothing, bool asksForConfirmation)
+		: InvalidOperationException(message) {
+		public bool SaysNothingWasLeft { get; } = leftNothing;
+		public bool AsksForConfirmation { get; } = asksForConfirmation;
 	}
 
 	// BuildProcess is sent once and never retried: a retry after a timeout could create the process twice.
@@ -512,7 +584,13 @@ public sealed class CreateBusinessProcessService(
 			string warnings = !string.IsNullOrWhiteSpace(result.SchemaUId) && result.Warnings is { Count: > 0 }
 				? " " + string.Join(" ", result.Warnings)
 				: string.Empty;
-			throw new InvalidOperationException((result.ErrorMessage ?? "BuildProcess failed.") + warnings);
+			bool asksForConfirmation = ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId);
+			throw new BuildProcessRefusedException(
+				ProcessFormulaRefusal.WithRemedy(
+					ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode))
+				+ warnings,
+				LeftNothing(result, asksForConfirmation),
+				asksForConfirmation);
 		}
 
 		return new CreateBusinessProcessResult(result.SchemaName, result.SchemaUId, result.Warnings);
@@ -551,6 +629,17 @@ public sealed class CreateBusinessProcessService(
 		[JsonPropertyName("errorMessage")]
 		public string? ErrorMessage { get; set; }
 
+		// Declared because an undeclared member is dropped without a trace, and this is the one field that says a
+		// refusal is a question for the user rather than a fault: signal-throw-confirmation-required. Absent on a
+		// CrtProcessBuilder before the confirmation gate, and on every answer that is not such a refusal.
+		[JsonPropertyName("errorCode")]
+		public string? ErrorCode { get; set; }
+
+		// What the call left on the site, in the words of DynamicCaseOutcomes. After a failed save the builder reads
+		// it from the database.
+		[JsonPropertyName("outcome")]
+		public string? Outcome { get; set; }
+
 		[JsonPropertyName("warnings")]
 		public List<string>? Warnings { get; set; }
 	}
@@ -581,10 +670,20 @@ public class CreateBusinessProcessCommand(
 			if (options.ResolveOnly) {
 				CreateBusinessProcessResolution resolution = createBusinessProcessService.ResolveProcess(
 					options.Environment,
-					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName));
-				logger.WriteInfo($"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
-					+ "passed every check the build runs before sending; BuildProcess was not called and nothing was "
-					+ "written.");
+					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName,
+						options.ConfirmSignalThrow));
+				// Resolve-only never reaches the package, so it cannot ask the package's own questions. A throw the
+				// user has not confirmed is the one it can foresee: the write is then refused for the user's yes,
+				// and "passed every check" beside that would read as a green light.
+				logger.WriteInfo(!options.ConfirmSignalThrow && ProcessWriteConsent.AddsSignalThrow(options.DescriptorJson)
+					? $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') passed the checks "
+						+ "clio runs before sending, but it adds a signal throw: the write will ask for the user's "
+						+ "confirmation (errorCode signal-throw-confirmation-required) and saves nothing until it is sent "
+						+ "again with confirm-signal-throw=true after the user said yes. BuildProcess was not called and "
+						+ "nothing was written."
+					: $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
+						+ "passed every check the build runs before sending; BuildProcess was not called and nothing "
+						+ "was written.");
 				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
 					logger.WriteWarning(warning);
 				}
@@ -593,7 +692,8 @@ public class CreateBusinessProcessCommand(
 
 			CreateBusinessProcessResult result = createBusinessProcessService.BuildProcess(
 				options.Environment,
-				new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName));
+				new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName,
+					options.ConfirmSignalThrow));
 			logger.WriteInfo($"Process '{result.SchemaName}' created (UId: {result.SchemaUId}).");
 			// Written as WARNINGS on a SUCCESSFUL build, the same way the modify path reports its own: these are
 			// outcomes that applied and are not what a caller would assume, so dropping them would leave the caller
@@ -744,7 +844,8 @@ public class CreateBusinessProcessCommand(
 /// </summary>
 /// <param name="DescriptorJson">The JSON descriptor content (BuildProcessRequest shape).</param>
 /// <param name="PackageNameOverride">Optional package name that overrides the descriptor's <c>packageName</c>.</param>
-public sealed record CreateBusinessProcessRequest(string DescriptorJson, string? PackageNameOverride = null);
+public sealed record CreateBusinessProcessRequest(string DescriptorJson, string? PackageNameOverride = null,
+	bool ConfirmSignalThrow = false);
 
 /// <summary>
 /// Structured result of a business-process build.

@@ -46,50 +46,55 @@ public interface IObjectRightsReader {
 /// </summary>
 public interface IObjectRightsWriter {
 	/// <summary>
-	/// Writes <paramref name="after"/> onto the object read as <paramref name="snapshot"/>: the switch, and only the rows
-	/// the plan changes or adds. A row the plan leaves as it was read is sent exactly as read, including any field the
-	/// projection cannot represent. A changed row is found by its grantee AND position, so two rows of one role are never
-	/// merged; a planned row with no read row at its grantee and position is added there. No row is ever removed. The
-	/// record, column and entity-operation collections are sent as null so the save leaves them alone.
+	/// Writes <paramref name="switches"/> and <paramref name="after"/> onto the object read as
+	/// <paramref name="snapshot"/>: only the rows the plan changes or adds. A row the plan leaves as it was read is
+	/// sent exactly as read, including any field the projection cannot represent. A changed row is found by its grantee
+	/// AND position, so two rows of one role are never merged; a planned row with no read row at its grantee and
+	/// position is added there. No row is ever removed. The record, column and entity-operation collections are sent as
+	/// null so the save leaves them alone.
 	/// </summary>
 	/// <param name="snapshot">The object as it was read.</param>
-	/// <param name="after">The planned state.</param>
+	/// <param name="switches">The switches to send, in place of those in <paramref name="snapshot"/>.</param>
+	/// <param name="after">The planned state, for its rows.</param>
 	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
 	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> on success, otherwise why the save failed or was not sent, and
 	/// whether no answer came (the save may then still land).</returns>
-	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectRightsState after, CreatioRequestOptions requestOptions);
+	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches, ObjectRightsState after,
+		CreatioRequestOptions requestOptions);
 
 	/// <summary>
 	/// Writes the rows of <paramref name="after"/> as the object's COMPLETE row list, in their planned order: the save
 	/// replaces the stored list, so a row read but not planned is deleted, and a planned row keeps its read node — its id
 	/// and every field the projection cannot represent — with only its position replaced. A planned row is matched to a
 	/// read row by grantee and operations, in read order, so two rows of one role keep their relative order. Operations
-	/// and the switch are never changed. The record, column and entity-operation collections are sent as null.
+	/// are never changed. The record, column and entity-operation collections are sent as null.
 	/// </summary>
 	/// <param name="snapshot">The object as it was read.</param>
+	/// <param name="switches">The switches to send, in place of those in <paramref name="snapshot"/>.</param>
 	/// <param name="after">The planned state: the rows read, reordered or with one left out.</param>
 	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
 	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> on success, otherwise why the save failed or was not sent —
 	/// a planned row with no read row to carry it is not sent at all — and whether no answer came.</returns>
-	ObjectRightsSaveResult SaveRowLayout(ObjectRightsSnapshot snapshot, ObjectRightsState after,
-		CreatioRequestOptions requestOptions);
+	ObjectRightsSaveResult SaveRowLayout(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		ObjectRightsState after, CreatioRequestOptions requestOptions);
 
 	/// <summary>
-	/// Writes the rows of <paramref name="after"/> as the object's COMPLETE row list, in their planned order, with the
-	/// switch: each planned row with a source keeps that read row's node — its id and every field the projection cannot
-	/// represent — with its position and four operation flags replaced; a planned row without a source is added. A read
-	/// row no planned row names is deleted (the save replaces the list). The record, column and entity-operation
-	/// collections are sent as null.
+	/// Writes the rows of <paramref name="after"/> as the object's COMPLETE row list, in their planned order, with
+	/// <paramref name="switches"/>: each planned row with a source keeps that read row's node — its id and every field
+	/// the projection cannot represent — with its position and four operation flags replaced; a planned row without a
+	/// source is added. A read row no planned row names is deleted (the save replaces the list). The record, column and
+	/// entity-operation collections are sent as null.
 	/// </summary>
 	/// <param name="snapshot">The object as it was read.</param>
-	/// <param name="after">The planned state.</param>
+	/// <param name="switches">The switches to send, in place of those in <paramref name="snapshot"/>.</param>
+	/// <param name="after">The planned state, for its rows.</param>
 	/// <param name="sources">Per row of <paramref name="after"/>, in its order, the row read that it rewrites, or
 	/// <see langword="null"/> for a new row (see <see cref="ObjectRightsPlan.RowSources"/>).</param>
 	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
 	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> on success, otherwise why the save failed or was not sent — a
 	/// source that is not one of the rows read is not sent at all — and whether no answer came.</returns>
-	ObjectRightsSaveResult SaveRows(ObjectRightsSnapshot snapshot, ObjectRightsState after,
-		IReadOnlyList<RoleOperationRights> sources, CreatioRequestOptions requestOptions);
+	ObjectRightsSaveResult SaveRows(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		ObjectRightsState after, IReadOnlyList<RoleOperationRights> sources, CreatioRequestOptions requestOptions);
 }
 
 /// <summary>
@@ -99,20 +104,22 @@ public interface IObjectRightsWriter {
 /// </summary>
 public interface IDefaultRecordRightsWriter {
 	/// <summary>
-	/// Writes <paramref name="after"/> onto the object read as <paramref name="snapshot"/>. The platform REPLACES the whole
-	/// rule list on save, so when the planned rules differ from the rules read, the save sends the FULL planned list: a
-	/// rule the plan keeps is sent exactly as read (any field the projection cannot represent included), a changed rule
-	/// is the read rule with its levels and flag replaced, a new rule is added, and a rule the plan drops is left out.
-	/// When the planned rules equal the rules read, the list is sent as null ("leave untouched"). The operation, column
-	/// and entity-operation collections are always sent as null; every other field round-trips as read.
+	/// Writes <paramref name="switches"/> and the rules of <paramref name="after"/> onto the object read as
+	/// <paramref name="snapshot"/>. The platform REPLACES the whole rule list on save, so when the planned rules differ
+	/// from the rules read, the save sends the FULL planned list: a rule the plan keeps is sent exactly as read (any
+	/// field the projection cannot represent included), a changed rule is the read rule with its levels and flag
+	/// replaced, a new rule is added, and a rule the plan drops is left out. When the planned rules equal the rules
+	/// read, the list is sent as null ("leave untouched"). The operation, column and entity-operation collections are
+	/// always sent as null; every other field round-trips as read.
 	/// </summary>
 	/// <param name="snapshot">The object as it was read.</param>
-	/// <param name="after">The planned record state.</param>
+	/// <param name="switches">The switches to send, in place of those in <paramref name="snapshot"/>.</param>
+	/// <param name="after">The planned record state, for its rules.</param>
 	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
 	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> on success, otherwise why the save failed or was not sent, and
 	/// whether no answer came (the save may then still land).</returns>
-	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, DefaultRecordRightsState after,
-		CreatioRequestOptions requestOptions);
+	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		DefaultRecordRightsState after, CreatioRequestOptions requestOptions);
 }
 
 /// <summary>
@@ -122,20 +129,21 @@ public interface IDefaultRecordRightsWriter {
 /// </summary>
 public interface IColumnRightsWriter {
 	/// <summary>
-	/// Writes the switch and <paramref name="columns"/> onto the object read as <paramref name="snapshot"/>. Measured on
-	/// storage: a list gives each column IN it exactly the listed rows (<c>[]</c>: none) and each column of the object
-	/// NOT in it the default row (All employees, edit, position 0); <see langword="null"/> leaves the stored rows alone.
+	/// Writes <paramref name="switches"/> and <paramref name="columns"/> onto the object read as
+	/// <paramref name="snapshot"/>. Measured on storage: a list gives each column IN it exactly the listed rows
+	/// (<c>[]</c>: none) and each column of the object NOT in it the default row (All employees, edit, position 0);
+	/// <see langword="null"/> leaves the stored rows alone.
 	/// Each column is sent as <c>{columnUId, columnCaption, rights: [{position, rightLevel, sysAdminUnit: {id, name}}]}</c>.
 	/// The operation, record and entity-operation collections are always sent as null.
 	/// </summary>
 	/// <param name="snapshot">The object as it was read.</param>
-	/// <param name="administratedByColumns">The switch to send.</param>
+	/// <param name="switches">The switches to send, in place of those in <paramref name="snapshot"/>.</param>
 	/// <param name="columns">The column list; <see langword="null"/> to leave the stored rows alone.</param>
 	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
 	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> when the service reported success — which it does even for
 	/// rows it did not store, so the caller must read storage back — otherwise why the save failed or was not sent (a
 	/// row without a position or a level is never sent).</returns>
-	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, bool administratedByColumns,
+	ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
 		IReadOnlyList<ColumnRights> columns, CreatioRequestOptions requestOptions);
 }
 
@@ -205,19 +213,20 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 				? ObjectRightsInfo.ReadFailed(schemaName, error, timedOut)
 				: new ObjectRightsInfo(false, schemaName, null, false, Array.Empty<RoleOperationRights>());
 		}
+		bool recordsListedOn = Flag(node, AdministratedByRecordsField);
 		return new ObjectRightsInfo(true, Str(node["name"]) ?? schemaName, Str(node["caption"]),
 			Flag(node, AdministratedByOperationsField), ProjectRoles(node), Snapshot: new ObjectRightsSnapshot(node),
-			AdministratedByRecords: Flag(node, AdministratedByRecordsField), RecordRules: ProjectRecordRules(node),
+			AdministratedByRecords: recordsListedOn, RecordRules: ProjectRecordRules(node),
 			SchemaUId: Guid.TryParse(Str(node["uId"]), out Guid uId) ? uId : Guid.Empty,
-			AdministratedByColumns: OptionalFlag(node, AdministratedByColumnsField), Columns: ProjectColumnRights(node));
+			AdministratedByColumns: OptionalFlag(node, AdministratedByColumnsField), Columns: ProjectColumnRights(node),
+			RecordPermissionsUnavailable: !recordsListedOn && Flag(node, "recordRightsDenied"));
 	}
 
 	/// <inheritdoc />
-	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectRightsState after,
-		CreatioRequestOptions requestOptions) {
-		ArgumentNullException.ThrowIfNull(snapshot);
+	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		ObjectRightsState after, CreatioRequestOptions requestOptions) {
 		ArgumentNullException.ThrowIfNull(after);
-		JsonObject payload = snapshot.Node.DeepClone().AsObject();
+		JsonObject payload = PayloadWith(snapshot, switches);
 		if (payload[OperationRowsField] is not JsonArray rows) {
 			rows = new JsonArray();
 			payload[OperationRowsField] = rows;
@@ -226,7 +235,6 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 		if (conflict is not null) {
 			return new ObjectRightsSaveResult(conflict);
 		}
-		payload[AdministratedByOperationsField] = after.AdministratedByOperations;
 		// Mirror the platform client: only the collection that changed (operation rights) is sent; the record,
 		// column and entity-operation collections are sent as null ("leave untouched") so the save neither
 		// re-processes nor risks clobbering them.
@@ -237,11 +245,10 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 	}
 
 	/// <inheritdoc />
-	public ObjectRightsSaveResult SaveRowLayout(ObjectRightsSnapshot snapshot, ObjectRightsState after,
-		CreatioRequestOptions requestOptions) {
-		ArgumentNullException.ThrowIfNull(snapshot);
+	public ObjectRightsSaveResult SaveRowLayout(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		ObjectRightsState after, CreatioRequestOptions requestOptions) {
 		ArgumentNullException.ThrowIfNull(after);
-		JsonObject payload = snapshot.Node.DeepClone().AsObject();
+		JsonObject payload = PayloadWith(snapshot, switches);
 		List<(JsonObject Node, RoleOperationRights Read)> unused = ReadOperationRows(payload)
 			.Select((node, index) => (node, ProjectRow(node, index)))
 			.OrderBy(entry => entry.Item2.Position)
@@ -268,15 +275,14 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 	}
 
 	/// <inheritdoc />
-	public ObjectRightsSaveResult SaveRows(ObjectRightsSnapshot snapshot, ObjectRightsState after,
-		IReadOnlyList<RoleOperationRights> sources, CreatioRequestOptions requestOptions) {
-		ArgumentNullException.ThrowIfNull(snapshot);
+	public ObjectRightsSaveResult SaveRows(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		ObjectRightsState after, IReadOnlyList<RoleOperationRights> sources, CreatioRequestOptions requestOptions) {
 		ArgumentNullException.ThrowIfNull(after);
 		ArgumentNullException.ThrowIfNull(sources);
 		if (sources.Count != after.Roles.Count) {
 			throw new ArgumentException("Every planned row needs its source (or null for a new row).", nameof(sources));
 		}
-		JsonObject payload = snapshot.Node.DeepClone().AsObject();
+		JsonObject payload = PayloadWith(snapshot, switches);
 		List<(JsonObject Node, RoleOperationRights Read)> unused = ReadOperationRows(payload)
 			.Select((node, index) => (node, ProjectRow(node, index)))
 			.OrderBy(entry => entry.Item2.Position)
@@ -307,7 +313,6 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 			rows.Add(node);
 		}
 		payload[OperationRowsField] = rows;
-		payload[AdministratedByOperationsField] = after.AdministratedByOperations;
 		payload[RecordRulesField] = null;
 		payload[ColumnRightsField] = null;
 		payload["entityOperationGrantees"] = null;
@@ -315,12 +320,10 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 	}
 
 	/// <inheritdoc />
-	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, DefaultRecordRightsState after,
-		CreatioRequestOptions requestOptions) {
-		ArgumentNullException.ThrowIfNull(snapshot);
+	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
+		DefaultRecordRightsState after, CreatioRequestOptions requestOptions) {
 		ArgumentNullException.ThrowIfNull(after);
-		JsonObject payload = snapshot.Node.DeepClone().AsObject();
-		payload[AdministratedByRecordsField] = after.AdministratedByRecords;
+		JsonObject payload = PayloadWith(snapshot, switches);
 		// The save replaces the whole rule list, so a changed list is sent in full; an unchanged one as null, which
 		// leaves the stored rules alone and never re-sends a rule the plan did not touch.
 		bool rulesChange = new DefaultRecordRightsState(after.AdministratedByRecords, ProjectRecordRules(payload))
@@ -333,11 +336,9 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 	}
 
 	/// <inheritdoc />
-	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, bool administratedByColumns,
+	public ObjectRightsSaveResult Save(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches,
 		IReadOnlyList<ColumnRights> columns, CreatioRequestOptions requestOptions) {
-		ArgumentNullException.ThrowIfNull(snapshot);
-		JsonObject payload = snapshot.Node.DeepClone().AsObject();
-		payload[AdministratedByColumnsField] = administratedByColumns;
+		JsonObject payload = PayloadWith(snapshot, switches);
 		if (columns is null) {
 			payload[ColumnRightsField] = null;
 		} else {
@@ -370,6 +371,17 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 		payload[RecordRulesField] = null;
 		payload["entityOperationGrantees"] = null;
 		return SendSave(payload, requestOptions);
+	}
+
+	// The object as read, with the switches to send. The service applies each of the three, so none is left as read.
+	private static JsonObject PayloadWith(ObjectRightsSnapshot snapshot, ObjectPermissionSwitches switches) {
+		ArgumentNullException.ThrowIfNull(snapshot);
+		ArgumentNullException.ThrowIfNull(switches);
+		JsonObject payload = snapshot.Node.DeepClone().AsObject();
+		payload[AdministratedByOperationsField] = switches.Operations;
+		payload[AdministratedByColumnsField] = switches.Columns;
+		payload[AdministratedByRecordsField] = switches.Records;
+		return payload;
 	}
 
 	// Read-modify-write is last-writer-wins: SaveAdministratedObject carries no version, so a change another client saves

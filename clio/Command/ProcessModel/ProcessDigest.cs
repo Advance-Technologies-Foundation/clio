@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Clio.Command.ProcessModel;
 
@@ -112,8 +113,9 @@ internal static class ProcessDigest {
 	/// <summary>
 	/// A short content checksum of the graph: 12 hex characters of SHA-256 over the compact JSON of everything
 	/// except the version-family facts and tracing state, a timer start's live scheduler state (<c>timer.scheduled</c>),
-	/// the schema's own name and UId, every member named <c>uid</c> (element
-	/// and parameter identities), the diagram layout, and the culture-resolved text clio reports as its own members
+	/// the schema's own name and UId, every member named <c>uid</c> (element and parameter identities), the
+	/// <c>ModifiedInSchemaUId</c> stamp inside a value stored as text, the diagram layout, and the
+	/// culture-resolved text clio reports as its own members
 	/// (captions, descriptions, flow labels, display values, result captions, page and email texts - see
 	/// <c>LocalizedMembers</c>). A constant inside an element parameter's <c>value</c> is still hashed as read.
 	/// </summary>
@@ -412,7 +414,14 @@ internal static class ProcessDigest {
 		return entry;
 	}
 
+	// A start that waits for a custom signal has a name and no object or record change.
 	private static JsonObject SignalEntry(DescribedElement element) {
+		if (!string.IsNullOrEmpty(element.Signal.Name)) {
+			return new JsonObject {
+				["element"] = element.Name,
+				["name"] = element.Signal.Name
+			};
+		}
 		JsonObject entry = new() {
 			["element"] = element.Name,
 			["entity"] = element.Signal.Entity,
@@ -528,11 +537,22 @@ internal static class ProcessDigest {
 	// Identities name the schema read, not what it does. On the measured stand a version keeps the element and
 	// parameter UIds of its source (and the [#...[Parameter:{uid}]#] macros in mapped values with them), so this
 	// is defensive: a server that re-minted them would otherwise mark every element of a new version as changed.
+	// A value serialised as text also carries the provenance stamp of the schema that wrote it
+	// (ModifiedInSchemaUId, inside a Set column values list for one): "Save new version" re-stamps it with the new
+	// version's UId, so it is blanked as well, or an untouched element is reported as changed (APD-21215). The
+	// price: a change of provenance alone is not reported either, although some runtime readers key on the stamp
+	// (docs/knowledge/platform/subprocess-value-survives-only-under-two-stamps.md,
+	// designer-stamps-modified-in-schema-only-on-a-changed-value.md).
 	private static void StripIdentities(JsonNode node) {
 		switch (node) {
 			case JsonObject obj:
 				obj.Remove("uid");
 				foreach (KeyValuePair<string, JsonNode> member in obj.ToList()) {
+					if (member.Value is JsonValue value && value.TryGetValue(out string text)
+						&& text.Contains(ProvenanceStampMember, StringComparison.Ordinal)) {
+						obj[member.Key] = WithoutProvenanceStamp(text);
+						continue;
+					}
 					StripIdentities(member.Value);
 				}
 				break;
@@ -541,6 +561,24 @@ internal static class ProcessDigest {
 					StripIdentities(item);
 				}
 				break;
+		}
+	}
+
+	private const string ProvenanceStampMember = "ModifiedInSchemaUId";
+
+	// The stamp sits in JSON nested as text one or more levels deep, so its quotes come escaped any number of times.
+	private static readonly Regex ProvenanceStamp = new(
+		@"(ModifiedInSchemaUId\\*""\s*:\s*\\*"")[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",
+		RegexOptions.CultureInvariant,
+		TimeSpan.FromSeconds(1));
+
+	// A match that runs out of time leaves the text as read: an unchanged digest beats a failed describe.
+	internal static string WithoutProvenanceStamp(string text) {
+		try {
+			return ProvenanceStamp.Replace(text, "$1");
+		}
+		catch (RegexMatchTimeoutException) {
+			return text;
 		}
 	}
 

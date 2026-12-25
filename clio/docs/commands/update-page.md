@@ -272,6 +272,24 @@ name instead of trying to edit a non-existent local `insert`.
   have to repeat keys an earlier save registered. This guards the metric/chart-widget-title case (a title such as
   `#ResourceString(IndicatorWidget_<slug>_title)#` is registered only when you pass it in `--resources`;
   otherwise it renders raw as `$Resources.Strings.IndicatorWidget_<slug>_title`).
+- **Stored ESQ filters must be buildable** (web). In a widget's `filters.filter`, a funnel's `filters`, an
+  `aggregationConfig.filter` and any other filter group of the page (`filterType` 6 with an `items` map and a
+  `logicalOperation`, such as a list's `_PredefinedFilter` value), including the `subFilters` of exists filters and
+  sub-queries, every enabled leaf
+  must carry the expressions its `filterType` needs: compare (1) `leftExpression` and `rightExpression`; is-null
+  (2) and exists (5) `leftExpression`; between (3) `leftExpression`, `rightLessExpression` and
+  `rightGreaterExpression`; in (4) `leftExpression` and `rightExpressions` as a non-empty **array** of
+  expressions, not a keyed map like a group's `items`. A group needs `items` as a map of filter objects, each
+  with a `filterType` from 1 to 7, and `subFilters` must be a filter group. The page would save, but the runtime
+  cannot build such a filter (an in filter with a keyed map makes the metric show 0, with only a brief generic
+  error toast), so the save is **rejected** with the filter's path. A `merge` in `viewModelConfigDiff` or
+  `modelConfigDiff` may change only part of an inherited filter: a member it leaves out is not reported. A filter
+  the page already stores unchanged only warns, so it does not block an unrelated edit. The columns of a filter
+  group are checked against a widget's `schemaName`, or else the group's `rootSchemaName`, and a column that does
+  not exist also **rejects** the save; a group that names neither, and a save with `--target-schema-uid`, have only
+  the shape checked.
+  MCP `validate-page` checks the same shapes but has no stored page to compare with, so it reports every such
+  filter as an error.
 - **A placement that names a parent must name its slot** (web and mobile, also with `validate: false`).
   An `insert` or `move` with a `parentName` but no `propertyName` is **rejected** before saving. The
   Creatio differ places the element into the parent's `propertyName` slot (usually `"items"`); without
@@ -366,14 +384,16 @@ a package you name. `--parent-schema-uid`, `--parent-package-name` and `--parent
 `parent-schema-uid`, `parent-package-name`, `parent-checksum`), together with `--target-package-uid`,
 make that create guarded: the replacing schema is created only while the layer it replaces — the top
 layer of the page — is still that UId in that package with that checksum, and the target package
-depends on that package, directly or through other packages (otherwise the new layer would rank below
-the parent instead of replacing it). Read those values with `get-page --schema-uid --package-name` for the layer.
+ranks above that package in the package hierarchy (`SysPackage.HierarchyLevel`, the order the platform
+stacks the layers of a page in; otherwise the new layer would rank below the parent instead of replacing it).
+A package that depends on the parent's package always ranks above it; `Custom` usually does too, without
+depending on it. Read those values with `get-page --schema-uid --package-name` for the layer.
 
 | Situation | Result |
 |---|---|
 | Parent identity and checksum match, the target package holds no layer | the replacing schema is created with the body; `savedSchemaUId`, `savedPackageUId`, `savedPackageName`, `newChecksum` name it |
 | Another layer is now the top layer | `conflict`, `parent-changed`, nothing written |
-| The target package does not depend on the parent's package, or its dependencies cannot be read | `conflict`, `parent-changed` with `targetPackageName`, nothing written |
+| The target package does not rank above the parent's package (`HierarchyLevel`), or a level cannot be read | `conflict`, `parent-changed` with `targetPackageName`, nothing written |
 | The parent's checksum differs | `conflict`, `parent-checksum-mismatch`, nothing written |
 | The parent's checksum is blank or cannot be read | `conflict`, `parent-checksum-unavailable`, nothing written (fails closed, like the guarded `delete-schema`) |
 | The target package already holds a layer of the page | `conflict`, `schema-created-externally`, nothing written |
@@ -562,6 +582,16 @@ change the result. A fragment that is not a valid JavaScript array is appended u
 
 `SCHEMA_CONVERTERS` and `SCHEMA_VALIDATORS` entries merge by type key, and incoming wins. The final merged web body is rejected when a custom validator reference has no matching
 `SCHEMA_VALIDATORS` declaration. Built-in `crt.*` validators need no local declaration.
+
+`SCHEMA_DEPS` and `SCHEMA_ARGS` merge as a union by module name. A module the page does not import is added
+together with its matching argument, so an appended handler can use `sdk` when the fragment declares
+`["@creatio-devkit/common"]` and `(sdk)`. Imports the page already has are kept once, and every argument stays
+matched to its own module. The append is rejected, and nothing is saved, when the fragment imports a module
+under another alias than the page, uses an alias the page gives to a different module or already declares in its
+factory, or has imports that cannot be read (modules that are not strings, arguments that are not plain names,
+more arguments than modules, a `SCHEMA_DEPS` or `SCHEMA_ARGS` marker without its pair, or unmarked arguments of
+a factory that is not written inline in `define()`). A fragment that carries only imports still counts as empty
+and is rejected.
 
 For an undeclared field binding, use `merge` in `viewConfigDiff` only if the component itself comes from a parent
 schema. For an own-body field, submit its complete original `insert` with the edited values and

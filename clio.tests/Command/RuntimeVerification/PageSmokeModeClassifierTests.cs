@@ -118,34 +118,40 @@ public sealed class PageSmokeModeClassifierTests {
 		decision.Warning.Should().BeNull(because: "the page was read and is a form");
 	}
 
-	[Test]
-	[Description("A page built on BaseMobileListTemplate is a form page with no warning: a mobile list does not open on the web Section route.")]
-	public void Classify_Should_Return_Form_For_A_Mobile_List_Template() {
+	[TestCase("BaseMobileListTemplate")]
+	[TestCase("BaseMobilePageTemplate")]
+	[TestCase("MobilePageWithTabsFreedomTemplate")]
+	[Description("A page built on a mobile template, directly or through a named parent, is refused: it opens in neither web route, and the refusal says it is a mobile page.")]
+	public void Classify_Should_Refuse_A_Mobile_Page(string template) {
 		// Arrange
-		Func<string, IReadOnlyList<PageListItem>> rowsOf = Pages(Row("UsrOrders_ListPage", "BaseMobileListTemplate", "Terrasoft"));
+		Func<string, IReadOnlyList<PageListItem>> rowsOf = Pages(
+			Row("UsrOrders_MobileList", "UsrBase_MobileList", "Custom"),
+			Row("UsrBase_MobileList", template, "Terrasoft"));
 
 		// Act
-		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_ListPage", rowsOf);
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_MobileList", rowsOf);
 
 		// Assert
-		decision.Mode.Should().Be(PageSmokeModes.Form, because: "a mobile list template is deliberately not a list template");
-		decision.Warning.Should().BeNull(because: "the page was read and is a form on the web route");
+		decision.Refusal.Should().Contain("is a mobile page (built on " + template + ")",
+			because: "a mobile page would only time out on a web route, so it is refused with the reason");
+		decision.IsRead.Should().BeFalse(because: "a refused page carries no usable mode");
 	}
 
 	[Test]
-	[Description("A page the environment does not list is opened as a form page, and the warning says that it was not found.")]
-	public void Classify_Should_Warn_And_Open_As_A_Form_When_The_Page_Is_Missing() {
+	[Description("A page the environment does not list is refused at once, and the refusal points at the exact, case-sensitive name.")]
+	public void Classify_Should_Refuse_A_Missing_Page_And_Mention_The_Case() {
 		// Arrange
 		Func<string, IReadOnlyList<PageListItem>> rowsOf = Pages();
 
 		// Act
-		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("Missing_ListPage", rowsOf);
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("configactivitylog_listpage", rowsOf);
 
 		// Assert
-		decision.Mode.Should().Be(PageSmokeModes.Form, because: "without a row there is no list template to find");
-		decision.Warning.Should().Be(
-			"Page 'Missing_ListPage' was not found on the environment; it is opened as a form page.",
-			because: "the caller must be told the mode was a fallback");
+		decision.Refusal.Should().Be(
+			"Page 'configactivitylog_listpage' was not found on the environment, so nothing was opened. Schema names are "
+			+ "case-sensitive on some databases: copy the exact name from list-pages.",
+			because: "a missing page would only wait out the whole timeout, and a wrong case is the usual cause");
+		decision.Warning.Should().BeNull(because: "the refusal, not a warning, carries the reason");
 	}
 
 	[Test]

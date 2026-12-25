@@ -175,9 +175,9 @@ public class BindingsModule {
 				.WithCallToolHandler(static (request, cancellationToken) =>
 					request.Services.GetRequiredService<Command.McpServer.IMcpDurableCallToolHandler>()
 						.HandleAsync(request, cancellationToken));
-			// The invoker registry's constructor reflects every enabled [McpServerToolType] and
-			// SDK-builds the full tool map (~165 methods) — far too expensive to rebuild per call, which
-			// the assembly-scan transient registration would do (and the unmatched-name path resolves it
+			// The invoker registry's constructor reflects every enabled [McpServerToolType], and
+			// it keeps each tool it has built. The assembly-scan transient registration would repeat the scan
+			// and lose the built tools on every call (and the unmatched-name path resolves it
 			// twice: handler + executor). Pin both the registry and the compatibility catalog as
 			// singletons for the host's lifetime; the tool surface is fixed at process start anyway
 			// (tools/list is registered once), so a singleton also makes feature-flag reads consistent
@@ -186,7 +186,7 @@ public class BindingsModule {
 			// interface-scan inside RegisterInto (they implement Clio.* interfaces). These AddSingleton
 			// calls win only because RegisterInto ran earlier (line above) — last-registration-wins. If the
 			// scan were ever moved after this block, the lifetime would silently revert to transient and
-			// rebuild the ~165-tool map on every unmatched-name call. Keep this block after RegisterInto.
+			// rescan every tool method on each unmatched-name call. Keep this block after RegisterInto.
 			services.AddSingleton<Command.McpServer.Tools.IMcpToolInvokerRegistry,
 				Command.McpServer.Tools.McpToolInvokerRegistry>();
 			services.AddSingleton<Command.McpServer.IMcpToolCompatibilityCatalog,
@@ -266,7 +266,8 @@ public class BindingsModule {
 			sp.GetRequiredService<ILookupDefaultDisplayValueResolver>(),
 			sp.GetRequiredService<IEntitySchemaCaptionCultureResolver>(),
 			sp.GetRequiredService<Clio.Command.Localization.ICultureAvailabilityGuard>(),
-			sp.GetRequiredService<IInheritedLookupOverride>()));
+			sp.GetRequiredService<IInheritedLookupOverride>(),
+			sp.GetRequiredService<IReplacingLayerPermissionSwitches>()));
 		services.AddSingleton<IWorkspacePathBuilder, WorkspacePathBuilder>();
 		services.AddTransient<IVsProjectFactory, VsProjectFactory>();
 		services.AddTransient<ICreatioPkgProjectCreator, CreatioPkgProjectCreator>();
@@ -439,6 +440,7 @@ public class BindingsModule {
 		services.AddTransient<Clio.Command.ObjectRights.IUnboundRoleFinder, Clio.Command.ObjectRights.UnboundRoleFinder>();
 		services.AddTransient<Clio.Command.ObjectRights.IOperationPermissionsSwitchStore, Clio.Command.ObjectRights.OperationPermissionsSwitchStore>();
 		services.AddTransient<Clio.Command.Administration.ManageUserCommand>();
+		services.AddTransient<Clio.Command.Administration.IRolePackageBinder, Clio.Command.Administration.RolePackageBinder>();
 		services.AddTransient<Clio.Command.Administration.ManageRoleCommand>();
 		services.AddTransient<Clio.Command.Administration.ManageAccessCommand>();
 		services.AddTransient<Clio.Command.Administration.ManageLicenseCommand>();
@@ -535,6 +537,7 @@ public class BindingsModule {
 		services.AddTransient<ISchemaBundleStore, SchemaBundleStore>();
 		services.AddTransient<IPageSchemaResolver, PageSchemaResolver>();
 		services.AddTransient<IEntityAddonTargetResolver, EntityAddonTargetResolver>();
+		services.AddTransient<IRelatedPageSchemaResolver, RelatedPageSchemaResolver>();
 		services.AddTransient<IRelatedPageAddonService, RelatedPageAddonService>();
 		services.AddTransient<IPageModalSizeService, PageModalSizeService>();
 		services.AddTransient<IAppearanceSettingsLayerLocator, AppearanceSettingsLayerLocator>();
@@ -547,6 +550,7 @@ public class BindingsModule {
 		services.AddTransient<IBusinessRuleLookupReferenceValidator, BusinessRuleLookupReferenceValidator>();
 		services.AddTransient<IBusinessRuleValidator, BusinessRuleValidator>();
 		services.AddTransient<IEntityBusinessRuleSchemaProvider, EntityBusinessRuleSchemaProvider>();
+		services.AddTransient<Clio.Command.Filters.IEsqFilterSemanticValidatorFactory, Clio.Command.Filters.EsqFilterSemanticValidatorFactory>();
 		services.AddTransient<Clio.Command.Filters.IWidgetFilterValidator, Clio.Command.Filters.WidgetFilterValidator>();
 		services.AddTransient<IEntityBusinessRuleAttributeProvider, EntityBusinessRuleAttributeProvider>();
 		services.AddTransient<IEntityBusinessRuleService, EntityBusinessRuleService>();
@@ -647,9 +651,12 @@ public class BindingsModule {
 		services.AddTransient<GetClassicPageSourcesCommand>();
 		services.AddTransient<IClassicListColumnParser, ClassicListColumnParser>();
 		services.AddTransient<IClassicListProfileReader, ClassicListProfileReader>();
+		services.AddTransient<ISavedPageSettingsReader, SavedPageSettingsReader>();
 		services.AddTransient<IClassicListColumnResolver, ClassicListColumnResolver>();
 		services.AddTransient<GetClassicListColumnsCommand>();
 		services.AddTransient<ListEntityClientSchemasCommand>();
+		services.AddTransient<FindProcessPageUsagesCommand>();
+		services.AddTransient<Clio.Command.ProcessPageUsages.IProcessPageUsageFinder, Clio.Command.ProcessPageUsages.ProcessPageUsageFinder>();
 		services.AddTransient<SqlSchemaCreateCommand>();
 		services.AddTransient<RegisterProcessElementCommand>();
 		services.AddTransient<IProcessElementRegistration, ProcessElementRegistration>();
@@ -815,6 +822,7 @@ public class BindingsModule {
 		services.AddTransient<GetClientUnitSchemaTool>();
 		services.AddTransient<GetClassicPageSourcesTool>();
 		services.AddTransient<ListEntityClientSchemasTool>();
+		services.AddTransient<FindProcessPageUsagesTool>();
 		services.AddTransient<ListEntityClientSchemasToFileTool>();
 		services.AddTransient<SqlSchemaCreateTool>();
 		services.AddTransient<RegisterProcessElementTool>();
@@ -1003,6 +1011,7 @@ public class BindingsModule {
 		services.AddTransient<IEntitySchemaPublisher, EntitySchemaPublisher>();
 		services.AddTransient<IDataForgeContextService, DataForgeContextService>();
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();
+		services.AddTransient<IConfinedFolderCleaner, ConfinedFolderCleaner>();
 		services.AddTransient<IODataFileContract, ODataFileContract>();
 		services.AddTransient<IODataWriteVerifier, ODataWriteVerifier>();
 		services.AddSingleton(SharedODataKeyTypeCache);
@@ -1765,6 +1774,9 @@ public class BindingsModule {
 				});
 		McpFeatureToggleFilter.RegisterEnabledPrimitives(
 			mcpServerBuilder, mcpAssembly, mcpFeatureToggleService.IsEnabled, mcpSerializerOptions);
+		if (!McpWorkerEnvironment.IsWorkerProcess && mcpFeatureToggleService.IsFeatureEnabled(McpSkills.FeatureName)) {
+			McpSkills.Register(mcpServerBuilder);
+		}
 		// After the SDK fills the tool collection: each listed tool's _meta carries what it does (McpToolFacts).
 		services.PostConfigure<McpServerOptions>(McpToolFactsListing.Attach);
 		return mcpServerBuilder;
@@ -1800,6 +1812,8 @@ public class BindingsModule {
 	/// </remarks>
 	internal static JsonSerializerOptions CreateMcpSerializerOptions() {
 		JsonSerializerOptions options = new(McpJsonUtilities.DefaultOptions);
+		// SDK 2.4 includes null properties by default. Keep clio's existing compact tool response contract.
+		options.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
 		options.AllowOutOfOrderMetadataProperties = true;
 		options.Encoder = Clio.Command.McpServer.McpResultJsonEncoder.Instance;
 		return options;

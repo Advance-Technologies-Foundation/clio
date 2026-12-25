@@ -166,11 +166,11 @@ public abstract class BaseTool<T>(
 	// and beside it whether that answer proves the call applied nothing; a result the tool already gave a site
 	// response (a batch item, a per-call write) keeps its own.
 	private static TResponse WithSiteResponse<TResponse>(TResponse response, SiteResponseCapture.Scope recorded) {
-		(SiteResponse siteResponse, bool nothingApplied) = recorded.LastRefusal;
+		(SiteResponse siteResponse, DataWriteDiagnostic diagnostic) = recorded.LastReport;
 		if (siteResponse is not null
 			&& response is ISiteResponseCarrier { ReportsFailure: true, SiteResponse: null } carrier) {
 			carrier.SiteResponse = siteResponse;
-			carrier.Diagnostic = DataWriteDiagnostic.ForSiteRefusal(null, nothingApplied);
+			carrier.Diagnostic = diagnostic;
 		}
 		return response;
 	}
@@ -560,11 +560,6 @@ public abstract class BaseTool<T>(
 		return result;
 	}
 
-	// The diagnostic beside a recorded site response: its side effect is none only when the refusal proves the
-	// call applied nothing. No site response, no diagnostic.
-	private static DataWriteDiagnostic SiteRefusalDiagnostic((SiteResponse Response, bool NothingApplied) refusal) =>
-		refusal.Response is null ? null : DataWriteDiagnostic.ForSiteRefusal(null, refusal.NothingApplied);
-
 	// Executes command.Execute assuming the caller ALREADY holds the per-tenant execution lock for
 	// tenantKey and has marked the in-flight guard (FR-05/FR-08). Returns the execution result plus the
 	// messages to forward AFTER the lock is released (the caller performs the stdio-I/O forwarding outside
@@ -579,7 +574,9 @@ public abstract class BaseTool<T>(
 		using SiteResponseCapture.Scope siteResponses = SiteResponseCapture.Begin(soleWriteCall);
 		try {
 			int exitCode = command.Execute(options);
-			(SiteResponse Response, bool NothingApplied) refusal = siteResponses.LastRefusal;
+			// The diagnostic beside a recorded site response: its side effect is none only when the refusal proves
+			// the call applied nothing. No site response, no diagnostic.
+			(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = siteResponses.LastReport;
 			IReadOnlyList<LogMessage> flushedMessages = McpPassthroughRedaction.SanitizeAndRedact(
 				logger.FlushAndSnapshotMessages(clearMessages: true), tenantKey);
 			CommandExecutionResult executionResult = new(
@@ -589,8 +586,8 @@ public abstract class BaseTool<T>(
 				CorrelationId: correlationId) {
 				// Only a failed call reports what the site answered; a refusal the command recovered from is
 				// not the outcome of a call that succeeded.
-				SiteResponse = exitCode == 0 ? null : refusal.Response,
-				Diagnostic = exitCode == 0 ? null : SiteRefusalDiagnostic(refusal)
+				SiteResponse = exitCode == 0 ? null : refusal,
+				Diagnostic = exitCode == 0 ? null : refusalDiagnostic
 			};
 			return (executionResult, flushedMessages, correlationId);
 		}
@@ -599,10 +596,10 @@ public abstract class BaseTool<T>(
 				logger.FlushAndSnapshotMessages(clearMessages: true), tenantKey)];
 			// FR-11 (ENG-93208): scrub the exception chain ONLY on a passthrough request (same tenant-key
 			// signal RedactForPassthrough uses). The trusted stdio / -e path keeps full-fidelity -1 text.
-			(SiteResponse Response, bool NothingApplied) refusal = siteResponses.LastRefusal;
+			(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = siteResponses.LastReport;
 			CommandExecutionResult executionResult = CommandExecutionResult.FromException(
 				e, priorLogs, correlationId, redactSensitive: McpPassthroughRedaction.IsPassthroughKey(tenantKey))
-				with { SiteResponse = refusal.Response, Diagnostic = SiteRefusalDiagnostic(refusal) };
+				with { SiteResponse = refusal, Diagnostic = refusalDiagnostic };
 			return (executionResult, priorLogs, correlationId);
 		}
 		finally {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Clio.Common;
@@ -55,6 +56,8 @@ public class RightManagementServiceClientColumnSaveTests {
 	private ObjectRightsSnapshot Snapshot() =>
 		_client.GetObjectRights("UsrHoliday", new CreatioRequestOptions()).Snapshot;
 
+	private static ObjectPermissionSwitches Switches(bool columns) => new(Operations: true, columns, Records: false);
+
 	private JsonObject Saved() => JsonNode.Parse(_savedPayload)!["administratedObject"]!.AsObject();
 
 	[Test]
@@ -74,7 +77,7 @@ public class RightManagementServiceClientColumnSaveTests {
 			+ "{\"columnUId\":\"" + Description + "\",\"columnCaption\":\"Description\",\"rights\":[]}]");
 
 		// Act
-		ObjectRightsSaveResult result = _client.Save(Snapshot(), true, list, new CreatioRequestOptions());
+		ObjectRightsSaveResult result = _client.Save(Snapshot(), Switches(columns: true), list, new CreatioRequestOptions());
 
 		// Assert
 		result.Succeeded.Should().BeTrue(because: "the service answered success");
@@ -87,6 +90,29 @@ public class RightManagementServiceClientColumnSaveTests {
 		saved["entityOperationGrantees"].Should().BeNull(because: "entity operations are left alone");
 	}
 
+	[TestCase(false, false)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[TestCase(true, true)]
+	[Description("The three switches are sent as given, also when the object was read with other operation and record values.")]
+	public void Save_ShouldSendTheGivenSwitches_WhenTheObjectWasReadWithOtherValues(bool operations, bool records) {
+		// Arrange
+		Post(GetUrl).Returns("{\"success\":true,\"administratedObject\":{\"name\":\"UsrHoliday\","
+			+ $"\"administratedByOperations\":{(operations ? "false" : "true")},\"entitySchemaOperationsRights\":[],"
+			+ $"\"administratedByRecords\":{(records ? "false" : "true")},\"entitySchemaRecordDefRights\":[],"
+			+ "\"administratedByColumns\":false,\"entitySchemaColumnsRights\":[]}}");
+
+		// Act
+		_client.Save(Snapshot(), new ObjectPermissionSwitches(operations, Columns: true, records), [],
+			new CreatioRequestOptions());
+
+		// Assert
+		JsonObject saved = Saved();
+		saved["administratedByColumns"]!.GetValue<bool>().Should().BeTrue(because: "the planned switch is sent");
+		saved["administratedByOperations"]!.GetValue<bool>().Should().Be(operations, because: "it is sent as given");
+		saved["administratedByRecords"]!.GetValue<bool>().Should().Be(records, because: "it is sent as given");
+	}
+
 	[Test]
 	[Description("No list is sent as null, which leaves every stored row alone; an empty list is sent as [], which gives every column the default row.")]
 	public void Save_ShouldSendNullOrEmpty_WhenTheListIsNullOrEmpty() {
@@ -94,9 +120,9 @@ public class RightManagementServiceClientColumnSaveTests {
 		ObjectRightsSnapshot snapshot = Snapshot();
 
 		// Act
-		_client.Save(snapshot, false, null, new CreatioRequestOptions());
+		_client.Save(snapshot, Switches(columns: false), (IReadOnlyList<ColumnRights>)null, new CreatioRequestOptions());
 		JsonObject disabled = Saved();
-		_client.Save(snapshot, true, [], new CreatioRequestOptions());
+		_client.Save(snapshot, Switches(columns: true), [], new CreatioRequestOptions());
 		JsonObject enabled = Saved();
 
 		// Assert
@@ -114,7 +140,7 @@ public class RightManagementServiceClientColumnSaveTests {
 		ColumnRights[] list = [new ColumnRights(Amount, "Amount", [new ColumnRightRow(Role, "Role", null, ColumnRightLevel.Read)])];
 
 		// Act
-		ObjectRightsSaveResult result = _client.Save(Snapshot(), true, list, new CreatioRequestOptions());
+		ObjectRightsSaveResult result = _client.Save(Snapshot(), Switches(columns: true), list, new CreatioRequestOptions());
 
 		// Assert
 		result.Succeeded.Should().BeFalse(because: "the row cannot be sent as stored");

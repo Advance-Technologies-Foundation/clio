@@ -88,12 +88,12 @@ public sealed class CreateEntityBusinessRuleTool(
 				args.EntitySchemaName,
 				// A null array element must not collapse the whole batch: keep it as a null entry so the
 				// service isolates it as a single failed item instead of throwing during the projection.
-				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList()))),
+				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList())), "create", args.EntitySchemaName),
 			// A create-time failure is reported per-rule (not as a request-level error) so a batch-wide
 			// exception still lands as one failed item per input rule.
 			message => BusinessRuleBatchResponse.From(args.Rules
 				.Select(rule => new BusinessRuleBatchItemResult(rule?.Caption ?? string.Empty, false, null, message))
-				.ToList()));
+				.ToList(), "create", args.EntitySchemaName));
 	}
 }
 
@@ -704,12 +704,12 @@ public sealed class CreatePageBusinessRuleTool(
 				args.EffectivePageSchemaName,
 				// A null array element must not collapse the whole batch: keep it as a null entry so the
 				// service isolates it as a single failed item instead of throwing during the projection.
-				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList()))),
+				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList())), "create", args.EffectivePageSchemaName),
 			// A create-time failure is reported per-rule (not as a request-level error) so a batch-wide
 			// exception still lands as one failed item per input rule.
 			message => BusinessRuleBatchResponse.From(args.Rules
 				.Select(rule => new BusinessRuleBatchItemResult(rule?.Caption ?? string.Empty, false, null, message))
-				.ToList()));
+				.ToList(), "create", args.EffectivePageSchemaName));
 	}
 }
 
@@ -961,7 +961,7 @@ public sealed class UpdateEntityBusinessRuleTool(
 			service => BusinessRuleBatchResponse.From(service.Update(new BusinessRulesBatchRequest(
 				args.PackageName,
 				args.EntitySchemaName,
-				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList()))),
+				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList())), "update", args.EntitySchemaName),
 			BusinessRuleBatchResponse.RequestError);
 	}
 }
@@ -1035,7 +1035,7 @@ public sealed class UpdatePageBusinessRuleTool(
 			service => BusinessRuleBatchResponse.From(service.Update(new BusinessRulesBatchRequest(
 				args.PackageName,
 				args.EffectivePageSchemaName,
-				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList()))),
+				args.Rules.Select(rule => rule?.ToBusinessRule()!).ToList())), "update", args.EffectivePageSchemaName),
 			BusinessRuleBatchResponse.RequestError);
 	}
 }
@@ -1097,7 +1097,7 @@ public sealed class DeleteEntityBusinessRuleTool(
 			service => BusinessRuleBatchResponse.From(service.Delete(new BusinessRulesDeleteRequest(
 				args.PackageName,
 				args.EntitySchemaName,
-				args.RuleNames))),
+				args.RuleNames)), "delete", args.EntitySchemaName),
 			BusinessRuleBatchResponse.RequestError);
 	}
 }
@@ -1170,7 +1170,7 @@ public sealed class DeletePageBusinessRuleTool(
 			service => BusinessRuleBatchResponse.From(service.Delete(new BusinessRulesDeleteRequest(
 				args.PackageName,
 				args.EffectivePageSchemaName,
-				args.RuleNames))),
+				args.RuleNames)), "delete", args.EffectivePageSchemaName),
 			BusinessRuleBatchResponse.RequestError);
 	}
 }

@@ -105,9 +105,12 @@ namespace Clio.Command;
 // Raised to 1.6.6.274 by ENG-92722 for the five intermediate event element types and their blocks on addElement /
 // setElement; the rationale is on CreateBusinessProcessOptions.
 // Raised to 1.6.6.275 by ENG-92722 for setElement's elementUpdate.caption, then to 1.6.6.276 for the
-// intermediate-event review fixes, to 1.6.6.277 for their review minors and to 1.6.6.278 for the empty timerWait read-back;
-// the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.278",
+// intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait
+// read-back, to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts, to 1.6.6.281 for the reworded
+// refusals, to 1.6.6.282 for the narrowed near matches, to 1.6.6.283 for the required confirmation gates and
+// their texts, to 1.6.6.284 for the uncounted-runs wording, to 1.6.6.287 for the retest fixes, to 1.6.6.288 for the custom-signal narrowing, to 1.6.6.289 for the start-count lower bound and to 1.6.6.290 for the full review round; the rationale is
+// on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
@@ -125,6 +128,13 @@ public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 
 	/// <summary>The SAME inline JSON operations array <c>modify-business-process</c> takes; empty is legal and yields a plain snapshot.</summary>
 	public string OperationsJson { get; set; } = string.Empty;
+
+	/// <summary>
+	/// Says the user agreed to the signals this write throws. Without it the server refuses a write that adds a
+	/// signalThrow or renames one, because a throw reaches every run and signal start on the environment that waits
+	/// for that name; nothing is saved and the answer carries <c>errorCode</c> signal-throw-confirmation-required.
+	/// </summary>
+	public bool ConfirmSignalThrow { get; set; }
 }
 
 /// <summary>
@@ -185,6 +195,8 @@ public sealed class ModifyProcessAsNewVersionService(
 		// An ABSENT operations array is a legal request — a version that is a pure snapshot of the source — so
 		// the empty case sends an empty array rather than being refused the way the in-place edit refuses it.
 		requestObject["operations"] = ParseOperations(request.OperationsJson);
+		// No running-instances consent here: a new version leaves the running instances on the old one.
+		ProcessWriteConsent.Apply(requestObject, ProcessWriteConsent.SignalThrowMember, request.ConfirmSignalThrow);
 		// ENG-103085: before anything else reads the payload. A CrtProcessBuilder before 1.6.6.136 drops an undeclared
 		// key without a word, so a misplaced one (a filter nested in readData) would save a process that ignores it; a
 		// current one refuses it (ENG-95244), and this check still answers first, naming where the key belongs.
@@ -214,7 +226,10 @@ public sealed class ModifyProcessAsNewVersionService(
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
 		logger.WriteInfo($"Saving a new version of process '{processIdentity}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove no
+		// version was created.
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: ModifyAsNewVersionAttempts);
+		string responseBody = answer.Body;
 		// Parsed inside a try, for the reason the in-place sibling added the same guard after a real incident
 		// (ModifyBusinessProcessCommand, "Reported by manual testing on ENG-92713"): a body that is not this
 		// envelope makes JsonSerializer throw a message built for a developer - a .NET type name and a byte
@@ -253,6 +268,11 @@ public sealed class ModifyProcessAsNewVersionService(
 			.Result
 			?? throw new InvalidOperationException("ModifyProcessAsNewVersion returned an unexpected response shape.");
 		if (!result.Success) {
+			if (IsRefusedBeforeWrite(result)) {
+				// A question for the user, asked before the version is saved: the tool reports it as applying nothing.
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, ModifyAsNewVersionAttempts,
+					DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
 
@@ -260,6 +280,18 @@ public sealed class ModifyProcessAsNewVersionService(
 			result.IsActiveVersion, result.VersionRootSchemaUId, result.AppliedOperations, result.Warnings,
 			result.LayoutChange?.ElementsClause());
 	}
+
+	// ModifyProcessAsNewVersion is sent once and never retried: a retry after a timeout could save a second version.
+	private const int ModifyAsNewVersionAttempts = 1;
+
+	// A pre-save question names no version: a refusal that names one, by UId or by name, is read as one that may
+	// have left a version behind, whatever its code - the failure message then says the version exists.
+	private static bool IsRefusedBeforeWrite(ResultDto result) =>
+		ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.VersionSchemaUId)
+		&& string.IsNullOrWhiteSpace(result.VersionName);
+
+	private static bool NamesVersion(ResultDto result) =>
+		!string.IsNullOrWhiteSpace(result.VersionName) || !string.IsNullOrWhiteSpace(result.VersionSchemaUId);
 
 	// A failure that still names a version is NOT a failed create: the version exists and the platform offers no
 	// way to delete one, so dropping the name here would leave the caller unable to address something that is
@@ -272,7 +304,8 @@ public sealed class ModifyProcessAsNewVersionService(
 	// refused at index 17 answering with a bare sentence, and the agent bisecting against a live environment -
 	// which is the work splitting the field was meant to remove.
 	private static string BuildFailureMessage(ResultDto result) {
-		string message = result.ErrorMessage ?? "ModifyProcessAsNewVersion failed.";
+		string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "ModifyProcessAsNewVersion failed.",
+			result.ErrorCode);
 		// Only when an operation actually refused. Absent means the failure was not an operation's - an identity
 		// that did not resolve, a read-only package, the save itself - and inventing index 0 there would name a
 		// descriptor that was never the problem.
@@ -281,9 +314,17 @@ public sealed class ModifyProcessAsNewVersionService(
 		}
 
 		// The count is the recovery route for a caller that gets NO index, including one talking to a server too
-		// old to send it, so it is reported whenever the server sent operations at all.
+		// old to send it, so it is reported whenever the server sent operations at all. It says how far the loop
+		// got, nothing more: the server runs the operations on an unregistered in-memory clone and releases it in
+		// a finally. Only a refusal from the operation loop or from the check before the save proves the save was
+		// never attempted; a failed save names no version either, and the server's own sentence then says what
+		// may be left, so the count stays neutral there. "Applied to the version draft" read as if a draft had
+		// been left behind.
 		if (result.AppliedOperations > 0) {
-			message += $" {result.AppliedOperations} operation(s) had been applied to the version draft.";
+			message += !NamesVersion(result) && (result.FailedOperationIndex.HasValue || IsRefusedBeforeWrite(result))
+				? $" {result.AppliedOperations} operation(s) had run on an in-memory copy of the process before the "
+					+ "refusal; that copy was discarded, so nothing was saved and no version exists."
+				: $" {result.AppliedOperations} operation(s) had run before the failure.";
 		}
 
 		// No layout question is ever asked on this path, so nothing here offers a way to re-send. What the
@@ -294,7 +335,7 @@ public sealed class ModifyProcessAsNewVersionService(
 			message += result.LayoutChange.ElementsClause();
 		}
 
-		if (!string.IsNullOrWhiteSpace(result.VersionName) || !string.IsNullOrWhiteSpace(result.VersionSchemaUId)) {
+		if (NamesVersion(result)) {
 			message += $" The version '{result.VersionName}' (UId: {result.VersionSchemaUId}) WAS created and "
 				+ "still exists — a version cannot be deleted.";
 		}
@@ -307,7 +348,9 @@ public sealed class ModifyProcessAsNewVersionService(
 			message += " " + string.Join(" ", result.Warnings);
 		}
 
-		return message;
+		// Last, so the index, the applied count and a created version stay next to the platform's verdict
+		// (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {
@@ -340,6 +383,10 @@ public sealed class ModifyProcessAsNewVersionService(
 
 		[JsonPropertyName("errorMessage")]
 		public string? ErrorMessage { get; set; }
+
+		// Names a refusal that is a question for the user (signal-throw-confirmation-required); absent otherwise.
+		[JsonPropertyName("errorCode")]
+		public string? ErrorCode { get; set; }
 
 		[JsonPropertyName("versionSchemaUId")]
 		public string? VersionSchemaUId { get; set; }
@@ -412,7 +459,7 @@ public class ModifyProcessAsNewVersionCommand(
 			ModifyProcessAsNewVersionResult result = modifyProcessAsNewVersionService.ModifyAsNewVersion(
 				options.Environment,
 				new ModifyProcessAsNewVersionRequest(options.ProcessName, options.ProcessUid, options.PackageName,
-					options.OperationsJson));
+					options.OperationsJson, options.ConfirmSignalThrow));
 			// The number is printed only when the environment reported one: in this feature's vocabulary 0 means
 			// the schema is a family ROOT, so a defaulted 0 standing in for an omitted field would state the
 			// opposite of what a new version is.
@@ -479,8 +526,9 @@ public class ModifyProcessAsNewVersionCommand(
 /// <param name="ProcessUid">Process schema UId of the source.</param>
 /// <param name="PackageName">Package the version is saved into; empty lets the platform choose.</param>
 /// <param name="OperationsJson">The JSON operations array content; empty yields a plain snapshot.</param>
+/// <param name="ConfirmSignalThrow">Says the user agreed to the signals the version throws.</param>
 public sealed record ModifyProcessAsNewVersionRequest(string ProcessName, string ProcessUid, string PackageName,
-	string OperationsJson);
+	string OperationsJson, bool ConfirmSignalThrow = false);
 
 /// <summary>
 /// Structured result of saving a process as a new version.

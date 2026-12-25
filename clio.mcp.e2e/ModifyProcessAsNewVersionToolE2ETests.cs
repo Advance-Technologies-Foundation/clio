@@ -19,7 +19,7 @@ namespace Clio.Mcp.E2E;
 /// <summary>
 /// End-to-end coverage for <c>modify-business-process-as-new-version</c>. NOT in CI — run manually. The
 /// advertised-tool test is hermetic; the functional tests build a uniquely named process and then save
-/// versions of it, gated on a reachable environment carrying CrtProcessBuilder 1.6.6.278 or newer and a
+/// versions of it, gated on a reachable environment carrying CrtProcessBuilder 1.6.6.290 or newer and a
 /// writable <c>Custom</c> package.
 /// </summary>
 /// <remarks>
@@ -177,6 +177,42 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 	}
 
 	[Test]
+	[Description("APD-21134: over the real MCP path, an edit whose condition names something the formula engine does not know is refused by the platform's gate, and the refusal says what to write instead.")]
+	[AllureTag(ToolName)]
+	[AllureName("modify-business-process-as-new-version explains a formula name the engine does not know")]
+	public async Task ModifyProcessAsNewVersion_Should_ExplainAnUnknownFormulaName() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"UsrClioBpVersionFormulaE2e{Guid.NewGuid():N}";
+		await CallToolExpectingSuccessAsync(context, CreateToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildFormulaBranchDescriptor(processName)
+		});
+		try {
+			// Act
+			CallToolResult callResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName,
+				["process-name"] = processName,
+				["package-name"] = "Custom",
+				["operations"] = """
+					[ { "op": "setFlowCondition", "source": "task1", "target": "EndEvent1", "condition": "NoSuchThing == 1" } ]
+					"""
+			});
+
+			// Assert
+			string callResultJson = JsonSerializer.Serialize(callResult);
+			callResultJson.Should().Contain("Formula value error",
+				because: "the refusal is the platform's formula validation, not a client-side guess");
+			callResultJson.Should().Contain("write [#NoSuchThing#]",
+				because: "clio adds the remedy after the platform's verdict on this tool too");
+			callResultJson.Should().Contain(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
+				because: "the refusal lists the names a formula can use");
+		} finally {
+			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName!, processName);
+		}
+	}
+
+	[Test]
 	[Description("Over the real MCP path, an OMITTED operations array is accepted and produces a plain snapshot of the source as a new version — the gesture an agent uses to take a restore point before editing in place.")]
 	[AllureTag(ToolName)]
 	[AllureName("modify-business-process-as-new-version snapshots the source when no operations are given")]
@@ -280,6 +316,60 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("Over the real MCP path, a new version of a process with a Modify data element whose column values the edit does not touch reports no element as changed: the server re-stamps every stored value with the new version's UId (ModifiedInSchemaUId), and that stamp is not a change (APD-21215).")]
+	[AllureTag(ToolName)]
+	[AllureName("modify-business-process-as-new-version does not report a re-stamped Modify data element as changed")]
+	public async Task ModifyProcessAsNewVersion_Should_NotReportAnUntouchedChangeDataElement_AsChanged() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"UsrClioBpVersionStampE2e{Guid.NewGuid():N}";
+		await CallToolExpectingSuccessAsync(context, CreateToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildChangeDataDescriptor(processName)
+		});
+
+		// Act
+		CallToolResult callResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["process-name"] = processName,
+			["package-name"] = "Custom",
+			["operations"] = BuildAddParameterOperations()
+		});
+
+		// Assert
+		JsonSerializer.Serialize(callResult).Should().Contain("\\u0022exit-code\\u0022:0",
+			because: "the version has to be saved for its change list to mean anything");
+		JsonObject digest = DescribedProcessGraph.ReadWriteDigest(callResult);
+		digest["changes"]!["parametersAdded"]!.ToJsonString().Should().Contain("RecordId",
+			because: "the edit added RecordId, so the change list is not empty and is read from the real write");
+		digest["changes"]!["elementsChanged"].Should().BeNull(
+			because: "the edit touched no element; SetTitle's column values differ from the source only in the "
+				+ "ModifiedInSchemaUId stamp, which names the schema that wrote them, not what the element does");
+	}
+
+	private static string BuildChangeDataDescriptor(string processName) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Version Stamp E2E",
+		  "packageName": "Custom",
+		  "parameters": [ { "name": "ContactIdParameter", "type": "Guid", "direction": "In", "caption": "Contact Id" } ],
+		  "elements": [
+		    { "name": "StartEvent1", "type": "startEvent" },
+		    { "name": "SetTitle", "type": "changeData",
+		      "changeData": { "source": "Contact", "values": [ { "column": "JobTitle", "value": "TBD" } ] },
+		      "filter": { "object": "Contact", "conditions": [
+		        { "column": "Id", "comparison": "equal", "processParameter": "ContactIdParameter" } ] } },
+		    { "name": "EndEvent1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "StartEvent1", "target": "SetTitle" },
+		    { "source": "SetTitle", "target": "EndEvent1" }
+		  ]
+		}
+		""";
+
 	// A source process with a custom-message sendEmail element, so the version edit has a mode to switch FROM.
 	private static string BuildSendEmailDescriptor(string processName) =>
 		$$"""
@@ -323,6 +413,27 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		}
 		""";
 
+	// The flow out of a script task carries a formula condition. Out of a user task (BuildDescriptor's performTask)
+	// the branch is decided by the task's result, so clio refuses a condition there before the platform sees it.
+	private static string BuildFormulaBranchDescriptor(string processName) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Version Formula E2E",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "StartEvent1", "type": "startEvent" },
+		    { "name": "task1", "type": "scriptTask", "caption": "Script task",
+		      "scriptTask": { "body": "return true;" } },
+		    { "name": "EndEvent1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "StartEvent1", "target": "task1" },
+		    { "source": "task1", "target": "EndEvent1" }
+		  ]
+		}
+		""";
+
 	// An addParameter edit rather than a structural one: it survives the layout pass unchanged and shows up in
 	// describe under a name this test can look for, so a server that saved an UNEDITED clone is still caught.
 	private static string BuildAddParameterOperations() =>
@@ -360,7 +471,7 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		string? environmentName = settings.Sandbox.EnvironmentName;
 		if (requireReachableEnvironment) {
 			if (string.IsNullOrWhiteSpace(environmentName)) {
-				Assert.Ignore("Configure McpE2E:Sandbox:EnvironmentName (carrying CrtProcessBuilder 1.6.6.278 or "
+				Assert.Ignore("Configure McpE2E:Sandbox:EnvironmentName (carrying CrtProcessBuilder 1.6.6.290 or "
 					+ "newer) to run modify-business-process-as-new-version MCP E2E.");
 			}
 			if (!await ClioCliCommandRunner.IsEnvironmentReachableAsync(settings, environmentName!)) {

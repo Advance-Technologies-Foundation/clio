@@ -11,6 +11,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Acornima.Ast;
+using Clio.Command.Filters;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
 
@@ -77,6 +78,10 @@ public sealed class PageValidateTool(
 			await ChartWidgetValidation.ValidateAsync(body, webComponentCatalog, args.Version, cancellationToken).ConfigureAwait(false);
 		if (!chartResult.IsValid) {
 			result = FoldInContentErrors(result, chartResult);
+		}
+		SchemaValidationResult filterShapeResult = WidgetFilterShapeValidation.Validate(body);
+		if (!filterShapeResult.IsValid) {
+			result = FoldInContentErrors(result, filterShapeResult);
 		}
 		// Same offline run-process structural gate on the web body — validate-page mirrors update-page (ENG-95822).
 		SchemaValidationResult runProcessResult =

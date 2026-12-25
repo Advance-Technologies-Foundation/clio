@@ -333,7 +333,7 @@ public class ModifyProcessAsNewVersionToolTests {
 			because: "the contract must state the refusal before the server does");
 		description.Should().Contain("send it to modify-business-process",
 			because: "the refusal is only useful with the route that does switch tracing");
-		description.Should().Contain("CrtProcessBuilder 1.6.6.278 or newer",
+		description.Should().Contain("CrtProcessBuilder 1.6.6.290 or newer",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 	}
 
@@ -351,6 +351,71 @@ public class ModifyProcessAsNewVersionToolTests {
 		public override int Execute(ModifyProcessAsNewVersionOptions options) {
 			CapturedOptions = options;
 			return _exitCode;
+		}
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("confirm-signal-throw binds from its declared kebab-case name and reaches the command options; the tool declares no running-instances consent, because a new version leaves the running instances on the old one.")]
+	public void ModifyProcessAsNewVersion_Should_Forward_The_Signal_Throw_Consent_And_Declare_No_Other() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyProcessAsNewVersionCommand>(Arg.Any<ModifyProcessAsNewVersionOptions>())
+			.Returns(new FakeCommand());
+		ModifyProcessAsNewVersionTool tool = new(new FakeCommand(), ConsoleLogger.Instance, commandResolver);
+		ModifyProcessAsNewVersionArgs confirmed = System.Text.Json.JsonSerializer.Deserialize<ModifyProcessAsNewVersionArgs>(
+			"{\"environment-name\":\"docker_fix2\",\"process-name\":\"UsrSampleProcess\",\"confirm-signal-throw\":true}")!;
+
+		// Act
+		tool.ModifyProcessAsNewVersion(confirmed);
+
+		// Assert
+		commandResolver.Received(1).Resolve<ModifyProcessAsNewVersionCommand>(
+			Arg.Is<ModifyProcessAsNewVersionOptions>(options => options.ConfirmSignalThrow));
+		typeof(ModifyProcessAsNewVersionArgs).GetProperties()
+			.Select(property => property.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonPropertyNameAttribute), false)
+				.Cast<System.Text.Json.Serialization.JsonPropertyNameAttribute>().SingleOrDefault()?.Name)
+			.Should().NotContain("confirm-running-instances",
+				because: "the server declares no such member on a version, and an undeclared key is refused");
+		ModifyProcessAsNewVersionTool.ValidArgsHint.Should().Contain("confirm-signal-throw",
+			because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("modify-business-process-as-new-version declares its one write, so a refusal the server asks before the save reaches the caller as side-effect none.")]
+	public void ModifyProcessAsNewVersion_Should_Report_No_Side_Effect_When_The_Server_Asks_Before_The_Save() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyProcessAsNewVersionCommand>(Arg.Any<ModifyProcessAsNewVersionOptions>())
+			.Returns(new RefusedBeforeWriteCommand());
+		ModifyProcessAsNewVersionTool tool = new(new FakeCommand(), ConsoleLogger.Instance, commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.ModifyProcessAsNewVersion(new ModifyProcessAsNewVersionArgs(
+			"docker_fix2", "UsrSampleProcess", null) {
+			Operations = JsonArgument.Text(SampleOperations)
+		});
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the version was refused");
+		result.Diagnostic.SideEffect.Should().Be("none",
+			because: "the server asked before saving and the call sends no other write");
+	}
+
+	private sealed class RefusedBeforeWriteCommand : ModifyProcessAsNewVersionCommand {
+		public RefusedBeforeWriteCommand()
+			: base(Substitute.For<IModifyProcessAsNewVersionService>(), Substitute.For<IProcessDescriber>(),
+				Substitute.For<ILogger>()) {
+		}
+
+		public override int Execute(ModifyProcessAsNewVersionOptions options) {
+			SiteResponseCapture.RecordRefusalThatLeftNothing(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1,
+				DataWriteDiagnostic.ConfirmationRequiredAdvice);
+			return 1;
 		}
 	}
 }

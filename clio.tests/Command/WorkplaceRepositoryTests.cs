@@ -100,6 +100,103 @@ public sealed class WorkplaceRepositoryTests {
 	}
 
 	[Test]
+	[Description("Reads every direct package dependency and skips a row with a blank package name.")]
+	public void FindPackageDependencies_ShouldReturnEveryDependency() {
+		// Arrange
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""
+				{"success":true,"rows":[
+					{"PackageName":"UsrOrdersApp","DependsOnPackageName":"CrtOrder"},
+					{"PackageName":"CrtOrder","DependsOnPackageName":"CrtBase"},
+					{"PackageName":null,"DependsOnPackageName":"CrtBase"}]}
+				""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		var dependencies = repository.FindPackageDependencies();
+
+		// Assert
+		dependencies.Should().Equal([("UsrOrdersApp", "CrtOrder"), ("CrtOrder", "CrtBase")],
+			because: "a row without a package name says nothing");
+	}
+
+	[Test]
+	[Description("Throws when the dependency read fails, so the caller can tell an unknown answer from no dependencies.")]
+	public void FindPackageDependencies_ShouldThrow_WhenTheReadFails() {
+		// Arrange
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":false}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		Action act = () => repository.FindPackageDependencies();
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*package dependencies*",
+			because: "a failed read must not read as a package with no dependencies");
+	}
+
+	[Test]
+	[Description("Answers several rows from one read of the schema's bindings, and leaves out a row no binding ships.")]
+	public void FindBindingsShippingRows_ShouldAnswerEveryRowFromOneRead() {
+		// Arrange
+		Guid bound = Guid.NewGuid();
+		Guid unbound = Guid.NewGuid();
+		string data = Convert.ToBase64String(Encoding.UTF8.GetBytes(BoundData(bound, Guid.NewGuid())));
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success":true,"rows":[{"PackageName":"CrtBase","Name":"SysAdminUnit_Roles","Data":"{{data}}"}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		var shipping = repository.FindBindingsShippingRows("SysAdminUnit", [bound, unbound]);
+
+		// Assert
+		shipping.Should().ContainKey(bound).WhoseValue.Should().Equal([new PackageBindingRecord("CrtBase", "SysAdminUnit_Roles")]);
+		shipping.Should().NotContainKey(unbound, because: "no binding ships that row");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("Refuses to answer several rows from a read that filled its row limit, since it may have missed a binding.")]
+	public void FindBindingsShippingRows_ShouldThrow_WhenTheRowLimitIsReached() {
+		// Arrange
+		string rows = string.Join(",", Enumerable.Range(0, WorkplaceRepository.BindingNameReadLimit)
+			.Select(index => $$"""{"PackageName":"P{{index}}","Name":"B{{index}}","Data":null}"""));
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success":true,"rows":[{{rows}}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		Action act = () => repository.FindBindingsShippingRows("SysAdminUnit", [Guid.NewGuid()]);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*SysAdminUnit*limit*",
+			because: "a partial read could make a bound role look unbound");
+	}
+
+	[Test]
+	[Description("Refuses to answer several rows when a binding came back without a name, which may be the one that ships a row.")]
+	public void FindBindingsShippingRows_ShouldThrow_WhenABindingHasNoName() {
+		// Arrange
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":true,"rows":[{"PackageName":"CrtBase","Name":null,"Data":null}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		Action act = () => repository.FindBindingsShippingRows("SysAdminUnit", [Guid.NewGuid()]);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*without a package or binding name*",
+			because: "a nameless binding cannot be ruled out as the one that ships the row");
+	}
+
+	[Test]
 	[Description("A complete strict list has no reason.")]
 	public void ListBindingNames_ShouldBeComplete_WhenEveryRowHasAName() {
 		// Act

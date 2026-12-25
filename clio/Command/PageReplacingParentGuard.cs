@@ -1,8 +1,6 @@
 namespace Clio.Command;
 
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using Clio.Common;
 using Newtonsoft.Json.Linq;
 
@@ -20,8 +18,8 @@ public interface IPageReplacingParentGuard {
 	/// <param name="parent">The top layer of the page as seen from the target package: the layer the new replacing
 	/// schema replaces. <c>null</c> when it could not be read.</param>
 	/// <returns><c>null</c> when the parent still matches; otherwise the refusal. Fails closed: a parent checksum
-	/// that is blank or cannot be read refuses the create, and so does a target package that does not depend,
-	/// directly or through other packages, on the parent's package, or whose dependencies cannot be read.</returns>
+	/// that is blank or cannot be read refuses the create, and so does a target package that does not rank above the
+	/// parent's package in the package hierarchy (<c>SysPackage.HierarchyLevel</c>), or whose rank cannot be read.</returns>
 	PageConflictDetails Check(PageUpdateOptions options, PageDesignerHierarchySchema parent);
 }
 
@@ -46,8 +44,8 @@ public sealed class PageReplacingParentGuard(IApplicationClient applicationClien
 				ActualPackageName = parent?.PackageName
 			};
 		}
-		if (CheckTargetDependsOnParent(options.TargetPackageUId, parent) is { } dependencyRefusal) {
-			return dependencyRefusal;
+		if (CheckTargetRanksAboveParent(options.TargetPackageUId, parent) is { } rankRefusal) {
+			return rankRefusal;
 		}
 		(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaLayerRow(applicationClient, serviceUrlBuilder,
 			Guid.Parse(expectedUId), expectedPackage, (ChecksumColumnName, ChecksumColumnName));
@@ -74,22 +72,25 @@ public sealed class PageReplacingParentGuard(IApplicationClient applicationClien
 
 	/// <summary>
 	/// The hierarchy the parent is read from spans the whole environment, so its top layer can sit in a package
-	/// the target package does not depend on. A layer saved in the target would then rank below that parent
-	/// instead of replacing it, so the create is refused unless the target reaches the parent's package through
-	/// its package dependencies.
+	/// that ranks above the target. The platform orders the layers of a page by <c>SysPackage.HierarchyLevel</c>,
+	/// lowest first, in the designer and in the runtime bundle alike, and package dependencies do not decide it:
+	/// <c>Custom</c> depends on <c>CrtCore</c> only and still ranks above most packages. A layer saved in the target
+	/// replaces the parent only when the target's level is higher, so the create is refused otherwise, and when
+	/// either level cannot be read.
 	/// </summary>
-	private PageConflictDetails CheckTargetDependsOnParent(string targetPackageUId, PageDesignerHierarchySchema parent) {
+	private PageConflictDetails CheckTargetRanksAboveParent(string targetPackageUId, PageDesignerHierarchySchema parent) {
 		string targetPackageName = PageSchemaMetadataHelper.QueryPackageName(applicationClient, serviceUrlBuilder,
 			targetPackageUId?.Trim());
-		bool dependsOnParent = false;
 		if (!string.IsNullOrWhiteSpace(targetPackageName)) {
-			(IReadOnlyList<(string packageName, string dependsOnPackageName)> dependencies, string error) =
-				PageSchemaMetadataHelper.QueryPackageDependencies(applicationClient, serviceUrlBuilder);
-			dependsOnParent = string.IsNullOrWhiteSpace(error)
-				&& DependsOn(targetPackageName, parent.PackageName, dependencies);
-		}
-		if (dependsOnParent) {
-			return null;
+			(int? targetLevel, _) = PageSchemaMetadataHelper.QueryPackageHierarchyLevel(applicationClient,
+				serviceUrlBuilder, targetPackageName);
+			(int? parentLevel, _) = targetLevel is null
+				? (null, null)
+				: PageSchemaMetadataHelper.QueryPackageHierarchyLevel(applicationClient, serviceUrlBuilder,
+					parent.PackageName);
+			if (targetLevel > parentLevel) {
+				return null;
+			}
 		}
 		return new PageConflictDetails {
 			Reason = PageConflictReasons.ParentChanged,
@@ -97,25 +98,6 @@ public sealed class PageReplacingParentGuard(IApplicationClient applicationClien
 			ExpectedPackageName = parent.PackageName,
 			TargetPackageName = string.IsNullOrWhiteSpace(targetPackageName) ? targetPackageUId?.Trim() : targetPackageName
 		};
-	}
-
-	private static bool DependsOn(string packageName, string dependencyName,
-		IReadOnlyList<(string packageName, string dependsOnPackageName)> dependencies) {
-		ILookup<string, string> direct = dependencies.ToLookup(d => d.packageName, d => d.dependsOnPackageName,
-			StringComparer.OrdinalIgnoreCase);
-		HashSet<string> visited = new(StringComparer.OrdinalIgnoreCase) { packageName };
-		Queue<string> pending = new([packageName]);
-		while (pending.Count > 0) {
-			foreach (string next in direct[pending.Dequeue()]) {
-				if (string.Equals(next, dependencyName, StringComparison.OrdinalIgnoreCase)) {
-					return true;
-				}
-				if (visited.Add(next)) {
-					pending.Enqueue(next);
-				}
-			}
-		}
-		return false;
 	}
 
 	private static bool UIdsMatch(string left, string right) =>

@@ -45,6 +45,18 @@ it, and applies nothing. To apply the same batch again on purpose, for example a
 `resume-plan` describes, send it with `"run-again": true`. While the same batch still runs, `run-again`
 waits for that run instead of starting a second one.
 
+One part of a stored result is not replayed as stored: the OData model check. When the stored
+`odata-model` lists entities in `not-confirmed` or `unreachable`, the repeated call reads OData once
+more for those entities, requests one more `RunODataBuild` while the model is still stale, and answers
+`odata-model` and `warnings` from that read; `earlier-run` then adds "Its OData model was not
+confirmed, so this call read OData once more". This is the recovery the OData warning names (see
+[OData model check](#odata-model-check)). When that read cannot answer (it outlives the response
+deadline, another call holds the environment for more than 10 s, or the check itself fails), the stored
+answer is given as it is. The read is not written back to the record: every repeat within the 24 hours
+reads again and answers from its own read, so a later repeat can report an entity `unreachable` that an
+earlier repeat confirmed. A stored result whose OData model was confirmed reads nothing again, so
+sending the batch again after such an answer changes nothing.
+
 When the clio process that ran the batch stopped before it recorded a result (for example, the MCP
 server was restarted), the repeated call applies nothing and answers:
 
@@ -68,7 +80,8 @@ GET odata/<Entity>?$select=Id,<new columns>&$top=0
 
 A lookup column is selected as `<Name>Id`; binary columns, virtual entities and DB-view entities are
 not probed; a later rename or remove in the same batch replaces or drops the earlier name. The probes
-come from the batch itself, so a re-submitted batch checks the same columns.
+come from the batch itself, so a re-submitted batch checks the same columns; the same batch answered
+from its stored result reads what that result left not confirmed or unreachable.
 
 - **A call whose operations changed the OData model** (created, reconciled, or an applied add, remove,
   rename or retype) repeats the read every 5 s for at most 90 s, every request included. Where the
@@ -76,12 +89,16 @@ come from the batch itself, so a re-submitted batch checks the same columns.
   without it (8.3.4 answers 404) rely on the read alone. Once 45 s have passed with the model still
   stale, one more `RunODataBuild` is requested, also between the reads of one long round.
 - **A call that changed nothing OData sees** — a re-submit whose operations replay as
-  `already-satisfied` — reads OData once, requests one more `RunODataBuild` when the model is still
-  stale, and answers at once: the read and the request together take at most 20 s.
+  `already-satisfied`, or the same batch answered from its stored result — reads OData once, requests
+  one more `RunODataBuild` when the model is still stale, and answers at once: the read and the request
+  together take at most 20 s.
 
-A read the site refuses (401/403), answers at once with no body or answers with something that is not
-OData is reported in `unreachable` at once: that is an access or connection problem, not a stale
-model. A read that used its whole timeout counts as stale (a slow site during the build). A
+An OData error, a 404 or a 5xx counts as stale: while the model is rebuilt it does not have the new
+column or entity yet. So does a read that used its whole timeout (a slow site during the build). A read
+the site refuses (401/403, a rejected sign-in), a connection fault or any other answer that is not OData
+is reported in `unreachable` at once: that is an access or connection problem, not a stale model. When
+an error on clio's side stops the check, the entities are in `not-confirmed` and the warning names the
+error: it says nothing about the model or about access to the site. A
 same-name type or reference change cannot be confirmed by a read (the old model selects the column
 too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
 required-flag change does not alter the OData model and is not checked.
@@ -99,14 +116,18 @@ The reply reports the check in `odata-model`:
 }
 ```
 
-`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read).
+`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read, or an
+error on clio's side stopped the check).
 When an entity is not confirmed, the reply also carries a top-level `warnings` entry for it, starting
 with "the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it
 is rebuilt"; an unreachable entity gets a warning starting "the OData model of UsrVehicle could not be
 checked". `success` still describes the schema operations: they are saved and published, and
 replaying them cannot rebuild OData faster. Do not edit the schema again. To rebuild, submit the same
-batch again in a minute (its operations replay as `already-satisfied`; it reads OData once and
-requests one more rebuild while the model is stale), or, with the user's OK, run `compile-creatio`.
+batch again in a minute, unchanged and without `run-again` (its schema operations are not applied
+again; since its stored result left the model not confirmed, it reads OData once and requests one more
+rebuild while the model is stale), or, with the user's OK, run `compile-creatio`. When clio could not
+record the batch, the warning says instead to leave out seed-data rows that have neither a `Name` nor
+an `Id`, because a re-submit then runs the batch again.
 
 ## When to Use
 
@@ -203,6 +224,10 @@ Applies batch column mutations to an existing entity schema.
 
 Supply either `update-operations` (for add/modify/remove) **or** `columns` (add-only shorthand). If both
 are present, `update-operations` wins.
+
+A new replacing schema (`create-entity` with `extend-parent`, or `update-entity` on an object the package does
+not hold yet) is saved with the operation, column and record permission switches the object has on the site now,
+so it does not turn permissions on or off. If they cannot be read, the operation fails and saves nothing.
 
 #### `seed-data`
 
@@ -389,8 +414,8 @@ answers the stored result of its earlier run; `"run-again": true` applies it aga
 [Progress](#progress)). Do **not** hand-compose a catch-up batch
 of only the operations that failed or did not run. When the batch also carries `seed-data` (inline
 `seed-rows` or a standalone `seed-data` op), a whole-batch replay is **only** safe when every seed row
-is `Name`-keyed (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise resubmit
-`resume-plan.operations` instead, because a no-`Name` seed row is not replay-safe.
+carries a `Name` or an `Id` (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise
+resubmit `resume-plan.operations` instead, because a row with neither is inserted again.
 
 ### `outcome` discriminator
 
@@ -401,7 +426,7 @@ Each per-operation result carries an additive `outcome` field (omitted for `seed
 | `created` | The schema (or column set) did not exist and was created. |
 | `reconciled` | The schema already existed; only the missing columns and the explicit changes were applied. |
 | `already-satisfied` | The requested shape was already present; no mutation was issued. |
-| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
+| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, a create carrying another title for an existing schema, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
 
 `reconciled` and `already-satisfied` are **successes**, not failures.
 
@@ -416,6 +441,13 @@ carries a `collision-info` object naming the owning package. It is raised when:
   replacement target and is classified `created` (not a collision); or
 - a same-package schema exists but its parent/kind is **incompatible** with the request (e.g. a
   `BaseEntity`-derived entity vs. the requested `BaseLookup`).
+- a same-package schema exists and the `create-lookup` / `create-entity` (without `extend-parent`)
+  carries an `en-US` title that differs from the stored `en-US` title (compared after trimming, case
+  included). A create converges the columns of an existing schema and never renames it, so the title
+  would otherwise be dropped while the operation reports `already-satisfied`. Rename with
+  `set-entity-schema-properties`. Other cultures are not compared, because the site can store the
+  parent schema's title in them. If the stored title cannot be read, the operation still converges the
+  columns and its `messages` carry a warning that the title was not compared.
 
 `create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
 they name a column that is already present with a **different** type. They are never turned into a
@@ -455,10 +487,12 @@ A per-column type/shape mismatch that the backend rejects on an explicit `modify
 
 ## Seed Data Replay Contract
 
-Seed-data (`seed-rows`) dedups **by `Name`**. A row is replay-safe only when the target schema has a
-`Name` column AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column)
-are non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay. Re-running a batch whose
-seed rows carry a `Name` skips the already-present rows and creates no duplicates.
+Seed-data (`seed-rows`) binds a row to an existing record instead of inserting it again in two cases:
+the target schema has a `Name` column and a record with the row's `Name` exists, or the row's `Id` is
+already in the table. A row with neither a `Name` nor an `Id` gets a new `Id` and is inserted again
+every time it runs, so seed-data is not replay-safe for such rows. Running a batch again (a changed
+batch, or the same batch with `"run-again": true`) skips the rows already present by `Name` or `Id`
+and creates no duplicates of them.
 
 ## File System Development Mode
 
@@ -622,8 +656,8 @@ A failed operation carries `success: false` and a user-friendly `error`. A durab
 additionally carries `outcome: "collision"`, and a schema collision also `collision-info` (owning package). The safe recovery
 after an ambiguous failure is to fix the real cause (if any) and **re-submit the identical batch** when
 it is schema-only — the convergent ops replay already-applied work as `already-satisfied`/`reconciled`.
-If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row is
-`Name`-keyed, since a no-`Name` seed row is not replay-safe.
+If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row carries a
+`Name` or an `Id`, since a row with neither is inserted again.
 
 ## See Also
 

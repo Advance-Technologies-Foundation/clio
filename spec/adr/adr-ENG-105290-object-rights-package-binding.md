@@ -62,16 +62,28 @@ rows that are left. A write that got no verdict from the site is reported as not
 
 **D5a — A role that no package carries is named, not bound.** Creatio refuses a binding whose row refers to a record
 that is in no package ("Data is not bound for connected object"), so re-running does not cure a role created on the
-site. After a failed binding, and in a preview, the call reads the `SysAdminUnit` bindings of every package and names the
-roles none of them holds, with the next step by type: a functional role (6) is bound first with `create-data-binding-db`,
-an organizational one (0 to 3) and a user (4, 5, 7) are not offered for binding. The platform's message is not parsed:
-it is localized text. The call does not bind a role itself: that would put a role into the app that nobody asked for.
-The check costs one read per binding until every role is found, so a successful call does not make it.
+site. The call reads the `SysAdminUnit` bindings of every package and names the roles none of them holds, with the next
+step by type: a functional role (6) is bound first with `create-data-binding-db`, an organizational one (0 to 3) and a
+user (4, 5, 7) are not offered for binding. The platform's message is not parsed: it is localized text. The call does
+not bind a role itself: that would put a role into the app that nobody asked for. A role the app needs is created with
+`manage-role --action create --package`, which binds it in the same call (APD-20114).
 
 **D5b — The result tells the site part and the package part apart.** `success` stays false when the binding fails, so a
 caller that reads only it never reports an unshipped change as done. The MCP answer adds `site-change`,
 `package-binding` and `unbound-roles`, because the text alone cannot tell "nothing was changed" from "the rights are in
 place and only the package part failed".
+
+**D5c — A role the call adds is refused before the first write when no package carries it (APD-20114).** Writing first
+left the rights on the site and out of the package, and each repeat failed the same way. Only the roles the call adds a
+row for are checked: a row the object already holds is left to the binding, which names it if it fails (D5a), so a
+move, a revoke or the removal of such a row is never blocked, and two such rows cannot block each other's removal. Every
+kind of role is refused, an organizational role and a user included: the call refuses rather than half-applies, and the
+advice sends such a grant to a functional role. A check that cannot be read lets the call go on with a warning: a scan
+that runs out must not block a grant to a role that a product package carries. Under an MCP call budget the scan gets
+20 s and one attempt (CLI calls have no budget and no limit). `place-section-in-workplace` checks the roles it grants
+and `manage-role --package` the new role's parent the same way, each with a 20 s, one-attempt scan. The check costs one
+read per `SysAdminUnit` binding until every role is found, the editable packages first; the roles every site has are
+not looked up.
 
 **D6 — The result states what does not travel.** Whether the object's schema (and with it the "Use operation
 permissions" switch) is in the binding's package; that rows decide nothing while the switch is OFF; every role other

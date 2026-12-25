@@ -21,7 +21,8 @@ public sealed class SchemaSyncODataModel {
 	[JsonPropertyName("checked")]
 	public IReadOnlyList<string> Checked { get; init; } = [];
 
-	/// <summary>The entities, with their columns, that OData did not serve yet when the check gave up.</summary>
+	/// <summary>The entities, with their columns, that OData did not serve yet when the check gave up, or that
+	/// an error on clio's side left unchecked (the warning then names it).</summary>
 	[JsonPropertyName("not-confirmed")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public IReadOnlyList<SchemaSyncODataEntity>? NotConfirmed { get; init; }
@@ -40,7 +41,7 @@ public sealed class SchemaSyncODataModel {
 
 	/// <summary><c>read</c> when the site reported its OData build status, <c>unavailable</c> when it has no
 	/// usable status method (8.3.4 answers 404), <c>not-read</c> when the check did not ask (one probe round, or
-	/// nothing to probe); the OData read decides either way.</summary>
+	/// nothing to probe) or an error on clio's side stopped it; the OData read decides either way.</summary>
 	[JsonPropertyName("build-status")]
 	public string BuildStatus { get; init; } = string.Empty;
 
@@ -263,12 +264,21 @@ internal static class SchemaSyncODataExpectations {
 	}
 
 	/// <summary>The top-level warning for one entity OData did not confirm (APD-20112 AC-3).</summary>
-	internal static string BuildNotConfirmedWarning(ODataModelExpectation expectation, ODataModelFreshness freshness) {
+	/// <param name="expectation">The entity and columns that were not confirmed.</param>
+	/// <param name="freshness">What the check found.</param>
+	/// <param name="journaled">Whether the batch journal keeps the run, so that the same batch sent again answers its
+	/// stored result instead of applying the batch; without it a re-submit runs the batch again, and seed-data rows
+	/// that have neither a Name nor an Id are inserted again.</param>
+	internal static string BuildNotConfirmedWarning(ODataModelExpectation expectation, ODataModelFreshness freshness,
+		bool journaled) {
 		string columns = string.Join(", ", expectation.Properties);
 		string waited = Math.Round(freshness.Waited.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
 		string reRequested = freshness.RebuildReRequested ? " and requested one more OData rebuild" : string.Empty;
 		string what;
-		if (freshness.Mode == ODataModelCheckMode.SingleRound) {
+		if (freshness.Fault is not null) {
+			what = $"The check stopped on an error on clio's side ({freshness.Fault.TrimEnd('.')}), not on an answer from "
+				+ "the site, so clio does not know whether OData serves those columns.";
+		} else if (freshness.Mode == ODataModelCheckMode.SingleRound) {
 			what = $"This call changed nothing OData sees, so clio read OData once, without waiting{reRequested}; the "
 				+ "read selecting those columns still failed.";
 		} else if (freshness.Probed) {
@@ -279,8 +289,14 @@ internal static class SchemaSyncODataExpectations {
 		}
 		return $"the OData model of {expectation.EntityName} is not confirmed; OData reads of the new columns may fail "
 			+ $"until it is rebuilt (columns: {columns}). {what} The schema change itself is saved and published. "
-			+ "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "
-			+ "already-satisfied; it reads OData once and requests one more OData rebuild while the model is stale), "
+			+ (journaled
+				? "To rebuild: submit this sync-schemas batch again in a minute, unchanged and without run-again (its "
+					+ "schema operations are not applied again; it reads OData once and requests one more OData rebuild "
+					+ "while the model is stale), "
+				: "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "
+					+ "already-satisfied; it reads OData once and requests one more OData rebuild while the model is "
+					+ "stale; leave out seed-data rows that have neither a Name nor an Id, which would be inserted "
+					+ "again), ")
 			+ "or, with the user's OK, run compile-creatio (a full configuration build).";
 	}
 
@@ -293,11 +309,17 @@ internal static class SchemaSyncODataExpectations {
 		+ $"example with odata-read on {expectation.EntityName}.";
 
 	/// <summary>Builds the <c>odata-model</c> member from a finished check.</summary>
+	/// <param name="checkedExpectations">What the check read.</param>
+	/// <param name="freshness">What the check found.</param>
+	/// <param name="unverified">The same-name changes a read cannot confirm.</param>
+	/// <param name="checkedEntities">The entities the reply names as checked; by default those of
+	/// <paramref name="checkedExpectations"/>. A stored result read again keeps the entities its batch checked.</param>
 	internal static SchemaSyncODataModel ToModel(IReadOnlyList<ODataModelExpectation> checkedExpectations,
-		ODataModelFreshness freshness, IReadOnlyList<SchemaSyncODataEntity> unverified) =>
+		ODataModelFreshness freshness, IReadOnlyList<SchemaSyncODataEntity> unverified,
+		IReadOnlyList<string>? checkedEntities = null) =>
 		new() {
 			Confirmed = freshness.Confirmed && unverified.Count == 0,
-			Checked = [.. checkedExpectations.Select(e => e.EntityName)],
+			Checked = checkedEntities ?? [.. checkedExpectations.Select(e => e.EntityName)],
 			NotConfirmed = freshness.NotConfirmed.Count == 0
 				? null
 				: [.. freshness.NotConfirmed.Select(e => new SchemaSyncODataEntity(e.EntityName, e.Properties))],
@@ -313,6 +335,33 @@ internal static class SchemaSyncODataExpectations {
 			RebuildReRequested = freshness.RebuildReRequested,
 			WaitedSeconds = (int)Math.Round(freshness.Waited.TotalSeconds)
 		};
+
+	/// <summary>
+	/// What a stored <c>sync-schemas</c> result asks to read again when the same batch is sent again (APD-20112): the
+	/// entities, with their columns, that its check did not confirm or could not run. A stored result is answered
+	/// instead of running the batch, so without this read the warning's own recovery - submit the batch again - would
+	/// answer the same stale warning forever. The names are validated again, because the record is read back from a
+	/// file: when any entry is missing or names something that is not an identifier, nothing is read and the stored
+	/// result is answered as it is, so a read of the valid part can never report the whole model as confirmed.
+	/// </summary>
+	/// <param name="stored">The stored result's <c>odata-model</c>; may be null.</param>
+	/// <returns>The expectations to read again; empty when the stored check confirmed everything it could, or when
+	/// the record cannot be trusted.</returns>
+	internal static IReadOnlyList<ODataModelExpectation> ToRecheck(SchemaSyncODataModel? stored) {
+		if (stored is null) {
+			return [];
+		}
+		List<SchemaSyncODataEntity?> open = [.. stored.NotConfirmed ?? [], .. stored.Unreachable ?? []];
+		return open.TrueForAll(IsTrustedEntry)
+			? [.. open.Select(entity => new ODataModelExpectation(entity.Entity, entity.Columns))]
+			: [];
+	}
+
+	// An entry read back from the journal file: present, with an identifier for its entity and for every column.
+	private static bool IsTrustedEntry(SchemaSyncODataEntity? entity) {
+		IReadOnlyList<string>? columns = entity?.Columns;
+		return entity is not null && IsIdentifier(entity.Entity) && columns is not null && columns.All(IsIdentifier);
+	}
 
 	private static bool IsIdentifier(string name) => ODataModelFreshnessCheck.IsIdentifier(name);
 }

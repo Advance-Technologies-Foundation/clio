@@ -1111,4 +1111,101 @@ public sealed class ValidatePageToolTests {
 		response.Valid.Should().BeFalse(because: "a body that does not parse is not valid");
 		response.Validation.JsSyntaxOk.Should().BeFalse(because: "the syntax error is what is wrong with it");
 	}
+
+	private static string IndicatorInsert(string name, string filterItems) =>
+		"{\"operation\":\"insert\",\"name\":\"" + name + "\","
+		+ "\"values\":{\"type\":\"crt.IndicatorWidget\",\"config\":{\"data\":{\"providing\":{\"schemaName\":\"Case\","
+		+ "\"filters\":{\"filter\":{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{"
+		+ filterItems + "}}}}}}}}";
+
+	private static string BodyWithInserts(params string[] inserts) =>
+		ValidWebBody.Replace("[]/**SCHEMA_VIEW_CONFIG_DIFF*/", "[" + string.Join(",", inserts) + "]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+
+	private static string BodyWithIndicatorInFilter(string rightExpressions) =>
+		BodyWithInserts(IndicatorInsert("OpenCritical", "\"PriorityIsCritical\":{\"filterType\":4,\"comparisonType\":3,"
+			+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ "\"rightExpressions\":" + rightExpressions + "}"));
+
+	private const string CriticalPriority =
+		"{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
+
+	[Test]
+	[Description("ENG-110748: an in filter whose rightExpressions is a keyed map fails validation and the error names the leaf; the array shape passes.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldRejectInFilter_WhenRightExpressionsIsNotAnArray() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+
+		// Act
+		PageValidateResponse keyed = await tool.ValidatePage(
+			new PageValidateArgs(Body: BodyWithIndicatorInFilter("{\"c1\":" + CriticalPriority + "}")));
+		PageValidateResponse array = await tool.ValidatePage(
+			new PageValidateArgs(Body: BodyWithIndicatorInFilter("[" + CriticalPriority + "]")));
+
+		// Assert
+		keyed.Valid.Should().BeFalse(because: "the saved metric would show 0");
+		keyed.Validation.Errors.Should().Contain(
+			"OpenCritical.values.config.data.providing.filters.filter.items.PriorityIsCritical: an in filter (filterType 4) "
+				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
+			because: "the error names the leaf and the shape that works");
+		(array.Validation.Errors ?? []).Should().NotContain(e => e.Contains("rightExpressions"),
+			because: "an array of values is the shape the runtime builds");
+	}
+
+	[Test]
+	[Description("ENG-110748: a list's predefined filter is checked like a widget filter, so an in filter with a keyed map there fails validation and the error names its path.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldRejectInFilter_InAListPredefinedFilter() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+		string body = ValidWebBody.Replace("[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{\"Grid_PredefinedFilter\":{\"value\":"
+			+ "{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{\"PriorityIsCritical\":"
+			+ "{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
+			+ "\"rightExpressions\":{\"c1\":" + CriticalPriority + "}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Valid.Should().BeFalse(because: "the list would send a filter the server cannot build");
+		response.Validation.Errors.Should().Contain(
+			"viewModelConfigDiff[0].values.Grid_PredefinedFilter.value.items.PriorityIsCritical: an in filter (filterType 4) "
+				+ "needs 'rightExpressions' as a non-empty array of expressions, got an object",
+			because: "the error names the leaf and the shape that works");
+	}
+
+	[Test]
+	[Description("ENG-110748: a model-diff merge that changes only one value of an inherited filter passes, since the page merges it deep.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldAcceptAMerge_ThatChangesPartOfAnInheritedFilter() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+		string body = ValidWebBody.Replace("[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/",
+			"[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{\"OpenCases\":{\"modelConfig\":{\"aggregationConfig\":"
+			+ "{\"filter\":{\"items\":{\"PriorityIsCritical\":{\"rightExpression\":" + CriticalPriority + "}}}}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/");
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		body.Should().Contain("PriorityIsCritical", because: "the filter must really be in the validated body");
+		(response.Validation.Errors ?? []).Should().NotContain(error => error.Contains("PriorityIsCritical"),
+			because: "refusing a partial merge would block a page that works");
+	}
+
+	[Test]
+	[Description("Broken filter leaves across all widgets of a body are listed at most ten times, with one line counting the rest, so the response does not grow with the number of widgets.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldListAtMostTenFilterShapeErrors_AcrossWidgets() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+		string brokenLeaves = string.Join(",", Enumerable.Range(1, 6).Select(index => $"\"L{index}\":{{\"filterType\":2}}"));
+		string body = BodyWithInserts(IndicatorInsert("First", brokenLeaves), IndicatorInsert("Second", brokenLeaves));
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Validation.Errors.Should().ContainSingle(error => error == "2 more stored filters with a broken shape are not listed.",
+			because: "twelve broken leaves in two widgets give ten listed errors and one count line");
+		response.Validation.Errors.Count(error => error.Contains("an is-null filter (filterType 2)")).Should().Be(10,
+			because: "only the first ten broken leaves of the whole body are listed");
+	}
 }

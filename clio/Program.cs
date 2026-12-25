@@ -181,6 +181,7 @@ internal class Program {
 		typeof(GetClassicPageSourcesOptions),
 		typeof(GetClassicListColumnsOptions),
 		typeof(ListEntityClientSchemasOptions),
+		typeof(FindProcessPageUsagesOptions),
 		typeof(SqlSchemaCreateOptions),
 		typeof(RegisterProcessElementOptions),
 		typeof(SqlSchemaGetOptions),
@@ -815,6 +816,7 @@ internal class Program {
 			GetClassicPageSourcesOptions opts => Resolve<GetClassicPageSourcesCommand>(opts).Execute(opts),
 			GetClassicListColumnsOptions opts => Resolve<GetClassicListColumnsCommand>(opts).Execute(opts),
 			ListEntityClientSchemasOptions opts => Resolve<ListEntityClientSchemasCommand>(opts).Execute(opts),
+			FindProcessPageUsagesOptions opts => Resolve<FindProcessPageUsagesCommand>(opts).Execute(opts),
 			SqlSchemaCreateOptions opts => Resolve<SqlSchemaCreateCommand>(opts).Execute(opts),
 			RegisterProcessElementOptions opts => Resolve<RegisterProcessElementCommand>(opts).Execute(opts),
 			SqlSchemaGetOptions opts => Resolve<SqlSchemaGetCommand>(opts).Execute(opts),
@@ -2273,7 +2275,7 @@ internal class Program {
 		Version appApiVersion = GetAppApiVersion();
 		if (appApiVersion == new Version("0.0.0.0")) {
 			MessageToConsole($"Your app does not contain clio API." +
-				$"{Environment.NewLine}You should consider install it via the \'clio install-gate\' command.",
+				$"{Environment.NewLine}Consider installing it with the \'clio install-gate\' command. The install restarts the site.",
 				ConsoleColor.DarkYellow);
 		}
 		else if (localApiVersion > appApiVersion) {

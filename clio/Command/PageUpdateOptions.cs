@@ -79,9 +79,9 @@
 		/// <summary>
 		/// Gets or sets the write mode. <c>replace</c> (default) saves the provided body verbatim.
 		/// <c>append</c> merges the provided body fragment with the current schema body on the server,
-		/// including converters and validators by type key with incoming entries winning.
+		/// including converters and validators by type key with incoming entries winning, and module imports by name.
 		/// </summary>
-		[Option("mode", Required = false, HelpText = "Write mode: 'replace' (default) or 'append' (merge diffs, handlers, converters, and validators with the existing body)")]
+		[Option("mode", Required = false, HelpText = "Write mode: 'replace' (default) or 'append' (merge diffs, handlers, converters, validators, and module imports with the existing body)")]
 		public string? Mode { get; set; }
 
 		/// <summary>
@@ -365,7 +365,7 @@
 		/// <param name="pageLayerInspector">Finds the page's replacing layers for the package-choice check
 		/// (<see cref="PageUpdateOptions.EnforcePackageChoice"/>). Optional only for hand-built test constructions;
 		/// DI always supplies it. Without it the check does not run.</param>
-		/// <param name="widgetFilterValidator">Optional: without it widget filters are not checked.</param>
+		/// <param name="widgetFilterValidator">Optional: without it the page's stored filters are not checked.</param>
 		/// <param name="replacingParentGuard">Checks the replaced layer of a guarded create (ENG-109662). DI always
 		/// supplies it; without it a guarded create is refused rather than let through unchecked.</param>
 		[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
@@ -562,18 +562,18 @@
 			return true;
 		}
 
-		// ENG-95270: needs the environment, so it runs on the save path rather than in validate-page. A check that
-		// could not run is a warning, never the reason a save is refused.
+		// ENG-95270: the column check needs the environment, so it runs on the save path; validate-page runs only the
+		// shape check. A check that could not run is a warning, never the reason a save is refused.
 		private PageWidgetFilterReport ValidateWidgetFilters(
 			PageUpdateOptions options, EditableSchemaContext context, string bodyToWrite, string? persistedBody = null) {
-			if (!options.Validate || _widgetFilterValidator is null || context.SchemaType == PageSchemaType.Mobile
-				|| !Guid.TryParse(context.DesignPackageUId, out Guid packageUId)) {
+			if (!options.Validate || _widgetFilterValidator is null || context.SchemaType == PageSchemaType.Mobile) {
 				return PageWidgetFilterReport.Empty;
 			}
+			Guid? packageUId = Guid.TryParse(context.DesignPackageUId, out Guid designPackageUId) ? designPackageUId : null;
 			try {
 				return _widgetFilterValidator.Validate(bodyToWrite, packageUId, persistedBody);
 			} catch (Exception ex) {
-				return new PageWidgetFilterReport([], [$"Widget filters were not checked against the entity schemas: {ex.Message}"]);
+				return new PageWidgetFilterReport([], [$"Stored filters were not checked against the entity schemas: {ex.Message}"]);
 			}
 		}
 
@@ -592,7 +592,7 @@
 
 		private static IReadOnlyList<string> WidgetFilterWarningsForDryRun(PageWidgetFilterReport report) =>
 			[
-				.. report.Errors.Select(error => $"Widget filter would block the save: {error}"),
+				.. report.Errors.Select(error => $"Stored filter would block the save: {error}"),
 				.. report.Warnings
 			];
 
@@ -767,7 +767,7 @@
 			if (prepared.WidgetFilterReport.Errors.Count > 0) {
 				response = new PageUpdateResponse {
 					Success = false,
-					Error = "Widget filter validation failed: " + string.Join(Environment.NewLine, prepared.WidgetFilterReport.Errors),
+					Error = "Stored filter validation failed: " + string.Join(Environment.NewLine, prepared.WidgetFilterReport.Errors),
 					Warnings = CombineWarnings(
 						BuildProjectedLossWarnings(prepared.Projection), prepared.DowngradeWarnings, prepared.InertWarnings,
 						prepared.ConfigMergeReport.Warnings, prepared.WidgetFilterReport.Warnings)
@@ -1744,10 +1744,6 @@
 					// replaced the page with one line and no define() wrapper. Merge into the empty page instead.
 					currentBody = BuildEmptyReplacingBody(
 						schemaToSave["name"]?.ToString() ?? options.SchemaName, schemaType);
-					if (schemaType != PageSchemaType.Mobile) {
-						// A complete body keeps its define() deps and args (the sdk its handlers call).
-						currentBody = PageBodyMerger.AdoptSchemaHeader(currentBody, options.Body);
-					}
 				}
 				try {
 					bodyToWrite = PageBodyMerger.Merge(currentBody, options.Body, out projection);
@@ -1759,9 +1755,12 @@
 					// body HAS valid markers, it is just the wrong form). Keep both only for genuine marker-shape
 					// merge failures, and phrase the hint role-agnostically so it never blames the incoming body for
 					// a server-side blocker (ENG-94422).
-					string error = ex is PageBodyMerger.FullConfigAppendNotSupportedException
-						? $"{ex.Message} [hint: see docs://mcp/guides/page-modification for the append diff-form contract.]"
-						: $"Append merge failed: {ex.Message} [hint: the body must contain valid marker pairs with new viewConfigDiff/handlers operations. See docs://mcp/guides/page-modification.]";
+					string error = ex switch {
+						PageBodyMerger.FullConfigAppendNotSupportedException =>
+							$"{ex.Message} [hint: see docs://mcp/guides/page-modification for the append diff-form contract.]",
+						PageModuleImportException => $"Append merge failed: {ex.Message}",
+						_ => $"Append merge failed: {ex.Message} [hint: the body must contain valid marker pairs with new viewConfigDiff/handlers operations. See docs://mcp/guides/page-modification.]"
+					};
 					response = new PageUpdateResponse { Success = false, Error = error };
 					return false;
 				}

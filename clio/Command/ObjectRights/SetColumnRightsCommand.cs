@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Common.ObjectRights;
 using CommandLine;
 
@@ -116,18 +117,20 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 	private readonly IAdministratedObjectWriteLease _lease;
 	private readonly IGranteeLookup _granteeLookup;
 	private readonly IRemoteEntitySchemaColumnManager _columnManager;
+	private readonly IRuntimeEntitySchemaReader _runtimeSchemaReader;
 	private readonly IInteractiveConsole _console;
 	private readonly ILogger _logger;
 
 	/// <summary>Creates the command.</summary>
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 		Justification = "The command composes independent DI collaborators (rights reader, storage reader, writer, "
-			+ "planner, read-back verifier, write lease, grantee lookup, column reader, console, logger), as "
-			+ "set-object-rights does; grouping them would hide the injected contract without changing behaviour.")]
+			+ "planner, read-back verifier, write lease, grantee lookup, column reader, runtime schema reader, console, "
+			+ "logger), as set-object-rights does; grouping them would hide the injected contract without changing "
+			+ "behaviour.")]
 	public SetColumnRightsCommand(IObjectRightsReader reader, IColumnRightsStorageReader storage,
 		IColumnRightsWriter writer, IColumnRightsPlanner planner, IColumnRightsReadBackVerifier readBackVerifier,
 		IAdministratedObjectWriteLease lease, IGranteeLookup granteeLookup, IRemoteEntitySchemaColumnManager columnManager,
-		IInteractiveConsole console, ILogger logger) {
+		IRuntimeEntitySchemaReader runtimeSchemaReader, IInteractiveConsole console, ILogger logger) {
 		_reader = reader;
 		_storage = storage;
 		_writer = writer;
@@ -136,6 +139,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		_lease = lease;
 		_granteeLookup = granteeLookup;
 		_columnManager = columnManager;
+		_runtimeSchemaReader = runtimeSchemaReader;
 		_console = console;
 		_logger = logger;
 	}
@@ -151,10 +155,14 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 				requestOptions, _logger, out granteeName)) {
 			return 1;
 		}
-		if (!TryReadObject(input.Named, requestOptions, out string schemaName, out ObjectRightsInfo before)) {
+		if (!TryReadObject(input.Named, requestOptions, out string schemaName, out ObjectRightsInfo listed)) {
 			return 1;
 		}
-		string label = ObjectRightsSupport.FormatObject(schemaName, before.Caption);
+		string label = ObjectRightsSupport.FormatObject(schemaName, listed.Caption);
+		if (!ObjectRightsCommandInput.TryReadAsRunning(_runtimeSchemaReader, schemaName, label, listed, requestOptions,
+				_logger, out ObjectRightsInfo before)) {
+			return 1;
+		}
 		bool storedRead = TryReadStored(before, label, requestOptions, true, out IReadOnlyList<ColumnRights> stored,
 			out string storedError);
 		if (!storedRead) {
@@ -187,6 +195,9 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		List<string> storageFacts = storedRead
 			? StorageFacts(stored, schemaColumnUIds)
 			: [$"Stored rows not read ({storedError}): a disable sends no list, so they stay as they are."];
+		if (ObjectRightsCommandInput.DescribeListedOtherwise(listed, before) is { } listedOtherwise) {
+			storageFacts.Insert(0, listedOtherwise);
+		}
 		// While the switch is on the service lists every restricted column of the schema; storage must say the same, or a
 		// save built from a storage read that missed rows would send the missed columns with none, erasing their rows.
 		if (!input.SwitchOnly && before.AdministratedByColumns == true
@@ -207,7 +218,10 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		ColumnRightsChangeRequest request = new(column?.UId ?? Guid.Empty, column?.Caption, input.Grantee, granteeName,
 			input.Access, options.RemoveRow, options.Position, options.EnableColumnPermissions,
 			options.DisableColumnPermissions);
-		ColumnRightsPlan plan = _planner.Plan(new ColumnRightsLayer(before.AdministratedByColumns, stored,
+		// An answer of the rights service without a readable column switch refuses the call: its result could not be read
+		// back either.
+		bool? columnSwitch = listed.AdministratedByColumns is null ? null : before.AdministratedByColumns;
+		ColumnRightsPlan plan = _planner.Plan(new ColumnRightsLayer(columnSwitch, stored,
 			KnownColumns(schemaColumns, before)), request);
 		bool externalGrantee = false;
 		if (request.RemoveRow && !plan.Refused && plan.Changes && LeavesABroadRow(plan)
@@ -223,7 +237,10 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 			WriteFacts(storageFacts);
 			return 1;
 		}
-		if (!plan.Changes) {
+		bool turnsSwitch = options.EnableColumnPermissions || options.DisableColumnPermissions;
+		// A switch the object already runs with as asked, but the rights service lists otherwise, is still saved, so
+		// get-column-rights reads it back too.
+		if (!plan.Changes && !(turnsSwitch && listed.AdministratedByColumns != plan.SwitchAfter)) {
 			_logger.WriteInfo($"{label}: {NoChangeReason(change)} (no change).");
 			WriteFacts(storageFacts);
 			return 0;
@@ -250,18 +267,25 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		using IDisposable lease = held;
 		// The object and its rows are read once more right before the save: a switch or a row another client changed
 		// since the plan would otherwise be overwritten with what was read then. The save goes out from this fresh read.
-		if (!TryReadFresh(schemaName, label, before, stored, plan, requestOptions, out ObjectRightsInfo fresh)) {
+		if (!TryReadFresh(schemaName, label, listed, stored, plan, requestOptions, out ObjectRightsInfo fresh)
+			|| !ObjectRightsCommandInput.TryReadSwitchesToSend(_runtimeSchemaReader, schemaName, label, before,
+				requestOptions, _logger, out ObjectPermissionSwitches running)) {
 			return 1;
 		}
 		// Time is reserved for the save and one read-back request; a read-back the limit then cuts short reports the save
 		// as saved but NOT verified, a failure, rather than refusing a save that had room.
-		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, 2, schemaName, "save",
-				"the save and its read-back need", "nothing was changed", _logger)) {
+		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, schemaName,
+				new TimedStep("save", "the save and its read-back need", Requests: 2), () => "nothing was changed", _logger)) {
 			return 1;
 		}
-		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, plan.SwitchAfter, plan.SaveList, requestOptions);
+		ObjectPermissionSwitches switches = running with { Columns = plan.SwitchAfter };
+		ObjectRightsSaveResult save = _writer.Save(fresh.Snapshot, switches, plan.SaveList, requestOptions);
 		CreatioRequestOptions readBackOptions = save.Succeeded ? requestOptions : requestOptions with { MaxAttempts = 1 };
+		ObjectPermissionSwitch? turned = turnsSwitch ? ObjectPermissionSwitch.Columns : null;
 		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName, readBackOptions);
+		ObjectRightsCommandInput.SwitchesReadBack switchesBack = ObjectRightsCommandInput.ReadSwitchesBack(
+			_runtimeSchemaReader, schemaName, before, switches, readBackOptions);
+		actual = switchesBack.Of(actual, turned);
 		IReadOnlyList<ColumnRights> actualStored = null;
 		string actualStoredError = null;
 		if (!storedRead) {
@@ -281,11 +305,8 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 		ReadBack readBack = new(fresh, actual, actualStored, actualStoredError);
 		int result = save.Succeeded ? ReportSaved(change, facts, readBack) : ReportFailedSave(change, save, readBack);
 		// The call's own result first; a switch it does not change that moved after the save is a separate warning.
-		string movedAfterSave = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(fresh, actual,
-			operations: true, records: true, columns: false);
-		if (movedAfterSave is not null) {
-			_logger.WriteWarning($"Warning: {label}: {movedAfterSave}");
-		}
+		ObjectRightsCommandInput.WarnIfOtherSwitchesMoved(label, switchesBack,
+			actual.IsRead ? ObjectPermissionSwitch.Columns : turned, _logger);
 		return result;
 	}
 
@@ -929,7 +950,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 	private static string DoneLine(Change change) {
 		if (change.Request.SwitchOnly) {
 			return $"{change.Label}: column permissions turned "
-				+ $"{(change.Plan.DisablesColumnPermissions ? "OFF; every stored row is kept, not applied" : "ON")}.";
+				+ $"{(change.Request.DisableColumnPermissions ? "OFF; every stored row is kept, not applied" : "ON")}.";
 		}
 		if (change.Request.RemoveRow) {
 			return $"{change.Label}: removed the row of grantee {change.GranteeLabel} from column {change.ColumnLabel}."

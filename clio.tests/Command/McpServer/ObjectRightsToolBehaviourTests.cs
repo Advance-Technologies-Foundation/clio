@@ -32,6 +32,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	private ILogger _logger;
 	private IObjectRightsWriter _writer;
 	private IObjectRightsReader _reader;
+	private Clio.Tests.Command.ObjectRights.RunningAsListedReader _rights;
 	private IConnectedObjectsResolver _connected;
 	private IToolCommandResolver _resolver;
 	private SetObjectRightsOptions _capturedSet;
@@ -50,9 +51,10 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_logger.When(l => l.ClearMessages()).Do(_ => messages.Clear());
 		_writer = Substitute.For<IObjectRightsWriter>();
 		// null is a successful save (a substitute would otherwise return an empty string, which is an error).
-		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
+		_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(ObjectRightsSaveResult.Saved);
 		_reader = Substitute.For<IObjectRightsReader>();
+		_rights = new Clio.Tests.Command.ObjectRights.RunningAsListedReader(_reader);
 		_connected = Substitute.For<IConnectedObjectsResolver>();
 		_connected.Resolve(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<int?>())
 			.Returns(callInfo => new ConnectedObjectsResolution(new[] { (string)callInfo[0] }, Array.Empty<string>()));
@@ -76,7 +78,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	private SetObjectRightsCommand SetCommand() =>
-		new(_reader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
+		new(_rights, _rights.RuntimeReader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
 			_binder ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
 			_unboundRoles ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(),
@@ -103,7 +105,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 	private static T Bind<T>(string json) =>
 		JsonSerializer.Deserialize<T>(json, Clio.BindingsModule.CreateMcpSerializerOptions())!;
 
-	private void NothingSaved() => _writer.DidNotReceiveWithAnyArgs().Save(default, default, default);
+	private void NothingSaved() => _writer.DidNotReceiveWithAnyArgs().Save(default, default, default, default);
 
 	[TestCase("revok")]
 	[TestCase("operation")]
@@ -136,7 +138,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_binder = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding();
 		_binder.Bind(default, default, default).ReturnsForAnyArgs(
 			new ObjectRightsBindingResult(ObjectRightsBindingStatus.Failed, Error: "SaveSchema failed"));
-		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(
+		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundOnlyAtTheBinding(
 			new UnboundRole(GranteeId, "Grantee", 6, AllEmployees, 0, true));
 
 		// Act
@@ -150,6 +152,27 @@ public sealed class ObjectRightsToolBehaviourTests {
 		JsonElement role = json.RootElement.GetProperty("unbound-roles")[0];
 		role.GetProperty("id").GetGuid().Should().Be(GranteeId, because: "the cause is named by id");
 		role.GetProperty("kind").GetString().Should().Be("functional", because: "the next step depends on the kind");
+	}
+
+	[Test]
+	[Description("A grant to a role that no package carries is refused before the first write: success=false, nothing changed on the site, the package part not attempted, and the role named as data.")]
+	public void SetObjectRights_ShouldSayNothingChanged_WhenARoleIsInNoPackage() {
+		// Arrange
+		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(
+			new UnboundRole(GranteeId, "Grantee", 6, AllEmployees, 0, true));
+
+		// Act
+		ObjectRightsToolResponse response = Set(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read"));
+		using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(response));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the rows could not be bound");
+		json.RootElement.GetProperty("site-change").GetString().Should().Be("none", because: "nothing was written");
+		json.RootElement.GetProperty("package-binding").GetString().Should().Be("not-attempted",
+			because: "the call ended before the package part");
+		json.RootElement.GetProperty("unbound-roles")[0].GetProperty("id").GetGuid().Should().Be(GranteeId,
+			because: "the cause is named by id");
+		NothingSaved();
 	}
 
 	[Test]
@@ -236,7 +259,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_capturedSet.Preview.Should().BeFalse(because: "a call without preview applies the change");
 		_capturedSet.Confirm.Should().BeTrue(because: "MCP cannot prompt; the host approval of the call is the confirmation");
 		_capturedSet.Package.Should().BeNull(because: "an omitted package leaves the choice to the object's own package");
-		_writer.ReceivedWithAnyArgs(1).Save(default, default, default);
+		_writer.ReceivedWithAnyArgs(1).Save(default, default, default, default);
 	}
 
 	[Test]
@@ -306,7 +329,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		// Assert
 		response.Success.Should().BeTrue(because: $"the switch went off as planned. Error: {response.Error}");
 		response.Output.Should().Contain("operation permissions turned OFF", because: "the result names the switch");
-		_writer.Received(1).Save(Arg.Any<ObjectRightsSnapshot>(),
+		_writer.Received(1).Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Is<ObjectPermissionSwitches>(sent => !sent.Operations),
 			Arg.Is<ObjectRightsState>(state => !state.AdministratedByOperations && state.Roles.Count == 1),
 			Arg.Any<CreatioRequestOptions>());
 	}
@@ -430,6 +453,40 @@ public sealed class ObjectRightsToolBehaviourTests {
 		response.Success.Should().BeFalse(because: "a non-zero exit code is a failure");
 		response.Error.Should().Contain("[redacted-uri]", because: "the error path is redacted");
 		response.Output.Should().BeNull(because: "a failure carries its text in error, not output");
+	}
+
+	[Test]
+	[Description("APD-21127: a failed run answers with the failure as the first line of error, even when "
+		+ "the command logged a warning and its progress first. A host shows a failure's first line as its reason.")]
+	public void From_ShouldPutTheFailureFirst_WhenWarningsAndProgressWereLoggedBeforeIt() {
+		// Arrange: the order set-object-rights logged in a rehearsal: the OData build-status warning,
+		// the publish and the grant, and only then the binding failure.
+		const string buildStatusWarning = "The OData entities build status could not be read - the environment did not "
+			+ "answer IsODataBuildRunning with a usable response. Starting 'UsrOrder' without waiting for a "
+			+ "running build.";
+		const string failure = "Error: 'Order' (UsrOrder): the operation permissions are in place, but "
+			+ "they are NOT bound to package 'UsrOrder': SaveSchema failed: Data is not bound for connected "
+			+ "object \"SysAdminUnit\" by column \"SysAdminUnit\".";
+		CommandExecutionResult result = new(1, [
+			new WarningMessage(buildStatusWarning),
+			new InfoMessage("Schema 'UsrOrder' published in 25.0s."),
+			new InfoMessage("'Order' (UsrOrder): granted [read/create/edit] to grantee 'Order managers'."),
+			new ErrorMessage(failure)
+		]);
+
+		// Act
+		ObjectRightsToolResponse response = ObjectRightsToolResponse.From(result);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a non-zero exit code is a failure");
+		response.Error.Split('\n')[0].Should().Be(failure,
+			because: "the failure, not a warning logged before it, is what the call's first line must name");
+		response.Error.Should().Contain(buildStatusWarning, because: "the warning still travels, after the failure");
+		response.Error.Should().Contain("published in 25.0s",
+			because: "what the call did before it failed still travels, after the failure");
+		response.Error.IndexOf("published", StringComparison.Ordinal).Should()
+			.BeLessThan(response.Error.IndexOf("granted", StringComparison.Ordinal),
+				because: "the lines after the failure keep the order they were logged in");
 	}
 
 	[Test]
@@ -580,6 +637,6 @@ public sealed class ObjectRightsToolBehaviourTests {
 			.And.Contain("The request was cancelled after the call had started writing, so it could not be stopped");
 		response.SiteChange.Should().Be("unknown", because: "the work could not be stopped");
 		response.PackageBinding.Should().Be("unknown", because: "the work could not be stopped");
-		_writer.ReceivedWithAnyArgs(1).Save(default, default, default);
+		_writer.ReceivedWithAnyArgs(1).Save(default, default, default, default);
 	}
 }

@@ -63,10 +63,15 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 				 Creates the workplace (SysWorkplace, matched by workplace-name and client-type) or reuses it,
 				 moves the section's `My applications` placement into it (remove-from-my-applications, default true;
 				 otherwise adds a placement; a move no role would see is refused, so pass roles), grants each role
-				 (SysAdminUnitInWorkplace), and ships every row as a data binding of package-name so it transfers
+				 (SysAdminUnitInWorkplace; a role bound only in packages that package-name does not depend on is
+				 refused before any write, naming add-package-dependency), and ships every row as a data binding of
+				 package-name so it transfers
 				 with the package. Idempotent: a re-run changes nothing. Never deletes a row. After a move, once
 				 package-name places nothing in `My applications`, its bindings to that workplace and its role
 				 grants leave the package (the rows stay); source-bindings names each, dropped or kept, and why.
+				 A role that no package carries is refused before any write when the role check can be read
+				 (otherwise the call goes on with a warning), named with the next step: bind an existing functional
+				 role with create-data-binding-db, or create the app's roles with manage-role package.
 				 Returns ids, what changed (created/moved/granted/already-...), binding names, warnings and
 				 section-workplaces (where the section is now). mode: existing (must exist), new (create; refused if the name is taken by a
 				 workplace package-name does not ship), none (write nothing, only report), omitted (reuse or
@@ -170,7 +175,7 @@ public sealed record PlaceSectionInWorkplaceArgs(
 	string ClientType = null,
 
 	[property: JsonPropertyName("roles")]
-	[property: Description("SysAdminUnit names or ids that see the workplace; default none. A name must match exactly one role")]
+	[property: Description("SysAdminUnit names or ids that see the workplace; default none. A name must match exactly one role. A role that no package carries is refused before any write when the role check can be read")]
 	IReadOnlyList<string> Roles = null,
 
 	[property: JsonPropertyName("remove-from-my-applications")]

@@ -25,8 +25,12 @@ internal static class BusinessRuleBatchSave {
 				results[index] = new BusinessRuleBatchItemResult(caption, true, ruleName, null);
 			}
 		} catch (Exception exception) {
+			// A failure before the add-on save (reading the add-on, a duplicate name) left every rule unsaved; a
+			// failed save may have kept them (APD-21125).
+			bool unverified = exception is BusinessRuleSaveNotConfirmedException;
 			foreach ((int index, string caption, string _) in pending) {
-				results[index] = new BusinessRuleBatchItemResult(caption, false, null, exception.Message);
+				results[index] = new BusinessRuleBatchItemResult(caption, false, null, exception.Message,
+					Unverified: unverified);
 			}
 		}
 	}

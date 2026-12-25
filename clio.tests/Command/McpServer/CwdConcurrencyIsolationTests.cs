@@ -71,7 +71,8 @@ public sealed class CwdConcurrencyIsolationTests {
 	[Description("PageFileWriter.WritePageFiles (the get-page anchor reader) blocks while CwdLock is held and completes once released — proving it serializes on the SAME CwdLock.")]
 	public void WritePageFiles_ShouldSerializeOnCwdLock_WhenCwdLockIsHeld() {
 		// Arrange
-		IPageFileWriter writer = new PageFileWriter(new MockFileSystem());
+		MockFileSystem fileSystem = new();
+		IPageFileWriter writer = new PageFileWriter(fileSystem, new MockConfinedFolderCleaner(fileSystem));
 		PageGetResponse response = new() { Success = true, Raw = new PageRawInfo { Body = "content" } };
 
 		bool cwdLockHeld = false;

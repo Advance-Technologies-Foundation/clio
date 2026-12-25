@@ -5696,3 +5696,28 @@ stories:
     depends_on:
       - story-eng-92722-intermediate-events-1
     blocks: []
+  - id: story-mcp-skills-1
+    title: "Publish settings triage over MCP (#2163)"
+    repo: clio
+    size: S
+    status: review
+    file: spec/stories/story-mcp-skills-1.md
+    prd: spec/prd/spec-mcp-skills.md
+    adr: spec/adr/adr-mcp-skills.md
+    test_plan: spec/test-plans/tp-mcp-skills.md
+    depends_on: []
+    blocks: []
+  # --- find-process-page-usages (ENG-94586 plan, task T1) - added 2026-12-23 ---
+  - id: story-find-process-page-usages-1
+    title: "Find the business processes and cases that open a page or work with an object"
+    feature: "find-process-page-usages"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-94586
+    file: spec/stories/story-find-process-page-usages-1.md
+    prd: spec/prd/spec-find-process-page-usages.md
+    adr: spec/adr/adr-find-process-page-usages.md
+    test_plan: spec/test-plans/tp-find-process-page-usages.md
+    depends_on: []
+    blocks: []

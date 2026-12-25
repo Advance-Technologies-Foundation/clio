@@ -173,6 +173,27 @@ public sealed record ObjectRightsRowDifference(
 }
 
 /// <summary>
+/// The three permission switches of an object as a save sends them. The platform applies each one it is sent, so those
+/// the save does not change must be the values the object runs with.
+/// </summary>
+/// <param name="Operations">"Use operation permissions".</param>
+/// <param name="Columns">"Use column permissions".</param>
+/// <param name="Records">"Use record permissions".</param>
+public sealed record ObjectPermissionSwitches(bool Operations, bool Columns, bool Records);
+
+/// <summary>One of the three permission switches of an object.</summary>
+public enum ObjectPermissionSwitch {
+	/// <summary>"Use operation permissions".</summary>
+	Operations,
+
+	/// <summary>"Use column permissions".</summary>
+	Columns,
+
+	/// <summary>"Use record permissions".</summary>
+	Records
+}
+
+/// <summary>
 /// The object exactly as <c>GetAdministratedObject</c> returned it. It is opaque outside the service client: a save
 /// writes it back with only the operation rows and the switch changed, so every field the change does not touch
 /// round-trips unchanged.
@@ -207,6 +228,9 @@ public sealed class ObjectRightsSnapshot {
 /// failed or the answer carried no readable switch.</param>
 /// <param name="Columns">The object's column permission rows per column; <see langword="null"/> when the read
 /// failed.</param>
+/// <param name="RecordPermissionsUnavailable">The rights service lists record permissions OFF and refuses a save that
+/// sends them ON: the object is a virtual one, which cannot have them turned on. <see langword="false"/> for a virtual
+/// object listed ON: it keeps them until a save sends OFF.</param>
 public sealed record ObjectRightsInfo(
 	bool Found,
 	string Name,
@@ -220,7 +244,35 @@ public sealed record ObjectRightsInfo(
 	IReadOnlyList<DefaultRecordRule> RecordRules = null,
 	Guid SchemaUId = default,
 	bool? AdministratedByColumns = null,
-	IReadOnlyList<ColumnRights> Columns = null) {
+	IReadOnlyList<ColumnRights> Columns = null,
+	bool RecordPermissionsUnavailable = false) {
+
+	/// <summary>
+	/// This object with the switches it runs with in place of those the rights service lists. The service takes a switch
+	/// from one package layer of the object, not always the one that applies, but renders the rows by the running
+	/// switches, so only this object's switches and rows belong together.
+	/// </summary>
+	/// <param name="running">The switches the object runs with.</param>
+	/// <returns>The object to plan on, or to compare with a plan.</returns>
+	public ObjectRightsInfo RunningWith(ObjectPermissionSwitches running) {
+		ArgumentNullException.ThrowIfNull(running);
+		return this with {
+			AdministratedByOperations = running.Operations,
+			AdministratedByColumns = running.Columns,
+			AdministratedByRecords = running.Records
+		};
+	}
+
+	/// <summary>
+	/// The running switches as a save of this object can send them: record permissions are OFF where the service refuses
+	/// ON (see <see cref="RecordPermissionsUnavailable"/>).
+	/// </summary>
+	/// <param name="running">The switches the object runs with.</param>
+	/// <returns>The switches to plan on, to send, and to compare those read after the save with.</returns>
+	public ObjectPermissionSwitches Sendable(ObjectPermissionSwitches running) {
+		ArgumentNullException.ThrowIfNull(running);
+		return running with { Records = running.Records && !RecordPermissionsUnavailable };
+	}
 
 	/// <summary>The state the planner works on.</summary>
 	public ObjectRightsState State => new(AdministratedByOperations, Roles);

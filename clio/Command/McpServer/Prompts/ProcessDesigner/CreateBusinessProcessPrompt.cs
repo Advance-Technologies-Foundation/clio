@@ -45,7 +45,9 @@ public static class CreateBusinessProcessPrompt {
 		 every parameter value (read `get-guidance name=process-tracing`).
 		 To run the process when a record is added/changed/deleted, use a `signalStart` element (the platform-native
 		 trigger), not a page save handler; add `changedColumns` to fire an `on:modified` trigger only when specific
-		 columns change, and/or a `filter` to fire only for matching records. Several `signalStart`s on ONE object
+		 columns change, and/or a `filter` to fire only for matching records. A start on a custom signal (a signal
+		 with a name, not a record event) is not buildable here: the build refuses it, so tell the user and offer a
+		 record `signalStart`, or a plain start followed by a `signalWait` with that name. Several `signalStart`s on ONE object
 		 that share one chain: declare a Guid parameter with `mergeFrom` [`"<Start>.RecordId"`, ...] (omit its
 		 `direction`: a merged parameter is always Internal) and let the shared chain read the record by it
 		 (`get-guidance name=process-multi-start`). Branches `mergeFrom` cannot merge - signal starts on different
@@ -159,7 +161,8 @@ public static class CreateBusinessProcessPrompt {
 		 type: wait a fixed time ("wait 2 days, then remind") -> `timerWait`; wait until ONE known record changes, or
 		 until another process says so -> `signalWait` (record or custom mode); notify other processes ->
 		 `signalThrow`, which reaches every process listening for that name on the environment, so ask the user to
-		 confirm the name first; hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`
+		 confirm the name first (the build is refused unsaved until `confirm-signal-throw` is `true`, which you send
+		 only after that yes); hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`
 		 (a message never leaves its run). Running the WHOLE process on a schedule or on a record change is a start
 		 (`timerStart`, `signalStart`), not a wait. Read `get-guidance name=process-intermediate-events` before
 		 writing one - that guide owns the five blocks.

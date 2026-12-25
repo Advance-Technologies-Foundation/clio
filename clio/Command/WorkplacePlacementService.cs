@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Clio.Command.ObjectRights;
 using Clio.Common;
 
 namespace Clio.Command;
@@ -199,7 +200,8 @@ public interface IWorkplacePlacementService {
 	/// </returns>
 	/// <exception cref="InvalidOperationException">
 	/// A precondition failed. Every input (package, client type, section, roles) is resolved before the first
-	/// write, so such a failure changes nothing.
+	/// write, so such a failure changes nothing. A role that no package carries is one: Creatio would refuse to bind
+	/// its grant row, so the call is refused, naming the role and how to bind it.
 	/// </exception>
 	WorkplacePlacementResult Place(WorkplacePlacementRequest request);
 }
@@ -211,7 +213,8 @@ internal sealed class WorkplacePlacementService(
 	IPackageTargetResolver packageTargetResolver,
 	INavigationCacheResetter navigationCacheResetter,
 	IApplicationClient applicationClient,
-	EnvironmentSettings environmentSettings) : IWorkplacePlacementService {
+	EnvironmentSettings environmentSettings,
+	IUnboundRoleFinder unboundRoleFinder) : IWorkplacePlacementService {
 
 	/// <summary>The binding <c>create-app</c> ships for <c>My applications</c>; culture-independent, unlike its name.</summary>
 	internal const string MyApplicationsBindingName = "SysWorkplace_MyApps";
@@ -234,6 +237,7 @@ internal sealed class WorkplacePlacementService(
 	internal const string WorkplaceSchema = "SysWorkplace";
 	internal const string SectionPlacementSchema = "SysModuleInWorkplace";
 	internal const string RoleGrantSchema = "SysAdminUnitInWorkplace";
+	internal const string AdminUnitSchema = "SysAdminUnit";
 
 	internal const string ActionMoved = "moved";
 	internal const string ActionCreated = "created";
@@ -313,6 +317,8 @@ internal sealed class WorkplacePlacementService(
 		CheckWorkplaceType(reused, requestedTypeId, workplaceTypes);
 		PackageBindingRecord workplaceOwner = FindForeignWorkplaceOwner(request, package, reused);
 		CheckMoveBeforeWriting(request, package, roles, sectionPlacements, myApplicationsIds, reused);
+		bool roleCheckUnread = RefuseUnboundRoles(roles, package, warnings);
+		CheckRolesBindable(request, package, roles, reused, warnings);
 
 		WorkplacePlacementResult placed;
 		if (existing.Count > 1 && reused is not null) {
@@ -362,7 +368,7 @@ internal sealed class WorkplacePlacementService(
 			string nextStep = ResetNavigationCache(warnings);
 			return new WorkplacePlacementResult(package.PackageName, null, null, [], warnings, null, nextStep,
 				$"{ex.Message} The call failed after its first write: the rows in 'written' are already on the " +
-				"environment. Re-run the same call to converge.",
+				"environment. " + (roleCheckUnread ? UnreadRoleCheckNextStep : "Re-run the same call to converge."),
 				_written.ToList());
 		}
 		return placed with { NextStep = ResetNavigationCache(warnings) };
@@ -528,6 +534,142 @@ internal sealed class WorkplacePlacementService(
 	}
 
 	/// <summary>
+	/// Refuses, before any write, a role whose grant this call would bind but whose <c>SysAdminUnit</c> row is bound
+	/// neither in the target package nor in a package it depends on, directly or not: Creatio refuses to save such a
+	/// grant into the binding ("Data is not bound for connected object"), which would fail the call after its first
+	/// writes. A grant another package ships, or one the target package already binds, is not bound again and is not
+	/// checked. When the bindings or the dependencies cannot be read, the call goes on with a warning.
+	/// </summary>
+	private void CheckRolesBindable(WorkplacePlacementRequest request, PackageTargetResolution package,
+		IReadOnlyList<AdminUnitRecord> roles, WorkplaceRecord reused, List<string> warnings) {
+		IReadOnlyList<AdminUnitRecord> toBind = RolesToBind(request, package, roles, reused);
+		if (toBind.Count == 0) {
+			return;
+		}
+		List<string> refused = [];
+		List<string> unverified = [];
+		try {
+			HashSet<string> reach = PageSchemaMetadataHelper.PackageReach(package.PackageName,
+				repository.FindPackageDependencies());
+			IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> bindings =
+				repository.FindBindingsShippingRows(AdminUnitSchema, toBind.Select(role => role.Id).ToArray());
+			foreach (AdminUnitRecord role in toBind) {
+				UnboundRole unbound = FindUnbound(request, role, bindings.GetValueOrDefault(role.Id) ?? [], reach);
+				if (unbound?.Unknown is not null) {
+					unverified.Add($"{DescribeRole(role)} ({unbound.Unknown})");
+				}
+				else if (unbound is not null) {
+					refused.Add(DescribeUnbindableRole(role, unbound, package.PackageName));
+				}
+			}
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException) {
+			unverified = toBind.Select(role => $"{DescribeRole(role)} ({ex.Message})").ToList();
+			refused.Clear();
+		}
+		if (refused.Count > 0) {
+			throw new InvalidOperationException(
+				$"Nothing was written: Creatio binds a role grant into package '{package.PackageName}' only when the " +
+				"role (its SysAdminUnit row) is bound in that package or in a package it depends on. " +
+				string.Join(" ", refused) +
+				(unverified.Count > 0 ? $" Not verified, check these too: {string.Join("; ", unverified)}." : ""));
+		}
+		if (unverified.Count > 0) {
+			warnings.Add($"Whether these grants can be bound into package '{package.PackageName}' could not be " +
+				$"verified: {string.Join("; ", unverified)}. A role whose SysAdminUnit is not bound in that package " +
+				"or a dependency fails the call after its first writes.");
+		}
+	}
+
+	/// <summary>The roles whose grant this call would bind into the target package.</summary>
+	private IReadOnlyList<AdminUnitRecord> RolesToBind(WorkplacePlacementRequest request,
+		PackageTargetResolution package, IReadOnlyList<AdminUnitRecord> roles, WorkplaceRecord reused) {
+		if (roles.Count == 0 || reused is null) {
+			return roles;
+		}
+		IReadOnlyList<WorkplaceJunctionRecord> grants = repository.FindRoleGrants(reused.Id);
+		return roles.Where(role => grants.FirstOrDefault(grant => grant.TargetId == role.Id) is not { } grant
+				|| (FindBindingContaining(request, package, RoleGrantSchema, grant.Id) is null
+					&& FindBindingInOtherPackage(request, package, RoleGrantSchema, grant.Id) is null))
+			.ToList();
+	}
+
+	/// <summary>
+	/// Null when a package of <paramref name="reach"/> binds the role. A binding whose bound data could not be parsed
+	/// is read on its own; one that still cannot be read leaves the answer unknown unless another binding settles it.
+	/// </summary>
+	private UnboundRole FindUnbound(WorkplacePlacementRequest request, AdminUnitRecord role,
+		IReadOnlyList<PackageBindingRecord> bindings, HashSet<string> reach) {
+		string unknown = null;
+		foreach (PackageBindingRecord binding in bindings.Where(binding => reach.Contains(binding.PackageName))) {
+			try {
+				if (!binding.Unverified || BindingHoldsRow(request, binding, role.Id)) {
+					return null;
+				}
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				unknown ??= $"binding {binding.BindingName} of package '{binding.PackageName}' could not be read: {ex.Message}";
+			}
+		}
+		List<string> owners = [];
+		List<string> mayOwn = [];
+		foreach (PackageBindingRecord binding in bindings.Where(binding => !reach.Contains(binding.PackageName))) {
+			try {
+				if (!binding.Unverified || BindingHoldsRow(request, binding, role.Id)) {
+					owners.Add(binding.PackageName);
+				}
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				mayOwn.Add(binding.PackageName);
+			}
+		}
+		return new UnboundRole(DistinctNames(owners), DistinctNames(mayOwn.Except(owners, StringComparer.OrdinalIgnoreCase)),
+			unknown);
+	}
+
+	private static List<string> DistinctNames(IEnumerable<string> packageNames) =>
+		packageNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+	/// <summary>Reads a binding whose bound data the one-query read could not parse, and looks for the row in it.</summary>
+	private bool BindingHoldsRow(WorkplacePlacementRequest request, PackageBindingRecord binding, Guid rowId) {
+		string id = rowId.ToString();
+		return dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
+				Environment = request.EnvironmentName,
+				PackageName = binding.PackageName,
+				BindingName = binding.BindingName
+			}).Rows
+			.Any(row => row.TryGetValue(IdColumn, out string boundId)
+				&& string.Equals(boundId, id, StringComparison.OrdinalIgnoreCase));
+	}
+
+	private static string DescribeRole(AdminUnitRecord role) => $"'{role.Name}' ({role.Id})";
+
+	private static string DescribeUnbindableRole(AdminUnitRecord role, UnboundRole unbound, string packageName) {
+		if (unbound.OtherPackages.Count > 0) {
+			string mayBind = unbound.MayBindPackages.Count > 0
+				? $" Package(s) '{string.Join("', '", unbound.MayBindPackages)}' may bind it too (the binding could not be read)."
+				: "";
+			return $"Role {DescribeRole(role)} is bound in package(s) '{string.Join("', '", unbound.OtherPackages)}', " +
+				$"which '{packageName}' does not depend on: add one of them as a dependency of '{packageName}' " +
+				$"(add-package-dependency), then re-run.{mayBind}";
+		}
+		string liveOnlyFix = $"bind the role into '{packageName}' or a package it depends on first, or omit it and " +
+			"grant it live-only by hand (workplaces-details).";
+		return unbound.MayBindPackages.Count > 0
+			? $"Role {DescribeRole(role)} is bound in no package '{packageName}' depends on. Package(s) " +
+				$"'{string.Join("', '", unbound.MayBindPackages)}' may bind it (the binding could not be read): if one " +
+				$"does, add it as a dependency of '{packageName}' (add-package-dependency); otherwise {liveOnlyFix}"
+			: $"Role {DescribeRole(role)} is bound in no package (a live-only role): {liveOnlyFix}";
+	}
+
+	/// <summary>A role no package of the target's reach binds.</summary>
+	/// <param name="OtherPackages">The packages outside the reach that bind it.</param>
+	/// <param name="MayBindPackages">Packages outside the reach whose binding of the role could not be read.</param>
+	/// <param name="Unknown">Why a binding of the reach could not be read; null when none.</param>
+	private sealed record UnboundRole(IReadOnlyList<string> OtherPackages, IReadOnlyList<string> MayBindPackages,
+		string Unknown);
+
+	/// <summary>
 	/// The package that ships the reused workplace when the target package does not: that workplace is used but
 	/// not bound, and a position change for it is refused before any write.
 	/// </summary>
@@ -547,24 +689,9 @@ internal sealed class WorkplacePlacementService(
 
 	private PackageBindingRecord FindBindingInOtherPackage(WorkplacePlacementRequest request,
 		PackageTargetResolution package, string schemaName, Guid rowId) {
-		string id = rowId.ToString();
-		foreach (PackageBindingRecord binding in repository.FindBindingsShippingRow(schemaName, rowId)
-			.Where(binding => !string.Equals(binding.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase))) {
-			if (!binding.Unverified) {
-				return binding;
-			}
-			// Bound data the one-query read could not parse: read that binding alone instead of failing open.
-			BoundBindingProjection rows = dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
-				Environment = request.EnvironmentName,
-				PackageName = binding.PackageName,
-				BindingName = binding.BindingName
-			});
-			if (rows.Rows.Any(row => row.TryGetValue("Id", out string boundId)
-				&& string.Equals(boundId, id, StringComparison.OrdinalIgnoreCase))) {
-				return binding;
-			}
-		}
-		return null;
+		return repository.FindBindingsShippingRow(schemaName, rowId)
+			.Where(binding => !string.Equals(binding.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase))
+			.FirstOrDefault(binding => !binding.Unverified || BindingHoldsRow(request, binding, rowId));
 	}
 
 	private static IReadOnlyList<WorkplaceLocation> ToLocations(IReadOnlyList<WorkplaceJunctionRecord> placements) =>
@@ -636,6 +763,38 @@ internal sealed class WorkplacePlacementService(
 			$"SysModule.Code '{code}' matches {candidates.Count} sections " +
 			$"({string.Join(", ", candidates.Select(candidate => candidate.Id))}) and they cannot be told apart.");
 	}
+
+	// A grant row names its role, and Creatio binds the row only when a package carries that role: such a role would
+	// fail the call after its first write, before the section is placed, and every repeat the same way. So any role in
+	// no package is refused, a functional one with the step that binds it, any other with the advice to grant a
+	// functional role. A check that cannot be read lets the call go on with a warning, and says so (true).
+	private bool RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package,
+		List<string> warnings) {
+		if (roles.Count == 0) {
+			return false;
+		}
+		UnboundRolesResult found = unboundRoleFinder.Find(roles.Select(role => role.Id),
+			UnboundRoleFinder.BeforeWriteCheckOptions());
+		string refusal = UnboundRoleText.Refusal(found, package.PackageName, UnboundRoleSubject.Workplace);
+		if (refusal is not null) {
+			throw new InvalidOperationException(
+				$"The role grants could not be bound to package '{package.PackageName}'. {refusal}");
+		}
+		if (found.Error is not null) {
+			warnings.Add($"Whether a package carries every role could not be read ({found.Error}). If one is in no "
+				+ "package, binding its grant fails after the first write.");
+			return true;
+		}
+		return false;
+	}
+
+	// A role in no package fails every repeat the same way, so a re-run alone does not converge then.
+	private const string UnreadRoleCheckNextStep = "Whether a package carries every granted role was not read (see "
+		+ "warnings). If one is in no package, a re-run fails the same way unless its check is read, which then names "
+		+ "the role before any write. Grant roles that a package carries instead (manage-role package creates the app's "
+		+ "roles; an existing functional role under All employees, All external users or another such functional role "
+		+ "is bound with create-data-binding-db; never bind an organizational role or a user), then re-run the call with "
+		+ "those roles. The rows in 'written' stay: this call never deletes a row.";
 
 	private IReadOnlyList<AdminUnitRecord> ResolveRoles(IReadOnlyList<string> roles) {
 		List<AdminUnitRecord> resolved = [];

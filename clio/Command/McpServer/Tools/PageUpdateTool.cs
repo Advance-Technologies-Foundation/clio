@@ -92,7 +92,7 @@ public sealed class PageUpdateTool(
 		SharedFileResource = McpToolSharedFileResource.ClioPages)]
 	[Description("Update a Freedom UI page schema body. environment-name preferred; uri/login/password fallback only. " +
 		PageBodyAstLinter.DesignerSafetySummary +
-		"In append mode, SCHEMA_CONVERTERS and SCHEMA_VALIDATORS are merged by type key with incoming entries winning; the final merged body is rejected if it contains a custom validator reference without a matching SCHEMA_VALIDATORS declaration. " +
+		"In append mode, SCHEMA_CONVERTERS and SCHEMA_VALIDATORS are merged by type key with incoming entries winning, and the SCHEMA_DEPS/SCHEMA_ARGS imports by module name; the final merged body is rejected if it contains a custom validator reference without a matching SCHEMA_VALIDATORS declaration. " +
 		"Set validate=false only as an explicit escape hatch for a pre-existing page defect; it skips client-side content and run-process validation, while JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed. " +
 		"`package-choice-required`: ask the user which package to change; pass its packageUId as target-package-uid. " +
 		"On a successful non-dry-run save it also best-effort notifies active Creatio designers (Designer Presence); the save still succeeds if that notification is skipped (carried as a warning). " +
@@ -154,9 +154,16 @@ public sealed class PageUpdateTool(
 			} catch (Exception ex) {
 				return new PageUpdateResponse { Success = false, Error = SensitiveErrorTextRedactor.Redact(ex.Message) };
 			}
+			// Read before the save, and only reads: who saved settings for the page and, when somebody did, the page
+			// as it is now, so the report can tell which saved columns this save takes off a list.
+			SavedListSettingsCheck savedListSettings = options.DryRun
+				? null
+				: SavedListSettingsProbe.Before(_commandResolver, options, options.SchemaName);
 			resolvedCommand.TryUpdatePage(options, out PageUpdateResponse inner);
 			if (inner.Success && args.Verify == true)
 				TryVerifyPage(args, inner);
+			if (inner.Success && !options.DryRun)
+				ReportSavedListSettings(options, inner, savedListSettings);
 			return inner;
 		// One update-page call sends one write, the save: the gates before it and the verification after a
 		// successful save only read.
@@ -199,6 +206,17 @@ public sealed class PageUpdateTool(
 		// Idempotent for anything TryUpdatePage already stamped; this catches the ResolveCommand failure
 		// envelope, which is built here and never passes through the command.
 		return response.MarkDryRunFailure(options.DryRun, options.SchemaName);
+	}
+
+	// APD-21135: a list column change leaves every owner with a saved layout of that list on the old columns, or
+	// broken. The check only reads: it adds saved-list-settings only when it names somebody, and a check that could
+	// not run is a warning, never a failed save.
+	private void ReportSavedListSettings(PageUpdateOptions options, PageUpdateResponse response,
+		SavedListSettingsCheck before) {
+		SavedListSettingsOutcome outcome = SavedListSettingsProbe.After(before, _commandResolver, options,
+			options.SchemaName);
+		response.SavedListSettings = outcome.Report;
+		response.Warnings = outcome.AddWarningTo(response.Warnings);
 	}
 
 	// Puts a failed persisted-key read on the response's warning channel. A failed read only leaves the
@@ -843,7 +861,7 @@ public sealed record PageUpdateArgs(
 	[property: Description("Absolute path to a file containing the page body. Used when `body` is empty. Enables passing large bodies without inline JSON escaping.")]
 	string? BodyFile = null,
 	[property: JsonPropertyName("mode")]
-	[property: Description("Write mode. 'replace' (default) saves the body verbatim. 'append' merges the incoming body fragment with the schema's current body on the server — viewConfigDiff entries are replaced only when BOTH `operation` and `name` match — and, for a `remove` or a `set`, whether it targets `properties` — with incoming winning in place. Every existing operation the fragment does not collide with is preserved, including a second operation on the same component. The one exception: a FURTHER existing entry of an identity the fragment already superseded is dropped rather than re-applied after the replacement. Handlers dedupe by `request`: an incoming handler replaces the current one with the same `request` in place, and a handler for a new `request` is appended. A fragment that is not a valid JavaScript array is appended unchanged at the end. SCHEMA_CONVERTERS and SCHEMA_VALIDATORS entries merge by type key and incoming wins, and the final merged web body is rejected when a custom validator reference has no matching SCHEMA_VALIDATORS declaration. Use 'append' when adding a component without clobbering existing customizations. Append requires the diff form; a full-config body (SCHEMA_VIEW_MODEL_CONFIG / SCHEMA_MODEL_CONFIG, or mobile viewModelConfig / modelConfig) is rejected up-front — use 'replace' for those. Separately, at APPLY time (not append-specific — a 'replace' body produces it too): the differ applies whole operation GROUPS in a fixed order (merges, then removes/inserts/moves, `set` last), never in viewConfigDiff array order, so a `merge`, `move`, or element `remove` beside an `insert` for one `name` — or a `move` whose name the same body also element-removes — resolves against a base without that component and is silently dropped. The same holds for any two operations whose groups run in sequence for one name: a `merge` beside an element `remove` or a `set`, and a property `remove` beside an element `remove` or beside a `set`. The response carries an advisory `warnings` entry naming the component; fold the transform's values into the `insert`, or use `set`.")]
+	[property: Description("Write mode. 'replace' (default) saves the body verbatim. 'append' merges the incoming body fragment with the schema's current body on the server — viewConfigDiff entries are replaced only when BOTH `operation` and `name` match — and, for a `remove` or a `set`, whether it targets `properties` — with incoming winning in place. Every existing operation the fragment does not collide with is preserved, including a second operation on the same component. The one exception: a FURTHER existing entry of an identity the fragment already superseded is dropped rather than re-applied after the replacement. Handlers dedupe by `request`: an incoming handler replaces the current one with the same `request` in place, and a handler for a new `request` is appended. A fragment that is not a valid JavaScript array is appended unchanged at the end. SCHEMA_CONVERTERS and SCHEMA_VALIDATORS entries merge by type key and incoming wins, and the final merged web body is rejected when a custom validator reference has no matching SCHEMA_VALIDATORS declaration. SCHEMA_DEPS and SCHEMA_ARGS merge as a union by module name: a module the page does not import is added with its matching argument, and the append is rejected when one module gets two aliases, one alias names two modules, or the imports cannot be read. Use 'append' when adding a component without clobbering existing customizations. Append requires the diff form; a full-config body (SCHEMA_VIEW_MODEL_CONFIG / SCHEMA_MODEL_CONFIG, or mobile viewModelConfig / modelConfig) is rejected up-front — use 'replace' for those. Separately, at APPLY time (not append-specific — a 'replace' body produces it too): the differ applies whole operation GROUPS in a fixed order (merges, then removes/inserts/moves, `set` last), never in viewConfigDiff array order, so a `merge`, `move`, or element `remove` beside an `insert` for one `name` — or a `move` whose name the same body also element-removes — resolves against a base without that component and is silently dropped. The same holds for any two operations whose groups run in sequence for one name: a `merge` beside an element `remove` or a `set`, and a property `remove` beside an element `remove` or beside a `set`. The response carries an advisory `warnings` entry naming the component; fold the transform's values into the `insert`, or use `set`.")]
 	string? Mode = null,
 	[property: JsonPropertyName("target-package-uid")]
 	[property: Description("Explicit target package UId for the replacing schema. Overrides automatic design-package resolution. Required when get-page `page.packageChoice.required` is true: the packageUId the user chose (the default target's keeps it). Also needed when multiple apps replace the same platform page and automatic resolution would land the edit in the wrong app's design package.")]
