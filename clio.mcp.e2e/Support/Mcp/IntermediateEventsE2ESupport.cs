@@ -124,7 +124,7 @@ internal static class IntermediateEventsE2ESupport {
 			.Concat(elements.Select(element => element.Json))
 			.Append("""{ "name": "End1", "type": "endEvent" }"""));
 		return $$"""
-			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 			  "parameters": {{parametersJson}}, "elements": [ {{elementJson}} ], "flows": [ {{flows}} ] }
 			""";
 	}
@@ -138,7 +138,7 @@ internal static class IntermediateEventsE2ESupport {
 	/// </summary>
 	internal static string ParallelPairDescriptor(string processName, string throwJson, string waitJson) =>
 		$$"""
-		{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+		{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 		  "elements": [
 		    { "name": "Start1", "type": "startEvent" },
 		    { "name": "Split1", "type": "parallelGateway" },
@@ -193,7 +193,7 @@ internal static class IntermediateEventsE2ESupport {
 			    { "source": "Throw1", "target": "End1" } ] }
 			""";
 		return $$"""
-			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 			  "parameters": [ { "name": "FollowedUp", "type": "Integer", "direction": "Variable", "value": "0" } ],
 			  "elements": [
 			    { "name": "Start1", "type": "startEvent" },
@@ -222,7 +222,7 @@ internal static class IntermediateEventsE2ESupport {
 		string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
 		string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
 		return $$"""
-			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 			  "parameters": [
 			    { "name": "FollowedUp", "type": "Integer", "direction": "Variable", "value": "0" },
 			    { "name": "InnerDone", "type": "Integer", "direction": "Variable", "value": "0" } ],
@@ -346,6 +346,13 @@ internal static class IntermediateEventsE2ESupport {
 
 	/// <summary>The SysProcessStatus value of a cancelled run; see <see cref="CompletedStatusValue"/>.</summary>
 	internal const string CancelledStatusValue = "4";
+
+	/// <summary>
+	/// The package the process fixtures are built in: <c>McpE2E:Sandbox:PackageName</c>, or <c>Custom</c> when it is not
+	/// set. Set it on a stand whose <c>Custom</c> package does not accept edits.
+	/// </summary>
+	internal static string ProcessPackageName =>
+		TestConfiguration.Load().Sandbox.PackageName is { } name && !string.IsNullOrWhiteSpace(name) ? name : "Custom";
 
 	/// <summary>Ignores a run-time case unless <c>McpE2E:AllowDestructiveMcpTests</c> is set.</summary>
 	internal static void IgnoreUnlessDestructiveTestsAreAllowed(string what) {

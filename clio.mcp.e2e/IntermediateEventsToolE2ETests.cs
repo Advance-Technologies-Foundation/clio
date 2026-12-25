@@ -237,7 +237,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			string descriptor = inTheChain
 				? LinearDescriptor(processName, ContactParameterJson, [("Ev1", elementJson)])
 				: $$"""
-					{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+					{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 					  "elements": [ { "name": "Start1", "type": "startEvent" }, {{elementJson}}, { "name": "End1", "type": "endEvent" } ],
 					  "flows": [ { "source": "Start1", "target": "End1" }, { "source": "Ev1", "target": "End1" } ] }
 					""";
@@ -859,7 +859,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			string processName = NewProcessName("RunWaitBeforeJoin");
 			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Join")}}" }""");
 			await ArrangeProcessAsync(context, created, processName, $$"""
-				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 				  "parameters": [ { "name": "Stepped", "type": "Integer", "direction": "Variable", "value": "0" } ],
 				  "elements": [
 				    { "name": "Start1", "type": "startEvent" },
@@ -924,7 +924,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Shared")}}" }""");
 			string timerJson = EventElementJson("Timer1", "timerWait", """{ "value": 1, "unit": "days" }""");
 			await ArrangeProcessAsync(context, created, processName, $$"""
-				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 				  "parameters": [ { "name": "Stepped", "type": "Integer", "direction": "Variable", "value": "0" } ],
 				  "elements": [
 				    { "name": "Start1", "type": "startEvent" },
@@ -989,7 +989,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
 			string timerJson = EventElementJson("Timer1", "timerWait", """{ "value": 1, "unit": "days" }""");
 			await ArrangeProcessAsync(context, created, processName, $$"""
-				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "{{ProcessPackageName}}",
 				  "parameters": [],
 				  "elements": [
 				    { "name": "Start1", "type": "startEvent" },
@@ -1066,7 +1066,7 @@ public sealed class IntermediateEventsToolE2ETests {
 				ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName, new Dictionary<string, object?> {
 					["environment-name"] = context.EnvironmentName,
 					["process-name"] = processName,
-					["package-name"] = "Custom"
+					["package-name"] = ProcessPackageName
 				});
 			if (ProcessDesignerE2EArrange.TryReadCreatedVersionName(version, out string versionName)) {
 				created.Add(versionName);
@@ -1082,7 +1082,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			Dictionary<string, object?> versionArguments = new() {
 				["environment-name"] = context.EnvironmentName,
 				["process-name"] = processName,
-				["package-name"] = "Custom",
+				["package-name"] = ProcessPackageName,
 				["operations"] = $$"""
 					[ { "op": "setElement", "elementName": "Throw1", "elementUpdate": { "signalThrow": { "name": "{{versionRenamed}}" } } } ]
 					"""

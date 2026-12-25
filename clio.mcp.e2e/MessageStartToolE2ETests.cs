@@ -27,7 +27,8 @@ namespace Clio.Mcp.E2E;
 /// <para>Stand prerequisites: a CrtProcessBuilder at <see cref="IntermediateEventsE2ESupport.MinimumPackageVersion"/>
 /// or newer (otherwise every case is Ignored) and a core that interprets new processes: a compiled process never enters
 /// a message start, so the cases that depend on it are Ignored there. The run cases also need
-/// <c>McpE2E:AllowDestructiveMcpTests</c>. A message start and a message throw write no element log row, so the proof of
+/// <c>McpE2E:AllowDestructiveMcpTests</c>. The processes go into <c>McpE2E:Sandbox:PackageName</c> (<c>Custom</c> when
+/// it is not set), which must accept edits. A message start and a message throw write no element log row, so the proof of
 /// a run is always the step AFTER them.</para>
 /// <para>Every case builds its own <c>UsrClioBpIevMst*</c> processes and removes them, newest first, in <c>finally</c>.
 /// Strictly sequential: schema writes in a parallel burst take a .NET Framework stand's app pool down.</para>
@@ -614,7 +615,7 @@ public sealed class MessageStartToolE2ETests {
 	private static string Descriptor(string processName, IReadOnlyList<string> elements,
 			IReadOnlyList<(string Source, string Target)> flows) =>
 		$$"""
-		{ "name": "{{processName}}", "caption": "Clio BP Message Start E2E", "packageName": "Custom",
+		{ "name": "{{processName}}", "caption": "Clio BP Message Start E2E", "packageName": "{{ProcessPackageName}}",
 		  "parameters": [ { "name": "StepDone", "type": "Integer", "direction": "Internal" } ],
 		  "elements": [ {{string.Join(", ", elements)}} ],
 		  "flows": [ {{string.Join(", ", flows.Select(flow =>
