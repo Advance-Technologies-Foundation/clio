@@ -219,7 +219,6 @@ namespace cliogate.tests
 				because: "a requested package that was not updated must not be reported as successfully locked");
 		}
 
-		[Test]
 		[Category("Unit")]
 		[TestCase(true, false)]
 		[TestCase(false, false)]
@@ -259,6 +258,8 @@ namespace cliogate.tests
 				because: "only the package editability entry may be dropped from the session");
 		}
 
+		[Test]
+		[Category("Unit")]
 		[Description("BuildUnlockDescription treats a null Description column as empty and appends the maintainer marker instead of throwing.")]
 		public void BuildUnlockDescription_ShouldAppendMarkerWithMaintainer_WhenDescriptionIsNull(){
 			//Arrange
