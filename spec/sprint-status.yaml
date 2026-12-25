@@ -5721,3 +5721,51 @@ stories:
     test_plan: spec/test-plans/tp-find-process-page-usages.md
     depends_on: []
     blocks: []
+  # --- eng-92720-message-start-element (ENG-92720 Message start element) - added 2026-12-25 ---
+  - id: story-eng-92720-message-start-element-1
+    title: "Message start: build, describe, validate and refusals"
+    feature: "eng-92720-message-start-element"
+    repo: "crt-process-builder + clio"
+    size: M
+    status: in-progress
+    jira: ENG-92720
+    file: spec/stories/story-eng-92720-message-start-element-1.md
+    prd: spec/prd/spec-eng-92720-message-start-element.md
+    adr: spec/adr/adr-eng-92720-message-start-element.md
+    test_plan: spec/test-plans/tp-eng-92720-message-start-element.md
+    depends_on: []
+    blocks:
+      - story-eng-92720-message-start-element-2
+      - story-eng-92720-message-start-element-3
+    note: >-
+      ENG-92720 Message start element, scope = the top-level message start (the owner confirms it before the package cut).
+      Three PRs (package, clio, knowledge); the BMAD set ships in the clio PR. Merge order (human merges): package ->
+      clio -> knowledge right after the clio PR, before the clio release.
+  - id: story-eng-92720-message-start-element-2
+    title: "Message start: rename the message, replace a start, notices"
+    feature: "eng-92720-message-start-element"
+    repo: "crt-process-builder + clio"
+    size: S
+    status: in-progress
+    jira: ENG-92720
+    file: spec/stories/story-eng-92720-message-start-element-2.md
+    prd: spec/prd/spec-eng-92720-message-start-element.md
+    adr: spec/adr/adr-eng-92720-message-start-element.md
+    test_plan: spec/test-plans/tp-eng-92720-message-start-element.md
+    depends_on:
+      - story-eng-92720-message-start-element-1
+    blocks: []
+  - id: story-eng-92720-message-start-element-3
+    title: "Message start: guidance and run-time proof"
+    feature: "eng-92720-message-start-element"
+    repo: "clio + clio-knowledge"
+    size: M
+    status: in-progress
+    jira: ENG-92720
+    file: spec/stories/story-eng-92720-message-start-element-3.md
+    prd: spec/prd/spec-eng-92720-message-start-element.md
+    adr: spec/adr/adr-eng-92720-message-start-element.md
+    test_plan: spec/test-plans/tp-eng-92720-message-start-element.md
+    depends_on:
+      - story-eng-92720-message-start-element-1
+    blocks: []
