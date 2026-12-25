@@ -251,14 +251,14 @@ public sealed class ProcessEnabledServiceTests {
 			hang = true;
 			return Success;
 		});
-		ProcessEnabledService sut = new(provider, _client, _urls) { ReadBudget = TimeSpan.FromSeconds(2) };
+		ProcessEnabledService sut = new(provider, _client, _urls) { ReadBudget = TimeSpan.FromSeconds(5) };
 
 		// Act
 		Action act = () => sut.SetEnabled(new ProcessIdentity(Code, null, null), false);
 
 		// Assert
 		act.Should().Throw<ProcessEnabledException>(because: "the caller must get an answer")
-			.WithMessage(afterTheWrite ? "*no answer within 2 seconds*unknown*" : "*so nothing was sent*");
+			.WithMessage(afterTheWrite ? "*no answer within 5 seconds*unknown*" : "*so nothing was sent*");
 		_client.ReceivedCalls().Should().HaveCount(afterTheWrite ? 1 : 0,
 			because: "a process that was not read is not switched");
 		release.Set();

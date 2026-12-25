@@ -13,7 +13,7 @@ disabled process has a row in `SysProcessDisabled` for the family ROOT, and `VwP
 version. The same call removes the family's start-timer jobs, or registers those of the active version again. Measured
 2026-12-25 on a .NET stand (10.3.1447, PostgreSQL):
 - while disabled, `run-process` is refused with `ProcessSchemaIsNotEnabledException`, a record signal starts nothing
-  and leaves no trace of the skipped start in the process log, and the timer reports `processDisabled`;
+  and leaves no trace of the skipped start in the process log, and the timer reports `processDisabled`, its Quartz trigger row gone;
 - instances already parked on a user task stay `Running`, and one completes when its task is completed;
 - after enabling, a manual run, the signal and the timer schedule work again. Signals skipped meanwhile do not run.
 
