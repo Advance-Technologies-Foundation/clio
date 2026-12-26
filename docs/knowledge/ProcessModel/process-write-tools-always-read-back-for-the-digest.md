@@ -58,7 +58,9 @@ display values, branch result captions (`results`), page and email texts (`recom
 every non-en-US profile. A localizable constant inside an element parameter's `value` is still hashed as read.
 A caption-only edit keeps the checksum; the change list still reports it. A version-facts read that misses
 its 3 s budget surfaces as a `versionReadWarning` that starts with "version standing not read; the summary
-and changes still confirm the write", so it is not read as a reason to describe again.
+and changes still confirm the write", so it is not read as a reason to describe again. When `isActiveVersion` and
+`versions` were read and only another fact is missing (the package names), the warning keeps its own opening and
+ends with the same reassurance: calling the standing unread would contradict the facts beside it.
 
 **Why it is this way** — Copilot CLI spills any tool result over ~20 KB to a file, and in 35 CAADT runs agents
 re-read a process right after writing it 41 times and parsed spilled describes with 169 shell calls. One read

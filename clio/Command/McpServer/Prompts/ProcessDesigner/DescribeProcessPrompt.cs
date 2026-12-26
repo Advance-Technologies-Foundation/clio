@@ -126,12 +126,17 @@ public static class DescribeProcessPrompt {
 		   re-save fixes it), `noJob` or `schedulerUnavailable`. Report a timer that is saved but not scheduled, by
 		   its state: under `processDisabled` or `noJob` it never fires; under `staleTrigger` the stored trigger still
 		   fires on its old schedule until a re-save; under `notActiveVersion` the active version runs its own timer.
-		   A message start has no `buildType`: it is read-only here.
+		   A message start (`buildType` `messagestart`) carries its `messageStart` block (`name`, absent when none is
+		   set - such a block is refused when sent back, so give it a name). It is a second entry of a running instance, continued by a same-name `messageThrow` of the same run: it
+		   does not start the process, so never narrate it as "runs when a message arrives". Inside an event sub-process
+		   it has no `buildType` and is read-only; so is one on a CrtProcessBuilder too old to build it.
+		   `get-guidance name=process-intermediate-events-details` owns the message start.
 		   An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,
 		   `buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`
 		   between them by nested name, each with its `kind`, its `branchesOnActivityResult` and, when set, its `condition`
 		   and `label`, as on a top-level flow.
-		   The summary gives only their count (`nested`); `element=<name>` gives the block.
+		   The summary gives only their count (`nested`); `element=<name>` gives the block. On a message start, throw or
+		   wait of the main diagram it gives the message name (`message`).
 		   A `sendEmail` element's `email.attachments` lists one entry per attachment row, in the write shape of
 		   `email.attachments` plus the describe-only `slot`, `bindingLevels` and `issues`: narrate which files each
 		   row attaches, and read its `issues`, which name a row that fails or surprises at run time.

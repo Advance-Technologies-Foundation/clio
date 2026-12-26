@@ -536,8 +536,8 @@ public class CreateBusinessProcessToolTests {
 		// Assert
 		toolDescription.Should().Contain("isTracing:true (process tracing: a traced run logs every parameter value) by name=process-tracing",
 			because: "the always-loaded description must name the field and the guide that explains its costs");
-		toolDescription.Should().Contain("this clio requires 1.6.6.290 (for timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
-			because: "the stated floor must match the [RequiresPackage] literal (raised by isTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom, then by filter-condition values, then by the chatMessage block)");
+		toolDescription.Should().Contain("this clio requires 1.6.6.297 (for messageStart, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
+			because: "the stated floor must match the [RequiresPackage] literal (raised by isTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom, then by filter-condition values, then by the chatMessage block; the tokens this description names elsewhere are left out of the clause)");
 		prompt.Should().Contain("Add `isTracing: true` only when the user wants runs traced",
 			because: "the prompt must keep tracing a diagnostic, never a default");
 	}
@@ -661,7 +661,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("type:startEvent|signalStart|timerStart|endEvent|",
+		toolDescription.Should().Contain("type:startEvent|signalStart|timerStart|messageStart|endEvent|",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("signal?, timer?, ",
 			because: "the element fields name the timer block beside the signal block of the other triggered start");
@@ -721,7 +721,7 @@ public class CreateBusinessProcessToolTests {
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("creatioAi? (callCreatioAi elements only - get-guidance name=process-call-creatio-ai owns the block)",
 			because: "the block clause names the element type and the guide that owns the block");
-		toolDescription.Should().Contain("this clio requires 1.6.6.290 (for timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
+		toolDescription.Should().Contain("this clio requires 1.6.6.297 (for messageStart, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("and except `ExecuteIntentUserTask` (Call Creatio.ai), which is built as a `callCreatioAi` element;",
 			because: "the list-user-tasks step must not hand the agent the Sub-agent task for a generic userTask");
@@ -748,8 +748,8 @@ public class CreateBusinessProcessToolTests {
 		// Assert
 		toolDescription.Should().Contain("|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
-		toolDescription.Should().Contain("timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (each on its own type only - get-guidance name=process-intermediate-events owns them)",
-			because: "the block clause names the five blocks and the guide that owns them");
+		toolDescription.Should().Contain("timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (each on its own type only - get-guidance name=process-intermediate-events first)",
+			because: "the block clause names the event blocks and the guide that owns them");
 		toolDescription.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
 		ToolContractShortForm.SafetyDuty.IsMatch("A signalThrow reaches other processes: ask the user first.")
@@ -764,6 +764,42 @@ public class CreateBusinessProcessToolTests {
 			because: "a scheduled or record-triggered process is a start, not a wait");
 		prompt.Should().Contain("Read `get-guidance name=process-intermediate-events` before",
 			because: "the guide owns the five blocks");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The create contract names the messageStart type, its block and the floor that brings it; the prompt says what a message start is not - no e-mail, chat, webhook or other process starts a process through it - keeps another start beside it, joins both branches before the end, and sends 'start when a message arrives' to the elements that do that.")]
+	public void CreateBusinessProcessTool_ShouldOfferTheMessageStartAndSayWhatItIsNot() {
+		// Arrange
+		string toolDescription = typeof(CreateBusinessProcessTool)
+			.GetMethod(nameof(CreateBusinessProcessTool.CreateBusinessProcess))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Act
+		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox").ReplaceLineEndings(" ")
+			.Replace("\t", string.Empty);
+
+		// Assert
+		toolDescription.Should().Contain("type:startEvent|signalStart|timerStart|messageStart|endEvent|",
+			because: "the element type list is where an agent learns which type tokens a build accepts");
+		toolDescription.Should().Contain("messageThrow?, messageStart? (each on its own type only",
+			because: "the block clause names the block beside the other name-only event blocks");
+		toolDescription.Should().Contain("(for messageStart,",
+			because: "the floor clause names the type an older package refuses");
+		prompt.Should().Contain("It does NOT start a process: an e-mail, a chat message, a webhook or another process",
+			because: "the element's name reads as a trigger, and an agent that trusts it builds a process that never starts");
+		prompt.Should().Contain("Keep a `startEvent`, `signalStart` or `timerStart`",
+			because: "nothing can run a process that has message starts only");
+		prompt.Should().Contain("lead both branches into one `parallelGateway` before the end",
+			because: "an end on either branch stops the whole run and loses the other one");
+		prompt.Should().Contain("Put at least one step between the message start and any parallel gateway, that join included",
+			because: "a parallel gateway right after a message start never fires, so the join advice alone builds a hang");
+		prompt.Should().Contain("the join belongs on the throw's own path, before that path merges with the one that skips",
+			because: "a join that a run reaches without the throw waits for ever");
+		prompt.Should().Contain("Read `get-guidance name=process-intermediate-events-details` before writing one",
+			because: "that guide owns the message start rules");
+		prompt.Should().Contain("ask what sends it",
+			because: "the request 'start when a message arrives' needs a signal start or a sub-process call");
 	}
 
 	[Test]

@@ -373,7 +373,9 @@ namespace Clio.Command;
 // Raised to 1.6.6.290 by ENG-92722 for the full review round: the throw question also gives that lower bound when a
 // name has more versions than the check reads or a missing version could not be confirmed, and a 'signal' block on
 // any operation but setSignal and addElement is told that only setSignal reads it.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
+// Raised to 1.6.6.297 by ENG-92720 for the messageStart element type and its block: an older server refuses the type,
+// in a message that does not say the package is behind, and gives none of the notices this command's texts promise.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.297",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>
@@ -673,17 +675,18 @@ public class CreateBusinessProcessCommand(
 					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName,
 						options.ConfirmSignalThrow));
 				// Resolve-only never reaches the package, so it cannot ask the package's own questions. A throw the
-				// user has not confirmed is the one it can foresee: the write is then refused for the user's yes,
-				// and "passed every check" beside that would read as a green light.
+				// user has not confirmed is the one it can foresee: the write is then refused for the user's yes.
+				// Neither answer says that every check passed: the package's own have not run.
+				const string packageChecksPending = "Columns, expressions and the graph are checked by the package only "
+					+ "in the real call, so the create can still be refused. BuildProcess was not called and nothing was "
+					+ "written.";
 				logger.WriteInfo(!options.ConfirmSignalThrow && ProcessWriteConsent.AddsSignalThrow(options.DescriptorJson)
 					? $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') passed the checks "
 						+ "clio runs before sending, but it adds a signal throw: the write will ask for the user's "
 						+ "confirmation (errorCode signal-throw-confirmation-required) and saves nothing until it is sent "
-						+ "again with confirm-signal-throw=true after the user said yes. BuildProcess was not called and "
-						+ "nothing was written."
+						+ "again with confirm-signal-throw=true after the user said yes. " + packageChecksPending
 					: $"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
-						+ "passed every check the build runs before sending; BuildProcess was not called and nothing "
-						+ "was written.");
+						+ "passed the checks clio runs before sending. " + packageChecksPending);
 				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
 					logger.WriteWarning(warning);
 				}

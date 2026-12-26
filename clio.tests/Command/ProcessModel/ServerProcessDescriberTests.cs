@@ -1470,7 +1470,7 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
-	[Description("Leaves the five intermediate event members unset (null) on an element of another kind or from a server that predates the intermediate events, so they serialize away rather than surfacing as empty blocks.")]
+	[Description("Leaves the five intermediate event members and messageStart unset (null) on an element of another kind or from a server that predates them, so they serialize away rather than surfacing as empty blocks.")]
 	public void Describe_ShouldLeaveTheIntermediateEventMembersNull_WhenServerOmitsThem() {
 		// Arrange
 		IApplicationClient client = ClientReturning(
@@ -1487,11 +1487,43 @@ public sealed class ServerProcessDescriberTests {
 
 		// Assert
 		DescribedElement element = result.Value.Elements[0];
-		new object[] { element.TimerWait, element.SignalWait, element.SignalThrow, element.MessageWait, element.MessageThrow }
+		new object[] { element.TimerWait, element.SignalWait, element.SignalThrow, element.MessageWait, element.MessageThrow,
+				element.MessageStart }
 			.Should().OnlyContain(block => block == null, because: "an absent block must stay null");
 		reserialized.Select(member => member.Key).Should().NotIntersectWith(
-			["timerWait", "signalWait", "signalThrow", "messageWait", "messageThrow"],
+			["timerWait", "signalWait", "signalThrow", "messageWait", "messageThrow", "messageStart"],
 			because: "a null block serializes away instead of appearing on every element of every other kind");
+	}
+
+	[Test]
+	[Description("Deserializes a top-level message start's messageStart block into its declared member, keeps a member this model does not declare in the block's overflow bag, and forwards the block verbatim under the describe command's own options, a block with no name included, so clio neither drops nor invents a member.")]
+	[TestCase("{\"name\":\"UsrOrderChanged\",\"futureNameFact\":2}", "UsrOrderChanged",
+		TestName = "Describe_ShouldReadTheMessageStartBlock_WhenServerReportsIt")]
+	[TestCase("{}", null, TestName = "Describe_ShouldKeepAMessageStartBlockWithoutAName_WhenTheElementHasNone")]
+	public void Describe_ShouldReadTheMessageStartBlock(string block, string expectedName) {
+		// Arrange
+		IApplicationClient client = ClientReturning("{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000031\",\"name\":\"OrderChanged\","
+			+ "\"type\":\"ProcessSchemaStartMessageEvent\",\"buildType\":\"messagestart\",\"useBackgroundMode\":false,"
+			+ $"\"messageStart\":{block},\"parameters\":[]}}],\"flows\":[],\"parameters\":[]}}}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonNode forwarded = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!["messageStart"];
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		DescribedElement element = result.Value.Elements[0];
+		element.AdditionalData.Should().BeNull(because: "messageStart is a declared member, not element-level overflow");
+		element.MessageStart.Should().NotBeNull(because: "a block with no name is still the element's block");
+		element.MessageStart.Name.Should().Be(expectedName, because: "the message name reads back as stored");
+		(element.MessageStart.AdditionalData?.ContainsKey("futureNameFact") ?? false).Should().Be(expectedName is not null,
+			because: "a member this model does not declare lands in the block's overflow bag");
+		JsonNode.DeepEquals(forwarded, JsonNode.Parse(block)).Should().BeTrue(
+			because: "the block must reach the caller exactly as the server sent it, but came out as "
+				+ forwarded?.ToJsonString());
 	}
 
 	[Test]
@@ -1528,7 +1560,8 @@ public sealed class ServerProcessDescriberTests {
 			because: "the nested elements read back in the order the server sent them");
 		inside.Elements[0].Message.Should().Be("Enrich", because: "the message start names its message");
 		inside.Elements[0].Caption.Should().Be("Enrich request", because: "the nested caption reads back");
-		inside.Elements[0].BuildType.Should().BeNull(because: "a message start has no build token");
+		inside.Elements[0].BuildType.Should().BeNull(
+			because: "a message start inside an event sub-process has no build token: messageStart builds a top-level one");
 		inside.Elements[1].BuildType.Should().Be("messagethrow", because: "a nested throw reads back its build token");
 		inside.Elements[2].Signal.Should().Be("UsrPing", because: "a custom signal throw names its signal");
 		inside.Flows.Should().HaveCount(3, because: "the sub-process has three nested flows");

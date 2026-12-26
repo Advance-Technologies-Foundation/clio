@@ -1120,6 +1120,31 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
+	[Description("The messageStart block passes clean on a create element, an addElement element and a setElement update, beside either value of useBackgroundMode, so clio does not refuse a block the server reads.")]
+	public void Check_Should_AcceptTheMessageStartBlock_OnEveryRoute() {
+		// Arrange
+		string[] elements = [
+			"""{ "name": "OrderChanged", "type": "messageStart", "messageStart": { "name": "UsrOrderChanged" } }""",
+			"""{ "name": "OrderClosed", "type": "messageStart", "messageStart": { "name": "UsrOrderClosed" }, "useBackgroundMode": true }"""
+		];
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "OrderChanged", "type": "messageStart",
+			      "messageStart": { "name": "UsrOrderChanged" }, "useBackgroundMode": false } },
+			  { "op": "setElement", "elementName": "OrderChanged", "elementUpdate": { "messageStart": { "name": "UsrOrderUpdated" } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(elements);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "'name' is the block's one server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement carry the same block");
+	}
+
+	[Test]
 	[Description("An empty timerWait block - what describe reads back for a timer with no wait of its own - passes clean on a create element, an addElement element and a setElement update, so describe's block replays unchanged and the server, not clio, decides what it means on each route.")]
 	public void Check_Should_AcceptAnEmptyTimerWaitBlock_OnEveryRoute() {
 		// Arrange
@@ -1147,7 +1172,9 @@ public sealed class ProcessBlockKeyCheckTests {
 	[TestCase("signalThrow", """{ "signal": "UsrSyncFinished" }""", "signal", "the signalThrow name is 'name'")]
 	[TestCase("messageWait", """{ "message": "Done" }""", "message", "the messageWait name is 'name'")]
 	[TestCase("messageThrow", """{ "Name": "Go" }""", "Name", "keys are case-sensitive: write 'name'")]
-	[Description("An unknown key in an intermediate event block is refused before sending, naming the element, the key path, the block's accepted keys or a pointer to the member the caller meant.")]
+	[TestCase("messageStart", """{ "message": "UsrOrderChanged" }""", "message", "the messageStart name is 'name'")]
+	[TestCase("messageStart", """{ "name": "UsrOrderChanged", "from": "Mail" }""", "from", "Accepted messageStart keys: name.")]
+	[Description("An unknown key in an intermediate event block or the messageStart block is refused before sending, naming the element, the key path, the block's accepted keys or a pointer to the member the caller meant.")]
 	public void Check_Should_RefuseAnUnknownIntermediateEventKey_NamingItsPath(string block, string body, string key,
 			string expected) {
 		// Arrange
@@ -1183,7 +1210,8 @@ public sealed class ProcessBlockKeyCheckTests {
 	[TestCase("""{ "name": "Ev", "type": "signalThrow", "signalThrow": "UsrSyncFinished" }""", "'signalThrow' is \"UsrSyncFinished\"", "\"signalThrow\": {\"name\": \"...\"}")]
 	[TestCase("""{ "name": "Ev", "type": "messageWait", "messageWait": [ "Done" ] }""", "'messageWait' is [\"Done\"]", "\"messageWait\": {\"name\": \"...\"}")]
 	[TestCase("""{ "name": "Ev", "type": "messageThrow", "messageThrow": true }""", "'messageThrow' is true", "\"messageThrow\": {\"name\": \"...\"}")]
-	[Description("An intermediate event block, or a record wait's recordId, sent as a bare value is refused before sending: the server's contract reads ONE object there and fails the whole request otherwise, so the refusal says nothing was sent, names the path, lists the keys the object takes and shows an example.")]
+	[TestCase("""{ "name": "Ev", "type": "messageStart", "messageStart": "UsrOrderChanged" }""", "'messageStart' is \"UsrOrderChanged\"", "\"messageStart\": {\"name\": \"...\"}")]
+	[Description("An intermediate event block, the messageStart block, or a record wait's recordId, sent as a bare value is refused before sending: the server's contract reads ONE object there and fails the whole request otherwise, so the refusal says nothing was sent, names the path, lists the keys the object takes and shows an example.")]
 	public void Check_Should_RefuseANonObjectIntermediateEventBlock_BeforeSending(string element, string path, string example) {
 		// Act
 		ProcessBlockKeyCheckResult result = CheckElements(element);
@@ -1693,6 +1721,24 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
+	[Description("setSignal on a message start the same batch adds, with a message name, is refused and pointed at the messageStart block of that addElement: setSignal serves a signal start only")]
+	public void Check_Should_PointSetSignalAtTheMessageStartBlock_WhenTheBatchAddsTheMessageStart() {
+		// Arrange
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "Start2", "type": "messageStart", "messageStart": { "name": "UsrM" } } },
+			  { "op": "setSignal", "elementName": "Start2", "signal": { "message": "UsrN" } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().Contain("this batch adds the messageStart itself, so put its message name in that "
+			+ "addElement's 'messageStart' block ('name')",
+			because: "the message of a start this batch adds belongs in the element it adds");
+	}
+
+	[Test]
 	[Description("setSignal whose target the batch does not add refuses a custom signal name beside a record, which the server refuses for every owner")]
 	public void Check_Should_RefuseACustomSignalInSetSignal_WhenTheTargetIsStoredAndTheBlockNamesARecord() {
 		// Act
@@ -1717,10 +1763,13 @@ public sealed class ProcessBlockKeyCheckTests {
 	[TestCase("""{ "name": "Wait1", "type": "messageWait", "signal": { "message": "UsrM" } }""",
 		"a messageWait element takes its message name in its own 'messageWait' block ('name'), not in 'signal'",
 		TestName = "Check_Should_PointAMessageWaitAtItsOwnBlock")]
+	[TestCase("""{ "name": "Start2", "type": "messageStart", "signal": { "name": "UsrM" } }""",
+		"a messageStart element takes its message name in its own 'messageStart' block ('name'), not in 'signal'",
+		TestName = "Check_Should_PointAMessageStartAtItsOwnBlock")]
 	[TestCase("""{ "name": "Start1", "type": "signalStart", "signal": { "entity": "Contact", "name": "UsrS" } }""",
 		"Accepted",
 		TestName = "Check_Should_RefuseANameAsAnOrdinaryKey_WhenTheSignalStartNamesARecord")]
-	[Description("A custom signal name in the 'signal' block of anything but a record-less signal start is an ordinary unknown key, and a wait or throw is pointed at its own block")]
+	[Description("A custom signal name in the 'signal' block of anything but a record-less signal start is an ordinary unknown key, and a wait, a throw or a message start is pointed at its own block")]
 	public void Check_Should_RefuseACustomSignalName_AsAnOrdinaryKey_OutsideARecordlessSignalStart(string element,
 		string expected) {
 		// Act

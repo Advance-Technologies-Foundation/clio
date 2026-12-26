@@ -197,8 +197,11 @@ internal static class ProcessWriteDigest {
 				saved.VersionReadWarning = null;
 			} else if (!string.IsNullOrWhiteSpace(saved.VersionReadWarning)) {
 				// A best-effort read on a slow stand can miss its short budget. Said so that it does not read as a
-				// reason to describe the process again: only the version standing is missing, not the write.
-				saved.VersionReadWarning = $"{VersionStandingNotRead} ({saved.VersionReadWarning})";
+				// reason to describe the process again: only a version fact is missing, not the write. A read that
+				// did establish the standing is not called unread: the reply would contradict itself.
+				saved.VersionReadWarning = saved.IsActiveVersion is null || saved.Versions is null
+					? $"{VersionStandingNotRead} ({saved.VersionReadWarning})"
+					: $"{saved.VersionReadWarning}; the summary and changes still confirm the write";
 			}
 			JsonObject digest = new() {
 				["summary"] = ProcessDigest.BuildSummary(saved, ProcessDigest.Checksum(saved))

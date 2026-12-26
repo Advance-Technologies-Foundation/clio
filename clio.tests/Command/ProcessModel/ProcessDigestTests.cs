@@ -358,6 +358,34 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("A message start, throw and wait carry the message name in the summary, so a rename is confirmed from the write's own reply; an element of another kind carries none.")]
+	public void BuildSummary_ShouldNameTheMessage_OfAMessageStartThrowAndWait() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement { Name = "Throw1", BuildType = "messagethrow",
+					MessageThrow = new DescribedIntermediateEventName { Name = "Order approved" } },
+				new DescribedElement { Name = "Message1", BuildType = "messagestart",
+					MessageStart = new DescribedIntermediateEventName { Name = "Order approved" } },
+				new DescribedElement { Name = "Wait1", BuildType = "messagewait",
+					MessageWait = new DescribedIntermediateEventName { Name = "Order paid" } }
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonArray elements = ProcessDigest.BuildSummary(process, "abc123")["elements"]!.AsArray();
+
+		// Assert
+		elements.Select(element => element!["message"]?.GetValue<string>()).Should().Equal(
+			[null, "Order approved", "Order approved", "Order paid"],
+			because: "the name joins a throw to its start or wait, and nothing else in the summary shows a rename");
+	}
+
+	[Test]
 	[Description("A process with no timer start carries no startTimers list in its summary (TC-U-10, negative case).")]
 	public void BuildSummary_ShouldOmitStartTimers_WhenTheProcessHasNoTimerStart() {
 		// Arrange
@@ -370,6 +398,33 @@ public sealed class ProcessDigestTests {
 		// Assert
 		summary.ContainsKey("startTimers").Should().BeFalse(
 			because: "the list is written only when the process has a timer start");
+	}
+
+	[Test]
+	[Description("A message start is listed in neither startSignals[] nor startTimers[]: its element entry already names the kind, and nothing outside the process triggers it.")]
+	public void BuildSummary_ShouldListAMessageStartInNeitherStartList() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement {
+					Name = "OrderChanged", Type = "ProcessSchemaStartMessageEvent", BuildType = "messagestart",
+					MessageStart = new DescribedIntermediateEventName { Name = "UsrOrderChanged" }
+				}
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary.ContainsKey("startSignals").Should().BeFalse(because: "a message start waits for no signal");
+		summary.ContainsKey("startTimers").Should().BeFalse(because: "a message start has no schedule");
+		summary["elements"]![1]!.ToJsonString().Should().Contain("messagestart",
+			because: "the element entry is where the summary names the kind");
 	}
 
 	[Test]

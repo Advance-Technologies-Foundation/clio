@@ -22,7 +22,7 @@ namespace Clio.Command.ProcessModel;
 /// Id of whichever start fired, so ONE shared chain reads the record and no branch needs its own binding or Formula.
 /// It must be a new parameter, because the server refuses <c>mergeFrom</c> on one that already takes a value and
 /// modify has no removeMapping. Everything <c>mergeFrom</c> cannot merge - signal starts on different objects, a named
-/// signal start, a timer or message start, gateway branches after a single start - is answered by a Formula per
+/// signal start, a timer start, gateway branches after a single start - is answered by a Formula per
 /// branch, which assigns per run and wins over the stored binding; a graph without two such signal starts gets that
 /// remedy alone. The shared chain is not assumed to be a Read data: the bound source may be any element's output.
 /// A process that already holds a merged parameter is told so, because binding the warned parameter to the shared
@@ -215,7 +215,7 @@ public static class ProcessParameterBindingWarnings {
 				+ "mergeFrom [\"<Start>.RecordId\", ...] (omit direction: a merged parameter is Internal), filter ONE "
 				+ $"shared chain by it (for example one Read data), and bind {Quote(parameter)} once to that chain's "
 				+ "output instead of one source per start (get-guidance name=process-multi-start). " + alreadyMerged
-				+ "Otherwise (signal starts on different objects, a named signal start, a timer or message start, "
+				+ "Otherwise (signal starts on different objects, a named signal start, a timer start, "
 				+ $"gateway branches) set it with {perBranch}."
 			: $"To give each branch its own value, set it with {perBranch}.";
 	}
@@ -329,8 +329,11 @@ public static class ProcessParameterBindingWarnings {
 
 	/// <summary>
 	/// The element names, the start events among them, the Formula elements writing each process parameter and the
-	/// directed flows between them. Named apart from <see cref="ProcessGraph"/>, the validator's planned graph,
-	/// because this one is read from a descriptor or a describe read-back and answers only reachability.
+	/// directed ways between them: the flows, and the jump from a message throw to each message start and message wait
+	/// of exactly its name, which the same run makes. A throw inside an event sub-process is taken as sent in every run:
+	/// what fires it is not followed, and a warning that may be false is not given. Named apart from
+	/// <see cref="ProcessGraph"/>, the validator's planned graph, because this one is read from a descriptor or a
+	/// describe read-back and answers only reachability.
 	/// </summary>
 	private sealed class BindingGraph {
 		private readonly HashSet<string> _elements = new(StringComparer.OrdinalIgnoreCase);
@@ -338,7 +341,11 @@ public static class ProcessParameterBindingWarnings {
 		private readonly Dictionary<string, string> _uidToName = new(StringComparer.OrdinalIgnoreCase);
 		private readonly Dictionary<string, List<string>> _formulaWriters = new(StringComparer.OrdinalIgnoreCase);
 		private readonly List<string?> _signalStartObjects = [];
+		private readonly List<(string Element, string Message)> _messageThrows = [];
+		private readonly List<(string Element, string Message)> _messageReceivers = [];
+		private readonly List<string> _nestedThrowMessages = [];
 
+		/// <summary>The start events that begin a run: every start but a message start, which joins a run already going.</summary>
 		internal List<string> Starts { get; } = [];
 
 		internal bool HasMergedParameter { get; private set; }
@@ -365,7 +372,8 @@ public static class ProcessParameterBindingWarnings {
 				foreach (JsonObject element in elements.OfType<JsonObject>()) {
 					string? name = BlockExpectationJson.ReadText(element["name"]);
 					graph.AddElement(name, null, BlockExpectationJson.ReadText(element["type"]),
-						BlockExpectationJson.ReadText((element["signal"] as JsonObject)?["entity"]));
+						BlockExpectationJson.ReadText((element["signal"] as JsonObject)?["entity"]),
+						message: ReadMessageName(element));
 					graph.AddFormulaWriter(name,
 						BlockExpectationJson.ReadText((element["formula"] as JsonObject)?["resultProcessParameter"]));
 				}
@@ -376,8 +384,14 @@ public static class ProcessParameterBindingWarnings {
 						BlockExpectationJson.ReadText(flow["target"]));
 				}
 			}
+			graph.LinkMessages();
 			return graph;
 		}
+
+		private static string? ReadMessageName(JsonObject element) =>
+			new[] { "messageThrow", "messageStart", "messageWait" }
+				.Select(block => BlockExpectationJson.ReadText((element[block] as JsonObject)?["name"]))
+				.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
 
 		internal static BindingGraph FromDescribed(DescribeProcessResult described) {
 			BindingGraph graph = new();
@@ -386,12 +400,15 @@ public static class ProcessParameterBindingWarnings {
 				// signal block that carries the name, or, before it reported the name, with no block at all.
 				graph.AddElement(element?.Name, element?.Uid, element?.BuildType, element?.Signal?.Entity,
 					mergeable: element?.Signal is { } signal && string.IsNullOrEmpty(signal.Name),
-					runtimeType: element?.Type);
+					runtimeType: element?.Type,
+					message: (element?.MessageThrow ?? element?.MessageStart ?? element?.MessageWait)?.Name);
 				graph.AddFormulaWriter(element?.Name, element?.Formula?.Target?.ResultProcessParameter);
+				graph.AddNestedThrows(element?.EventSubProcess);
 			}
 			foreach (DescribedFlow flow in described.Flows ?? []) {
 				graph.AddFlow(flow?.Source, flow?.Target);
 			}
+			graph.LinkMessages();
 			graph.HasMergedParameter =
 				described.Parameters?.Any(parameter => parameter?.MergeFrom is { Count: > 0 }) == true;
 			return graph;
@@ -419,10 +436,11 @@ public static class ProcessParameterBindingWarnings {
 		}
 
 		// The build token and the describe buildType resolve through the same table the graph validator uses. A described
-		// element with no buildType - a message start from CrtProcessBuilder 1.6.6.187 (ENG-91849, Q7), which the package
-		// reports read-only - falls back to its runtime class, so it still counts as a start.
+		// element with no buildType falls back to its runtime class, so a start event of any kind is still recognised.
+		// A message start is not one of Starts: nothing launches a run through it (ENG-92720), so asking what "a run
+		// started by" it reaches would be a false warning on the very shape the message start is built for.
 		private void AddElement(string? name, string? uid, string? type, string? signalObject, bool mergeable = true,
-				string? runtimeType = null) {
+				string? runtimeType = null, string? message = null) {
 			if (string.IsNullOrWhiteSpace(name)) {
 				return;
 			}
@@ -434,11 +452,51 @@ public static class ProcessParameterBindingWarnings {
 			ManagerMap.EventType kind = string.IsNullOrWhiteSpace(type) && !string.IsNullOrWhiteSpace(runtimeType)
 				? ManagerMap.ResolveRuntimeType(runtimeType)
 				: ManagerMap.ResolveDataId(type);
-			if (ManagerMap.ResolveRole(kind) == ManagerMap.ProcessElementRole.Start) {
+			if (kind is not (ManagerMap.EventType.StartMessageEvent
+					or ManagerMap.EventType.StartMessageNonInterruptingEvent)
+				&& ManagerMap.ResolveRole(kind) == ManagerMap.ProcessElementRole.Start) {
 				Starts.Add(trimmed);
 			}
+			AddMessageEvent(trimmed, kind, message);
 			if (kind == ManagerMap.EventType.StartSignalEvent && mergeable) {
 				_signalStartObjects.Add(string.IsNullOrWhiteSpace(signalObject) ? null : signalObject.Trim());
+			}
+		}
+
+		private void AddMessageEvent(string element, ManagerMap.EventType kind, string? message) {
+			if (string.IsNullOrWhiteSpace(message)) {
+				return;
+			}
+			if (kind == ManagerMap.EventType.IntermediateThrowMessageEvent) {
+				_messageThrows.Add((element, message.Trim()));
+			} else if (kind is ManagerMap.EventType.StartMessageEvent
+				or ManagerMap.EventType.IntermediateCatchMessageEvent) {
+				_messageReceivers.Add((element, message.Trim()));
+			}
+		}
+
+		private void AddNestedThrows(DescribedEventSubProcess? eventSubProcess) =>
+			_nestedThrowMessages.AddRange((eventSubProcess?.Elements ?? [])
+				.Where(nested => ManagerMap.ResolveDataId(nested?.BuildType) == ManagerMap.EventType.IntermediateThrowMessageEvent
+					&& !string.IsNullOrWhiteSpace(nested?.Message))
+				.Select(nested => nested.Message.Trim()));
+
+		private void LinkMessages() {
+			foreach ((string thrower, string message) in _messageThrows) {
+				LinkToReceivers(thrower, message);
+			}
+			foreach (string message in _nestedThrowMessages) {
+				foreach (string start in Starts) {
+					LinkToReceivers(start, message);
+				}
+			}
+		}
+
+		// The platform compares message names case-sensitively.
+		private void LinkToReceivers(string from, string message) {
+			foreach ((string receiver, _) in _messageReceivers.Where(r =>
+				string.Equals(r.Message, message, StringComparison.Ordinal))) {
+				AddFlow(from, receiver);
 			}
 		}
 

@@ -182,6 +182,14 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.297 carries over 1.6.6.295 is the message start: the <c>messageStart</c> element type and its
+	/// block on create, on addElement and on setElement, and the same block with the build type <c>messagestart</c> on
+	/// describe. A save that leaves such a start useless or harmful succeeds and says so: no throw reaches its name,
+	/// nothing begins the run, an end cuts the other branch off, a parallel gateway follows it directly, its branch throws
+	/// its own name, it leads nowhere, or the process runs compiled. A setElement that gives a message event its first
+	/// name also clears the invalid mark the designer left. It is a script cut at <c>fa31fd4d</c> (the final review,
+	/// with the compile marker restamped). The requests and describe gain one block and no operation or guard moves, so the two security counts
+	/// stay. The create, modify and modify-as-new-version floor moves to 1.6.6.297 with it.</para>
 	/// <para>What 1.6.6.295 carries over 1.6.6.293 is three merged changes. A page change of a Pre-configured page step:
 	/// modify names the branch, the step and the old button when the request removes a button that still chooses a
 	/// branch, and a saved edit gets notices about a lost button signal, a reader of a removed page parameter, a connected
@@ -363,7 +371,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"29CFB7749067E912FB3CDD1C773A930E463D42B4D0CBA152BB4DD4C8E2C982CE";
+		"11CD45C5FAB591A3C6524496AC2EAF2924974E22C39EB19B214CF62E342E32DC";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -391,7 +399,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.295";
+	private const string ExpectedArchiveVersion = "1.6.6.297";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -415,7 +423,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "aa647c25f66d18671f49b55f67753cb2a4407759";
+	private const string ExpectedProducingCommit = "fa31fd4d515789a53cf21f650380ffd2fabc5ccb";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -441,7 +449,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798105390000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798265311000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -456,7 +464,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798105285000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798264814000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -2241,6 +2249,23 @@ public class BundledProcessBuilderPackageTests {
 			because: "DescribedTimerSchedule declares exactly the members the server's scheduler state emits");
 		JsonWireNames<DescribedTimer>().Should().Contain(writeMembers,
 			because: "every write member reads back in its write shape");
+	}
+
+	[Test]
+	[Description("clio checks the messageStart block's keys before sending it and TYPES the describe block; its create, modify and modify-as-new-version floors are a version number only, so a later cut from a package tree that lacks the message start sources would satisfy that number while refusing the block. This probes the archive for the build token and for the block on each NAMED contract type; the block's own members are those of the message wait and throw.")]
+	public void BundledArchive_ShouldDeclareTheMessageStartWireNamesClioReads() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+
+		// Act & Assert
+		archive.Should().Contain("MessageStart = \"messagestart\"",
+			because: "ManagerMap resolves this build token, and the contracts advertise it as messageStart");
+		DeclaresMemberOn(archive, "ProcessElementDescriptor", "messageStart").Should().BeTrue(
+			because: "create-business-process and addElement send the block on this member");
+		DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", "messageStart").Should().BeTrue(
+			because: "setElement sends the block on this member; without it the server refuses the rename");
+		DeclaresMemberOn(archive, "DescribeProcessElement", "messageStart").Should().BeTrue(
+			because: "DescribedElement.MessageStart reads the block off this member");
 	}
 
 	[Test]
