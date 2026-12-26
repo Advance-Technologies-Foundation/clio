@@ -2048,8 +2048,8 @@ public sealed class PageSyncToolTests {
 	}
 
 	[Test]
-	[Description("The sync-pages tool [Description] surfaces the single-sourced custom-CSS policy and routes it to the page-modification-components sub-guide (ENG-92541 RC-3/RB-A5/RB-A7).")]
-	public void SyncPages_Description_Should_Carry_CustomCssPolicy_RoutedToComponentsSubGuide() {
+	[Description("The sync-pages tool [Description] surfaces the single-sourced custom-CSS policy and routes it to the page-modification-design sub-guide (ENG-92541 RC-3/RB-A5/RB-A7).")]
+	public void SyncPages_Description_Should_Carry_CustomCssPolicy_RoutedToDesignSubGuide() {
 		// Arrange
 		System.ComponentModel.DescriptionAttribute descriptionAttribute =
 			typeof(PageSyncTool).GetMethod(nameof(PageSyncTool.SyncPages))!
@@ -2076,8 +2076,8 @@ public sealed class PageSyncToolTests {
 			because: "AC4: the upgrade-compatibility risk must be stated before the agent applies CSS");
 		description.Should().Contain("explicit confirmation",
 			because: "AC5: the description must require explicit user confirmation before applying custom CSS");
-		description.Should().Contain("page-modification-components",
-			because: "the CSS trigger must route to the sub-guide that carries the STOP block rather than the entry guide whose GATE table has no general visual-styling row (ENG-92541, RC-3)");
+		description.Should().Contain("page-modification-design",
+			because: "the CSS trigger must route to the sub-guide that carries the custom-CSS rule; page-modification-components has no CSS rule (ENG-92541, RC-3, clio#2065)");
 	}
 
 	[Test]

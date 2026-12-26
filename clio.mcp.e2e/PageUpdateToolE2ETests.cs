@@ -145,8 +145,8 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			because: "AC4: the upgrade-compatibility risk must be present on the served contract description");
 		contract.Description.Should().Contain("extraStyles",
 			because: "AC1/AC8: extraStyles must be named as custom CSS on the served contract description");
-		contract.Description.Should().Contain("page-modification-components",
-			because: "RC-3: the served contract must route the CSS policy to the sub-guide that carries the STOP block");
+		contract.Description.Should().Contain("page-modification-design",
+			because: "RC-3: the served contract must route the CSS policy to the sub-guide that carries the custom-CSS rule");
 		contract.Description.Should().Contain("validate=false",
 			because: "the served update-page contract must expose the explicit escape hatch for pre-existing page defects");
 		contract.Description.Should().Contain("JavaScript syntax",
