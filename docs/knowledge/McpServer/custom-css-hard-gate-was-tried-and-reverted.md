@@ -10,7 +10,7 @@ date: 2026-08-19
 
 **What is true** — custom CSS in a page body is governed only by guidance:
 `SchemaValidationService.CustomCssPolicySummary`, quoted from the `update-page` and `sync-pages`
-tool descriptions, pointing at the `page-modification-components` guide. There is deliberately no
+tool descriptions, pointing at the `page-modification-design` guide. There is deliberately no
 validator that rejects a `styles` object and no `--allow-custom-css` / `allowCustomCss` escape flag.
 Both existed on a branch (`ValidateCustomCssStyles` / `ValidateMobileCustomCssStyles` plus the flag
 threaded through `PageUpdateOptions`, `PageUpdateTool` and per-page `PageSyncPageInput`) and were

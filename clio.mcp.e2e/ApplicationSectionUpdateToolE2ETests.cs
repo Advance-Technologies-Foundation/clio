@@ -493,10 +493,9 @@ public sealed class ApplicationSectionUpdateToolE2ETests {
 		// call falls through to a fast transport failure once icon resolution is bounded.
 		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-section-update-elicit-e2e-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] = "2";
 		TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			"""

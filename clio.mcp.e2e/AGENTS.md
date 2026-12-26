@@ -157,6 +157,7 @@ Environment variables should use the standard double-underscore form, for exampl
 - For `clear-redis-by-credentials`, an invalid URL is the reliable negative runtime case on the current sandbox; invalid credentials may not fail deterministically in the same way.
 - Prefer one feature-focused fixture per MCP tool or workflow.
 - Shared process startup, configuration loading, Redis helpers, and MCP client helpers should live in support folders.
+- A test that replaces the clio settings gets its own clio home with `IsolatedClioHome`. Setting `HOME` or `LOCALAPPDATA` alone has no effect, because the suite sets `CLIO_HOME` and it wins; `TemporaryClioSettingsOverride` refuses to write into the shared home.
 - Keep tests safe by generating unique resource names per run to avoid collisions across repeated executions.
 - Raw progress waits must be notification-driven and throw an explicit, secret-safe diagnostic timeout when
   their condition remains unsatisfied. Never return a partial progress snapshot as though it met the condition.

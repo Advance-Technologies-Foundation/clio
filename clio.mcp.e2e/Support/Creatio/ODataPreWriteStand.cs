@@ -62,10 +62,9 @@ internal sealed class ODataPreWriteStand : IAsyncDisposable {
 	public static async Task<ODataPreWriteStand> StartAsync(string preWriteMode, string entity) {
 		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-odata-prewrite-e2e-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			"""
 			{

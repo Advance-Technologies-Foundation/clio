@@ -201,13 +201,25 @@ public sealed class RegWebAppToolE2ETests {
 				because: "a failed registration must not leave an environment whose runtime was never verified");
 	}
 
-	private static (McpE2ESettings Settings, TemporaryClioSettingsOverride Override) ArrangeIsolatedClio() {
-		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-reg-web-app-e2e-{Guid.NewGuid():N}");
-		Directory.CreateDirectory(tempHome);
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
+	private string? _clioHome;
+
+	[TearDown]
+	public void DeleteClioHome() {
+		if (_clioHome is null) {
+			return;
+		}
+		try {
+			Directory.Delete(_clioHome, recursive: true);
+		}
+		catch (IOException) { /* best-effort cleanup */ }
+		catch (UnauthorizedAccessException) { /* best-effort cleanup */ }
+		_clioHome = null;
+	}
+
+	private (McpE2ESettings Settings, TemporaryClioSettingsOverride Override) ArrangeIsolatedClio() {
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		_clioHome = IsolatedClioHome.CreateAndRedirect(settings, "clio-reg-web-app-e2e");
 		TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			"""
 			{

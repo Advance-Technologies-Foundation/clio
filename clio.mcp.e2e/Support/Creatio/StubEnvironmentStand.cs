@@ -35,11 +35,11 @@ internal static class StubEnvironmentStand {
 		TimeSpan? timeout = null,
 		IReadOnlyDictionary<string, string>? serverEnvironmentVariables = null) =>
 		RunCoreAsync(homePrefix, configuration, (session, environmentName, stubServer, _, ct) =>
-			act(session, environmentName, stubServer, ct), timeout, pinClioHome: false, serverEnvironmentVariables);
+			act(session, environmentName, stubServer, ct), timeout, serverEnvironmentVariables);
 
 	/// <summary>
-	/// Runs <paramref name="act"/> like <see cref="RunAsync"/>, with <c>CLIO_HOME</c> pinned to the isolated home and
-	/// that home passed to the caller, so it can watch the host's worker registry (<see cref="WorkerSpawnObserver"/>).
+	/// Runs <paramref name="act"/> like <see cref="RunAsync"/>, with the isolated home passed to the caller, so it can
+	/// watch the host's worker registry (<see cref="WorkerSpawnObserver"/>).
 	/// </summary>
 	/// <param name="homePrefix">Prefix of the isolated home directory, used to tell fixtures apart on disk.</param>
 	/// <param name="configuration">Stub behaviour for this run.</param>
@@ -50,25 +50,22 @@ internal static class StubEnvironmentStand {
 		RuntimeDetectionStubServerConfiguration configuration,
 		Func<McpServerSession, string, RuntimeDetectionStubServer, string, CancellationToken, Task> act,
 		TimeSpan? timeout = null) =>
-		RunCoreAsync(homePrefix, configuration, act, timeout, pinClioHome: true);
+		RunCoreAsync(homePrefix, configuration, act, timeout);
 
 	private static async Task RunCoreAsync(
 		string homePrefix,
 		RuntimeDetectionStubServerConfiguration configuration,
 		Func<McpServerSession, string, RuntimeDetectionStubServer, string, CancellationToken, Task> act,
 		TimeSpan? timeout,
-		bool pinClioHome,
 		IReadOnlyDictionary<string, string>? serverEnvironmentVariables = null) {
 		string tempHome = Path.Combine(Path.GetTempPath(), $"{homePrefix}-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
 		try {
-			string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 			McpE2ESettings settings = TestConfiguration.Load();
 			settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-			settings.ProcessEnvironmentVariables[envVarName] = tempHome;
-			if (pinClioHome) {
-				settings.ProcessEnvironmentVariables["CLIO_HOME"] = tempHome;
-			}
+			// Not IsolatedClioHome.Redirect: it also moves USERPROFILE, where page-smoke finds a cached browser on Windows.
+			settings.ProcessEnvironmentVariables["CLIO_HOME"] = tempHome;
+			settings.ProcessEnvironmentVariables[OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME"] = tempHome;
 			foreach ((string name, string value) in serverEnvironmentVariables ?? new Dictionary<string, string>()) {
 				settings.ProcessEnvironmentVariables[name] = value;
 			}

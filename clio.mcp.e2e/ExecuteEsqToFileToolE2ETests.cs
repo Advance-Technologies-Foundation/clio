@@ -208,10 +208,9 @@ public sealed class ExecuteEsqToFileToolE2ETests {
 		// The redirected home lives beside the output directories, never around them: clio refuses an
 		// output-file inside its own configuration directory.
 		string tempHome = ScratchDirectory.CreateUnderPhysicalTemp("clio-esq-to-file-home");
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		try {
 			using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 				$$"""

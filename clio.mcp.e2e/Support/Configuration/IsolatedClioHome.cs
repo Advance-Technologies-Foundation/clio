@@ -15,16 +15,18 @@ namespace Clio.Mcp.E2E.Support.Configuration;
 /// suite-wide value wins over any per-fixture <c>HOME</c>, and the intended isolation is inert.
 /// </para>
 /// <para>
-/// That is not a cosmetic mistake. Nine fixtures rewrite the shared <c>appsettings.json</c> through
+/// That is not a cosmetic mistake. Such a fixture rewrites the shared <c>appsettings.json</c> through
 /// <see cref="TemporaryClioSettingsOverride"/> with a plain, non-atomic <c>File.WriteAllText</c> that
-/// takes none of the cross-process locks a real clio writer takes, and one of them
+/// takes none of the cross-process locks a real clio writer takes, and one fixture
 /// (<c>SettingsHealthToolE2ETests</c>) deliberately installs a catalog whose
 /// <c>ActiveEnvironmentKey</c> does not resolve. A catalog in that state needs no file damage at all
 /// to break the suite: <c>SettingsBootstrapService</c> reports <c>CanExecuteEnvTools = false</c>
 /// purely because the active key does not resolve, and every environment-touching tool then answers
 /// "clio settings bootstrap is broken" while every reachability probe fails into
 /// <c>Assert.Ignore</c>. Let a second writer interleave with that fixture's snapshot/restore and the
-/// broken state stops being transient — it survives to the end of the run.
+/// broken state stops being transient — it survives to the end of the run. A private home also keeps the
+/// other files next to the settings apart, such as the <c>sync-schemas</c> batch journal.
+/// <see cref="TemporaryClioSettingsOverride"/> therefore refuses to write into the shared home.
 /// </para>
 /// <para>
 /// Prefer this helper over assigning the variables by hand, so the decisive one is never the one

@@ -1,5 +1,6 @@
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
@@ -79,6 +80,49 @@ public sealed class SkillManagementToolE2ETests : McpContractFixtureBase {
 		AssertToolCallFailed(actResult);
 	}
 
+	[TestCase(null)]
+	[TestCase(true)]
+	[AllureTag(UpdateSkillTool.ToolName)]
+	[Description("update-toolkit with no detected agents is a clean no-op that exits 0, with and without force.")]
+	[AllureName("Update Toolkit tool is a no-op when no agents are detected")]
+	[AllureDescription("Starts the real clio MCP server with an isolated home that holds no coding agent, calls update-toolkit without and with force, and verifies that the call exits 0 and reports in an Info message that no agents were updated.")]
+	public async Task UpdateSkill_ShouldSucceedAsNoOp_WhenNoAgentsDetected(bool? force) {
+		// Arrange
+		await using var context = Arrange();
+		Dictionary<string, object?> arguments = new();
+		if (force.HasValue) {
+			arguments["force"] = force.Value;
+		}
+
+		// Act
+		SkillManagementActResult actResult = await CallToolAsync(context, UpdateSkillTool.ToolName, arguments);
+
+		// Assert
+		AssertToolCallSucceeded(actResult);
+		AssertCommandExitCode(actResult, 0);
+		AssertIncludesInfoMessage(actResult, "No agents were updated.");
+	}
+
+	[Test]
+	[AllureTag(UpdateSkillTool.ToolName)]
+	[Description("update-toolkit rejects a non-boolean force argument instead of silently ignoring it.")]
+	[AllureName("Update Toolkit tool rejects a malformed force argument")]
+	[AllureDescription("Calls update-toolkit on the real clio MCP server with a text value in force and verifies that the server returns an error result instead of running the update.")]
+	public async Task UpdateSkill_ShouldFail_WhenForceIsNotBoolean() {
+		// Arrange
+		await using var context = Arrange();
+
+		// Act
+		CallToolResult callResult = await context.Session.CallToolAsync(
+			UpdateSkillTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> { ["force"] = "yes please" } },
+			context.CancellationTokenSource.Token);
+
+		// Assert
+		callResult.IsError.Should().BeTrue(
+			because: $"a force value that is not a boolean must be refused. Content: {DescribeCallResult(callResult)}");
+	}
+
 	[Test]
 	[AllureTag(DeleteSkillTool.ToolName)]
 	[Description("delete-skill with no detected agents is an idempotent no-op that exits 0.")]
@@ -140,6 +184,14 @@ public sealed class SkillManagementToolE2ETests : McpContractFixtureBase {
 	private static void AssertCommandExitCode(SkillManagementActResult actResult, int expectedExitCode) {
 		actResult.Execution.ExitCode.Should().Be(expectedExitCode,
 			because: "the underlying command exit code should match the scenario outcome");
+	}
+
+	[AllureStep("Assert command output includes the expected Info message")]
+	private static void AssertIncludesInfoMessage(SkillManagementActResult actResult, string expectedText) {
+		actResult.Execution.Output.Should().Contain(
+			message => message.MessageType == LogDecoratorType.Info
+				&& (message.Value ?? string.Empty).Contains(expectedText, StringComparison.Ordinal),
+			because: $"a successful command must report its outcome as an Info message. Content: {DescribeCallResult(actResult.CallResult)}");
 	}
 
 	private static string DescribeCallResult(CallToolResult callResult) {

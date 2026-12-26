@@ -260,10 +260,9 @@ public sealed class SetLogoToolE2ETests : McpContractFixtureBase {
 		Directory.CreateDirectory(tempHome);
 		string faviconPath = Path.Combine(tempHome, "favicon.txt");
 		await File.WriteAllTextAsync(faviconPath, "not an image");
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			"""
 			{
