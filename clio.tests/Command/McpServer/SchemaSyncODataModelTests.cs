@@ -81,7 +81,10 @@ public sealed class SchemaSyncODataModelTests {
 		response.ODataModel.RebuildReRequested.Should().BeTrue();
 		response.Warnings.Should().ContainSingle().Which.Should().StartWith(
 			"the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it is rebuilt (columns: UsrRating, UsrOwnerId).");
-		response.Warnings![0].Should().ContainAll("compile-creatio", "with the user's OK", "submit this sync-schemas batch again");
+		response.Warnings![0].Should().Contain("submit this sync-schemas batch again in a minute",
+			because: "sending the batch again is the way to rebuild the model");
+		response.Warnings[0].Should().NotContain("compile-creatio",
+			because: "a full compile does not restore a stale model on .NET (APD-21902)");
 		response.Warnings[0].Should().Contain("leave out seed-data rows that have neither a Name nor an Id",
 			because: "without the batch journal a re-submit runs the batch again, keyless seed rows included");
 		string json = JsonSerializer.Serialize(response);
@@ -386,6 +389,8 @@ public sealed class SchemaSyncODataModelTests {
 			because: "the journal answers the same batch with its stored result and reads OData again");
 		response.Warnings[0].Should().NotContain("seed-data rows",
 			because: "the journal keeps the batch from being applied again");
+		response.Warnings[0].Should().NotContain("compile-creatio",
+			because: "a full compile does not restore a stale model on .NET (APD-21902)");
 	}
 
 	[Test]
