@@ -19,7 +19,8 @@ namespace Clio.Command {
 		string Role = null,
 		string TypeColumnValue = null,
 		string RoleName = null,
-		// Explicit page schema UId. When set it is used verbatim and page-schema-name is NOT resolved — the
+		// Explicit page schema UId. When set, page-schema-name is NOT resolved: the page's root schema
+		// UId is stored, or the passed UId when no schema has it — the
 		// round-trip vehicle from get-related-page-addon, robust to a page whose name no longer reverse-resolves.
 		string PageSchemaUId = null);
 

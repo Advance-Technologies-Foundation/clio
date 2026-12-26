@@ -78,6 +78,18 @@ internal static class TestConfiguration {
 
 	internal static void ClearSharedClioHome() => _sharedClioHome = null;
 
+	/// <summary>Whether <paramref name="path"/> lies inside the clio home the whole suite shares.</summary>
+	/// <param name="path">The file or directory to check.</param>
+	/// <returns><see langword="true"/> for the shared home itself and everything under it.</returns>
+	internal static bool IsInSharedClioHome(string path) {
+		if (_sharedClioHome is null) {
+			return false;
+		}
+		string relative = Path.GetRelativePath(_sharedClioHome, Path.GetFullPath(path));
+		return !Path.IsPathRooted(relative) && relative != ".."
+			&& !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+	}
+
 	public static void EnsureSandboxIsConfigured(McpE2ESettings settings) {
 		settings.Sandbox.EnvironmentName.Should().NotBeNullOrWhiteSpace(
 			because: "destructive MCP tests need an explicit sandbox environment name");
