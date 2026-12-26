@@ -189,6 +189,38 @@ public sealed class PageParameterMergerTests {
 	}
 
 	[Test]
+	[Description("When two own parameters differ only in case, the one with the exact name is changed.")]
+	public void Apply_ShouldUpdateExactName_WhenAnotherParameterDiffersOnlyInCase() {
+		// Arrange
+		JObject schema = Schema(Parameter("UsrNote", 1), Parameter("usrNote", 1));
+
+		// Act
+		PageParameterMergeResult result = Apply(schema, "[{\"name\":\"usrNote\",\"type\":\"Text\",\"required\":true}]");
+
+		// Assert
+		result.Error.Should().BeNull(because: "the page has a parameter with exactly this name");
+		result.Updated.Should().Equal(["usrNote"], because: "the exact name wins over the first match");
+		schema["parameters"]!.Select(parameter => parameter["required"]!.Value<bool>()).Should().Equal([false, true],
+			because: "the other parameter must stay as it was");
+	}
+
+	[Test]
+	[Description("An inherited parameter with the exact name wins over an own one that differs only in case.")]
+	public void Apply_ShouldFindInheritedExactName_WhenOwnParameterDiffersOnlyInCase() {
+		// Arrange
+		JObject schema = Schema(Parameter("UsrNote", 1));
+		JToken before = schema.DeepClone();
+
+		// Act
+		PageParameterMergeResult result = Apply(schema, "[{\"name\":\"usrNote\",\"type\":\"Text\"}]",
+			Parameter("usrNote", 1, ParentUId));
+
+		// Assert
+		result.Should().BeEquivalentTo(PageParameterMergeResult.Empty, because: "the page already inherits this parameter");
+		JToken.DeepEquals(schema, before).Should().BeTrue(because: "the own parameter was not named");
+	}
+
+	[Test]
 	[Description("Naming an inherited parameter without a change is accepted and does not redeclare it on the page.")]
 	public void Apply_ShouldNotRedeclare_WhenInheritedParameterIsTheSame() {
 		// Arrange

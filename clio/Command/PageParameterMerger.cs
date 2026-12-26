@@ -136,8 +136,7 @@ internal static class PageParameterMerger {
 					return Refuse(parameter.Name, error);
 				}
 			}
-			JObject stored = Find(merged.OfType<JObject>(), parameter.Name);
-			JObject existing = stored ?? Find(inherited, parameter.Name);
+			JObject existing = Find(merged.OfType<JObject>().Concat(inherited), parameter.Name);
 			if (existing is null) {
 				merged.Add(Create(parameter, schemaUId, entityUId));
 				added.Add(parameter.Name);
@@ -155,10 +154,10 @@ internal static class PageParameterMerger {
 			if (!HasChanges(existing, parameter)) {
 				continue;
 			}
-			if (stored is null || !UIdsMatch(stored[ParentSchemaUIdKey]?.ToString(), schemaUId)) {
+			if (!merged.Contains(existing) || !UIdsMatch(existing[ParentSchemaUIdKey]?.ToString(), schemaUId)) {
 				return Refuse(parameter.Name, "it is inherited from a parent page; change it there");
 			}
-			ApplyChanges(stored, parameter);
+			ApplyChanges(existing, parameter);
 			updated.Add(parameter.Name);
 		}
 		schema["parameters"] = merged;
@@ -285,8 +284,11 @@ internal static class PageParameterMerger {
 		ResourceStringHelper.SetCultureValue(caption, ResourceStringHelper.DefaultCultureName, parameter.Caption);
 	}
 
-	private static JObject Find(IEnumerable<JObject> parameters, string name) =>
-		parameters.FirstOrDefault(parameter => NamesMatch(parameter[NameKey]?.ToString(), name));
+	// The exact name wins: the platform lets a page have two parameters whose names differ only in case.
+	private static JObject Find(IEnumerable<JObject> parameters, string name) {
+		List<JObject> matches = parameters.Where(parameter => NamesMatch(parameter[NameKey]?.ToString(), name)).ToList();
+		return matches.Find(parameter => parameter[NameKey]?.ToString() == name) ?? matches.FirstOrDefault();
+	}
 
 	private static bool NamesMatch(string left, string right) =>
 		string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
