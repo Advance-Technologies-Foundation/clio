@@ -762,8 +762,8 @@ What an external AI can practically do here:
 
 Important constraints:
 
-- none of these tools compiles. The next call is `compile-creatio` with `package-name`; on a core older than 10.2.261 without
-  `package-name`, because there the environment does not see a saved user task as a change; on a .NET host the application must
+- none of these tools compiles. The next call is `compile-creatio` with `package-name` and `changed-only`; on a core older than 10.2.261 without
+  both, because there the environment does not see a saved user task as a change; on a .NET host the application must
   also be restarted after the compile
 - the code is server code: agree it with the user before the call. A body that does not compile blocks the build of the
   configuration for everybody until it is fixed with `update-schema` and compiled again
@@ -947,7 +947,7 @@ This is the ops-heavy part of the MCP surface.
 - `prune-db-templates`
 - `get-fsm-mode`
 - `set-fsm-mode`
-- `compile-creatio` (full, one `package-name`, or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task or process methods saved by create/modify-business-process on Creatio 10.x)
+- `compile-creatio` (full, one `package-name` - with `changed-only` only what has changed, which a custom user task needs - or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task or process methods saved by create/modify-business-process on Creatio 10.x)
 - `last-compilation-log` (read-only, long-tail via `clio-run`; reads Creatio's persisted result and never starts a compile)
 - `uninstall-creatio`
 

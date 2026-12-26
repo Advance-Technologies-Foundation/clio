@@ -557,9 +557,63 @@ public sealed class CompileCreatioToolTests
 		commandResolver.DidNotReceive().Resolve<CompileBusinessProcessCommand>(Arg.Any<CompileBusinessProcessOptions>());
 	}
 
+	[TestCase(null)]
+	[TestCase("UsrProc")]
+	[Category("Unit")]
+	[Description("changed-only without package-name is refused, so a call that asked for a small build never becomes a FULL compile.")]
+	public async Task CompileCreatio_Should_Refuse_Changed_Only_Without_A_Package(string processName)
+	{
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		CompileCreatioTool tool = new(ConsoleLogger.Instance, commandResolver, new CompileOperationRegistry());
+
+		// Act
+		CommandExecutionResult result = await tool.CompileCreatio(
+			new CompileCreatioArgs("sandbox", ProcessName: processName, ChangedOnly: true));
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the argument has no meaning for this scope");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("`changed-only` works only with `package-name`"),
+			because: "the refusal names the missing argument");
+		commandResolver.ReceivedCalls().Should().BeEmpty(because: "nothing may be compiled or reserved");
+	}
+
+	[TestCase(true, true)]
+	[TestCase(false, false)]
+	[TestCase(null, false)]
+	[Category("Unit")]
+	[Description("changed-only reaches the package compile, and a call without it keeps the rebuild.")]
+	public async Task CompileCreatio_Should_Pass_Changed_Only_To_The_Package_Compile(bool? changedOnly, bool expected)
+	{
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("sandbox-tenant");
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns("sandbox-target-changed-only");
+		FakeCompilePackageCommand resolvedCommand = new();
+		commandResolver.Resolve<CompilePackageCommand>(Arg.Any<CompilePackageOptions>()).Returns(resolvedCommand);
+		CompileCreatioTool tool = new(ConsoleLogger.Instance, commandResolver, new CompileOperationRegistry());
+
+		try
+		{
+			// Act
+			await tool.CompileCreatio(new CompileCreatioArgs("sandbox", "MyPackage", ChangedOnly: changedOnly));
+
+			// Assert
+			resolvedCommand.CapturedOptions!.ChangedOnly.Should().Be(expected,
+				because: "only the caller decides that unchanged client content may stay as it is");
+			resolvedCommand.CapturedOptions.Wait.Should().BeTrue(because: "the answer must be the verdict of the finished build");
+		}
+		finally
+		{
+			ConsoleLogger.Instance.ClearMessages();
+		}
+	}
+
 	[TestCase("processName", "'processName' -> 'process-name'")]
 	[TestCase("ProcessName", "'ProcessName' -> 'process-name'")]
 	[TestCase("package_name", "'package_name' -> 'package-name'")]
+	[TestCase("changedOnly", "'changedOnly' -> 'changed-only'")]
 	[TestCase("environment", "'environment' -> 'environment-name'")]
 	[TestCase("timeout", "Unknown args: 'timeout'")]
 	[Category("Unit")]
@@ -608,11 +662,14 @@ public sealed class CompileCreatioToolTests
 			"""{"environment-name":"sandbox","process-name":"UsrProc"}""", options)!;
 		CompileCreatioArgs camel = JsonSerializer.Deserialize<CompileCreatioArgs>(
 			"""{"environment-name":"sandbox","processName":"UsrProc"}""", options)!;
+		CompileCreatioArgs changedOnly = JsonSerializer.Deserialize<CompileCreatioArgs>(
+			"""{"environment-name":"sandbox","package-name":"UsrPkg","changed-only":true}""", options)!;
 
 		// Assert
 		kebab.ProcessName.Should().Be("UsrProc", because: "the advertised process-name field must bind");
 		(kebab.ExtensionData is null || kebab.ExtensionData.Count == 0).Should().BeTrue(
 			because: "every advertised key binds to a parameter, so nothing overflows");
+		changedOnly.ChangedOnly.Should().BeTrue(because: "the advertised changed-only field must bind");
 		camel.ProcessName.Should().BeNull(because: "the camelCase spelling misses the hyphen and binds to nothing");
 		camel.ExtensionData.Should().ContainKey("processName",
 			because: "the unbound key must be kept where the tool can refuse it");

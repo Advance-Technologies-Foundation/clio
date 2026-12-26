@@ -35,7 +35,7 @@ Fix the code and compile again:
 
 ```bash
 clio update-schema --schema-name <TASK> --body-file <FILE> -e <ENVIRONMENT>
-clio compile-package <PACKAGE> --wait -e <ENVIRONMENT>
+clio compile-package <PACKAGE> --changed-only --wait -e <ENVIRONMENT>
 ```
 
 When the environment does not report a result in time, the exit code is also 1
@@ -49,15 +49,15 @@ there: clio compile-configuration --all.
 A .NET environment runs the new code only after an application restart
 (clio restart-web-app). The command does not restart it. A .NET Framework
 environment reloads itself after the build. If you compile the package with
-clio compile-package instead, the reload can come 15 minutes or more after the
-build: until then a new task fails with "Could not load type" and a changed one
+clio compile-package instead, add --changed-only: without it the reload can come
+15 minutes or more after the build. Until then a new task fails with "Could not load type" and a changed one
 runs its previous code.
 
 ## MCP tools
 
 The MCP tools create-user-task and modify-user-task-parameters do not compile
 anything. Their answer names the next call, which is compile-creatio with
-package-name (without package-name on a core older than 10.2.261).
+package-name and changed-only (without both on a core older than 10.2.261).
 
 ## Parameters
 

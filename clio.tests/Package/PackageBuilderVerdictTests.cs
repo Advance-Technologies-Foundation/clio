@@ -713,6 +713,57 @@ public sealed class PackageBuilderVerdictTests {
 		}
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("The build of what has changed ends at once with a warning when nothing has changed, with and without a wait: the caller may repeat a build that ended well.")]
+	public void BuildChanged_ShouldWarnAndSucceedAtOnce_WhenThereIsNothingToBuild(bool wait) {
+		// Arrange
+		_stand.AnswersAt(TimeSpan.Zero, NoChangesResponse);
+		PackageBuilder sut = CreateSut();
+
+		// Act
+		Action act = () => sut.BuildChanged(["UsrPackage"], wait ? Wait(seconds: 600) : null);
+
+		// Assert
+		act.Should().NotThrow(because: "an unchanged package is not a failed build");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("Nothing was compiled for 'UsrPackage'", StringComparison.Ordinal)));
+	}
+
+	[Test]
+	[Description("The build of what has changed sends the incremental request, and without a wait says that the result is not known yet, as a rebuild does.")]
+	public void BuildChanged_ShouldSendIncrementalBuildAndSuggestWait_WhenNotWaited() {
+		// Arrange
+		_urlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildPackage).Returns("https://dev.creatio.com/build");
+		_stand.WritesRow(TimeSpan.FromSeconds(10), SucceededRow());
+		PackageBuilder sut = CreateSut();
+
+		// Act
+		sut.BuildChanged(["UsrPackage"], null);
+
+		// Assert
+		_client.Received(1).ExecutePostRequestAsync("https://dev.creatio.com/build", Arg.Any<string>(), Timeout.Infinite, 1, 1,
+			Arg.Any<CancellationToken>());
+		_logger.Received(1).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("Run `clio compile-package --changed-only --wait`", StringComparison.Ordinal)));
+	}
+
+	[Test]
+	[Description("A build of what has changed that runs out of time advises the same build with a longer wait, not a rebuild.")]
+	public void BuildChanged_ShouldKeepChangedOnlyInTheAdvice_WhenTheWaitRunsOut() {
+		// Arrange
+		_stand.AnswersAt(TimeSpan.Zero, SucceededResponse)
+			.WritesRow(TimeSpan.FromSeconds(60), SucceededRow("Terrasoft.Configuration.Dev.csproj", durationSeconds: 400));
+		PackageBuilder sut = CreateSut();
+
+		// Act
+		Action act = () => sut.BuildChanged(["UsrPackage"], Wait(seconds: 600));
+
+		// Assert
+		act.Should().Throw<TimeoutException>(because: "a 400 s project needs 600 s of quiet")
+			.WithMessage("*with `--changed-only --wait --wait-timeout *");
+	}
+
 	[Test]
 	[Description("The incremental build with wait options sends one incremental build request and succeeds without a warning when the environment built the package.")]
 	public void Build_ShouldSucceedWithoutWarning_WhenWaitedBuildCompiles() {

@@ -48,7 +48,8 @@ Test classes marked (new) are proposed names.
 | CU-17 | 3 | Same name in both managers: source code wins, with ONE lookup request. A first lookup without an answer is an error, not a fall-through | `GetSourceCodeSchemaCommandTests`, `SourceCodeSchemaUpdateCommandTests` |
 | CU-18 | 3 | The answer of `update-schema` for a user task names the compile call and has the sentence about older cores; for source code it is unchanged | `SourceCodeSchemaUpdateCommandTests` |
 | CU-21 | 4 | create, modify and modify as new version: a request that carries an element with `type` = `userTask` gets the changed note ("… if you have, nothing is owed"); any other request keeps the note of today; a warning with the marker still removes it | `CreateBusinessProcessToolTests`, `ModifyBusinessProcessToolTests`, `ModifyProcessAsNewVersionToolTests` |
-| CU-22 | 2 | The platform answers "no changes" (build result 2): always at once. The two task verbs: "nothing was compiled", non-zero exit code. `compile-package`, with and without `--wait`, and `compile-creatio package-name`: a warning, exit code 0. `push-workspace` with an unchanged standalone package still succeeds | `PackageBuilderVerdictTests`, the `compile-package` and workspace installer tests |
+| CU-22 | 2 | The platform answers "no changes" (build result 2): always at once. The two task verbs: "nothing was compiled", non-zero exit code. `compile-package`, with and without `--wait` and `--changed-only`, and `compile-creatio package-name`: a warning, exit code 0. `push-workspace` with an unchanged standalone package still succeeds | `PackageBuilderVerdictTests`, the `compile-package` and workspace installer tests |
+| CU-24 | 2 | `changed-only`: sends the incremental build and keeps the wait; every advice to run it again repeats the option; without a package it is refused and nothing is compiled; without the option the package compile is the rebuild of before | `CompilePackageCommand.Tests.cs`, `CompileCreatioToolTests`, `PackageBuilderVerdictTests` |
 | CU-23 | 1, 3 | `update-schema` with a body without the class: refused, no save; dry-run gives the same error. A lost answer to a user task save: "unknown, read the task before you repeat", and no second save; the same for both saves of create | `SourceCodeSchemaUpdateCommandTests`, `UserTaskSchemaWriterTests` (new) |
 
 For CU-22 cover both values of `success` next to build result 2: the plan does not record which one the platform sends.
@@ -72,7 +73,7 @@ minutes per test on a fast stand and up to 90 where the reload is slow. It compi
 
 | ID | What |
 |---|---|
-| G-1 | The bank account check. Scratch package; `create-user-task` with body; `compile-creatio package-name`, wait by `compile-status`; restart on .NET only; read the code back; create the process, also in another package; describe; run with a valid number: valid; with one wrong digit: not valid and a reason; with an empty text: not valid and another reason; change the code and run again; clean up. Once for an ordinary and once for an assembly package, on both hosts |
+| G-1 | The bank account check. Scratch package; `create-user-task` with body; `compile-creatio package-name` with `changed-only`, wait by `compile-status`; restart on .NET only; read the code back; create the process, also in another package; describe; run with a valid number: valid; with one wrong digit: not valid and a reason; with an empty text: not valid and another reason; change the code and run again; clean up. Once for an ordinary and once for an assembly package, on both hosts |
 | G-2 | The same task behind a record signal. Proof: the element log of the run |
 | G-3 | G-1 with FSM off. The environment is prepared by hand; the test only checks the state and is ignored otherwise |
 | G-4 | A body with an error: the answer names the file and line; `update-schema` + compile repair it; the run works |
@@ -95,7 +96,7 @@ Rules:
 
 ## Not verified and not covered
 
-- Not run on the final code: a .NET host, a real file inside a list, a second code
+- Not run on the final code: a .NET host, an environment prepared with FSM off for G-3, a real file inside a list, a second code
   change in an assembly package.
 - In G-1 the process was built in the package of the task; a process in another package is not covered.
 - A stored direction has no automated stand test: it was checked by hand, see the table.

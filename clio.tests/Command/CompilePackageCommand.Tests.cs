@@ -171,6 +171,46 @@ public class CompilePackageCommandTestCase : BaseCommandTests<CompilePackageOpti
 		_packageBuilder.DidNotReceive().Rebuild(Arg.Any<string[]>());
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("--changed-only builds what has changed instead of rebuilding the package, and keeps the wait of the call.")]
+	public void Execute_ShouldBuildOnlyChanges_WhenChangedOnlyIsSet(bool wait) {
+		// Arrange
+		CompilePackageCommand command = Container.GetRequiredService<CompilePackageCommand>();
+		CompilePackageOptions options = new() {
+			PackageName = "UsrPackage", Environment = "dev", ChangedOnly = true, Wait = wait
+		};
+
+		// Act
+		int exitCode = command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the build finished cleanly");
+		_packageBuilder.Received(1).BuildChanged(Arg.Is<string[]>(names => names.Length == 1 && names[0] == "UsrPackage"),
+			Arg.Is<PackageCompilationWaitOptions>(waitOptions => wait
+				? waitOptions.Timeout == TimeSpan.FromSeconds(600)
+				: waitOptions == null));
+		_packageBuilder.ReceivedCalls().Should().ContainSingle(because: "a rebuild would regenerate all client content");
+	}
+
+	[Test]
+	[Description("The hint for a postponed compile repeats --changed-only, so running it later does not become a rebuild.")]
+	public void Execute_ShouldRepeatChangedOnlyInTheHint_WhenPostponed() {
+		// Arrange
+		CompilePackageCommand command = Container.GetRequiredService<CompilePackageCommand>();
+		CompilePackageOptions options = new() { PackageName = "UsrPackage", Environment = "dev", ChangedOnly = true, Wait = true };
+		_interactiveConsole.IsInteractive.Returns(true);
+		_interactiveConsole.Prompt(Arg.Any<string>()).Returns(false);
+
+		// Act
+		int exitCode = command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(InteractiveConsoleExtensions.DeclinedExitCode, because: "nothing was compiled");
+		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
+			message.Contains("clio compile-package UsrPackage -e dev --changed-only --wait", StringComparison.Ordinal)));
+	}
+
 	[Test]
 	[Description("A --wait-timeout outside 1..3600 seconds is rejected before anything is compiled, so a typo cannot turn into an unbounded or zero-length wait (issue #1632).")]
 	public void Execute_ShouldRejectOutOfRangeWaitTimeout_WithoutCompiling() {

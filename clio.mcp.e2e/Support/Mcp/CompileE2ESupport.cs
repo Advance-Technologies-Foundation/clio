@@ -19,9 +19,9 @@ internal static class CompileE2ESupport {
 	internal static Task<CompileOutcome> CompileProcessAndWaitAsync(ProcessDesignerArrangeContext context,
 		string processName) => CompileAndWaitAsync(context, "process-name", processName);
 
-	/// <summary>Compiles one package and waits for the verdict.</summary>
-	internal static Task<CompileOutcome> CompilePackageAndWaitAsync(ProcessDesignerArrangeContext context,
-		string packageName) => CompileAndWaitAsync(context, "package-name", packageName);
+	/// <summary>Compiles what has changed in one package, the compile a custom user task needs, and waits for the verdict.</summary>
+	internal static Task<CompileOutcome> CompileChangedPackageAndWaitAsync(ProcessDesignerArrangeContext context,
+		string packageName) => CompileAndWaitAsync(context, "package-name", packageName, changedOnly: true);
 
 	/// <summary>
 	/// Restarts the application when the stand is a .NET host, where newly compiled code runs only after a restart,
@@ -71,12 +71,14 @@ internal static class CompileE2ESupport {
 	/// <param name="context">The arranged session.</param>
 	/// <param name="scope">The compile-creatio argument that says what to compile, for example <c>process-name</c>.</param>
 	/// <param name="name">Value of that argument.</param>
+	/// <param name="changedOnly">Whether to build only what has changed.</param>
 	private static async Task<CompileOutcome> CompileAndWaitAsync(ProcessDesignerArrangeContext context,
-			string scope, string name) {
+			string scope, string name, bool changedOnly = false) {
 		CallToolResult compiled = await ProcessDesignerE2EArrange.CallToolAsync(context,
 			CompileCreatioTool.CompileCreatioToolName, new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
-				[scope] = name
+				[scope] = name,
+				["changed-only"] = changedOnly
 			});
 		string answer = compiled.Content.OfType<TextContentBlock>().First().Text;
 		Match inProgress = OperationId.Match(answer);

@@ -35,14 +35,21 @@ round trip and could store directions without FSM, but the package stays unmarke
 reading its code first erases the code (measured).
 
 **D2 - The MCP tools never build; the CLI verbs do.** `create-user-task` and `modify-user-task-parameters` answer that the
-task cannot run "until the configuration is compiled" and name `compile-creatio package-name=<package>`, always with the
-sentence "on a core older than 10.2.261 call `compile-creatio` without `package-name` instead", and on a .NET host the
+task cannot run "until the configuration is compiled" and name `compile-creatio package-name=<package> changed-only=true`, always with the
+sentence "on a core older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only` instead", and on a .NET host the
 restart after it. `add-user-task` and the CLI form of `modify-user-task-parameters` build once, after the directions, through
 `IPackageBuilder.Build` with a new overload that takes `PackageCompilationWaitOptions`: compiler errors are printed and give a
 non-zero exit code, a timeout is "unknown" and also non-zero. The MCP tools always set a new `--skip-build` option.
 *Rejected*: a waiting build in the MCP tool (the desktop client drops a call after 60 s and restarts the MCP server); a build
 without waiting (its result can be unknown, so errors are lost); a copy of the deadline and polling of `compile-creatio` (a
 second owner); `Rebuild` in the CLI verbs (it also rebuilds all static content).
+
+**D2a - `changed-only` is an option of the package compile, not its new default.** `compile-creatio package-name` and
+`compile-package` send `RebuildPackage`, which regenerates the client content of the whole configuration before the site
+reloads: 11 to 16 minutes on one site, and after a compile error and its repair one run did not reload at all. With
+`changed-only` they send `BuildPackage`, and the new code ran in about 3 minutes, also after a compile error. "No changes" is
+a warning, because an agent may repeat a build that ended well. *Rejected*: `BuildPackage` for every package compile
+(`compile-package` also repairs client content that has not changed, and that would be lost without a word).
 
 **D3 - `get-schema` and `update-schema` gain a user-task fallback.** A fourth `SchemaDesignerKind`, `UserTask`, and one
 resolver "source code, else user task". It falls back only when the first lookup answered "not found"; a lookup without an
@@ -76,7 +83,7 @@ The two task verbs fail on it, because their save must have marked the package. 
 **D8 - The "not required" note depends on the request.** When the request carries an element with `type` = `userTask` (an element
 of `create-business-process`, an added element of `modify-business-process` or `modify-business-process-as-new-version`),
 whatever task it names, the note says that the process itself needs no compile, and that a custom user task changed since its last
-compile needs `compile-creatio package-name=<its package>`; "if you have, nothing is owed". Any other request keeps today's
+compile needs `compile-creatio package-name=<its package> changed-only=true`; "if you have, nothing is owed". Any other request keeps today's
 note, and a server warning with the marker "until the configuration is compiled" still removes it. *Rejected*: dropping the
 note (agents then compile without need); asking for a compile every time (a second compile in the normal order); deciding by
 whether the task is compiled (clio cannot see it; delivery 2 brings that notice from the package). An operation that names an

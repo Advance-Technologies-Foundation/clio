@@ -474,7 +474,7 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 		string answer = _infos.Should().ContainSingle(
 			message => message.Contains("until the configuration is compiled", StringComparison.Ordinal),
 			because: "the marker keeps other tools from saying that no compile is needed").Which;
-		answer.Should().Contain("`compile-creatio package-name=MyPackage`",
+		answer.Should().Contain("`compile-creatio package-name=MyPackage changed-only=true`",
 			because: "the next call has to name the package that owns the task");
 		answer.Should().Contain("on a core older than 10.2.261 call `compile-creatio` without `package-name`",
 			because: "a package compile is not enough there, and clio does not read the core version");

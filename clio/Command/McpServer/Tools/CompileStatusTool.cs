@@ -30,7 +30,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	/// The note of a succeeded <c>package-name</c> compile. It speaks about custom user tasks only: for other code of a
 	/// package core-rules asks for a restart on both hosts.
 	/// </summary>
-	internal const string PackageCompiledNote = "The build has ended. If it was for a custom user task, the site can still run the previous code of the task, or not know a new task yet: a .NET Framework site first rebuilds its client content and then reloads by itself, which can take 15 minutes or more; on a .NET site ask the user, then call restart-by-environment-name. Before that, an old result or \"Could not load type\" is no reason to change the code or to compile again.";
+	internal const string PackageCompiledNote = "The build has ended. If it was for a custom user task, the site can still run the previous code of the task, or not know a new task yet: a .NET Framework site reloads by itself, within a few minutes after a compile with `changed-only`, and after another one only when all its client content is rebuilt, which can take 15 minutes or more; on a .NET site ask the user, then call restart-by-environment-name. Before that, an old result or \"Could not load type\" is no reason to change the code or to compile again.";
 	private const string TrackedHistoryUnavailableNote = " The environment's compilation history could not be read (see compilation-history-error).";
 	private const string UnconfirmedHistoryNote = "The compile request ended without a compile verdict. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc. Ask the user before starting another compile or restarting based on these rows.";
 
@@ -147,7 +147,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		+ "minutes old that looks like a finished compile. Other compiles and schema publishes write rows too, so match by "
 		+ "time. Any of them with succeeded=false and errors means a build failed. Treat your compile as finished only "
 		+ "when its newest row is more than seven minutes old: until then more rows can follow, and the application "
-		+ "reloads about two minutes after the last one; after a package-name or full compile a .NET Framework site first rebuilds its client "
+		+ "reloads about two minutes after the last one; after a full compile or a package-name one without changed-only a .NET Framework site first rebuilds its client "
 		+ "content, which writes no row and can take 15 minutes or more. These rows cannot prove which compile wrote them, so ask the "
 		+ "user before a restart that rests on them alone. If no row was written since your call, the compile has "
 		+ "either not finished its first project yet or never started: a request still on its way when this MCP server "

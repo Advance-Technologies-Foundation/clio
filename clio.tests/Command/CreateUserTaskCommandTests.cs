@@ -496,7 +496,7 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 		// Assert
 		result.Should().Be(0, because: "the environment found the package");
 		_service.Saved()["package"]!["name"]!.ToString().Should().Be("MYPackage", because: "that is the name of the package");
-		_logger.Received(1).WriteInfo(Arg.Is<string>(message => message.Contains("compile-creatio package-name=MYPackage`")));
+		_logger.Received(1).WriteInfo(Arg.Is<string>(message => message.Contains("compile-creatio package-name=MYPackage changed-only=true`")));
 	}
 
 	[TestCase(true)]
@@ -804,8 +804,8 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 			because: "no other request may be sent: neither a build nor a version check");
 		string owed = messages.Should().ContainSingle(message => message.Contains("until the configuration is compiled"),
 			because: "the marker sentence says once that the task cannot run yet").Subject;
-		owed.Should().Contain($"compile-creatio package-name={PackageName}", because: "the next call must be ready to use");
-		owed.Should().Contain("older than 10.2.261 call `compile-creatio` without `package-name`",
+		owed.Should().Contain($"compile-creatio package-name={PackageName} changed-only=true", because: "the next call must be ready to use");
+		owed.Should().Contain("older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only`",
 			because: "an older core does not see the saved task, and clio does not read the core version");
 		owed.Contains("restart").Should().Be(isNetCore,
 			because: ".NET Framework reloads itself after a build, .NET runs the old code until a restart");

@@ -65,13 +65,13 @@ The save does not check the C# and does not compile. The task runs the new code
 only after a compile, and the field "note" of the response names the call:
 
 ```bash
-clio compile-package <PACKAGE> --wait -e <ENVIRONMENT>
+clio compile-package <PACKAGE> --changed-only --wait -e <ENVIRONMENT>
 ```
 
-- Over MCP the call is compile-creatio with package-name.
+- Over MCP the call is compile-creatio with package-name and changed-only.
 - On a Creatio core older than 10.2.261 the environment does not see a saved user
   task as a change. Run the full compile there: clio compile-configuration --all,
-  or compile-creatio without package-name.
+  or compile-creatio without package-name and changed-only.
 - A .NET environment also needs an application restart after the compile
   (clio restart-web-app).
 

@@ -48,6 +48,13 @@ public class CompilePackageOptions : EnvironmentNameOptions
 		HelpText = "Max seconds to wait for each package build when --wait is set (default: 600, max: 3600)")]
 	public int WaitTimeout { get; set; } = DefaultWaitTimeoutSeconds;
 
+	/// <summary>
+	/// Builds only what has changed instead of rebuilding the package and all client content of the environment.
+	/// </summary>
+	[Option("changed-only", Required = false, Default = false,
+		HelpText = "Build only what has changed since the last build and regenerate only the changed client content, so a .NET Framework environment reloads sooner")]
+	public bool ChangedOnly { get; set; }
+
 	#endregion
 
 }
@@ -96,8 +103,9 @@ public class CompilePackageCommand : Command<CompilePackageOptions>
 		string environmentPart = string.IsNullOrWhiteSpace(options.Environment)
 			? string.Empty
 			: $" -e {options.Environment}";
+		string changedOnlyPart = options.ChangedOnly ? " --changed-only" : string.Empty;
 		string waitPart = options.Wait ? " --wait" : string.Empty;
-		return $"Compilation postponed. Nothing was compiled. Run it later with: clio compile-package {options.PackageName}{environmentPart}{waitPart}";
+		return $"Compilation postponed. Nothing was compiled. Run it later with: clio compile-package {options.PackageName}{environmentPart}{changedOnlyPart}{waitPart}";
 	}
 
 	#endregion
@@ -119,9 +127,13 @@ public class CompilePackageCommand : Command<CompilePackageOptions>
 			return InteractiveConsoleExtensions.DeclinedExitCode;
 		}
 		try {
-			if (options.Wait) {
-				_packageBuilder.Rebuild(options.PackageNames,
-					new PackageCompilationWaitOptions(TimeSpan.FromSeconds(options.WaitTimeout)));
+			PackageCompilationWaitOptions waitOptions = options.Wait
+				? new PackageCompilationWaitOptions(TimeSpan.FromSeconds(options.WaitTimeout))
+				: null;
+			if (options.ChangedOnly) {
+				_packageBuilder.BuildChanged(options.PackageNames, waitOptions);
+			} else if (options.Wait) {
+				_packageBuilder.Rebuild(options.PackageNames, waitOptions);
 			} else {
 				_packageBuilder.Rebuild(options.PackageNames);
 			}

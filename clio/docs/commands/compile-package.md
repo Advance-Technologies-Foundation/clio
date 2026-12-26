@@ -16,7 +16,8 @@ comp-pkg
 
 The compile-package command recompiles one or more packages in a Creatio
 environment. It invokes the remote package rebuild endpoint for each package
-name provided and prints start/end progress messages for every package.
+name provided and prints start/end progress messages for every package. With
+`--changed-only` it invokes the package build endpoint instead.
 
 You can pass a single package name or a comma-separated list of package names
 as the first positional argument.
@@ -46,6 +47,11 @@ Required. Package name or comma-separated package names to compile.
 ## Options
 
 ```bash
+--changed-only                      Build only what has changed since the last build
+                                    and regenerate only the changed client content,
+                                    so a .NET Framework environment reloads sooner.
+                                    Default: false
+
 --wait                              Block until the environment reports that the
                                     build finished (its build result, or compilation
                                     activity that has stopped), instead of returning
@@ -83,6 +89,10 @@ Rebuilds a package using the short alias
 clio compile-package PkgOne,PkgTwo -e production
 Rebuilds two packages sequentially in the production environment
 
+clio compile-package MyPackage -e dev --changed-only --wait
+Builds only what has changed, for example a custom user task, and returns after the
+build has finished
+
 clio compile-package MyPackage -e dev --wait
 Rebuilds MyPackage and returns only after the build has finished, so a restart run
 next loads the new assembly
@@ -97,6 +107,8 @@ next loads the new assembly
       same environment can write one too)
     - End rebuild packages (<PACKAGE_NAME>)
     - Done
+
+    With --changed-only the start and end lines say "build" instead of "rebuild".
 
     On a compile error it prints instead, and exits with code 1:
     - (CSxxxx) in <FILE> at (<LINE>,<COLUMN>): <MESSAGE>, one line per error
@@ -124,11 +136,15 @@ operation that forces a runtime reload affecting every connected user, and asks
 whether to compile now or postpone. Declining postpones the compilation (nothing is
 compiled, exit code 2) and prints how to run it later. Non-interactive hosts
 (scripts, CI, redirected stdin) and `--silent` proceed without asking.
-- The command performs rebuild, not incremental build
-- A .NET Framework environment rebuilds all of its client content after the build and
+- Without `--changed-only` the command performs a rebuild, not an incremental build
+- After a rebuild a .NET Framework environment regenerates all of its client content and
 only then reloads, so it can run its previous code for 15 minutes or more after this
-command has finished, also with `--wait`. A .NET environment runs the new code only
-after a restart
+command has finished, also with `--wait`. With `--changed-only` it usually reloads
+within a few minutes. A .NET environment runs the new code only after a restart
+- `--changed-only` is the fast way to load a custom user task that was created or
+changed. It does not regenerate client content that has not changed: leave it out to
+repair such content. On a core older than 10.2.261 the environment does not see a saved
+user task as a change: run `clio compile-configuration --all` there
 - Package names are split by comma before execution
 - When one package compilation fails, the command exits with code 1
 - A failed build does not load the new code: the environment keeps serving the

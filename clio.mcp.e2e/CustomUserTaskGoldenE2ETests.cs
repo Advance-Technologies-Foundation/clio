@@ -16,7 +16,8 @@ namespace Clio.Mcp.E2E;
 
 /// <summary>
 /// A custom user task from its C# code to a run, over the real MCP server: created with a body, compiled with
-/// <c>compile-creatio package-name</c>, repaired after a compile error, used by a process, changed and run again.
+/// <c>compile-creatio package-name</c> and <c>changed-only</c>, repaired after a compile error, used by a process,
+/// changed and run again.
 /// </summary>
 /// <remarks>
 /// <para>Developer-local on purpose, for the reason given on <see cref="ScriptTaskCompileLifecycleE2ETests"/>: every
@@ -44,7 +45,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 	private const string ValidIban = "DE89 3704 0044 0532 0130 00";
 	private const string WrongDigitIban = "DE89 3704 0044 0532 0130 01";
 
-	private static readonly TimeSpan NewCodeTimeout = TimeSpan.FromMinutes(30);
+	private static readonly TimeSpan NewCodeTimeout = TimeSpan.FromMinutes(10);
 
 	/// <summary>The built-in Supervisor contact, the same on every environment.</summary>
 	private const string SupervisorContactId = "410006e1-ca4e-4502-a9ec-e54d922d2c00";
@@ -74,11 +75,11 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			});
 			created.Should().Contain(ExitCodeZero, because: "the body has the right shape, and only the build checks C#: {0}", created);
 			compiles.TaskExists = true;
-			CompileOutcome broken = await compiles.RunAsync(() => CompileE2ESupport.CompilePackageAndWaitAsync(context, package));
+			CompileOutcome broken = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			string repaired = await CallAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = IbanBody(taskName, "The control digits do not match.")
 			});
-			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompilePackageAndWaitAsync(context, package));
+			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			compiled.Succeeded.Should().BeTrue(because: "the repaired body is valid C#: {0}", compiled.Text);
 			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
 			string readBack = await ReadWhenReadyAsync(context, taskName);
@@ -94,7 +95,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			string changed = await CallAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = IbanBody(taskName, "Changed reason.")
 			});
-			CompileOutcome recompiled = await compiles.RunAsync(() => CompileE2ESupport.CompilePackageAndWaitAsync(context, package));
+			CompileOutcome recompiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
 			JsonElement afterChange = await RunIbanAsync(context, processName, WrongDigitIban,
 				values => ValueOf(values, "Reason") == "Changed reason.");
@@ -102,7 +103,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			// Assert
 			created.Should().Contain(CommandExecutionResult.CompileRequiredWarningMarker,
 				because: "the tool does not compile, so its answer must say that the task cannot run yet");
-			created.Should().Contain($"compile-creatio package-name={package}",
+			created.Should().Contain($"compile-creatio package-name={package} changed-only=true",
 				because: "the answer names the next call with its argument");
 			broken.Succeeded.Should().BeFalse(because: "the body uses an undeclared variable");
 			broken.Text.Should().Contain("CS0103", because: "the agent repairs the code by the compiler's own error: {0}", broken.Text)
@@ -158,7 +159,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			});
 			created.Should().Contain(ExitCodeZero, because: "all types are supported: {0}", created);
 			compiles.TaskExists = true;
-			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompilePackageAndWaitAsync(context, package));
+			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			compiled.Succeeded.Should().BeTrue(because: "the body is valid C#: {0}", compiled.Text);
 			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
 			await ReadWhenReadyAsync(context, taskName);
@@ -227,8 +228,8 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			Func<JsonElement, bool>? answered = null) =>
 		RunAsync(context, processName, new Dictionary<string, object?> { ["Iban"] = iban }, ["IsValid", "Reason", "BranchMark"], answered);
 
-	// After a package compile a .NET Framework site first rebuilds its client content and only then reloads, so for 15
-	// minutes or more a run answers from the old code or does not start: a caller that waits for the new code says how
+	// A .NET Framework site reloads some time after the build has ended, and until then a run answers from the old code
+	// or does not start: a caller that waits for the new code says how
 	// to recognise it.
 	private static async Task<JsonElement> RunAsync(ProcessDesignerArrangeContext context, string processName,
 			Dictionary<string, object?> parameters, string[] results, Func<JsonElement, bool>? answered = null) {

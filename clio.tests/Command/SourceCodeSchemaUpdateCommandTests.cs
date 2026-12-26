@@ -319,7 +319,7 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 
 		// Assert
 		response.Note.Should().Contain("until the configuration is compiled", because: "the saved code does not run yet")
-			.And.Contain("`compile-creatio package-name=UsrPkg`", because: "the caller has to compile the task's own package")
+			.And.Contain("`compile-creatio package-name=UsrPkg changed-only=true`", because: "the caller has to compile the task's own package")
 			.And.Contain("on a core older than 10.2.261 call `compile-creatio` without `package-name`",
 				because: "clio does not read the core version, so the exception is always named");
 		response.Note.Contains("restart-by-environment-name").Should().Be(isNetCore,

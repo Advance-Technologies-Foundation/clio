@@ -263,19 +263,20 @@ public class RunProcessCommand(
 			|| message.Contains("Could not load type", StringComparison.Ordinal));
 
 	// A package compile ends with the rebuild of the client content, and only then does a .NET Framework site reload
-	// (measured: 12 minutes after the build). The compile has already answered by then, so an agent restarts the site
+	// (measured: 12 minutes after the build, under a minute with changed-only). The compile has already answered by then, so an agent restarts the site
 	// for nothing unless the failed run itself says to wait.
 	internal static string BuildMissingUserTaskTypeHint(bool isNetCore) {
 		const string cause = " The running code does not have this class: it is most often a custom user task whose "
 			+ "package is not compiled yet, or whose new code is not loaded yet.";
 		const string neverCompiled = " If it was never compiled, ask the user, then run compile-creatio with package-name "
-			+ "set to the package of the task.";
+			+ "set to the package of the task and changed-only=true.";
 		return isNetCore
 			? cause + " If the package compiled successfully and no restart followed, do not compile again: ask the user, "
 				+ "then run restart-by-environment-name. If a restart followed too, stop and tell the user."
 				+ neverCompiled
 			: cause + " If the package compiled successfully less than 30 minutes ago, wait and run again, do not compile "
-				+ "or restart: the site first rebuilds its client content and then reloads by itself. If it is longer "
+				+ "or restart: the site reloads by itself, within a few minutes after a compile with changed-only, "
+				+ "after another one only when all client content is rebuilt. If it is longer "
 				+ "ago, ask the user before a restart." + neverCompiled;
 	}
 

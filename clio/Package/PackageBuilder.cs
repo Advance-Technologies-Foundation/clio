@@ -67,6 +67,24 @@
 		/// <exception cref="TimeoutException">A build did not finish within <see cref="PackageCompilationWaitOptions.Timeout"/>.</exception>
 		void Rebuild(IEnumerable<string> packagesNames, PackageCompilationWaitOptions waitOptions);
 
+		/// <summary>
+		/// Builds only what has changed since the last build. The environment then regenerates only the changed client
+		/// content too, so a .NET Framework site reloads much sooner than after a rebuild.
+		/// </summary>
+		/// <param name="packagesNames">Names of the packages to build.</param>
+		/// <param name="waitOptions">
+		/// How long to wait for each build to finish; <see langword="null"/> returns as soon as the environment's
+		/// compilation activity pauses.
+		/// </param>
+		/// <remarks>
+		/// Completion is decided as in <see cref="Rebuild(IEnumerable{string}, PackageCompilationWaitOptions)"/>. "No
+		/// changes" is a warning here, unlike in <see cref="Build(IEnumerable{string}, PackageCompilationWaitOptions)"/>:
+		/// the caller may repeat a build that has already ended well.
+		/// </remarks>
+		/// <exception cref="PackageCompilationException">Creatio reported that a package build failed.</exception>
+		/// <exception cref="TimeoutException">A build did not finish within <see cref="PackageCompilationWaitOptions.Timeout"/>.</exception>
+		void BuildChanged(IEnumerable<string> packagesNames, PackageCompilationWaitOptions waitOptions);
+
 		#endregion
 
 	}
@@ -180,8 +198,10 @@
 				.Replace(",", "\",\"");
 
 		private void Compilation(IEnumerable<string> packagesNames, bool force,
-			PackageCompilationWaitOptions waitOptions = null, bool changesExpected = false) {
+			PackageCompilationWaitOptions waitOptions = null, bool changesExpected = false, bool suggestWait = false) {
 			string compilationName = force ? "rebuild" : "build";
+			string changedOnlyFlag = force ? string.Empty : "--changed-only ";
+			string waitCommand = suggestWait ? $"clio compile-package {changedOnlyFlag}--wait" : null;
 			string fullBuildPackageUrl = _serviceUrlBuilder.Build(
 				force
 				? ServiceUrlBuilder.KnownRoute.RebuildPackage
@@ -193,8 +213,8 @@
 				string requestData = CreateRequestData(safePackageName);
 
 				if (_compilationHistoryPoller is not null) {
-					CompileWithPolling(fullBuildPackageUrl, requestData, safePackageName, waitOptions, suggestWait: force,
-						changesExpected);
+					CompileWithPolling(fullBuildPackageUrl, requestData, safePackageName, waitOptions, waitCommand,
+						changesExpected, changedOnly: !force);
 				} else {
 					using IOwnedApplicationClient applicationClient = CreateClient();
 					SiteHttpResponse answer = SiteCall.Post(applicationClient, fullBuildPackageUrl, requestData,
@@ -208,7 +228,7 @@
 					}
 					ThrowIfUnrecognizedBody(safePackageName, responseBody);
 					ApplyVerdict(new BuildVerdictEvidence(safePackageName, verdict, History: null,
-						CompletionInferred: false, Waited: waitOptions is not null, SuggestWait: force,
+						CompletionInferred: false, Waited: waitOptions is not null, WaitCommand: waitCommand,
 						ChangesExpected: changesExpected));
 				}
 
@@ -297,7 +317,7 @@
 				SiteResponseCapture.RecordRefusalOfSoleWrite(answered.Answer, CompileRequestAttempts);
 			}
 			ApplyVerdict(new BuildVerdictEvidence(answered.PackageName, response, progress.Snapshot(),
-				CompletionInferred: false, Waited: answered.Waited, SuggestWait: answered.SuggestWait,
+				CompletionInferred: false, Waited: answered.Waited, WaitCommand: answered.WaitCommand,
 				ChangesExpected: answered.ChangesExpected));
 			return true;
 		}
@@ -390,12 +410,12 @@
 					+ "was inferred from its compilation history having stopped.");
 				return;
 			}
-			if (!historyFailed && evidence.SuggestWait) {
+			if (!historyFailed && evidence.WaitCommand is not null) {
 				_logger.WriteWarning(
 					$"The environment has not reported the build result for '{evidence.PackageName}' yet. Completion "
 					+ $"was inferred from {CompilationSettleSeconds} s without new compilation history, so a later "
 					+ "project may still be building and a compile error in it would not be seen here. Run "
-					+ "`clio compile-package --wait` to block until the build finishes.");
+					+ $"`{evidence.WaitCommand}` to block until the build finishes.");
 			}
 		}
 
@@ -499,7 +519,7 @@
 		// compiler diagnostics), so it is read rather than discarded: discarding it is how a C# compile
 		// error used to end in "Done" and exit code 0 (issue #1633).
 		private void CompileWithPolling(string url, string requestData, string packageName,
-			PackageCompilationWaitOptions waitOptions, bool suggestWait, bool changesExpected) {
+			PackageCompilationWaitOptions waitOptions, string waitCommand, bool changesExpected, bool changedOnly) {
 			CompilationHistory baseline = TryGetBaseline();
 			DateTime baselineCreatedOn = baseline?.CreatedOn ?? DateTime.MinValue;
 
@@ -525,7 +545,7 @@
 					responseAt ??= UtcNow();
 					SiteHttpResponse answer = httpTask.Result;
 					if (TryConcludeOnAnswer(new AnsweredBuild(packageName, answer.Body, responseAt.Value, waited,
-							suggestWait, changesExpected, answer), progress, EndMonitoring)) {
+							waitCommand, changesExpected, answer), progress, EndMonitoring)) {
 						return;
 					}
 					Pause();
@@ -548,7 +568,7 @@
 				if (HasSettled(observed, waited, requestEnded: httpTask.IsCompleted)) {
 					EndMonitoring();
 					ApplyVerdict(new BuildVerdictEvidence(packageName, Response: null, observed,
-						CompletionInferred: true, Waited: waited, SuggestWait: suggestWait,
+						CompletionInferred: true, Waited: waited, WaitCommand: waitCommand,
 						ChangesExpected: changesExpected));
 					return;
 				}
@@ -565,7 +585,7 @@
 			FailOnTimeout(packageName, atDeadline, new TimeoutContext(waited, budget,
 				AnsweredWithoutHistory: responseAt.HasValue && !atDeadline.LastActivityAt.HasValue, requestFault,
 				DescribeQuietShortfall(atDeadline, new QuietShortfallContext(waited, startedAt, responseAt,
-					RequestEnded: requestEnded))));
+					RequestEnded: requestEnded, changedOnly))));
 
 			void EndMonitoring() => EndCompileMonitoring(cts, pollThread, httpTask);
 
@@ -688,8 +708,9 @@
 			TimeSpan window = RequiredQuietWindow(observed, waited: true, context.RequestEnded);
 			double neededSeconds = (lastEvidence - context.StartedAt + window).TotalSeconds;
 			int suggested = (int)Math.Ceiling(neededSeconds / 60) * 60;
+			string changedOnlyFlag = context.ChangedOnly ? "--changed-only " : string.Empty;
 			string retry = suggested <= PackageCompilationWaitOptions.MaxTimeoutSeconds
-				? $"Run `compile-package` for the same package and environment with `--wait --wait-timeout {suggested}` or more"
+				? $"Run `compile-package` for the same package and environment with `{changedOnlyFlag}--wait --wait-timeout {suggested}` or more"
 				: $"Even the largest `--wait-timeout` ({PackageCompilationWaitOptions.MaxTimeoutSeconds}) would not cover it; check "
 					+ "`clio last-compilation-log`";
 			return $" No compile error was reported: the last compilation-history row ({observed.LastProjectName}) "
@@ -837,11 +858,11 @@
 		/// <param name="Body">The raw answer body.</param>
 		/// <param name="AnsweredAt">When the answer was first seen.</param>
 		/// <param name="Waited">Whether the caller asked to wait for the build to finish.</param>
-		/// <param name="SuggestWait">Whether an early success may point the user at <c>--wait</c>.</param>
+		/// <param name="WaitCommand">The command an early success names to wait for the build; <see langword="null"/> for none.</param>
 		/// <param name="ChangesExpected">Whether the caller has just saved a change into the package.</param>
 		/// <param name="Answer">The HTTP answer the body came from.</param>
 		private sealed record AnsweredBuild(string PackageName, string Body, DateTime AnsweredAt,
-			bool Waited, bool SuggestWait, bool ChangesExpected, SiteHttpResponse Answer = null);
+			bool Waited, string WaitCommand, bool ChangesExpected, SiteHttpResponse Answer = null);
 
 		/// <summary>
 		/// How a compile that ran out of budget was requested and how its request ended.
@@ -866,8 +887,9 @@
 		/// <param name="StartedAt">When the build request was sent.</param>
 		/// <param name="ResponseAt">When the answer was first seen; <see langword="null"/> when none arrived.</param>
 		/// <param name="RequestEnded">Whether the build request had ended.</param>
+		/// <param name="ChangedOnly">Whether only what has changed was built, so that the advice names the same build.</param>
 		private sealed record QuietShortfallContext(bool Waited, DateTime StartedAt, DateTime? ResponseAt,
-			bool RequestEnded);
+			bool RequestEnded, bool ChangedOnly);
 
 		/// <summary>
 		/// Everything a verdict on one finished package build is made from.
@@ -877,15 +899,15 @@
 		/// <param name="History">What compilation history showed; <see langword="null"/> when it was not watched.</param>
 		/// <param name="CompletionInferred">Whether completion was concluded from history going quiet.</param>
 		/// <param name="Waited">Whether the caller asked to wait for the build to finish.</param>
-		/// <param name="SuggestWait">
-		/// Whether an early, inferred success should point the user at <c>compile-package --wait</c>; only the
-		/// rebuild that command drives can act on that advice.
+		/// <param name="WaitCommand">
+		/// The <c>compile-package</c> command an early, inferred success should point the user at;
+		/// <see langword="null"/> when another command started the build and the advice would not repeat it.
 		/// </param>
 		/// <param name="ChangesExpected">
 		/// Whether the caller has just saved a change, so that an answer "no changes" is a failure.
 		/// </param>
 		private sealed record BuildVerdictEvidence(string PackageName, PackageBuildResult Response,
-			CompilationProgressSnapshot History, bool CompletionInferred, bool Waited, bool SuggestWait,
+			CompilationProgressSnapshot History, bool CompletionInferred, bool Waited, string WaitCommand,
 			bool ChangesExpected);
 
 		private static void ObserveCancelledRequest(Task request, CancellationTokenSource cancellation) {
@@ -907,10 +929,14 @@
 		public void Build(IEnumerable<string> packagesNames, PackageCompilationWaitOptions waitOptions) =>
 			Compilation(packagesNames, false, waitOptions, changesExpected: true);
 
-		public void Rebuild(IEnumerable<string> packagesNames) => Compilation(packagesNames, true);
+		public void Rebuild(IEnumerable<string> packagesNames) =>
+			Compilation(packagesNames, true, suggestWait: true);
 
 		public void Rebuild(IEnumerable<string> packagesNames, PackageCompilationWaitOptions waitOptions) =>
-			Compilation(packagesNames, true, waitOptions);
+			Compilation(packagesNames, true, waitOptions, suggestWait: true);
+
+		public void BuildChanged(IEnumerable<string> packagesNames, PackageCompilationWaitOptions waitOptions) =>
+			Compilation(packagesNames, false, waitOptions, suggestWait: true);
 
 		#endregion
 

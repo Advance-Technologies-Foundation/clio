@@ -28,13 +28,13 @@ internal static partial class UserTaskCompilation {
 	internal static string DescribeOwedCompile(string packageName, bool isNetCore) {
 		string package = PackageNamePattern().IsMatch(packageName ?? string.Empty) ? packageName : "<package of the task>";
 		string text = $"The user task cannot run {McpServer.Tools.CommandExecutionResult.CompileRequiredWarningMarker}: "
-			+ $"call `compile-creatio package-name={package}` (CLI: `clio compile-package {package} --wait`); on a core older "
-			+ "than 10.2.261 call `compile-creatio` without `package-name` instead.";
+			+ $"call `compile-creatio package-name={package} changed-only=true` (CLI: `clio compile-package {package} "
+			+ "--changed-only --wait`); on a core older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only` instead.";
 		return isNetCore
 			? text + " This environment runs on .NET: after the compile the application must also be restarted "
 				+ "(ask the user, then `restart-by-environment-name`); until then it runs the code it loaded at startup."
-			: text + " After the build the site rebuilds its client content and then reloads by itself: this can take 15 "
-				+ "minutes or more. Until then a new task fails with \"Could not load type\" and a changed task runs its "
+			: text + " After the build the site reloads by itself, usually within a few minutes; without `changed-only` it "
+				+ "first rebuilds all its client content, which can take 15 minutes or more. Until then a new task fails with \"Could not load type\" and a changed task runs its "
 				+ "previous code: wait and run again, do not repair the code for it.";
 	}
 
