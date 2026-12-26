@@ -6,6 +6,7 @@ applies-to:
   - clio/Command/McpServer/Tools/McpToolArgumentSupport.cs
   - clio/Command/McpServer/Tools/EntitySchemaTool.cs
   - clio/Command/McpServer/Tools/ColumnPayloadFieldContract.cs
+  - clio/Command/DataServiceBatchCommand.cs
 ticket: GH-1303
 date: 2026-09-03
 ---
@@ -50,3 +51,12 @@ as "missing the target column" instead of by name; and in `sync-schemas` it must
 chain, before the convergence read, because `ReconcileUpdateOperations` drops an already-satisfied entry and
 the unknown field would go with it unreported. The suggestion service is constructor-injected, so the refusal
 runs before the DataForge lookup and the command and does not depend on the named environment existing.
+
+`execute-dataservice-batch` operations had the same gap (APD-20797): a column put next to `values` was
+dropped and the insert still answered `completed`. `DataServiceBatchOperation` now has a bag, and
+`DataServiceBatchService.EnsureKnownKeys` refuses the whole batch before the first part is sent. It runs in
+the service, so the CLI's operations file is covered, and first thing in the tool, before the environment
+is resolved. It does not use `BuildLegacyAliasError`: that check reads an args record's bag and offers renames
+of known misspellings, while these keys are mostly columns in the wrong place, so the message says where
+columns belong instead of suggesting a rename. Key names match the way each surface binds them: MCP binds
+case-insensitively (`Schema-Name` is accepted), and the CLI's operations file binds them exactly.

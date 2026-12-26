@@ -487,9 +487,12 @@ public sealed record ToolInputSchemaContract(
 	[property: JsonPropertyName("validators")] IReadOnlyList<ToolContractValidator>? Validators = null
 );
 
-/// <param name="Name">The argument name.</param>
-/// <param name="Type">The JSON type of the argument.</param>
-/// <param name="Description">What the argument carries.</param>
+/// <summary>One input or output field of a tool contract.</summary>
+/// <param name="Name">The field's name.</param>
+/// <param name="Type">Its JSON type in one word.</param>
+/// <param name="Description">What the field holds.</param>
+/// <param name="Items">The JSON schema of one array item, with its exact key spelling, only where clio refuses an item's
+/// unknown keys (<see cref="RefusesUnknownKeysAttribute"/>); <see langword="null"/> for every other field.</param>
 /// <param name="ItemRequired">
 /// For an array of objects, the keys every item must carry, read from the item type the tool binds; null when the
 /// contract publishes none.
@@ -498,6 +501,8 @@ public sealed record ToolContractField(
 	[property: JsonPropertyName("name")] string Name,
 	[property: JsonPropertyName("type")] string Type,
 	[property: JsonPropertyName("description")] string Description,
+	[property: JsonPropertyName("items"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	JsonElement? Items = null,
 	[property: JsonPropertyName("item-required"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<string>? ItemRequired = null
 );
@@ -7039,7 +7044,7 @@ internal static class ToolContractCatalog {
 	// APD-21168: the keys a rule item must carry are read from the [Required] members of the item type the tool
 	// binds, so the contract follows the binding instead of a second hand-kept list.
 	private static ToolContractField RulesField(IReadOnlyList<string> itemRequired, string description) {
-		return new ToolContractField(RulesFieldName, ArrayType, description, itemRequired);
+		return new ToolContractField(RulesFieldName, ArrayType, description, ItemRequired: itemRequired);
 	}
 
 	private static IReadOnlyList<string> CreateRuleItemRequired(Type itemType) {

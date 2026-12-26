@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
@@ -245,9 +246,21 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 			Services = serviceProvider,
 			SerializerOptions = serializerOptions,
 			SchemaCreateOptions = new AIJsonSchemaCreateOptions {
-				IncludeParameter = parameter => !IsSuppliedByHost(parameter, services)
+				IncludeParameter = parameter => !IsSuppliedByHost(parameter, services),
+				TransformSchemaNode = CloseRefusingRecord
 			}
 		};
+	}
+
+	// A record whose unknown keys clio refuses says so in its schema; every other object stays open, as clio binds it.
+	// Only a node that lists the properties itself is closed: next to a $ref, additionalProperties false would refuse
+	// every key, since the referenced properties do not count for it.
+	private static JsonNode CloseRefusingRecord(AIJsonSchemaCreateContext context, JsonNode schema) {
+		if (schema is JsonObject record && record.ContainsKey("properties") && !record.ContainsKey("$ref")
+			&& context.TypeInfo.Type.IsDefined(typeof(RefusesUnknownKeysAttribute), inherit: false)) {
+			record["additionalProperties"] = false;
+		}
+		return schema;
 	}
 
 	// The same rule as the SDK's parameter binding (AIFunctionMcpServerTool, ModelContextProtocol 2.2.0): the request's own

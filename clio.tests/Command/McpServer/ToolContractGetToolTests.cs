@@ -177,6 +177,80 @@ public sealed class ToolContractGetToolTests {
 		}
 	}
 
+	[TestCase(null)]
+	[TestCase("full")]
+	[Category("Unit")]
+	[Description("The batch contract carries one operation's schema: it takes no other keys, its values stay open to any column name, and values is not required because a delete has none.")]
+	public void BatchContract_ShouldPublishTheClosedSchemaOfAnOperation(string detail) {
+		// Arrange
+		ToolContractGetTool tool = BuildToolWithRegistry();
+		// Act
+		ToolContractDefinition contract = tool.GetToolContracts(new ToolContractGetArgs([DataServiceBatchTool.ToolName], detail)).Tools!.Single();
+		// Assert
+		JsonElement operation = contract.InputSchema.Properties.Single(field => field.Name == "operations").Items!.Value;
+		operation.GetProperty("additionalProperties").ValueKind.Should().Be(JsonValueKind.False, because: "clio refuses any other key");
+		operation.GetProperty("properties").EnumerateObject().Select(property => property.Name).Should()
+			.Equal(["operation", "schema-name", "record-id", "values"], because: "these are the keys an operation takes, and the overflow bag is not one of them");
+		operation.GetProperty("required").EnumerateArray().Select(name => name.GetString()).Should()
+			.Equal(["operation", "schema-name", "record-id"], because: "a delete is sent without values");
+		JsonElement column = operation.GetProperty("properties").GetProperty("values").GetProperty("additionalProperties");
+		column.ValueKind.Should().Be(JsonValueKind.Object, because: "a column may have any name");
+		column.GetProperty("additionalProperties").ValueKind.Should().Be(JsonValueKind.False, because: "a typed value takes no other key");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An array field whose items clio does not close has no items in its contract, so a caller holding a call to the contract never refuses a key clio ignores.")]
+	public void Contracts_ShouldPublishItems_OnlyForAnItemWhoseUnknownKeysAreRefused() {
+		// Arrange
+		ToolContractGetTool tool = BuildToolWithRegistry();
+		// Act
+		string[] names = tool.GetToolContracts(new ToolContractGetArgs(null, "index-entries")).Index!.Select(entry => entry.Name).ToArray();
+		string[] withItems = tool.GetToolContracts(new ToolContractGetArgs(names, "full")).Tools!
+			.SelectMany(contract => contract.InputSchema.Properties.Where(field => field.Items is not null)
+				.Select(field => $"{contract.Name}.{field.Name}")).ToArray();
+		// Assert
+		withItems.Should().Equal([$"{DataServiceBatchTool.ToolName}.operations"], because: "it is the only item record marked with RefusesUnknownKeys");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("No emitted tool schema refuses unknown keys that clio would accept, so a strict caller refuses nothing clio accepts elsewhere.")]
+	public void EmittedSchemas_ShouldCloseOnlyTheRecordsMarkedAsRefusingUnknownKeys() {
+		// Arrange
+		IMcpToolInvokerRegistry registry = BuildInvokerRegistry();
+		static int Closed(JsonElement node) => node.ValueKind switch {
+			JsonValueKind.Object => node.EnumerateObject().Sum(member =>
+				(member.Name == "additionalProperties" && member.Value.ValueKind == JsonValueKind.False ? 1 : 0) + Closed(member.Value)),
+			JsonValueKind.Array => node.EnumerateArray().Sum(Closed),
+			_ => 0
+		};
+		// Act
+		Dictionary<string, int> closed = registry.ToolNames
+			.Select(name => (Name: name, Count: registry.TryGetTool(name, out McpServerTool found) ? Closed(found.ProtocolTool.InputSchema) : 0))
+			.Where(item => item.Count > 0)
+			.ToDictionary(item => item.Name, item => item.Count);
+		// Assert
+		// merge-creatio-artifact binds with JsonUnmappedMemberHandling.Disallow, so the serializer refuses its unknown keys.
+		closed.Should().Equal(new Dictionary<string, int> { [DataServiceBatchTool.ToolName] = 2, ["merge-creatio-artifact"] = 1 },
+			because: "only a record whose unknown keys clio refuses is closed; every other object stays open as clio binds it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A record marked as refusing unknown keys collects them; without the bag they would be dropped while the schema says they are refused.")]
+	public void RefusesUnknownKeys_ShouldMarkOnlyRecordsThatCollectThem() {
+		// Arrange
+		Type[] marked = typeof(RefusesUnknownKeysAttribute).Assembly.GetTypes()
+			.Where(type => type.IsDefined(typeof(RefusesUnknownKeysAttribute), inherit: false)).ToArray();
+		// Act
+		Type[] withoutBag = marked.Where(type => !type.GetProperties()
+			.Any(property => property.IsDefined(typeof(JsonExtensionDataAttribute), inherit: false))).ToArray();
+		// Assert
+		marked.Should().Contain(typeof(DataServiceBatchOperation), because: "the batch refuses unknown operation keys");
+		withoutBag.Should().BeEmpty(because: "the mark states what clio does, and clio cannot refuse a key it never saw");
+	}
+
 
 	[Test]
 	[Category("Unit")]

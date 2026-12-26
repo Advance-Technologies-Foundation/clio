@@ -32,11 +32,42 @@ public sealed class DataServiceBatchToolE2ETests : McpContractFixtureBase {
 		contract.PreferredFlow.Tools.Should().Contain(ClioRunTool.ToolName, because: "live discovery must prefer the canonical executor");
 		contract.InputSchema.Properties.Single(field => field.Name == "operations").Description.Should().Contain("data-value-type:",
 			because: "live discovery must explain typed nested values");
+		contract.InputSchema.Properties.Single(field => field.Name == "operations").Items!.Value.GetProperty("additionalProperties")
+			.GetBoolean().Should().BeFalse(because: "a caller checks an operation's keys against the live contract");
 		index.Should().ContainSingle(item => item.Name == DataServiceBatchTool.ToolName, because: "batch writes must be discoverable")
 			.Which.Destructive.Should().BeTrue(because: "the native request can change records");
 		result.IsError.Should().BeTrue(because: "malformed targeting must fail before a write");
 		string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text)).Should().Contain("invalid-parameter-type: argument 'operations'",
 			because: "UUID binding must reject the operation before environment resolution");
+	}
+
+	[Test, Category("McpE2E.NoEnvironment")]
+	[Description("Columns put next to values in the fourth of five operations refuse the whole batch by name before environment access.")]
+	public async Task Execute_ShouldRefuseTheWholeBatch_WhenColumnsStandNextToValues() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		Dictionary<string, object?> Column(int type, object value) => new() { ["data-value-type"] = type, ["value"] = value };
+		object[] operations = Enumerable.Range(0, 5).Select(index => {
+			Dictionary<string, object?> operation = new() {
+				["operation"] = "insert", ["schema-name"] = "Product", ["record-id"] = Guid.NewGuid(),
+				["values"] = new Dictionary<string, object?> { ["Name"] = Column(1, $"Sample {index}") }
+			};
+			if (index == 3) {
+				operation["Currency"] = Column(10, Guid.NewGuid());
+				operation["Price"] = Column(6, 4711);
+				operation["Type"] = Column(10, Guid.NewGuid());
+			}
+			return (object)operation;
+		}).ToArray();
+		// Act
+		CallToolResult result = await context.Session.CallToolAsync(DataServiceBatchTool.ToolName, new Dictionary<string, object?> {
+			["args"] = new Dictionary<string, object?> { ["environment-name"] = "unused", ["operations"] = operations }
+		}, context.CancellationTokenSource.Token);
+		// Assert
+		string text = string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+		result.IsError.Should().BeTrue(because: "columns outside values would be lost");
+		text.Should().ContainAll(["operations[3]", "'Currency'", "'Price'", "'Type'"], because: "the caller must learn what to move and where it stands");
+		text.Should().NotContain("4711", because: "a message must not repeat the record data");
 	}
 
 	[Test, Category("McpE2E.Manual")]
