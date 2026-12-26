@@ -809,8 +809,26 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 			because: "an older core does not see the saved task, and clio does not read the core version");
 		owed.Contains("restart").Should().Be(isNetCore,
 			because: ".NET Framework reloads itself after a build, .NET runs the old code until a restart");
-		owed.Contains("a changed task runs its previous code").Should().Be(!isNetCore,
+		(owed.Contains("15 minutes or more") && owed.Contains("a changed task runs its previous code")).Should().Be(!isNetCore,
 			because: "the reload comes long after the build, and an agent that does not know it restarts the site");
+	}
+
+	[Test]
+	[Description("Warns about a second result also when the answer to the save is lost, because the warning comes before the write.")]
+	public void Execute_Should_Warn_About_Several_Results_Before_The_Save() {
+		// Arrange
+		_service.Answer("SaveSchema", 1, () => throw new HttpRequestException("reset"));
+		CreateUserTaskOptions options = Options();
+		options.Parameters = [
+			"code=IsValid;title=Is valid;type=Boolean;resulting=true", "code=Reason;title=Reason;type=Text;resulting=true"
+		];
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "an unknown outcome is not a success");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(message => message.Contains("more than one resulting parameter")));
 	}
 
 	private static IEnumerable<TestCaseData> FailedBuilds() {

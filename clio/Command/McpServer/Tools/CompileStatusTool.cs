@@ -27,9 +27,10 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict (marked outcome-unconfirmed: true) can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
 	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check.";
 	/// <summary>
-	/// The note of a succeeded <c>package-name</c> compile: the verdict is about the build, and the site loads it later.
+	/// The note of a succeeded <c>package-name</c> compile. It speaks about custom user tasks only: for other code of a
+	/// package core-rules asks for a restart on both hosts.
 	/// </summary>
-	internal const string PackageCompiledNote = "The build succeeded, but the site can still run its previous code. A .NET Framework site first rebuilds its client content and then reloads by itself, which can take 15 minutes or more; a .NET site runs the new code only after a restart. A run that shows the old code before that is no reason to change the code or to compile again.";
+	internal const string PackageCompiledNote = "The build has ended. If it was for a custom user task, the site can still run the previous code of the task, or not know a new task yet: a .NET Framework site first rebuilds its client content and then reloads by itself, which can take 15 minutes or more; on a .NET site ask the user, then call restart-by-environment-name. Before that, an old result or \"Could not load type\" is no reason to change the code or to compile again.";
 	private const string TrackedHistoryUnavailableNote = " The environment's compilation history could not be read (see compilation-history-error).";
 	private const string UnconfirmedHistoryNote = "The compile request ended without a compile verdict. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc. Ask the user before starting another compile or restarting based on these rows.";
 
@@ -344,9 +345,14 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			record.FinishedUtc,
 			record.ExitCode,
 			record.MessageTail,
-			Note: record is { Status: CompileOperationStatus.Succeeded, PackageName: not null } ? PackageCompiledNote : null,
+			Note: IsBuiltPackage(record) ? PackageCompiledNote : null,
 			ProcessName: record.ProcessName,
 			OutcomeUnconfirmed: record.OutcomeUnconfirmed ? true : null);
+
+	// A package compile that found nothing to build ends with exit code 0 too, and then no new code is on its way.
+	private static bool IsBuiltPackage(CompileOperationRecord record) =>
+		record is { Status: CompileOperationStatus.Succeeded, PackageName: not null }
+		&& !record.MessageTail.Any(line => line.Contains(PackageBuilder.NothingCompiledMarker, StringComparison.Ordinal));
 
 	private CompileStatusResponse AddHistory(CompileStatusResponse response, string environmentName, string tenantKey,
 		string note, string failureNote) {

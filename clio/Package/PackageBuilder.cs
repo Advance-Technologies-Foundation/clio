@@ -78,6 +78,9 @@
 	public class PackageBuilder : IPackageBuilder
 	{
 
+		/// <summary>Starts the message of a package compile in which the environment found nothing to build.</summary>
+		internal const string NothingCompiledMarker = "Nothing was compiled for";
+
 		#region Constants: Private
 
 		private const int CompilationSettleSeconds = 5;
@@ -364,11 +367,11 @@
 				+ "task: run the full compile (clio compile-configuration --all) there.";
 			if (evidence.ChangesExpected) {
 				throw new PackageCompilationException(
-					$"Nothing was compiled for '{evidence.PackageName}': the environment reports no changes since the "
+					$"{NothingCompiledMarker} '{evidence.PackageName}': the environment reports no changes since the "
 					+ $"last compile, although a change was just saved. {olderCoreHint}");
 			}
 			_logger.WriteWarning(
-				$"Nothing was compiled for '{evidence.PackageName}': nothing changed since the last compile. {olderCoreHint}");
+				$"{NothingCompiledMarker} '{evidence.PackageName}': nothing changed since the last compile. {olderCoreHint}");
 		}
 
 		/// <summary>

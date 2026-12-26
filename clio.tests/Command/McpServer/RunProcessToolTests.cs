@@ -1038,18 +1038,26 @@ public sealed class RunProcessToolTests {
 		response.Error.Should().Contain(expected, because: "the platform's own answer does not name the missing class");
 	}
 
-	[Test]
+	[TestCase("TypeLoadException", MissingTaskClass, false, "wait and run again, do not compile or restart")]
+	[TestCase("TypeLoadException", MissingTaskClass, true, "then run restart-by-environment-name")]
+	[TestCase("SecurityException", "No rights.", false, null)]
 	[Category("Unit")]
-	[Description("A refused start that names a user task class that is not loaded carries the hint too.")]
-	public void BuildRefusalMessage_Should_Explain_A_Missing_User_Task_Class() {
+	[Description("A refused start that names a user task class that is not loaded carries the hint for the host of the environment; another refusal does not.")]
+	public void TryRun_Should_Explain_A_Missing_User_Task_Class_When_The_Start_Is_Refused(string errorCode, string message,
+		bool isNetCore, string expected) {
+		// Arrange
+		Harness harness = BuildHarness(MigratorSignature(), $$$"""{"processId":"00000000-0000-0000-0000-000000000000","processStatus":0,"success":false,"errorInfo":{"errorCode":"{{{errorCode}}}","message":"{{{message}}}"}}""", isNetCore: isNetCore);
+
 		// Act
-		string missing = RunProcessCommand.BuildRefusalMessage(ProcessCode, "TypeLoadException", MissingTaskClass, isNetCore: false);
-		string other = RunProcessCommand.BuildRefusalMessage(ProcessCode, "SecurityException", "No rights.", isNetCore: false);
+		harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode }, out RunProcessResponse response);
 
 		// Assert
-		missing.Should().Contain("wait and run again, do not compile or restart",
-			because: "the site can be loading the new code when the start is refused");
-		other.Should().NotContain("custom user task", because: "another refusal has another cause");
+		response.Status.Should().Be("not-started", because: "the platform refused the start and gave no run id");
+		if (expected is null) {
+			response.Error.Should().NotContain("custom user task", because: "another refusal has another cause");
+		} else {
+			response.Error.Should().Contain(expected, because: "the next step depends on how the host loads new code");
+		}
 	}
 
 	[Test]

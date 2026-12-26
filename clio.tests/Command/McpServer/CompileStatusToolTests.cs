@@ -655,6 +655,25 @@ public sealed class CompileStatusToolTests {
 	}
 
 	[Test]
+	[Description("A package compile that found nothing to build has exit code 0 too, but no new code is on its way, so the answer does not ask to wait for it.")]
+	public void GetStatus_Should_Not_Promise_New_Code_When_Nothing_Was_Compiled() {
+		// Arrange
+		CompileOperationRegistry registry = new();
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", "MyPackage");
+		registry.Finish(operation.OperationId, 0,
+			[new WarningMessage($"{PackageBuilder.NothingCompiledMarker} 'MyPackage': nothing changed since the last compile.")]);
+		CompileStatusTool tool = new(registry, CreateResolver("tenant-a"));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		response.Note.Should().BeNull(because: "waiting for the reload would be waiting for nothing");
+		response.MessageTail.Should().Contain(line => line.Contains(PackageBuilder.NothingCompiledMarker),
+			because: "the reason is in the output of the compile");
+	}
+
+	[Test]
 	[Description("Refuses to expose another tenant's operation record when its global operation-id is supplied by a different caller.")]
 	public void GetStatus_Should_ReturnNotFound_WhenOperationIdBelongsToAnotherTenant() {
 		// Arrange
