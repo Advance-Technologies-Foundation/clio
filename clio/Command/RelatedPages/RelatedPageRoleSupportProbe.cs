@@ -54,12 +54,13 @@ internal sealed class RelatedPageRoleSupportProbe(
 	}
 
 	private bool HasRuntime() =>
-		Read<Row>("SysSchema", ["Name"], ("Name", RuntimeSchemaName), ("ManagerName", SourceCodeManager)).Count > 0;
+		Read<SchemaRow>("SysSchema", ["Name"], ("Name", RuntimeSchemaName), ("ManagerName", SourceCodeManager)).Count > 0;
 
 	private IEnumerable<string> FindDisabledAudiences(bool forEmployees, bool forExternalUsers) {
 		FeatureRow feature = Read<FeatureRow>("AppFeature", ["Source", "State", "StateForCurrentUser"], ("Code", FeatureCode))
 			.FirstOrDefault();
-		// A state from the site configuration has no rows per role: it is the same for everybody.
+		// A state from the site configuration has no rows per role: it is the same for everybody, so there the state for
+		// the current user is the state for all.
 		bool isStoredPerRole = feature is null || feature.Source == DatabaseSource;
 		List<StateRow> states = isStoredPerRole
 			? Read<StateRow>("AdminUnitFeatureState", ["FeatureState", "SysAdminUnit.Id"], ("Feature.Code", FeatureCode))
@@ -93,7 +94,10 @@ internal sealed class RelatedPageRoleSupportProbe(
 		public List<TRow> Rows { get; init; }
 	}
 
-	private sealed class Row;
+	private sealed class SchemaRow {
+		[JsonPropertyName("Name")]
+		public string Name { get; init; }
+	}
 
 	private sealed class FeatureRow {
 		[JsonPropertyName("Source")]

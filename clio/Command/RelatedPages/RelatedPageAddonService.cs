@@ -166,8 +166,8 @@ internal sealed class RelatedPageAddonService(
 		schemaType == RelatedPageSchemaType.Mobile ? MobileRelatedPageAddonName : RelatedPageAddonName;
 	/// <summary>
 	/// Validates the whole request before any remote call: required fields, a mandatory base default page,
-	/// type-column consistency, and audience-role well-formedness (role/role-name are mutually exclusive and an
-	/// explicit role must be a GUID). Centralizing the guard clauses keeps <see cref="Create"/> as orchestration.
+	/// type-column consistency, and audience-role well-formedness (role and role-name must agree when both are set, and
+	/// an explicit role must be a GUID). Centralizing the guard clauses keeps <see cref="Create"/> as orchestration.
 	/// </summary>
 	private static void ValidateRequest(RelatedPageAddonRequest request) {
 		ArgumentNullException.ThrowIfNull(request);
@@ -188,6 +188,22 @@ internal sealed class RelatedPageAddonService(
 			// and uniqueness guards below apply only to a non-empty configuration.
 			return;
 		}
+		ValidateTypeColumnUId(request);
+		foreach (RelatedPageSpec page in request.Pages) {
+			ValidatePageIdentity(page);
+		}
+		foreach (RelatedPageSpec page in request.Pages) {
+			ValidateRole(page);
+		}
+		// The Creatio Mobile app offers no audience choice, so a custom role there could never work.
+		if (request.SchemaType == RelatedPageSchemaType.Mobile && request.Pages.Any(RelatedPageAudience.IsCustom)) {
+			throw new ArgumentException(RelatedPageAddonMessages.UnsupportedAudience(
+				"pages by user role exist only in the web related-page add-on (schema-type 'web')"));
+		}
+		ValidateDefaults(request.Pages);
+	}
+
+	private static void ValidateTypeColumnUId(RelatedPageAddonRequest request) {
 		// A per-page type-column-value is meaningless without the type column it keys on: the platform matches
 		// typed page sets by (TypeColumnUId, TypeColumnValue), so a typed page with no TypeColumnUId can never be
 		// selected for a record type. Reject the inconsistent combination instead of silently saving dead pages.
@@ -203,55 +219,54 @@ internal sealed class RelatedPageAddonService(
 			throw new ArgumentException(
 				$"type-column-uid '{request.TypeColumnUId}' is not a valid GUID; it must be the entity column's u-id.");
 		}
+	}
+
+	private static void ValidatePageIdentity(RelatedPageSpec page) {
 		// Each page needs a way to identify its page schema: a page-schema-name (resolved to a UId) OR an explicit
 		// page-schema-uid (the round-trip vehicle from get-related-page-addon, robust to a page whose
 		// name no longer reverse-resolves). Require at least one, and validate an explicit UId as a GUID up front
 		// (symmetric with the role / package / type-column UId guards).
-		foreach (RelatedPageSpec page in request.Pages) {
-			bool hasName = !string.IsNullOrWhiteSpace(page.PageSchemaName);
-			bool hasUId = !string.IsNullOrWhiteSpace(page.PageSchemaUId);
-			if (!hasName && !hasUId) {
-				throw new ArgumentException("Each page entry requires a page-schema-name or a page-schema-uid.");
-			}
-			if (hasUId && !Guid.TryParse(page.PageSchemaUId.Trim(), out _)) {
-				throw new ArgumentException(
-					$"page-schema-uid '{page.PageSchemaUId}' is not a valid GUID; it must be the page schema's u-id.");
-			}
-			// type-column-value is a lookup RECORD Id — the platform matches typed page sets by
-			// (TypeColumnUId, TypeColumnValue) as GUIDs — so reject a non-GUID up front, symmetric with the
-			// type-column-uid / role / page-schema-uid GUID guards. Otherwise a malformed value is written verbatim
-			// (NormalizeTypeColumnValue returns a non-GUID trimmed as-is) into a typed page the platform can never
-			// select: a silent Success with a dead page — the very failure ValidateTypeColumn exists to prevent.
-			if (!string.IsNullOrWhiteSpace(page.TypeColumnValue) && !Guid.TryParse(page.TypeColumnValue.Trim(), out _)) {
-				throw new ArgumentException(
-					$"type-column-value '{page.TypeColumnValue}' is not a valid GUID; it must be the lookup record's Id "
-					+ "(the record in the reference lookup that type-column-uid points at).");
-			}
+		bool hasName = !string.IsNullOrWhiteSpace(page.PageSchemaName);
+		bool hasUId = !string.IsNullOrWhiteSpace(page.PageSchemaUId);
+		if (!hasName && !hasUId) {
+			throw new ArgumentException("Each page entry requires a page-schema-name or a page-schema-uid.");
+		}
+		if (hasUId && !Guid.TryParse(page.PageSchemaUId.Trim(), out _)) {
+			throw new ArgumentException(
+				$"page-schema-uid '{page.PageSchemaUId}' is not a valid GUID; it must be the page schema's u-id.");
+		}
+		// type-column-value is a lookup RECORD Id — the platform matches typed page sets by
+		// (TypeColumnUId, TypeColumnValue) as GUIDs — so reject a non-GUID up front, symmetric with the
+		// type-column-uid / role / page-schema-uid GUID guards. Otherwise a malformed value is written verbatim
+		// (NormalizeTypeColumnValue returns a non-GUID trimmed as-is) into a typed page the platform can never
+		// select: a silent Success with a dead page — the very failure ValidateTypeColumn exists to prevent.
+		if (!string.IsNullOrWhiteSpace(page.TypeColumnValue) && !Guid.TryParse(page.TypeColumnValue.Trim(), out _)) {
+			throw new ArgumentException(
+				$"type-column-value '{page.TypeColumnValue}' is not a valid GUID; it must be the lookup record's Id "
+				+ "(the record in the reference lookup that type-column-uid points at).");
+		}
+	}
+
+	private static void ValidateRole(RelatedPageSpec page) {
+		if (string.IsNullOrWhiteSpace(page.Role)) {
+			return;
+		}
+		// An explicit role must be a SysAdminUnit GUID. Validated here — before any remote call — symmetric with
+		// the guards above.
+		if (!Guid.TryParse(page.Role.Trim(), out _)) {
+			throw new ArgumentException(
+				$"role '{RelatedPageAddonMessages.Echo(page.Role)}' is not a valid SysAdminUnit GUID; use role-name to "
+				+ "resolve a role by name.");
 		}
 		// get-related-page-addon returns BOTH the role UId and its name, so a replay carries both. For a standard role the
 		// two are compared here; for a custom one the resolver compares the name with the role it reads.
-		foreach (RelatedPageSpec page in request.Pages) {
-			if (string.IsNullOrWhiteSpace(page.Role) || string.IsNullOrWhiteSpace(page.RoleName)
-				|| RelatedPageAudience.IsCustom(page)) {
-				continue;
-			}
-			if (RelatedPageAudience.FindStandardRoleId(page.RoleName) != RelatedPageAudience.FindRoleId(page)) {
-				throw new ArgumentException(RelatedPageAddonMessages.RoleConflict(page.Role.Trim(), page.RoleName.Trim()));
-			}
+		if (!string.IsNullOrWhiteSpace(page.RoleName) && !RelatedPageAudience.IsCustom(page)
+			&& RelatedPageAudience.FindStandardRoleId(page.RoleName) != RelatedPageAudience.FindRoleId(page)) {
+			throw new ArgumentException(RelatedPageAddonMessages.RoleConflict(page.Role, page.RoleName));
 		}
-		// An explicit role must be a SysAdminUnit GUID. Validated here — before any remote call — symmetric with
-		// the guards above (it previously fired inside BuildPages, after several round-trips).
-		foreach (RelatedPageSpec page in request.Pages) {
-			if (!string.IsNullOrWhiteSpace(page.Role) && !Guid.TryParse(page.Role.Trim(), out _)) {
-				throw new ArgumentException(
-					$"role '{page.Role}' is not a valid SysAdminUnit GUID; use role-name to resolve a role by name.");
-			}
-		}
-		// The Creatio Mobile app offers no audience choice, so a custom role there could never work.
-		if (request.SchemaType == RelatedPageSchemaType.Mobile && request.Pages.Any(RelatedPageAudience.IsCustom)) {
-			throw new ArgumentException(RelatedPageAddonMessages.UnsupportedAudience(
-				"pages by user role exist only in the web related-page add-on (schema-type 'web')"));
-		}
+	}
+
+	private static void ValidateDefaults(IReadOnlyList<RelatedPageSpec> pages) {
 		// A base default page for the GENERAL audience is mandatory: at least one is-default entry with no
 		// type-column-value whose audience is general — role-less OR the "All employees" role (the shape the
 		// Interface Designer writes for the base set). It is the page opened for a record and the fallback for any
@@ -259,7 +274,7 @@ internal sealed class RelatedPageAddonService(
 		// add-only, typed-only, or audience-scoped-only configuration (e.g. a lone portal default) is rejected: the
 		// designer does not guard against it, but it leaves the general audience with no page, so the tool must.
 		// Checked after the role guards so an ambiguous/malformed role reports its own error first.
-		if (!request.Pages.Any(page => page.IsDefault
+		if (!pages.Any(page => page.IsDefault
 				&& string.IsNullOrWhiteSpace(page.TypeColumnValue)
 				&& RelatedPageAudience.IsGeneral(page))) {
 			throw new ArgumentException(
@@ -268,13 +283,13 @@ internal sealed class RelatedPageAddonService(
 				+ "the fallback for any record type without a dedicated set). Portal ('All external users') and "
 				+ "type-specific pages are layered on top; a portal-only or other audience-scoped-only binding is rejected.");
 		}
-		ValidateAudienceCells(request.Pages);
+		ValidateAudienceCells(pages);
 		// The portal audience with an ADD page must also have a DEFAULT page: an add page alone leaves portal users able to
 		// ADD a record but with no page to OPEN one. The CLI enforces the same (--portal-add-page needs
 		// --portal-default-page), and the general default is guaranteed above. A custom role needs no default of its own:
 		// its users fall back to the default of their audience (see DescribeExternalRolesWithoutDefault).
-		if (request.Pages.Any(page => page.IsAdd && RelatedPageAudience.IsPortal(page))
-			&& !request.Pages.Any(page => page.IsDefault && RelatedPageAudience.IsPortal(page))) {
+		if (pages.Any(page => page.IsAdd && RelatedPageAudience.IsPortal(page))
+			&& !pages.Any(page => page.IsDefault && RelatedPageAudience.IsPortal(page))) {
 			throw new ArgumentException(
 				$"The '{RelatedPageSpecBuilder.PortalRoleName}' audience has an add page but no default page. A page used to "
 				+ "ADD a record needs a page to OPEN one for the same audience; add an is-default page for that audience.");
@@ -461,17 +476,23 @@ internal sealed class RelatedPageAddonService(
 
 	// Only a warning: the Interface Designer can save this shape, and what get-related-page-addon returns must be accepted.
 	private static string DescribeExternalRolesWithoutDefault(RelatedPageRoleResolution roles) {
-		if (roles.Pages.Any(page => page.IsDefault
-				&& (RelatedPageAudience.IsPortal(page) || RelatedPageAudience.IsRoleLess(page)))) {
-			return null;
-		}
-		string[] withoutDefault = roles.Pages.GroupBy(page => page.Role)
-			.Where(role => roles.ExternalRoleIds.Contains(role.Key) && !role.Any(page => page.IsDefault))
-			.Select(role => $"'{role.First().RoleName ?? role.Key}'").ToArray();
+		string[] withoutDefault = roles.Pages
+			.Where(page => page.IsAdd && roles.ExternalRoleIds.Contains(page.Role)
+				&& !roles.Pages.Any(candidate => CanOpenRecordFor(candidate, page)))
+			.DistinctBy(page => page.Role)
+			.Select(page => $"'{RelatedPageAddonMessages.Echo(page.RoleName ?? page.Role)}'").ToArray();
 		return withoutDefault.Length == 0
 			? null
 			: $"External roles {string.Join(", ", withoutDefault)} have an add page but no page to open a record: add an "
 				+ $"is-default page for the role or for '{RelatedPageSpecBuilder.PortalRoleName}'.";
+	}
+
+	// A default page of the role itself, of all external users or of everybody, for the same record type or for any type.
+	private static bool CanOpenRecordFor(RelatedPageSpec candidate, RelatedPageSpec addPage) {
+		string candidateType = NormalizeTypeColumnValue(candidate.TypeColumnValue);
+		return candidate.IsDefault
+			&& (candidate.Role == addPage.Role || RelatedPageAudience.IsPortal(candidate) || RelatedPageAudience.IsRoleLess(candidate))
+			&& (candidateType is null || candidateType == NormalizeTypeColumnValue(addPage.TypeColumnValue));
 	}
 
 	// Keeps what an existing row has and the new row that takes its place does not: the UId, by which packages layer their

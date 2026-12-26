@@ -46,6 +46,7 @@ NOTES
     Aliases: related-page-addon-get, get-related-pages.
 
     Pairs with create-related-page-addon: read -> modify -> create (which replaces the full set).
+    The MCP tool create-related-page-addon accepts the returned pages array without changes.
 
 RESPONSE IDENTITY
     entitySchemaUId is the base/root entity UId resolved by Creatio for the add-on,

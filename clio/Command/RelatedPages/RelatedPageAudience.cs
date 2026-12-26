@@ -56,10 +56,14 @@ internal static class RelatedPageAudience {
 	/// The bucket an entry belongs to. Role-less and "All employees" entries share one: both match every employee. A
 	/// custom role is its UId, or its name in lower case until the name is resolved.
 	/// </summary>
-	internal static string Key(RelatedPageSpec page) =>
-		IsGeneral(page) ? RelatedPageSpecBuilder.EmployeesRoleName
-		: IsPortal(page) ? RelatedPageSpecBuilder.PortalRoleName
-		: FindRoleId(page) ?? page.RoleName.Trim().ToLowerInvariant();
+	internal static string Key(RelatedPageSpec page) {
+		if (IsGeneral(page)) {
+			return RelatedPageSpecBuilder.EmployeesRoleName;
+		}
+		return IsPortal(page)
+			? RelatedPageSpecBuilder.PortalRoleName
+			: FindRoleId(page) ?? page.RoleName.Trim().ToLowerInvariant();
+	}
 
 	/// <summary>
 	/// Canonical "D" form of a GUID in any format, so stored values match what the Interface Designer writes; any other

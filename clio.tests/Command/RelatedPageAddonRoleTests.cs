@@ -37,6 +37,7 @@ public sealed class RelatedPageAddonRoleTests {
 
 	private Dictionary<string, string> _rowsBySchema;
 	private List<string> _queriedSchemas;
+	private Dictionary<string, string> _queries;
 	private IApplicationClient _applicationClient;
 	private IAddonSchemaDesignerClient _addonClient;
 	private ILogger _logger;
@@ -47,6 +48,7 @@ public sealed class RelatedPageAddonRoleTests {
 	public void SetUp() {
 		_saved = null;
 		_queriedSchemas = [];
+		_queries = [];
 		_rowsBySchema = new Dictionary<string, string> {
 			["SysPackage"] = """[{"UId":"aa000000-0000-0000-0000-000000000001"}]""",
 			["SysSchema"] = """[{"Name":"RelatedPagesUserRoles"}]""",
@@ -95,6 +97,7 @@ public sealed class RelatedPageAddonRoleTests {
 	private string Answer(string body) {
 		string schema = JsonNode.Parse(body)!["rootSchemaName"]!.GetValue<string>();
 		_queriedSchemas.Add(schema);
+		_queries[schema] = JsonNode.Parse(body)!.ToJsonString();
 		if (!_rowsBySchema.TryGetValue(schema, out string rows)) {
 			return """{"success":true,"rows":[]}""";
 		}
@@ -291,6 +294,7 @@ public sealed class RelatedPageAddonRoleTests {
 
 	[TestCase("""[{"Source":"DbFeatureProvider","State":true,"StateForCurrentUser":true}]""")]
 	[TestCase("""[{"Source":"GlobalAppSettings","State":true,"StateForCurrentUser":true}]""")]
+	[TestCase("""[{"Source":"GlobalAppSettings","State":false,"StateForCurrentUser":true}]""")]
 	[Description("Accepts a custom role when the toggle is on by default or in the site configuration.")]
 	public void Create_ShouldAcceptRole_WhenToggleIsOnForEverybody(string feature) {
 		// Arrange
@@ -302,6 +306,37 @@ public sealed class RelatedPageAddonRoleTests {
 
 		// Assert
 		SavedValues("Role").Should().Equal([SalesId, PartnersId, Employees], because: "the feature is on for every user");
+	}
+
+	[Test]
+	[Description("Asks for the runtime schema, the toggle and its state per role by the names the platform uses.")]
+	public void Create_ShouldQuerySupportByPlatformNames_WhenRoleIsCustom() {
+		// Act
+		Create(Default(roleName: "Sales"), BaseDefault);
+
+		// Assert
+		_queries["SysSchema"].Should().ContainAll(["\"columnPath\":\"Name\"", "\"RelatedPagesUserRoles\"",
+			"\"columnPath\":\"ManagerName\"", "\"SourceCodeSchemaManager\""],
+			because: "only the server class proves that the version supports pages by role");
+		_queries["AppFeature"].Should().ContainAll(["\"columnPath\":\"Code\"", "\"RelatedPagesByUserRole\"",
+			"\"Source\":", "\"State\":", "\"StateForCurrentUser\":"],
+			because: "another feature or a missing column would give a wrong answer");
+		_queries["AdminUnitFeatureState"].Should().ContainAll(["\"columnPath\":\"Feature.Code\"", "\"RelatedPagesByUserRole\"",
+			"\"FeatureState\":", "\"SysAdminUnitId\":", "\"columnPath\":\"SysAdminUnit.Id\""],
+			because: "without the filter the states of other features would count");
+	}
+
+	[Test]
+	[Description("Quotes a role name from the request as one bounded line that cannot leave its quotes.")]
+	public void Create_ShouldSanitizeRoleName_WhenNameIsUnknown() {
+		// Act
+		Action act = () => Create(Default(roleName: "No'body\nError: forged" + new string('x', 1000)), BaseDefault);
+
+		// Assert
+		string message = act.Should().Throw<ArgumentException>(because: "no role has the name").Which.Message;
+		message.Should().NotContain("\n", because: "the value must not add lines to the output");
+		message.Should().NotContain("No'body", because: "a quote would end the quoted value");
+		message.Length.Should().BeLessThan(500, because: "the value is bounded");
 	}
 
 	[TestCase("SysAdminUnit")]
@@ -369,6 +404,35 @@ public sealed class RelatedPageAddonRoleTests {
 		// Assert
 		(result.Warning?.Contains($"'{roleName}'") ?? false).Should().Be(warns,
 			because: "employees fall back to the page of all employees, external users do not");
+	}
+
+	[Test]
+	[Description("Warns about an external role when the only page of all external users is for another record type.")]
+	public void Create_ShouldWarn_WhenPortalDefaultIsForAnotherType() {
+		// Act
+		RelatedPageAddonResult result = _service.Create(new RelatedPageAddonRequest("Custom", "UsrOrder", [
+			new RelatedPageSpec("Add", IsAdd: true, RoleName: "Partners"),
+			Default(ExternalUsers) with { TypeColumnValue = TwinAId },
+			BaseDefault
+		], TwinBId));
+
+		// Assert
+		result.Warning.Should().Contain("'Partners'", because: "records of the other types have no page for the role");
+	}
+
+	[Test]
+	[Description("Keeps a stored row of a deleted role when the toggle is on only for external users.")]
+	public void Create_ShouldKeepDeletedRole_WhenToggleIsOnForExternalUsersOnly() {
+		// Arrange
+		_rowsBySchema["AdminUnitFeatureState"] = States((ExternalUsers, 1));
+		StubStoredPages($"[{Row("dd000000-0000-0000-0000-000000000001", OtherPage, DeletedId)}]");
+
+		// Act
+		Create(Default(DeletedId), Default(roleName: "Partners"), BaseDefault);
+
+		// Assert
+		SavedValues("Role").Should().Equal([DeletedId, PartnersId, Employees],
+			because: "nobody has the deleted role, so no toggle has to be on for it");
 	}
 
 	[Test]

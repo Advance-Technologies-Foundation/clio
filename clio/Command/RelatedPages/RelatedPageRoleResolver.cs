@@ -76,9 +76,9 @@ internal sealed class RelatedPageRoleResolver(
 			string roleId = role?.Id.ToString("D") ?? RelatedPageAudience.FindRoleId(page);
 			resolved.Add(page with { Role = roleId });
 			if (role is null) {
+				// Nobody has a deleted role, so it needs no toggle: the caller accepts it only as a row already stored.
 				missing.Add(roleId);
-			}
-			if (role?.ConnectionType == ExternalConnectionType) {
+			} else if (role.ConnectionType == ExternalConnectionType) {
 				external.Add(roleId);
 			} else {
 				hasEmployeeRole = true;
