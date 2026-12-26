@@ -48,6 +48,8 @@ public sealed class FindProcessPageUsagesTool(
 		+ "object's page settings, not from the step. Each version has its package, writable and active-version, "
 		+ "and each step its container, page, page-ui-type (classic, freedom, unknown), object, record type and "
 		+ "has-result-branches; match=possible marks a page or object taken from a formula. "
+		+ "step-totals counts the steps of this reply by page-ui-type and active-version: add these numbers up over the "
+		+ "replies, do not count the steps yourself. "
 		+ "One call scans for up to 45 seconds: while complete is false, call again with the same "
 		+ "arguments and continue-from. Never conclude that nothing uses the page until complete is true and "
 		+ "unreadable-count is 0 in every reply. Schemas hidden from the user by record rights on SysSchema are missed "

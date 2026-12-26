@@ -412,7 +412,20 @@ internal sealed record KnowledgeBundleNuGetOptions(int TransportDeadlineMillisec
 /// <param name="TransportDeadlineMilliseconds">The absolute wall-clock ceiling for one retrieval.</param>
 internal sealed record KnowledgeGitHubReleaseOptions(int TransportDeadlineMilliseconds);
 
-internal sealed record KnowledgeBundleActivationOptions(int FailureRetryMilliseconds);
+/// <summary>How the activator treats a source it cannot activate at once.</summary>
+/// <param name="FailureRetryMilliseconds">How long a failed activation is not repeated.</param>
+/// <param name="ColdStartLockWaitMilliseconds">
+/// How long an MCP host waits in all for another clio process that holds a Git source, while it serves nothing from
+/// that source. Zero does not wait. A source that is already served never waits.
+/// </param>
+/// <param name="HostTransportReader">
+/// Reads which MCP transport this process serves. Without one, or with <see cref="McpHostTransportKind.Unknown"/>, it is
+/// an ordinary command and never waits: <c>clio config</c> reads a guide too, and each run would pay the whole wait.
+/// </param>
+internal sealed record KnowledgeBundleActivationOptions(
+	int FailureRetryMilliseconds,
+	int ColdStartLockWaitMilliseconds = 0,
+	Func<McpHostTransportKind>? HostTransportReader = null);
 
 internal sealed class NoOpKnowledgeBundleActivator : IKnowledgeBundleActivator {
 	public string? LastDiagnostic => null;

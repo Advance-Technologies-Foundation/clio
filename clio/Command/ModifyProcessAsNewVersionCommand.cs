@@ -475,9 +475,10 @@ public class ModifyProcessAsNewVersionCommand(
 			logger.WriteInfo(result.IsActiveVersion switch {
 				true => "This version is reported ACTIVE — unexpected for a create; verify with "
 					+ "describe-business-process.",
-				false => "The source version is still the actual one and keeps running. ASK THE USER to open "
+				false => "The version that ran before is still the actual one and keeps running. ASK THE USER to open "
 					+ "this version and say whether to make it actual; call "
-					+ "set-active-business-process-version only once they have. Do not chain the two - a "
+					+ $"set-active-business-process-version with version-uid {result.VersionSchemaUId} only once "
+					+ "they have. Do not chain the two - a "
 					+ "version is created inactive precisely so they get to look first.",
 				null => "The environment did not report which version is actual — verify with "
 					+ "describe-business-process before reporting what runs."

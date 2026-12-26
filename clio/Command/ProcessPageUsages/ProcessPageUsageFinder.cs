@@ -541,11 +541,21 @@ public sealed class ProcessPageUsageFinder(
 				ContinueFrom: complete ? null : listed[last].Id.ToString(),
 				SchemasSearched: last - start + 1,
 				SchemasTotal: listed.Count,
+				StepTotals: Totals(usages),
 				Usages: usages,
 				UnreadableCount: unreadable.Count,
 				UnreadableSchemas: unreadable,
 				Notices: Notices(usages));
 		}
+
+		private static List<ProcessPageStepTotal> Totals(List<ProcessPageUsage> usages) =>
+			usages.SelectMany(usage => usage.Steps.Select(step => (step.PageUiType, usage.ActiveVersion, usage.UId)))
+				.GroupBy(step => (step.PageUiType, step.ActiveVersion))
+				.OrderBy(group => group.Key.PageUiType, StringComparer.Ordinal)
+				.ThenBy(group => group.Key.ActiveVersion, StringComparer.Ordinal)
+				.Select(group => new ProcessPageStepTotal(group.Key.PageUiType, group.Key.ActiveVersion, group.Count(),
+					group.Select(step => step.UId).Distinct().Count()))
+				.ToList();
 
 		/// <summary>
 		/// One statement about the search as a whole. It says that nothing was found only when every schema was read in
