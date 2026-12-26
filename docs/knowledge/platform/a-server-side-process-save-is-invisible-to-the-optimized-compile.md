@@ -3,6 +3,7 @@ description: on Creatio 10.x a process saved server-side (create/modify-business
 applies-to:
   - clio/Command/CompileBusinessProcessCommand.cs
   - clio/Command/McpServer/Tools/CompileCreatioTool.cs
+  - clio/Command/McpServer/Tools/CompileStatusTool.cs
   - clio/Command/McpServer/Tools/ProcessDesigner/CreateBusinessProcessTool.cs
   - clio/Command/McpServer/Tools/ProcessDesigner/ModifyBusinessProcessTool.cs
   - clio/Command/McpServer/Tools/ProcessDesigner/ModifyProcessAsNewVersionTool.cs
@@ -48,11 +49,22 @@ The same `CompileProcess` on a full configuration (2026-12-25, GH-2182): 10.2.82
 Four compiles of processes in `AutoTest`, `FileImport` and `CrtNUI` took 52, 67, 68 and 74 s from request to answer,
 46-50 s of it reported by the server. For the first one `Build.log` gives 9.6 s to initialize content, 27.8 s to build
 the shared assembly and about 7 s for the OData project. The host was a mostly idle 32-thread Ryzen 9 5950X with
-64 GB, which is the likely reason a full configuration was faster than the 3 min 21 s above. clio's
-10-minute bound on the request (`CompileBusinessProcessService.CompileTimeoutMs`) rests on both measurements: it is
-about three times the 3 min 21 s, the longest process compile seen. A full configuration on a slow or heavily loaded
-server was not measured. A compile that outlasts the bound is reported as `outcome-unconfirmed` while it still runs,
-and a new one is then no longer blocked by clio, so raise the bound if a stand comes close to it.
+64 GB, which is the likely reason a full configuration was faster than the 3 min 21 s above. How that older time was
+taken (request to answer, or the server's own build time) was not recorded; in the new runs the two differ by up to 28 s.
+
+The only figure from a shared server is indirect: a full compile of a 10.3.1577 configuration recorded 218 s for the
+shared assembly project alone. That project was built in parallel with others, which can slow it down, and a process
+compile adds content initialization and the OData project on top. No process compile was timed on a slow or heavily
+loaded server.
+
+clio's 10-minute bound on the request (`CompileBusinessProcessService.CompileTimeoutMs`) rests on these figures. It is
+about three times the 3 min 21 s, the longest process compile seen; the 218 s suggests that on a shared server the
+margin can be smaller, closer to two times. A compile that outlasts the bound is reported as `outcome-unconfirmed`
+while it still runs, and a new one is then no longer blocked by clio, so raise the bound if a stand comes close to it.
+Raise it together with the texts in `CompileStatusTool` (`HistoryNote`, `HistoryRuleSummary`,
+`HistoryUnavailableNote`): they tell agents that a process-name compile has about ten minutes, the first two adding
+that with no history row by then it is to be treated as not run. The `core-rules-details` guide in clio-knowledge gives
+agents the same rule. With only the constant raised, agents get that advice while clio still waits.
 
 A package is marked by other events too: deleting a schema from it (`PackageSchemaDeleted`) and a designer's
 entity save both did on this stand. That is why the first `Build` after a create DID pick a new process up
