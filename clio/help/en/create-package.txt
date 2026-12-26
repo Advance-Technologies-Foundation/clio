@@ -21,12 +21,14 @@ DESCRIPTION
     second request. When that request or the readback fails, the package
     already exists: the command reports it and exits with 1; add missing
     dependencies with 'clio add-package-dependency'. When the create request
-    itself fails in transport and the environment cannot be asked afterwards,
-    the outcome is unknown: check 'clio list-packages' before retrying.
+    itself fails or gets no usable answer, clio looks the package up. If the
+    package is not found, the outcome is unknown: the environment may still be
+    creating it, so check 'clio list-packages' before retrying.
 
     Nothing is created when a package with that name already exists, a
-    dependency or the application is not found, or the environment rejects
-    the name.
+    dependency or the application is not found, the environment rejects the
+    name, or the request never reaches the environment (connection refused,
+    host name not resolved).
 
 OPTIONS
     --package-name <PACKAGE>
