@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Threading;
 using Clio.Command;
 using Clio.Common;
 using Clio.Common.Responses;
@@ -12,6 +16,22 @@ namespace Clio.Package;
 /// <inheritdoc cref="IRemotePackageCreator"/>
 internal sealed class RemotePackageCreator : IRemotePackageCreator
 {
+
+	#region Constants: Private
+
+	/// <summary>
+	/// The <c>errorCode</c> of <c>GetPackageProperties</c> for a UId that is not stored. The platform sends the
+	/// exception type name; the message next to it is generic, so only the code proves absence.
+	/// </summary>
+	private const string PackageNotFoundErrorCode = "ItemNotFoundException";
+
+	/// <summary>
+	/// Timeout of the check that follows a failed create. The client's default is infinite, and an environment
+	/// that has just failed to answer is the likeliest one to stop answering.
+	/// </summary>
+	private const int OutcomeCheckTimeoutMilliseconds = 30_000;
+
+	#endregion
 
 	#region Fields: Private
 
@@ -71,45 +91,133 @@ internal sealed class RemotePackageCreator : IRemotePackageCreator
 		packages.FirstOrDefault(package =>
 			string.Equals(package.Descriptor.Name, packageName, StringComparison.OrdinalIgnoreCase));
 
-	private void SendCreateRequest(CreatePackageDto package, Guid? applicationId) {
+	/// <summary>
+	/// Sends the create request. When its outcome is ambiguous, the package is looked up by the UId clio sent.
+	/// Returns normally only when the package is stored.
+	/// </summary>
+	private void CreateStoredPackage(CreatePackageDto package, Guid? applicationId) {
 		(ServiceUrlBuilder.KnownRoute route, object body) = applicationId is { } appId
 			? (ServiceUrlBuilder.KnownRoute.CreatePackageInApp, new CreatePackageInAppDto(package, appId))
 			: (ServiceUrlBuilder.KnownRoute.CreatePackage, (object)package);
-		// Non-replayable: an expired-session recovery must not send the create a second time, or the replay
-		// is refused as a duplicate and a package that exists would be reported as never created.
-		string responseText = _applicationClient.ExecuteNonReplayablePostRequest(
-			_serviceUrlBuilder.Build(route), JsonConvert.SerializeObject(body));
-		BaseResponse response = JsonConvert.DeserializeObject<BaseResponse>(responseText) ?? new BaseResponse();
+		string url = _serviceUrlBuilder.Build(route);
+		string requestBody = JsonConvert.SerializeObject(body);
+		string responseText;
+		try {
+			// Non-replayable: an expired-session recovery must not send the create a second time, or the replay
+			// is refused as a duplicate and a package that exists would be reported as never created.
+			responseText = _applicationClient.ExecuteNonReplayablePostRequest(url, requestBody);
+		} catch (Exception exception) when (WasNeverSent(exception)) {
+			throw new InvalidOperationException(
+				$"Creating package \"{package.Name}\" failed: {exception.Message} "
+				+ "The request never reached the environment. Nothing was created.", exception);
+		} catch (Exception exception) {
+			// Neither a timeout nor a dropped connection stops the environment from finishing the request.
+			EnsureStored(package, exception.Message, mayStillBeRunning: true, exception);
+			return;
+		}
+		BaseResponse response = ParseCreateAnswer(responseText);
+		if (response is null) {
+			bool sessionExpired = ReauthExecutor.IsSessionExpiredResponse(responseText);
+			EnsureStored(package, sessionExpired
+					? "The Creatio session expired."
+					: "The environment's answer does not say whether the package was created.",
+				// A gateway that gives up sends its own page while the environment is still working.
+				mayStillBeRunning: !sessionExpired, null);
+			return;
+		}
 		if (!response.Success) {
 			throw new InvalidOperationException(
 				$"The environment refused to create package \"{package.Name}\": "
-				+ $"{response.ErrorInfo?.Message ?? "no error details returned"}. Nothing was created.");
+				+ $"{response.ErrorInfo.Message ?? "no error details returned"}. Nothing was created.");
 		}
 	}
 
-	private WorkspacePackageDto ReadBack(Guid packageUId) {
-		PackagePropertiesResponse response = _applicationClient.ExecutePostRequest<PackagePropertiesResponse>(
+	/// <returns>The answer, or <see langword="null"/> when it states neither success nor an error.</returns>
+	private static BaseResponse ParseCreateAnswer(string responseText) {
+		try {
+			BaseResponse response = JsonConvert.DeserializeObject<BaseResponse>(responseText ?? string.Empty);
+			return response is { Success: false, ErrorInfo: null } ? null : response;
+		} catch (JsonException) {
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// Returns when the package is stored; otherwise throws the refusal or the unknown outcome.
+	/// </summary>
+	/// <param name="package">Package the create request carried.</param>
+	/// <param name="failure">What went wrong with the create request.</param>
+	/// <param name="mayStillBeRunning">
+	/// Whether the environment may still be handling the request, so not finding the package proves nothing.
+	/// </param>
+	/// <param name="cause">Failure of the create request, or <see langword="null"/> when it was answered.</param>
+	private void EnsureStored(CreatePackageDto package, string failure, bool mayStillBeRunning, Exception cause) {
+		bool? stored = IsStored(package.UId);
+		if (stored == true) {
+			return;
+		}
+		string message = $"Creating package \"{package.Name}\" failed: {failure} ";
+		if (stored == false && !mayStillBeRunning) {
+			throw new InvalidOperationException(
+				message + "The environment answered that the package does not exist. Nothing was created.", cause);
+		}
+		message += stored == false
+			? "The package is not in the environment yet, but the environment may still be creating it. "
+			: $"Whether package UId {package.UId} exists could not be checked afterwards. ";
+		throw new PackageCreationOutcomeUnknownException(
+			message + $"Check list-packages for \"{package.Name}\" before creating it again.", cause);
+	}
+
+	/// <returns>
+	/// <see langword="true"/> when the package is found, <see langword="false"/> only when the environment
+	/// answered that it does not exist, and <see langword="null"/> for every other answer or failure.
+	/// </returns>
+	private bool? IsStored(Guid packageUId) {
+		try {
+			PackagePropertiesResponse response =
+				RequestPackageProperties(packageUId, OutcomeCheckTimeoutMilliseconds);
+			if (response is { Success: true, Package: not null }) {
+				return true;
+			}
+			return response is { Success: false, ErrorInfo.ErrorCode: PackageNotFoundErrorCode } ? false : null;
+		} catch (Exception) {
+			return null;
+		}
+	}
+
+	private PackagePropertiesResponse RequestPackageProperties(Guid packageUId,
+		int requestTimeout = Timeout.Infinite) =>
+		_applicationClient.ExecutePostRequest<PackagePropertiesResponse>(
 			_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetPackageProperties),
-			JsonConvert.SerializeObject(packageUId));
+			JsonConvert.SerializeObject(packageUId), requestTimeout);
+
+	/// <summary>
+	/// Whether the failure proves that the request was never sent: the connection was refused or the host name
+	/// was not resolved. A failure it does not recognize only costs one lookup of the package.
+	/// </summary>
+	/// <remarks>
+	/// A <see cref="WebException"/> status counts only without an inner exception: creatio.client reports every
+	/// <see cref="HttpRequestException"/> of its sign-in step as <see cref="WebExceptionStatus.ConnectFailure"/>.
+	/// <see cref="SocketError.TryAgain"/> comes only from name resolution. <see cref="SocketError.NoData"/> is left out:
+	/// on Unix .NET also maps the socket error <c>ENODATA</c> to it, so it can follow a request that was sent.
+	/// </remarks>
+	private static bool WasNeverSent(Exception exception) => exception switch {
+		null => false,
+		AggregateException { InnerExceptions.Count: > 0 } aggregate => aggregate.InnerExceptions.All(WasNeverSent),
+		SocketException socket => socket.SocketErrorCode
+			is SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.TryAgain,
+		HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => true,
+		WebException { InnerException: null } web => web.Status
+			is WebExceptionStatus.ConnectFailure or WebExceptionStatus.NameResolutionFailure,
+		_ => WasNeverSent(exception.InnerException)
+	};
+
+	private WorkspacePackageDto ReadBack(Guid packageUId) {
+		PackagePropertiesResponse response = RequestPackageProperties(packageUId);
 		if (!response.Success || response.Package is null) {
 			throw new InvalidOperationException(response.ErrorInfo?.Message ?? "GetPackageProperties returned no package.");
 		}
 		return response.Package;
-	}
-
-	/// <returns>
-	/// <see langword="true"/> when the package is found, <see langword="false"/> when the environment answered
-	/// that it is not, and <see langword="null"/> when the environment could not be asked.
-	/// </returns>
-	private bool? Exists(Guid packageUId) {
-		try {
-			ReadBack(packageUId);
-			return true;
-		} catch (InvalidOperationException) {
-			return false;
-		} catch (Exception) {
-			return null;
-		}
 	}
 
 	private static string ReadString(WorkspacePackageDto package, string key) =>
@@ -141,24 +249,8 @@ internal sealed class RemotePackageCreator : IRemotePackageCreator
 			: Guid.Parse(_applicationInfoService.FindApplicationId(_environmentSettings, request.ApplicationCode.Trim()).Id);
 
 		Guid packageUId = Guid.NewGuid();
-		try {
-			SendCreateRequest(new CreatePackageDto(Guid.NewGuid(), packageUId, packageName,
-				request.Description ?? string.Empty), applicationId);
-		} catch (Exception exception) when (exception is not InvalidOperationException) {
-			// The request may have been stored before the connection failed; the UId clio sent tells which.
-			switch (Exists(packageUId)) {
-				case false:
-					throw new InvalidOperationException(
-						$"Creating package \"{packageName}\" failed: {exception.Message} "
-						+ "No package with the identifier clio sent was found afterwards. Nothing was created.",
-						exception);
-				case null:
-					throw new PackageCreationOutcomeUnknownException(
-						$"Creating package \"{packageName}\" failed: {exception.Message} The environment could not be "
-						+ $"asked afterwards whether package UId {packageUId} exists. Check list-packages for "
-						+ $"\"{packageName}\" before creating it again.", exception);
-			}
-		}
+		CreateStoredPackage(new CreatePackageDto(Guid.NewGuid(), packageUId, packageName,
+			request.Description ?? string.Empty), applicationId);
 
 		string incompleteReason = null;
 		if (dependencies.Count > 0) {
@@ -176,7 +268,7 @@ internal sealed class RemotePackageCreator : IRemotePackageCreator
 				(stored.DependsOnPackages ?? []).Select(dependency => dependency.Name).ToList(),
 				ReadInt(stored, "installType"), request.ApplicationCode, incompleteReason, ReadInt(stored, "type"));
 		} catch (Exception exception) {
-			return new RemotePackageCreateResult(packageUId, packageName, null, request.Description, [], null,
+			return new RemotePackageCreateResult(packageUId, packageName, null, null, null, null,
 				request.ApplicationCode,
 				incompleteReason ?? $"Package \"{packageName}\" was created, but reading it back failed: {exception.Message}");
 		}
