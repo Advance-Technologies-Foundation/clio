@@ -36,7 +36,7 @@ public sealed class GetClassicPageSourcesTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Collect the Classic page sources for a classic page schema and WRITE them to disk as a manifest " +
+		"Writes Classic page sources to a file. Collects them for a classic page schema and WRITES them as a manifest " +
 		"the migration engine (migrate.mjs) folds: the whole replacing-schema layer chain (base->top) + the " +
 		"parent-template seed + resolution inputs (entityColumns/columnTitles/resources). The response returns the " +
 		"ABSOLUTE manifest file path and a small summary — the layer bodies are written to the file, NOT returned, " +
