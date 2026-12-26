@@ -37,7 +37,7 @@ public sealed class ListEntityClientSchemasStandE2ETests : McpContractFixtureBas
 	[AllureTag(ListEntityClientSchemasTool.ToolName)]
 	[AllureName("list-entity-client-schemas resolves the record type names of a typed entity")]
 	[AllureDescription("Reads the ActivityType records with execute-esq, runs list-entity-client-schemas for Activity on the configured sandbox and verifies that it returns edit pages per record type and that each of them names its type column and carries the name of its ActivityType record.")]
-	public async Task ListEntityClientSchemas_Should_Resolve_Type_Display_Names_On_Stand() {
+	public async Task ListEntityClientSchemas_ShouldResolveTypeDisplayNames_WhenEntityHasPagesPerRecordType() {
 		// Arrange
 		string? environmentName = TestConfiguration.Load().Sandbox.EnvironmentName;
 		if (string.IsNullOrWhiteSpace(environmentName)) {
