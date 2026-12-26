@@ -18,6 +18,16 @@ public interface ICodexTomlConfigEditor {
 	void MergeClioMcpServer(string configPath);
 
 	/// <summary>
+	/// Reports whether the config registers the plugin and declares the <c>clio</c> MCP server, i.e. whether the
+	/// configuration half of a toolkit install is in place.
+	/// </summary>
+	/// <param name="configPath">Path to <c>config.toml</c>.</param>
+	/// <param name="pluginName">Plugin name.</param>
+	/// <param name="marketplaceName">Marketplace the plugin is registered from.</param>
+	/// <returns><c>false</c> when the file or either table is missing.</returns>
+	bool HasPluginAndClioMcpServer(string configPath, string pluginName, string marketplaceName);
+
+	/// <summary>
 	/// Removes a top-level <c>[marketplaces.&lt;name&gt;]</c> block, if present.
 	/// </summary>
 	void RemoveMarketplaceSection(string configPath, string marketplaceName);

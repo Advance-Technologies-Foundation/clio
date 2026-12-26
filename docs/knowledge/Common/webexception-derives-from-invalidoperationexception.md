@@ -4,6 +4,7 @@ applies-to:
   - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaColumnManager.cs
   - clio/Command/EntitySchemaDesigner/EntitySchemaPublisher.cs
   - clio/Common/ObjectRights/ObjectRightsSupport.cs
+  - clio/Package/RemotePackageCreator.cs
 date: 2026-09-30
 ---
 
