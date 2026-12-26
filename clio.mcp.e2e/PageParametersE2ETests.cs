@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Allure.Net.Commons;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command;
@@ -32,20 +33,24 @@ public sealed class PageParametersE2ETests : McpContractFixtureBase {
 	[Description("The served update-page contract exposes page-parameters as an optional argument.")]
 	[AllureTag(PageUpdateTool.ToolName)]
 	[AllureName("update-page contract exposes page-parameters")]
+	[AllureDescription("Reads the update-page contract from the real clio MCP server and verifies that page-parameters is listed and is not required, so an ordinary page save does not have to pass it.")]
 	public async Task Contract_Should_Expose_Optional_PageParameters() {
 		// Arrange
 		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
-		ToolContractGetResponse response = await CallAsync<ToolContractGetResponse>(context, ToolContractGetTool.ToolName,
-			new Dictionary<string, object?> { ["tool-names"] = new[] { PageUpdateTool.ToolName } });
+		ToolContractGetResponse response = await AllureApi.Step("Act: read the update-page contract", () =>
+			CallAsync<ToolContractGetResponse>(context, ToolContractGetTool.ToolName,
+				new Dictionary<string, object?> { ["tool-names"] = new[] { PageUpdateTool.ToolName } }));
 
 		// Assert
 		ToolContractDefinition update = response.Tools!.Single(tool => tool.Name == PageUpdateTool.ToolName);
-		update.InputSchema.Properties.Select(property => property.Name).Should().Contain("page-parameters",
-			because: "an agent must be able to discover how a page parameter is created");
-		update.InputSchema.Required.Should().NotContain("page-parameters",
-			because: "an ordinary page save must not have to pass it");
+		AllureApi.Step("Assert the contract lists page-parameters", () =>
+			update.InputSchema.Properties.Select(property => property.Name).Should().Contain("page-parameters",
+				because: "an agent must be able to discover how a page parameter is created"));
+		AllureApi.Step("Assert page-parameters is optional", () =>
+			update.InputSchema.Required.Should().NotContain("page-parameters",
+				because: "an ordinary page save must not have to pass it"));
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -53,6 +58,7 @@ public sealed class PageParametersE2ETests : McpContractFixtureBase {
 	[Description("On a fresh page update-page adds two page parameters and saves attributes bound to them with validation on; get-page returns both, a repeated call changes nothing, and another type is refused.")]
 	[AllureTag(PageUpdateTool.ToolName)]
 	[AllureName("update-page creates page parameters that the page binds")]
+	[AllureDescription("Creates a page on the sandbox, adds a Lookup and a Boolean page parameter together with attributes bound to them, reads the page back, repeats the call, asks for another type, and deletes the page.")]
 	public async Task PageParameters_Should_Be_Created_Bound_And_ReadBack() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
@@ -66,35 +72,50 @@ public sealed class PageParametersE2ETests : McpContractFixtureBase {
 		string schemaName = "UsrE2ePageParams" + Guid.NewGuid().ToString("N")[..12];
 		string directory = CreateFixtureDirectory("page-parameters");
 		try {
-			PageCreateResponse created = await CallAsync<PageCreateResponse>(context, PageCreateTool.ToolName,
-				new Dictionary<string, object?> {
-					["schema-name"] = schemaName,
-					["template"] = "BlankPageTemplate",
-					["package-name"] = PackageName,
-					["environment-name"] = environmentName
-				});
-			created.Success.Should().BeTrue(because: $"the scenario needs a page of its own. Error: {created.Error}");
-			PageGetResponse original = await GetPageAsync(context, schemaName, environmentName, directory);
-			string body = BindParameters(await File.ReadAllTextAsync(original.Files.BodyFile));
+			string body = await AllureApi.Step("Arrange: create a page and bind two parameters in its body", async () => {
+				PageCreateResponse created = await CallAsync<PageCreateResponse>(context, PageCreateTool.ToolName,
+					new Dictionary<string, object?> {
+						["schema-name"] = schemaName,
+						["template"] = "BlankPageTemplate",
+						["package-name"] = PackageName,
+						["environment-name"] = environmentName
+					});
+				created.Success.Should().BeTrue(because: $"the scenario needs a page of its own. Error: {created.Error}");
+				PageGetResponse original = await GetPageAsync(context, schemaName, environmentName, directory);
+				return BindParameters(await File.ReadAllTextAsync(original.Files.BodyFile));
+			});
 
 			// Act
-			PageUpdateResponse added = await UpdatePageAsync(context, schemaName, environmentName, directory, body, PageParameters);
-			PageGetResponse page = await GetPageAsync(context, schemaName, environmentName, directory);
-			JsonArray parameters = JsonNode.Parse(await File.ReadAllTextAsync(page.Files.BundleFile))!["parameters"]!.AsArray();
-			PageUpdateResponse repeated = await UpdatePageAsync(context, schemaName, environmentName, directory, body, PageParameters);
-			PageUpdateResponse refused = await UpdatePageAsync(context, schemaName, environmentName, directory, body,
-				"[{\"name\":\"UsrRemind\",\"type\":\"Text\"}]");
+			PageUpdateResponse added = await AllureApi.Step("Act: save the page with two new parameters", () =>
+				UpdatePageAsync(context, schemaName, environmentName, directory, body, PageParameters));
+			JsonArray parameters = await AllureApi.Step("Act: read the page back", async () => {
+				PageGetResponse page = await GetPageAsync(context, schemaName, environmentName, directory);
+				return JsonNode.Parse(await File.ReadAllTextAsync(page.Files.BundleFile))!["parameters"]!.AsArray();
+			});
+			PageUpdateResponse repeated = await AllureApi.Step("Act: repeat the same save", () =>
+				UpdatePageAsync(context, schemaName, environmentName, directory, body, PageParameters));
+			PageUpdateResponse refused = await AllureApi.Step("Act: ask for another type of a stored parameter", () =>
+				UpdatePageAsync(context, schemaName, environmentName, directory, body,
+					"[{\"name\":\"UsrRemind\",\"type\":\"Text\"}]"));
 
 			// Assert
-			added.Success.Should().BeTrue(because: $"PageParameters needs no declaration in the body. Error: {added.Error}");
-			added.AddedPageParameters.Should().Equal(["UsrOwner", "UsrRemind"], because: "the page had no parameters");
-			parameters.Select(parameter => parameter!["name"]!.GetValue<string>()).Should().Contain(["UsrOwner", "UsrRemind"],
-				because: "the stand stored the parameters, not only accepted them");
-			repeated.Success.Should().BeTrue(because: $"a retried call must be safe. Error: {repeated.Error}");
-			repeated.AddedPageParameters.Should().BeNull(because: "the page already has both parameters");
-			repeated.UpdatedPageParameters.Should().BeNull(because: "the stored values equal the requested ones");
-			refused.Success.Should().BeFalse(because: "a process step that shows the page would lose its mapped value");
-			refused.Error.Should().Contain("another type or object", because: "the refusal names its reason");
+			AllureApi.Step("Assert the save succeeds", () => added.Success.Should().BeTrue(
+				because: $"PageParameters needs no declaration in the body. Error: {added.Error}"));
+			AllureApi.Step("Assert the response names both added parameters", () =>
+				added.AddedPageParameters.Should().Equal(["UsrOwner", "UsrRemind"], because: "the page had no parameters"));
+			AllureApi.Step("Assert the stand stored both parameters", () =>
+				parameters.Select(parameter => parameter!["name"]!.GetValue<string>()).Should().Contain(["UsrOwner", "UsrRemind"],
+					because: "the stand stored the parameters, not only accepted them"));
+			AllureApi.Step("Assert the repeated save succeeds", () => repeated.Success.Should().BeTrue(
+				because: $"a retried call must be safe. Error: {repeated.Error}"));
+			AllureApi.Step("Assert the repeated save adds nothing", () => repeated.AddedPageParameters.Should().BeNull(
+				because: "the page already has both parameters"));
+			AllureApi.Step("Assert the repeated save updates nothing", () => repeated.UpdatedPageParameters.Should().BeNull(
+				because: "the stored values equal the requested ones"));
+			AllureApi.Step("Assert another type is refused", () => refused.Success.Should().BeFalse(
+				because: "a process step that shows the page would lose its mapped value"));
+			AllureApi.Step("Assert the refusal names its reason", () => refused.Error.Should().Contain("another type or object",
+				because: "the caller must learn what to change"));
 		} finally {
 			await DeletePageAsync(settings, schemaName, environmentName);
 		}

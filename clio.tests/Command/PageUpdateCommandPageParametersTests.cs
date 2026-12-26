@@ -7,6 +7,7 @@ using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -40,6 +41,7 @@ public sealed class PageUpdateCommandPageParametersTests {
 	private IApplicationClient _applicationClient;
 	private IPageDesignerHierarchyClient _hierarchyClient;
 	private IServiceUrlBuilder _serviceUrlBuilder;
+	private ServiceProvider _provider;
 	private PageUpdateCommand _command;
 
 	[SetUp]
@@ -82,10 +84,21 @@ public sealed class PageUpdateCommandPageParametersTests {
 				})
 			}
 		]);
-		_command = new PageUpdateCommand(_applicationClient, _serviceUrlBuilder, Substitute.For<ILogger>(),
-			Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), _hierarchyClient,
-			viewConfigApplierFactory: () => Substitute.For<IJsonDiffApplier>());
+		_provider = new ServiceCollection()
+			.AddSingleton(_applicationClient)
+			.AddSingleton(_serviceUrlBuilder)
+			.AddSingleton(_hierarchyClient)
+			.AddSingleton(Substitute.For<ILogger>())
+			.AddSingleton(Substitute.For<IPageBaselineGuard>())
+			.AddTransient<IPersistedResourceKeyReader>(_ => new PersistedResourceKeyReader())
+			.AddTransient<Func<IJsonDiffApplier>>(_ => () => Substitute.For<IJsonDiffApplier>())
+			.AddTransient<PageUpdateCommand>()
+			.BuildServiceProvider();
+		_command = _provider.GetRequiredService<PageUpdateCommand>();
 	}
+
+	[TearDown]
+	public void TearDown() => _provider.Dispose();
 
 	private void StubServerChecksum(string checksum) {
 		string row = checksum is null
