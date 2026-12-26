@@ -161,6 +161,8 @@ back what the user entered.
   change. Another type or object is refused, because a process step that shows the
   page would lose the value mapped to it. An inherited parameter is changed on the
   page that declares it.
+- A name that differs from an existing parameter only in case is refused: bindings
+  are case-sensitive, so use the existing spelling.
 - Parameters the argument does not name stay as they are, and none is removed.
 - Send the page body in the same call, unchanged if only the parameters change.
 

@@ -111,7 +111,8 @@ internal static class PageParameterMerger {
 	/// <summary>
 	/// Merges <paramref name="requested"/> into the <c>parameters</c> of <paramref name="schema"/>. Refuses, leaving
 	/// the schema untouched, a different type or object for an existing parameter (a process step that shows the page
-	/// would drop the value mapped to it) and any change of an inherited one.
+	/// would drop the value mapped to it), a name that differs from an existing one only in case (a binding to it would
+	/// resolve to nothing) and any change of an inherited one.
 	/// </summary>
 	/// <param name="schema">The schema DTO about to be saved.</param>
 	/// <param name="requested">The requested parameters.</param>
@@ -141,6 +142,11 @@ internal static class PageParameterMerger {
 				merged.Add(Create(parameter, schemaUId, entityUId));
 				added.Add(parameter.Name);
 				continue;
+			}
+			string existingName = existing[NameKey]?.ToString();
+			if (!string.Equals(existingName, parameter.Name, StringComparison.Ordinal)) {
+				return Refuse(parameter.Name, $"the page already has the parameter '{existingName}', and a binding must "
+					+ "spell the name the same way. Use that spelling, or another name");
 			}
 			if (!HasSameType(existing, parameter, entityUId)) {
 				return Refuse(parameter.Name, "the page already has a parameter with this name and another type or "

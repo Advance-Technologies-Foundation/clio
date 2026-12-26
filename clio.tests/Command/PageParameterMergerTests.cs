@@ -138,7 +138,7 @@ public sealed class PageParameterMergerTests {
 
 		// Act
 		PageParameterMergeResult result = Apply(schema,
-			"[{\"name\":\"usrowner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\",\"caption\":\"UsrOwner\",\"required\":false}]");
+			"[{\"name\":\"UsrOwner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\",\"caption\":\"UsrOwner\",\"required\":false}]");
 
 		// Assert
 		result.Should().BeEquivalentTo(PageParameterMergeResult.Empty, because: "nothing differs");
@@ -171,7 +171,9 @@ public sealed class PageParameterMergerTests {
 	[TestCase("[{\"name\":\"UsrNew\",\"type\":\"Text\"},{\"name\":\"UsrBad\",\"type\":\"Lookup\",\"entitySchemaName\":\"Nope\"}]", "'Nope' not found")]
 	[TestCase("[{\"name\":\"Inherited\",\"type\":\"Text\",\"required\":true}]", "inherited from a parent page")]
 	[TestCase("[{\"name\":\"Cloned\",\"type\":\"Text\",\"required\":true}]", "inherited from a parent page")]
-	[Description("A change that would break mappings, an unknown object and a change of an inherited parameter are refused, and the schema stays as it was.")]
+	[TestCase("[{\"name\":\"usrOwner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\"}]", "already has the parameter 'UsrOwner'")]
+	[TestCase("[{\"name\":\"inherited\",\"type\":\"Text\"}]", "already has the parameter 'Inherited'")]
+	[Description("A change that would break mappings, an unknown object, a name that differs only in case and a change of an inherited parameter are refused, and the schema stays as it was.")]
 	public void Apply_ShouldRefuseAndLeaveSchema_WhenChangeIsNotAllowed(string payload, string expected) {
 		// Arrange
 		JObject schema = Schema(Parameter("UsrOwner", 10, lookup: ContactUId), Parameter("Cloned", 1, ParentUId));
