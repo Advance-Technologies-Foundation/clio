@@ -52,32 +52,6 @@ public sealed class McpFixturePolicyTests {
 	}
 
 	[Test]
-	[Description("Verifies that no e2e test carries both the NoEnvironment and the Sandbox category, on the method or through its fixture.")]
-	public void E2eTests_ShouldCarryOneTier_WhenTheyDeclareNoEnvironmentOrSandbox() {
-		// Arrange
-		IReadOnlyList<Type> candidates = GetFixturesWithCategory("McpE2E.Sandbox");
-
-		// Act
-		string[] bothTiers = candidates
-			.SelectMany(fixture => fixture.GetMethods(BindingFlags.Instance | BindingFlags.Public)
-				.Where(method => method.GetCustomAttributes(inherit: true)
-					.Any(attribute => attribute is TestAttribute or TestCaseAttribute or TestCaseSourceAttribute))
-				.Where(method => {
-					string[] categories = method.GetCustomAttributes<CategoryAttribute>(inherit: true)
-						.Concat(fixture.GetCustomAttributes<CategoryAttribute>(inherit: true))
-						.Select(category => category.Name).ToArray();
-					return categories.Contains("McpE2E.NoEnvironment") && categories.Contains("McpE2E.Sandbox");
-				})
-				.Select(method => $"{fixture.Name}.{method.Name}"))
-			.OrderBy(name => name, StringComparer.Ordinal)
-			.ToArray();
-
-		// Assert
-		bothTiers.Should().BeEmpty(
-			because: "TeamCity excludes the NoEnvironment tier and the GitHub job has no stand, so a test with both categories runs against a stand nowhere");
-	}
-
-	[Test]
 	[Description("Verifies that NoEnvironment-only fixtures are not forced to be NonParallelizable by the Sandbox guard.")]
 	public void SandboxFixtureGuard_ShouldIgnoreNoEnvironmentOnlyFixtures() {
 		// Arrange
@@ -94,6 +68,45 @@ public sealed class McpFixturePolicyTests {
 		noEnvironmentOnlyFixtures.Should().Contain(typeof(ExperimentalToolE2ETests),
 			because: "ExperimentalToolE2ETests is a known NoEnvironment-only fixture and should not be treated as Sandbox");
 	}
+
+	[Test]
+	[Description("Verifies that no e2e test carries both the NoEnvironment and the Sandbox tier: the GitHub NoEnvironment job has no site, and TeamCity pull request runs exclude NoEnvironment, so such a test checks nothing in either run.")]
+	public void E2ETests_ShouldNotCarryBothInfrastructureTiers() {
+		// Arrange
+		(string Name, HashSet<string> Categories)[] tests = typeof(ExperimentalToolE2ETests).Assembly.GetTypes()
+			.Where(type => type.IsClass && !type.IsAbstract)
+			.SelectMany(fixture => fixture
+				.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public)
+				.Where(IsNUnitTest)
+				.Select(method => (Name: $"{fixture.FullName}.{method.Name}", Categories: GetEffectiveCategories(fixture, method))))
+			.ToArray();
+
+		// Act
+		string[] testsWithBothTiers = tests
+			.Where(test => test.Categories.Contains("McpE2E.NoEnvironment") && test.Categories.Contains("McpE2E.Sandbox"))
+			.Select(test => test.Name)
+			.OrderBy(name => name, StringComparer.Ordinal)
+			.ToArray();
+
+		// Assert
+		tests.Should().Contain(test => test.Categories.Contains("McpE2E.NoEnvironment"),
+			because: "an empty NoEnvironment set would make this guard pin nothing");
+		tests.Should().Contain(test => test.Categories.Contains("McpE2E.Sandbox"),
+			because: "an empty Sandbox set would make this guard pin nothing");
+		testsWithBothTiers.Should().BeEmpty(
+			because: "a test inherits the categories of its fixture, so a Sandbox test belongs in a fixture without McpE2E.NoEnvironment. "
+				+ "Offenders: " + string.Join(", ", testsWithBothTiers));
+	}
+
+	private static bool IsNUnitTest(MethodInfo method) =>
+		method.GetCustomAttributes(inherit: true)
+			.Any(attribute => attribute is NUnit.Framework.Interfaces.ITestBuilder or NUnit.Framework.Interfaces.ISimpleTestBuilder);
+
+	private static HashSet<string> GetEffectiveCategories(Type fixture, MethodInfo method) =>
+		fixture.GetCustomAttributes<CategoryAttribute>(inherit: true)
+			.Concat(method.GetCustomAttributes<CategoryAttribute>(inherit: true))
+			.Select(category => category.Name)
+			.ToHashSet(StringComparer.Ordinal);
 
 	[Test]
 	[Description("Verifies that every destructive LocalOnly fixture stays [Explicit] and retains the McpE2E.Sandbox and McpE2E.Manual categories so it can never run automatically in CI.")]
