@@ -60,8 +60,12 @@ internal static partial class UserTaskCompilation {
 			return false;
 		} catch (Exception exception) when (SchemaDesignerHelper.IsTransportFailure(exception)
 			|| exception is InvalidOperationException) {
+			// Only the timeout text is written by clio; any other text can quote the environment, so its type is enough here.
+			string reason = exception is TimeoutException
+				? exception.Message
+				: $"the build could not be followed ({exception.GetBaseException().GetType().Name}).";
 			logger.WriteError($"The user task '{taskName}' is saved, but the result of the build of '{packageName}' is "
-				+ $"unknown: {exception.GetReadableMessageException()} Check `clio last-compilation-log` before you run "
+				+ $"unknown: {reason} Check `clio last-compilation-log` before you run "
 				+ "the task or compile again.");
 			return false;
 		}

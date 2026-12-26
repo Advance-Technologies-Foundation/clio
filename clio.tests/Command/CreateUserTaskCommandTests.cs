@@ -823,7 +823,7 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 				new[] { "unknown", "no answer in 600 s", "last-compilation-log" }, true)
 			.SetName("Execute_Should_Fail_When_Build_Does_Not_Report_In_Time");
 		yield return new TestCaseData(new InvalidOperationException("Package compilation could not be monitored"),
-				new[] { "unknown", "could not be monitored" }, true)
+				new[] { "unknown", "could not be followed (InvalidOperationException)", "last-compilation-log" }, true)
 			.SetName("Execute_Should_Fail_When_Build_Cannot_Be_Watched");
 	}
 

@@ -481,7 +481,8 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 			"Build of 'MyPackage' failed: 1 error.", "update-schema").SetArgDisplayNames("compiler error");
 		yield return new TestCaseData(new TimeoutException("No answer in 600 s."), "is unknown", "No answer in 600 s.")
 			.SetArgDisplayNames("no result in time");
-		yield return new TestCaseData(new HttpRequestException("Connection reset."), "is unknown", "Connection reset.")
+		yield return new TestCaseData(new AggregateException(new HttpRequestException("Connection reset.")), "is unknown",
+				"could not be followed (HttpRequestException)")
 			.SetArgDisplayNames("lost connection");
 	}
 
