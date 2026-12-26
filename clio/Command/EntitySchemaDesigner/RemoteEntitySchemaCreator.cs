@@ -44,6 +44,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 	private readonly ICultureAvailabilityGuard _cultureAvailabilityGuard;
 	private readonly IInheritedLookupOverride _inheritedLookupOverride;
 	private readonly IReplacingLayerPermissionSwitches _replacingLayerPermissionSwitches;
+	private readonly IMissingReferenceSchemaExplainer _missingReferenceExplainer;
 
 	#endregion
 
@@ -118,7 +119,8 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 		FindEntitySchemaCommand findEntitySchemaCommand,
 		ICultureAvailabilityGuard cultureAvailabilityGuard,
 		IInheritedLookupOverride inheritedLookupOverride,
-		IReplacingLayerPermissionSwitches replacingLayerPermissionSwitches) {
+		IReplacingLayerPermissionSwitches replacingLayerPermissionSwitches,
+		IMissingReferenceSchemaExplainer missingReferenceExplainer) {
 		_applicationPackageListProvider = applicationPackageListProvider;
 		_defaultValueSourceResolver = defaultValueSourceResolver;
 		_entitySchemaDesignerClient = entitySchemaDesignerClient;
@@ -130,6 +132,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 		_cultureAvailabilityGuard = cultureAvailabilityGuard;
 		_inheritedLookupOverride = inheritedLookupOverride;
 		_replacingLayerPermissionSwitches = replacingLayerPermissionSwitches;
+		_missingReferenceExplainer = missingReferenceExplainer;
 	}
 
 	/// <summary>
@@ -188,13 +191,14 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 				throw new InvalidOperationException(
 					EntitySchemaDesignerSupport.BuildInheritedNameConflictMessage(schema, parsedColumn.Name));
 			}
-			columns.Add(CreateColumn(parsedColumn, referenceSchemas, cultureName, options));
+			columns.Add(CreateColumn(parsedColumn, referenceSchemas, package, cultureName, options));
 		}
 
 		if (!schema.ParentSchema.HasValue() && columns.All(column => !column.IsGuidType())) {
 			columns.Insert(0, CreateColumn(
 				new ParsedColumn(ResolvePrimaryColumnName(), "guid", "Id", null, null, null, null, null, null, null),
 				referenceSchemas,
+				package,
 				cultureName,
 				options));
 		}
@@ -317,6 +321,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 	private EntitySchemaColumnDto CreateColumn(
 		ParsedColumn parsedColumn,
 		IReadOnlyDictionary<string, ManagerItemDto> referenceSchemas,
+		PackageInfo package,
 		string cultureName,
 		CreateEntitySchemaOptions options) {
 		if (!EntitySchemaDesignerSupport.TryResolveDataValueType(parsedColumn.Type, out int dataValueType)) {
@@ -354,8 +359,11 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 			EntitySchemaDesignerSupport.ResolveNewColumnCloneable(parsedColumn.Cloneable, column.DefValue);
 		if (parsedColumn.IsLookup) {
 			if (!referenceSchemas.TryGetValue(parsedColumn.ReferenceSchemaName!, out ManagerItemDto referenceSchema)) {
-				throw new InvalidOperationException(
-					$"Reference schema '{parsedColumn.ReferenceSchemaName}' was not found for lookup column '{parsedColumn.Name}'.");
+				throw new InvalidOperationException(_missingReferenceExplainer.Explain(
+					new MissingReferenceSchema(parsedColumn.ReferenceSchemaName!, package.Descriptor.UId,
+						package.Descriptor.Name, $"for lookup column '{parsedColumn.Name}'",
+						$"lookup column '{parsedColumn.Name}' can reference only a non-virtual schema"),
+					options));
 			}
 
 			column.ReferenceSchema = new EntityDesignSchemaDto {

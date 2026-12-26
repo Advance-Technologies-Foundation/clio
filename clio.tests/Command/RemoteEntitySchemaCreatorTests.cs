@@ -25,6 +25,7 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 	private ILogger _logger;
 	private ISysSettingsManager _sysSettingsManager;
 	private ICreatioCultureCatalog _cultureCatalog;
+	private IEntitySchemaDependencyResolver _dependencyResolver;
 	private IRemoteEntitySchemaCreator _creator;
 	private Guid _packageUId;
 
@@ -60,6 +61,10 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 			new CreatioCulture("en-US", true), new CreatioCulture("uk-UA", true), new CreatioCulture("de-DE", true)
 		]);
 		containerBuilder.AddTransient(_ => _cultureCatalog);
+		_dependencyResolver = Substitute.For<IEntitySchemaDependencyResolver>();
+		_dependencyResolver.Resolve(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string>())
+			.Returns(EntitySchemaDependencyResolution.None);
+		containerBuilder.AddTransient(_ => _dependencyResolver);
 	}
 
 	[TestCase(false)]
@@ -528,10 +533,18 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 			Arg.Any<int>());
 	}
 
-	[Test]
-	[Description("Stops entity creation before save when a requested lookup reference schema does not exist on the target environment.")]
-	public void Create_StopsBeforeSave_WhenLookupReferenceSchemaDoesNotExist()
+	[TestCase(false, "Reference schema 'Contact' was not found for lookup column 'Owner'.")]
+	[TestCase(true, "Reference schema 'Contact' was not found for lookup column 'Owner'.*package 'CrtContact'*"
+		+ "add-package-dependency --package-name UsrPkg --dependencies CrtContact")]
+	[Description("Stops entity creation before save when a lookup reference schema is not available, and names the package that holds it when there is one.")]
+	public void Create_StopsBeforeSave_WhenLookupReferenceSchemaIsNotAvailable(bool existsInAnotherPackage,
+		string expectedMessage)
 	{
+		// Arrange
+		if (existsInAnotherPackage) {
+			_dependencyResolver.Resolve("Contact", _packageUId, "UsrPkg")
+				.Returns(new EntitySchemaDependencyResolution(["CrtContact"], 0, true, true));
+		}
 		SetupApplicationClient((url, _) => {
 			if (url.Contains("CreateNewSchema", StringComparison.Ordinal)) {
 				return "{\"success\":true,\"schema\":{\"uId\":\"22222222-2222-2222-2222-222222222222\",\"package\":{\"uId\":\"11111111-1111-1111-1111-111111111111\",\"name\":\"UsrPkg\"},\"columns\":[],\"inheritedColumns\":[],\"indexes\":[]}}";
@@ -548,6 +561,7 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 			throw new InvalidOperationException($"Unexpected url {url}");
 		});
 
+		// Act
 		Action action = () => _creator.Create(new CreateEntitySchemaOptions {
 			Package = "UsrPkg",
 			SchemaName = "UsrVehicle",
@@ -555,7 +569,9 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 			Columns = ["Owner:Lookup:Owner:Contact"]
 		});
 
-		action.Should().Throw<InvalidOperationException>().WithMessage("*Reference schema 'Contact'*");
+		// Assert
+		action.Should().Throw<InvalidOperationException>(because: "the reference schema is not available to the package")
+			.WithMessage(expectedMessage, because: "a dependency is named only when a package holds the schema");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			Arg.Is<string>(url => url.Contains("SaveSchema", StringComparison.Ordinal)),
 			Arg.Any<string>(),

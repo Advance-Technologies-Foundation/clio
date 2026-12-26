@@ -84,6 +84,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	private readonly IEntitySchemaPublisher _entitySchemaPublisher;
 	private readonly IInheritedLookupOverride _inheritedLookupOverride;
 	private readonly IReplacingLayerPermissionSwitches _replacingLayerPermissionSwitches;
+	private readonly IMissingReferenceSchemaExplainer _missingReferenceExplainer;
 	private readonly ILogger _logger;
 
 	public RemoteEntitySchemaColumnManager(IApplicationPackageListProvider applicationPackageListProvider,
@@ -102,6 +103,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		_cultureAvailabilityGuard = columnResolvers.CultureAvailabilityGuard;
 		_inheritedLookupOverride = columnResolvers.InheritedLookupOverride;
 		_replacingLayerPermissionSwitches = columnResolvers.ReplacingLayerPermissionSwitches;
+		_missingReferenceExplainer = columnResolvers.MissingReferenceExplainer;
 		_dependencyResolver = dependencyResolver;
 		_entitySchemaPublisher = entitySchemaPublisher;
 		_logger = logger;
@@ -910,8 +912,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		// ApplyDefaultValue ran while column.ReferenceSchema was still null, so an add of a lookup
 		// column with a Const default pointing at a missing record was silently accepted.)
 		if (dataValueType == EntitySchemaDesignerSupport.SupportedDataValueTypes["lookup"]) {
-			ManagerItemDto referenceSchema = ResolveReferenceSchema(package.Descriptor.UId, options.ReferenceSchemaName,
-				options);
+			ManagerItemDto referenceSchema = ResolveReferenceSchema(package, options);
 			column.ReferenceSchema = CreateReferenceSchema(referenceSchema);
 		} else if (EntitySchemaDesignerSupport.IsImageLookupDataValueType(dataValueType)) {
 			// ImageLookup ("Image link") is the reference type required by crt.ImageInput. It always points at the
@@ -1093,8 +1094,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		bool isImageLookupType = EntitySchemaDesignerSupport.IsImageLookupDataValueType(effectiveDataValueType);
 		if (isLookupType) {
 			if (!string.IsNullOrWhiteSpace(options.ReferenceSchemaName)) {
-				ManagerItemDto referenceSchema = ResolveReferenceSchema(package.Descriptor.UId, options.ReferenceSchemaName,
-					options);
+				ManagerItemDto referenceSchema = ResolveReferenceSchema(package, options);
 				column.ReferenceSchema = CreateReferenceSchema(referenceSchema);
 			} else if (column.ReferenceSchema == null) {
 				throw new EntitySchemaDesignerException(
@@ -1568,9 +1568,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		return schema;
 	}
 
-	/// <summary>Upper bound on the candidate packages named in the schema-unavailable message.</summary>
-	private const int MaxReportedDependencyCandidates = 8;
-
 	/// <summary>Upper bound on the transport-failure summary appended to the schema-unavailable message.</summary>
 	private const int MaxTransportSummaryLength = 300;
 
@@ -1663,12 +1660,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// <param name="resolution">Candidates found for that schema, ranked, and how far the lookup got.</param>
 	private static void AppendCandidateGuidance(StringBuilder message, string schemaName, string packageName,
 		EntitySchemaDependencyResolution resolution) {
-		IReadOnlyList<string> reported = resolution.Candidates.Count > MaxReportedDependencyCandidates
-			? resolution.Candidates.Take(MaxReportedDependencyCandidates).ToList()
-			: resolution.Candidates;
-		string overflow = resolution.Candidates.Count > reported.Count
-			? $" (+{resolution.Candidates.Count - reported.Count} more, see find-entity-schema --schema-name {schemaName})"
-			: string.Empty;
+		string candidates = resolution.FormatCandidates(schemaName);
 		message.Append(
 			$"The usual cause is that '{packageName}' has no dependency on the package that owns the " +
 			$"layer of '{schemaName}' it is trying to extend. These packages contribute '{schemaName}'");
@@ -1679,8 +1671,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			? $" and are not already dependencies of '{packageName}'"
 			: string.Empty);
 		message.Append(resolution.ApplicationCandidateCount > 0
-			? $", installed applications first: {string.Join(", ", reported)}{overflow}. "
-			: $": {string.Join(", ", reported)}{overflow}. ");
+			? $", installed applications first: {candidates}. "
+			: $": {candidates}. ");
 		if (!resolution.DependenciesKnown) {
 			message.Append(
 				$"clio could not read the dependencies '{packageName}' already declares, so this list is " +
@@ -1712,10 +1704,14 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		return dataValueType;
 	}
 
-	private ManagerItemDto ResolveReferenceSchema(Guid packageUId, string referenceSchemaName,
-		RemoteCommandOptions options) {
-		return FindReferenceSchema(packageUId, referenceSchemaName, options)
-			?? throw new EntitySchemaDesignerException($"Reference schema '{referenceSchemaName}' was not found.");
+	private ManagerItemDto ResolveReferenceSchema(PackageInfo package, ModifyEntitySchemaColumnOptions options) {
+		string referenceSchemaName = options.ReferenceSchemaName.Trim();
+		return FindReferenceSchema(package.Descriptor.UId, referenceSchemaName, options)
+			?? throw new EntitySchemaDesignerException(_missingReferenceExplainer.Explain(
+				new MissingReferenceSchema(referenceSchemaName, package.Descriptor.UId, package.Descriptor.Name,
+					$"for lookup column '{options.ColumnName}'",
+					$"lookup column '{options.ColumnName}' can reference only a non-virtual schema"),
+				options));
 	}
 
 	private ManagerItemDto? FindReferenceSchema(Guid packageUId, string referenceSchemaName,
@@ -2066,7 +2062,8 @@ internal sealed record EntitySchemaColumnResolvers(
 	IEntitySchemaCaptionCultureResolver CaptionCultureResolver,
 	ICultureAvailabilityGuard CultureAvailabilityGuard,
 	IInheritedLookupOverride InheritedLookupOverride,
-	IReplacingLayerPermissionSwitches ReplacingLayerPermissionSwitches);
+	IReplacingLayerPermissionSwitches ReplacingLayerPermissionSwitches,
+	IMissingReferenceSchemaExplainer MissingReferenceExplainer);
 
 internal enum EntitySchemaColumnAction
 {
