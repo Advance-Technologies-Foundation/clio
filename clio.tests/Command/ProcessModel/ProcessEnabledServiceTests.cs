@@ -264,12 +264,18 @@ public sealed class ProcessEnabledServiceTests {
 		release.Set();
 	}
 
-	[Test]
-	[Description("A write that hangs ends the wait: the state is read back and the caller hears that the request may still complete.")]
-	public void SetEnabled_ShouldStopWaiting_WhenTheWriteHangs() {
+	[TestCase("old", "reports it as enabled")]
+	[TestCase("requested", "start timers may not have been updated")]
+	[TestCase("gone", "so it is unknown")]
+	[Description("A write that hangs ends the wait: the state is read back and, whatever it shows, the caller hears that the request may still complete.")]
+	public void SetEnabled_ShouldStopWaiting_WhenTheWriteHangs(string readBack, string expected) {
 		// Arrange
 		using ManualResetEventSlim release = new();
 		_client.ExecuteNonReplayablePostRequest(default, default).ReturnsForAnyArgs(_ => {
+			_row["Enabled"] = readBack == "old";
+			if (readBack == "gone") {
+				_rows.Clear();
+			}
 			release.Wait(TimeSpan.FromSeconds(30));
 			return Success;
 		});
@@ -280,7 +286,7 @@ public sealed class ProcessEnabledServiceTests {
 
 		// Assert
 		act.Should().Throw<ProcessEnabledException>(because: "a sign-in before the request has no timeout of its own")
-			.WithMessage("*no answer within 1 seconds*reports it as enabled*may still complete*");
+			.WithMessage($"*no answer within 1 seconds*may still complete*{expected}*");
 		release.Set();
 	}
 

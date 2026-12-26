@@ -186,6 +186,10 @@ public sealed class ProcessEnabledService(
 		List<string> parts = [$"Process {Label(name)} was not confirmed as {Word(requested)}."];
 		if (failure is not null) {
 			parts.Add(failure);
+			if (!answered) {
+				// In every state below: a repeat sent now could overlap the first request.
+				parts.Add("The request may still complete, so wait before you check or repeat it.");
+			}
 		}
 		if (actual is null) {
 			parts.Add("Its state could not be read back"
@@ -193,7 +197,7 @@ public sealed class ProcessEnabledService(
 				+ ", so it is unknown. " + WhereToCheck + " before you try again.");
 		} else if (actual != requested) {
 			parts.Add($"The environment reports it as {Word(actual.Value)}."
-				+ (answered ? "" : " The request may still complete. " + WhereToCheck + " before you try again."));
+				+ (answered ? "" : " " + WhereToCheck + " before you try again."));
 		} else {
 			// The platform stores the state first and updates the timer jobs after it.
 			parts.Add($"The environment reports it as {Word(actual.Value)}, but its start timers may not have been "
