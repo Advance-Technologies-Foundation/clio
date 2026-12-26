@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
 
+# contents: checkout. actions: the step that checks that the Build run of the tagged commit is green.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build:
     name: release-to-nuget
