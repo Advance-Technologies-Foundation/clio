@@ -48,6 +48,18 @@ public sealed partial class CodexTomlConfigEditor(IFileSystem fileSystem) : ICod
 	}
 
 	/// <inheritdoc />
+	public bool HasPluginAndClioMcpServer(string configPath, string pluginName, string marketplaceName) {
+		if (!_fileSystem.ExistsFile(configPath)) {
+			return false;
+		}
+
+		string configText = _fileSystem.ReadAllText(configPath);
+		string pluginHeader = PluginHeader(pluginName, marketplaceName);
+		return ClioMcpServerExists(configText)
+			&& SplitLinesKeepEnds(configText).Any(line => TableHeaderMarker(line) == pluginHeader);
+	}
+
+	/// <inheritdoc />
 	public void RemoveMarketplaceSection(string configPath, string marketplaceName) {
 		RemoveTableBlock(configPath, [
 			$"[marketplaces.{marketplaceName}]",
@@ -57,8 +69,7 @@ public sealed partial class CodexTomlConfigEditor(IFileSystem fileSystem) : ICod
 
 	/// <inheritdoc />
 	public void RemovePluginSection(string configPath, string pluginName, string marketplaceName) {
-		string pluginKey = $"{pluginName}@{marketplaceName}";
-		RemoveTableBlock(configPath, [$"[plugins.{TomlQuote(pluginKey)}]"]);
+		RemoveTableBlock(configPath, [PluginHeader(pluginName, marketplaceName)]);
 	}
 
 	/// <inheritdoc />
@@ -135,6 +146,9 @@ public sealed partial class CodexTomlConfigEditor(IFileSystem fileSystem) : ICod
 			_fileSystem.WriteAllTextToFile(configPath, string.Concat(updated));
 		}
 	}
+
+	private static string PluginHeader(string pluginName, string marketplaceName) =>
+		$"[plugins.{TomlQuote($"{pluginName}@{marketplaceName}")}]";
 
 	private static bool ClioMcpServerExists(string configText) =>
 		configText.Contains("[mcp_servers.clio]", StringComparison.Ordinal)

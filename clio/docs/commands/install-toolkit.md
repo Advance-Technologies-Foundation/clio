@@ -41,6 +41,11 @@ toolkit's own installer does.
 install-toolkit is idempotent. A detected agent whose CLI is not on PATH is skipped
 with a warning and does not fail the command.
 
+Only one toolkit install, update, or removal runs at a time on a machine, including the
+background update that [`autoupdate`](autoupdate.md) starts. A second one started meanwhile
+fails immediately with exit code 1 and changes nothing; run the command again when the
+first one finishes. Each agent CLI call is stopped after 10 minutes.
+
 ## Synopsis
 
 ```bash
