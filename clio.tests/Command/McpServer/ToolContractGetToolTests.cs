@@ -2239,6 +2239,24 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("APD-21902: the sync-schemas contract names one way to rebuild a stale OData model - the same batch again - and does not advise compile-creatio.")]
+	public void GetToolContract_ShouldAdviseOnlyTheSameBatch_WhenSyncSchemasLeavesODataNotConfirmed() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractDefinition contract = tool.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName])).Tools!.Single();
+		string warnings = contract.OutputContract.Fields.Single(field => field.Name == "warnings").Description;
+
+		// Assert
+		warnings.Should().Contain("submit the same batch again, unchanged and without `run-again`",
+			because: "that call requests the OData rebuild again");
+		warnings.Should().NotContain("compile-creatio",
+			because: "a full compile does not restore a stale model on .NET");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("A successful get-page envelope whose best-effort checksum probe returned nothing omits the `editable` key entirely, and the contract says so - an agent must read its absence as 'baseline unavailable', not as 'no editable schema exists' (PR #1351 review).")]
 	public void ToolContractGet_Should_Document_GetPage_Editable_As_Optional() {
 		// Arrange
