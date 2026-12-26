@@ -292,6 +292,7 @@ internal sealed class CommandHelpCatalog {
 			"get-classic-page-sources",
 			"list-entity-client-schemas",
 			"find-process-page-usages",
+			"set-business-process-enabled",
 			"download-configuration",
 			"externalLink",
 			"generate-process-model",
