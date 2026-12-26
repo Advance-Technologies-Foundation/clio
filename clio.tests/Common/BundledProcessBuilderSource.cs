@@ -86,6 +86,22 @@ internal static class BundledProcessBuilderSource {
 			: [];
 
 	/// <summary>
+	/// The element type tokens the package builds: the constants of its <c>ProcessDesignConstants.ElementTypes</c>, in
+	/// declaration order; empty when the archive declares no such class.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The class declares a constant this reader cannot read.</exception>
+	internal static IReadOnlyList<string> ElementTypeTokens(string archive) {
+		string body = ElementTypesClass.Match(archive).Groups["body"].Value;
+		string[] tokens = TokenConstant.Matches(body).Select(match => match.Groups["token"].Value).ToArray();
+		int declared = ConstantDeclaration.Count(body);
+		return tokens.Length == declared
+			? tokens
+			: throw new InvalidOperationException(
+				$"ElementTypes declares {declared} constants and {tokens.Length} were read; extend TokenConstant to the "
+				+ "new form, or a type would be left out of the check in silence.");
+	}
+
+	/// <summary>
 	/// The <c>op</c> tokens <c>ProcessDesignService.ModifyProcess</c> accepts: the server's
 	/// <c>Operations.All</c>, each identifier resolved to its constant.
 	/// </summary>
@@ -106,7 +122,7 @@ internal static class BundledProcessBuilderSource {
 				"The bundled CrtProcessBuilder no longer declares Operations.All as Array.AsReadOnly(new[] { ... }); "
 				+ "re-point this reader at the server's operation vocabulary.");
 		}
-		Dictionary<string, string> constants = OperationConstant.Matches(archive[classStart..allStart])
+		Dictionary<string, string> constants = TokenConstant.Matches(archive[classStart..allStart])
 			.ToDictionary(match => match.Groups["id"].Value, match => match.Groups["token"].Value, StringComparer.Ordinal);
 		string list = archive[allStart..allEnd];
 		return Identifier.Matches(list[(list.IndexOf('{') + 1)..])
@@ -123,7 +139,15 @@ internal static class BundledProcessBuilderSource {
 	private static readonly Regex RegionDirective = new(@"#(?<end>end)?region\b", RegexOptions.CultureInvariant,
 		TimeSpan.FromSeconds(1));
 
-	private static readonly Regex OperationConstant = new(@"public const string (?<id>\w+) = ""(?<token>[^""]+)"";",
+	// The class nests nothing, so the first brace on the class's own indent closes it.
+	private static readonly Regex ElementTypesClass = new(
+		@"\bclass ElementTypes\s*\{(?<body>.*?)\n\t\t\}", RegexOptions.Singleline | RegexOptions.CultureInvariant,
+		TimeSpan.FromSeconds(5));
+
+	private static readonly Regex ConstantDeclaration = new(@"\bconst\s+string\b", RegexOptions.CultureInvariant,
+		TimeSpan.FromSeconds(1));
+
+	private static readonly Regex TokenConstant = new(@"public const string (?<id>\w+) = ""(?<token>[^""]+)"";",
 		RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
 	private static readonly Regex Identifier = new(@"\b[A-Z]\w*\b", RegexOptions.CultureInvariant,
