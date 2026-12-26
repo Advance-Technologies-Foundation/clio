@@ -742,17 +742,19 @@ compile. It works against the environment and needs no workspace, except to stor
 - `create-user-task`
   Create a process user task in a package, with its C# code (`body` or `body-file`) and parameters, in one call. The body is
   a `partial class <final task name>` in namespace `Terrasoft.Core.Process.Configuration` that overrides `InternalExecute`;
-  another shape is refused before anything is created. `body-file` is read only over the local stdio transport, from a full
+  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read only over the local stdio transport, from a full
   local path. Without a body the task does nothing when it runs.
 - `modify-user-task-parameters`
   Add or remove parameters of an existing user task, or set their direction. The code and everything the call does not name
   are kept.
 - `get-schema`
   Read the C# body and metadata of a source-code schema or of a process user task. A name that no source-code schema has is
-  looked up among user tasks.
+  looked up among user tasks; `schemaKind` in the answer is `source-code` or `user-task`.
 - `update-schema`
   Replace the C# body of a source-code schema or of a process user task, found in the same way. For a user task the body rules
-  of `create-user-task` apply, `dry-run` included, and `note` names the compile call the task needs.
+  of `create-user-task` apply, `dry-run` included, and `note` names the compile call the task needs. A task that keeps
+  `InternalExecute` in the source-code schema `<task>Partial` is the exception: its body must not declare the method. For a partial task without the method and
+  without that schema the body is saved with a warning.
 
 What an external AI can practically do here:
 

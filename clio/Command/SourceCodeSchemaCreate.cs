@@ -177,6 +177,8 @@ namespace Clio.Command {
 		/// answered "there is no such schema" licenses the create. An unanswerable check (an empty or HTML
 		/// SelectQuery body, a DataService failure envelope) says nothing about the schema, so it aborts
 		/// instead of reading as "absent" and creating over an existing schema.
+		/// A user task counts too: Creatio checks a name only within one schema manager, and get-schema and
+		/// update-schema take the source-code schema first, so the new schema would hide the task.
 		/// </remarks>
 		/// <param name="schemaName">Schema name the create would take.</param>
 		/// <returns>The failure response, or <see langword="null"/> when the name is free.</returns>
@@ -190,7 +192,18 @@ namespace Clio.Command {
 				};
 			}
 			if (existing.IsNotFound) {
-				return null;
+				existing = SchemaDesignerHelper.ResolveSchemaUId(
+					_applicationClient, _serviceUrlBuilder, schemaName, SchemaDesignerKind.UserTask);
+				if (existing.IsNotFound) {
+					return null;
+				}
+				if (existing.IsResolved) {
+					return new SourceCodeSchemaCreateResponse {
+						Success = false,
+						Error = $"A process user task named '{schemaName}' already exists. Nothing was created: choose another name, "
+							+ "because get-schema and update-schema would then read and change the new schema instead of the task."
+					};
+				}
 			}
 			return new SourceCodeSchemaCreateResponse {
 				Success = false,

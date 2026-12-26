@@ -45,6 +45,11 @@ internal sealed record SchemaDesignerKind(
 		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.CreateUserTaskSchema]);
 
 	/// <summary>
+	/// The kind as get-schema and update-schema name it in their answers. Only these two kinds share a name lookup.
+	/// </summary>
+	internal string AnswerName => this == UserTask ? "user-task" : "source-code";
+
+	/// <summary>
 	/// Whether a save of this kind is sent exactly once, a lost answer then being an unknown outcome.
 	/// </summary>
 	internal bool SavesOnce => this == SqlScript || this == UserTask;

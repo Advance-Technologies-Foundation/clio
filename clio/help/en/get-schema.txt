@@ -24,7 +24,8 @@ DESCRIPTION
     A name that no source-code schema has is looked up among process user tasks
     (ManagerName=ProcessUserTaskSchemaManager, read via
     ProcessUserTaskSchemaDesignerService). When both exist, the source-code schema
-    is returned. When the first lookup gives no answer, the command fails and does
+    is returned; schemaKind in the response says which one it is, source-code or
+    user-task. When the first lookup gives no answer, the command fails and does
     not try the user tasks. A user task name that more than one package has is
     refused. The body of a user task is its whole C# file.
 

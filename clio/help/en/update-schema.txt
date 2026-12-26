@@ -38,7 +38,8 @@ PROCESS USER TASKS
     A name that no source-code schema has is looked up among process user tasks
     (ManagerName=ProcessUserTaskSchemaManager, saved via
     ProcessUserTaskSchemaDesignerService). When both exist, the source-code schema
-    is updated. The parameters of the task do not change.
+    is updated. The field "schemaKind" of the response, also with --dry-run, says which
+    one it is: source-code or user-task. The parameters of the task do not change.
 
     The body of a user task is one half of a partial class: the namespace
     Terrasoft.Core.Process.Configuration, a partial class with the name of the task,
@@ -58,6 +59,12 @@ PROCESS USER TASKS
                 }
             }
         }
+
+    Some tasks keep InternalExecute in a source-code schema with the other half of the
+    class, for example ApprovalUserTask in ApprovalUserTaskPartial. The body of such a
+    task must not declare the method, and a body that does is refused. When a partial
+    task has no code with the method and no schema "<task>Partial", the body is saved
+    with a warning.
 
     The save does not check the C# and does not compile. The task runs the new code
     only after a compile, and the field "note" of the response names the call:

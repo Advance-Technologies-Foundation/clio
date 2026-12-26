@@ -30,6 +30,15 @@ public sealed class GetSourceCodeSchemaResponse {
 	[System.Text.Json.Serialization.JsonPropertyName("schemaName")]
 	public string SchemaName { get; set; }
 
+	/// <summary>
+	/// Gets or sets which of the two kinds that can share a name was read: <c>source-code</c> or <c>user-task</c>; null in a
+	/// failed answer, and then omitted from the JSON.
+	/// </summary>
+	[JsonProperty("schemaKind", NullValueHandling = NullValueHandling.Ignore)]
+	[System.Text.Json.Serialization.JsonPropertyName("schemaKind")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string SchemaKind { get; set; }
+
 	[JsonProperty("schemaUId")]
 	[System.Text.Json.Serialization.JsonPropertyName("schemaUId")]
 	public string SchemaUId { get; set; }
@@ -117,6 +126,7 @@ public class GetSourceCodeSchemaCommand : Command<GetSourceCodeSchemaOptions> {
 			response = new GetSourceCodeSchemaResponse {
 				Success = true,
 				SchemaName = schemaName,
+				SchemaKind = kind.AnswerName,
 				SchemaUId = schemaUId,
 				PackageName = packageName,
 				Caption = caption,

@@ -31,6 +31,9 @@ shape is refused before anything is created, and the message shows the expected
 skeleton. The body is also checked with the same C# rules as in update-schema.
 Their findings are warnings and do not stop the command.
 
+A code that a C# source-code schema already has is refused: get-schema and
+update-schema would read and change that schema instead of the user task.
+
 A task with the Money parameters Amount and Discount:
 
 ```csharp

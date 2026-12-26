@@ -33,7 +33,7 @@ public sealed class GetSchemaTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
 		"Reads the C# code of a schema or a user task. Returns the body and metadata of a source-code schema or of a process user task from a remote Creatio environment. " +
-		"A name that no source-code schema has is looked up among user tasks. " +
+		"A name that no source-code schema has is looked up among user tasks; `schemaKind` says which of the two it is. " +
 		"Use before update-schema to inspect current content. " +
 		"`caption` is in the connected user's profile culture, else en-US, else the first culture returned. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]

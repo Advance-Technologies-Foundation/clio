@@ -39,7 +39,7 @@ I repair the code without touching files and without deleting the task
 - AC3: when both kinds have the name, source code wins with ONE lookup request; a first lookup without an answer is an error, not a
   fall-through (CU-17).
 - AC4: the answer for a user task names `compile-creatio package-name=<package>` and has the sentence about older cores; the answer
-  for a source-code schema is unchanged (CU-18).
+  for a source-code schema gains only `schemaKind` (CU-18).
 - AC5: a body without the class is refused with no save, and dry-run gives the same error; a lost answer is "unknown, read the
   task before you repeat" and no second save is sent (CU-23, update part).
 

@@ -136,3 +136,14 @@ Without a workspace the package comes from `PageSchemaMetadataHelper.QueryPackag
    caller would create the task again.
 10. **A direction that cannot be written to the file** is a warning, not an error: the task is saved and still has to be compiled.
     A load whose answer is lost is an error, because the file and the database may differ.
+11. **A user task and a source-code schema with one name.** Creatio allows the pair, because it checks a name within one schema
+    manager. With D3 every repair of the task's code would then overwrite the source-code schema, so `create-user-task` and
+    `create-schema` refuse such a name before the first write, also when the environment does not answer the lookup. For a pair made outside clio
+    `get-schema` and `update-schema` return `schemaKind`.
+12. **Partial tasks.** With `partial: true` the platform leaves `InternalExecute` out of the body, because the method is in a
+    source-code schema with the other half of the class (`ApprovalUserTask` and `ApprovalUserTaskPartial`). `update-schema`
+    then refuses a body that declares the method. The flag alone does not decide: a task with its own method keeps it, and when
+    the stored code has no method and there is no schema `<task>Partial`, the body is saved with a warning, because the task may
+    have lost its code or the other half may have another name.
+13. **`run-process` and a task class that is not loaded.** The platform can return no run id for it, although the elements before
+    the task ran. The status is `error`, not `not-started`, so that a caller does not repeat the run blindly.

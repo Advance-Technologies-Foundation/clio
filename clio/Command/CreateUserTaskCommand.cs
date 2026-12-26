@@ -177,6 +177,7 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 		JArray parameters = BuildParameters(options.Culture, definitions, itemDefinitions, package.UId);
 		UserTaskDirectionPlan directions = UserTaskDirectionPlan.Create(_directionApplier, package.Name, taskName,
 			hasWorkspace, UserTaskSchemaSupport.ExtractStoredDirections(definitions));
+		RequireNameWithoutSourceCodeSchema(taskName);
 
 		// Before the write: a later step can fail with the task already saved, and the warning is about that task.
 		UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
@@ -459,6 +460,27 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 			: throw new InvalidOperationException(error);
 	}
 
+	// Creatio lets a user task and a C# source-code schema share a name. clio must not create such a pair: get-schema and
+	// update-schema take the source-code schema first, so a repair of the task's code would overwrite that schema.
+	private void RequireNameWithoutSourceCodeSchema(string taskName) {
+		SchemaResolveResult sourceCode;
+		try {
+			sourceCode = SchemaDesignerHelper.ResolveSchemaUId(ApplicationClient, _serviceUrlBuilder, taskName,
+				SchemaDesignerKind.SourceCode, RequestTimeout);
+		} catch (Exception exception) when (SchemaDesignerHelper.IsTransportFailure(exception)) {
+			throw new InvalidOperationException($"The name '{taskName}' could not be checked, because the environment did not "
+				+ $"answer ({exception.GetBaseException().GetType().Name}). Nothing was created: check the connection and "
+				+ "repeat the call.");
+		}
+		if (sourceCode.IsNotFound) {
+			return;
+		}
+		throw new InvalidOperationException(sourceCode.Error is null
+			? $"A C# source-code schema named '{taskName}' already exists. Nothing was created: choose another code, because "
+				+ "get-schema and update-schema would read and change that schema instead of the user task."
+			: $"The name '{taskName}' could not be checked. Nothing was created. {sourceCode.Error}");
+	}
+
 	private static string BuildMetaData(JToken schemaUId, string schemaName, Guid packageUId, string color) =>
 		new JObject {
 			["metaData"] = new JObject {
@@ -617,7 +639,6 @@ internal static class UserTaskSchemaSupport {
 
 	private const int CompositeSerializableListTypeId = 39;
 	private const int FileTypeId = 41;
-	private const int InDirection = 0;
 	private const int VariableDirection = 2;
 	private const string OtherIcon = "data-type-other-icon.svg";
 

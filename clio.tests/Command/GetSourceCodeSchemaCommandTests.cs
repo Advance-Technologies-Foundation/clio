@@ -225,7 +225,7 @@ public sealed class GetSourceCodeSchemaCommandTests {
 		// Assert
 		result.Should().BeTrue(because: "a user task has a C# body that this command can read");
 		response.Should().BeEquivalentTo(new {
-			SchemaName = "UsrCheckTask", SchemaUId, PackageName = "UsrPkg", Caption = "Check",
+			SchemaName = "UsrCheckTask", SchemaKind = "user-task", SchemaUId, PackageName = "UsrPkg", Caption = "Check",
 			Body = "partial class UsrCheckTask {}"
 		}, because: "the caller needs the task's code, and its package to compile it later");
 		_applicationClient.DidNotReceive().ExecutePostRequest(GetSchemaUrl, Arg.Any<string>());
@@ -245,6 +245,7 @@ public sealed class GetSourceCodeSchemaCommandTests {
 
 		// Assert
 		response.Body.Should().Be("namespace Terrasoft {}", because: "the source-code schema wins, as before user tasks were supported");
+		response.SchemaKind.Should().Be("source-code", because: "the caller may have meant the user task of the same name");
 		_applicationClient.Received(1).ExecutePostRequest(SelectQueryUrl, Arg.Any<string>());
 		_applicationClient.DidNotReceive().ExecutePostRequest(UserTaskGetSchemaUrl, Arg.Any<string>());
 	}

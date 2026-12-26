@@ -27,9 +27,10 @@ public sealed class SchemaUpdateTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
 		"Updates the C# code of a schema or a user task. The name is a source-code schema, or a process user task (a name that no " +
-		"source-code schema has is looked up among user tasks). It saves through the schema designer service and does not compile. " +
+		"source-code schema has is looked up among user tasks); `schemaKind` in the answer says which. It saves through the schema designer service and does not compile. " +
 		"For a user task: it is server code, so ask the user before changing it; the body must be `partial class " +
-		"<task name>` in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute, else the call is refused, dry-run included; " +
+		"<task name>` in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute (not when the task keeps that method in the schema `<task name>Partial`), else the call is refused, dry-run included " +
+		"(a partial task without that schema gets a warning); " +
 		"`note` then names the compile call the task needs before it runs. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
 		"The body is linted before the save, dry-run included (csharp-netframework-api, csharp-schema-prefix against the " +

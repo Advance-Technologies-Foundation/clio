@@ -42,6 +42,9 @@ public sealed class CustomUserTaskGoldenE2ETests {
 
 	private const string MinimumPackageVersion = "1.6.6.290";
 	private const string ExitCodeZero = "\"exit-code\":0";
+
+	/// <summary>The same in the answer of the restart helper, which holds the tool's JSON as a string inside JSON.</summary>
+	private const string EscapedExitCodeZero = "\\u0022exit-code\\u0022:0";
 	private const string ValidIban = "DE89 3704 0044 0532 0130 00";
 	private const string WrongDigitIban = "DE89 3704 0044 0532 0130 01";
 
@@ -80,7 +83,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			});
 			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			compiled.Succeeded.Should().BeTrue(because: "the repaired body is valid C#: {0}", compiled.Text);
-			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
+			await RestartOnNetCoreHostAsync(context);
 			string readBack = await ReadWhenReadyAsync(context, taskName);
 			string built = await CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
@@ -95,7 +98,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				["schema-name"] = taskName, ["body"] = IbanBody(taskName, "Changed reason.")
 			});
 			CompileOutcome recompiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
-			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
+			await RestartOnNetCoreHostAsync(context);
 			JsonElement afterChange = await RunIbanAsync(context, processName, WrongDigitIban,
 				values => ValueOf(values, "Reason") == "Changed reason.");
 
@@ -159,7 +162,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			created.Should().Contain(ExitCodeZero, because: "all types are supported: {0}", created);
 			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			compiled.Succeeded.Should().BeTrue(because: "the body is valid C#: {0}", compiled.Text);
-			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
+			await RestartOnNetCoreHostAsync(context);
 			await ReadWhenReadyAsync(context, taskName);
 			string built = await CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildTypedDescriptor(processName, taskName, package)
@@ -205,6 +208,14 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		args["environment-name"] = context.EnvironmentName;
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, toolName, args);
 		return string.Concat(result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+	}
+
+	// A host that did not restart runs the old code, and then only this answer names the cause.
+	private static async Task RestartOnNetCoreHostAsync(ProcessDesignerArrangeContext context) {
+		string? restart = await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
+		if (restart is not null) {
+			restart.Should().Contain(EscapedExitCodeZero, because: "a .NET host loads the compiled code only after a restart: {0}", restart);
+		}
 	}
 
 	// After a compile the application reloads, and the first requests can time out. A read may be repeated, a write may

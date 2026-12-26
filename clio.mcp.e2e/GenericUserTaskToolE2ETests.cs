@@ -104,7 +104,7 @@ public sealed class GenericUserTaskToolE2ETests {
 	}
 
 	[Test]
-	[Description("A custom user task keeps its code when its parameters change, gives the new code back after update-schema, and a body without the class of the task is refused by both tools and changes nothing. Nothing is compiled.")]
+	[Description("A custom user task keeps its code when its parameters change, gives the new code back after update-schema, and a body without the class of the task is refused by both tools and changes nothing. A source-code schema with the name of the task is refused. Nothing is compiled.")]
 	[AllureTag(CreateUserTaskTool.CreateUserTaskToolName, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName)]
 	[AllureName("A custom user task keeps its code through a parameter change")]
 	public async Task CustomUserTask_Should_KeepItsCode_WhenItsParametersChange() {
@@ -112,12 +112,20 @@ public sealed class GenericUserTaskToolE2ETests {
 		await using ProcessDesignerArrangeContext context =
 			await ProcessDesignerE2EArrange.StartAsync("custom user task code", MinimumPackageVersion);
 		await IgnoreInFileSystemModeAsync(context);
+		bool sameNameRefused = true;
 		string taskName = $"UsrClioTaskCodeE2e{Guid.NewGuid().ToString("N")[..12]}";
 		try {
 			// Act
 			string refusedCreate = await CreateTaskAsync(context, taskName, "Result = Source;");
 			string created = await CreateTaskAsync(context, taskName, TaskBody(taskName, "first"));
 			created.Should().Contain("\"exit-code\":0", because: "the task is the subject of the calls below: {0}", created);
+			sameNameRefused = false;
+			string sameName = await CallTaskToolAsync(context, SchemaCreateTool.ToolName, new() {
+				["schema-name"] = taskName, ["package-name"] = PackageName
+			});
+			sameNameRefused = sameName.Contains($"A process user task named '{taskName}' already exists", StringComparison.Ordinal);
+			sameNameRefused.Should().BeTrue(
+				because: "a source-code schema with this name would hide the task from the calls below: {0}", sameName);
 			string modified = await CallTaskToolAsync(context, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, new() {
 				["user-task-name"] = taskName, ["remove-parameter-names"] = new[] { "Unused" },
 				["add-parameters"] = new object[] {
@@ -141,7 +149,8 @@ public sealed class GenericUserTaskToolE2ETests {
 				.And.NotContain("\"exit-code\":0", because: "the same name could be created afterwards, so nothing was written");
 			modified.Should().Contain("\"exit-code\":0", because: "both parameter changes are valid: {0}", modified);
 			afterModify.Should().Contain("first",
-				because: "a server side save of a user task drops the code that is not sent back: {0}", afterModify);
+				because: "a server side save of a user task drops the code that is not sent back: {0}", afterModify)
+				.And.Contain("\"schemaKind\":\"user-task\"", because: "a source-code schema can have the same name: {0}", afterModify);
 			refusedUpdate.Should().Contain("\"success\":false", because: "code without the class would never run: {0}", refusedUpdate);
 			afterRefusal.Should().Contain("first", because: "a refused update leaves the stored code alone: {0}", afterRefusal);
 			removedAgain.Should().NotContain("\"exit-code\":0", because: "the first change really removed it: {0}", removedAgain);
@@ -152,6 +161,10 @@ public sealed class GenericUserTaskToolE2ETests {
 		} finally {
 			// Also after a failed create: the task can be saved although the answer is a failure.
 			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
+			if (!sameNameRefused) {
+				// One call deletes one schema, and half a class that stays would break the builds of the stand.
+				await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
+			}
 		}
 	}
 

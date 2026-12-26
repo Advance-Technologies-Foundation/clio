@@ -143,9 +143,9 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 
 		// Assert
 		result.Should().Be(0, because: "a workspace package and valid parameter definitions were provided");
-		_service.Operations.Should().Equal(["CreateNewSchema", "SaveSchema"],
+		_service.Operations.Should().Equal(["FindSourceCodeSchema", "CreateNewSchema", "SaveSchema"],
 			because: "a task without code needs no second save, and the build is the package builder's");
-		_service.Requests[1].Url.Should().Be(
+		_service.Requests[2].Url.Should().Be(
 			"http://localhost/0/ServiceModel/ProcessUserTaskSchemaDesignerService.svc/SaveSchema",
 			because: "a .NET Framework site serves the designer under the 0 alias");
 		_service.Requests.Should().OnlyContain(request => request.Timeout == 100_000,
@@ -188,7 +188,7 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 
 		// Assert
 		result.Should().Be(0, because: "the code has the right shape and the environment stored it");
-		_service.Operations.Should().Equal(["CreateNewSchema", "SaveSchema", "GetSchema", "SaveSchema", "GetSchema"],
+		_service.Operations.Should().Equal(["FindSourceCodeSchema", "CreateNewSchema", "SaveSchema", "GetSchema", "SaveSchema", "GetSchema"],
 			because: "the first save drops the code, so it is saved again and checked");
 		_service.Saved(2)["body"]!.ToString().Should().Be(Body, because: "the given code is the code that is stored");
 		_directions.Received(1).Store(PackageName, TaskName, Arg.Any<IReadOnlyDictionary<string, int>>(), Arg.Any<DateTime?>());
@@ -470,12 +470,12 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 
 		// Assert
 		result.Should().Be(0, because: "the package exists on the environment, and that is where the task is created");
-		_service.Operations.Should().Equal(["SelectQuery", "CreateNewSchema", "SaveSchema"],
+		_service.Operations.Should().Equal(["SelectQuery", "FindSourceCodeSchema", "CreateNewSchema", "SaveSchema"],
 			because: "one lookup resolves the package");
 		_service.Requests[0].Body.Should().Contain(PackageName, because: "the lookup is by package name");
 		_service.Requests.Should().OnlyContain(request => request.Timeout == 100_000,
 			because: "the lookup may not outlive the timeout of the call either");
-		_service.Requests[1].Json["packageUId"]!.ToString().Should().Be(EnvironmentPackageUId.ToString(),
+		_service.Requests[2].Json["packageUId"]!.ToString().Should().Be(EnvironmentPackageUId.ToString(),
 			because: "the task must land in the package the environment knows");
 		_service.Saved()["package"]!["uId"]!.ToString().Should().Be(EnvironmentPackageUId.ToString(),
 			because: "the saved schema names the same package");
@@ -800,8 +800,8 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 		result.Should().Be(0, because: "the task is saved, and the compile is a separate step");
 		_packageBuilder.ReceivedCalls().Should().BeEmpty(because: "a build outlives the call of an MCP client");
 		_service.Operations.Should().Equal(
-			["SelectQuery", "CreateNewSchema", "SaveSchema", "GetSchema", "SaveSchema", "GetSchema"],
-			because: "no other request may be sent: neither a build nor a version check");
+			["SelectQuery", "FindSourceCodeSchema", "CreateNewSchema", "SaveSchema", "GetSchema", "SaveSchema", "GetSchema"],
+			because: "beside the package and name lookups no other request may be sent: neither a build nor a version check");
 		string owed = messages.Should().ContainSingle(message => message.Contains("until the configuration is compiled"),
 			because: "the marker sentence says once that the task cannot run yet").Subject;
 		owed.Should().Contain($"compile-creatio package-name={PackageName} changed-only=true", because: "the next call must be ready to use");
@@ -1123,6 +1123,39 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 			""");
 		JToken.DeepEquals(actual, expected).Should().BeTrue(
 			because: $"the designer service must receive the requested task; expected {expected} but it was {actual}");
+	}
+
+	[TestCase("a source-code schema has the name", "already exists")]
+	[TestCase("the environment refuses the lookup", "no rights")]
+	[TestCase("the connection is lost", "did not answer (HttpRequestException)")]
+	[Description("Creates nothing when a C# source-code schema has the final name of the task or the environment does not tell, because the later repair of the code would overwrite that schema.")]
+	public void Execute_Should_Create_Nothing_When_The_Name_May_Belong_To_A_Source_Code_Schema(string situation,
+		string expected) {
+		// Arrange
+		switch (situation) {
+			case "a source-code schema has the name":
+				_service.SourceCodeRows = """[{"UId":"aa000000-0000-0000-0000-000000000001"}]""";
+				break;
+			case "the environment refuses the lookup":
+				_service.Answer("FindSourceCodeSchema", 1, () => """{"success":false,"errorInfo":{"message":"no rights"}}""");
+				break;
+			default:
+				_service.Answer("FindSourceCodeSchema", 1,
+					() => throw new AggregateException(new HttpRequestException("reset")));
+				break;
+		}
+		string error = null;
+		_logger.When(logger => logger.WriteError(Arg.Any<string>())).Do(call => error = call.Arg<string>());
+
+		// Act
+		int result = _command.Execute(Options());
+
+		// Assert
+		result.Should().Be(1, because: situation);
+		error.Should().ContainAll([$"'{TaskName}'", expected, "Nothing was created"],
+			because: "the caller needs the final name, the cause and the state of the environment");
+		_service.Operations.Should().Equal(["FindSourceCodeSchema"], because: "the check comes before the first write");
+		_service.Requests[0].Body.Should().Contain($"\"{TaskName}\"", because: "the name with the prefix is the one that is created");
 	}
 
 	[Test]

@@ -362,9 +362,9 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		// Assert
 		response.Success.Should().BeTrue(because: "a source-code body needs no user task class");
 		Newtonsoft.Json.JsonConvert.SerializeObject(response).Should().NotContain("note",
-			because: "the CLI answer for a source-code schema stays as it was");
+			because: "only a user task owes a compile, and the CLI JSON omits the empty field");
 		System.Text.Json.JsonSerializer.Serialize(response).Should().NotContain("note",
-			because: "the MCP answer for a source-code schema stays as it was");
+			because: "only a user task owes a compile, and the MCP JSON omits the empty field");
 	}
 
 	[Test]
@@ -402,6 +402,107 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		response.Error.Should().Contain("partial class UsrCheckTask", because: "the caller needs the shape that is accepted")
 			.And.Contain("InternalExecute", because: "the entry point of a task is part of that shape");
 		_applicationClient.DidNotReceiveWithAnyArgs().ExecuteNonReplayablePostRequest(default, default);
+	}
+
+	[TestCase("true", "// no method", true, "found", "'UsrCheckTaskPartial'", TestName = "TryUpdateSchema_ShouldRefuseSecondExecute_WhenTheOtherHalfExists")]
+	[TestCase("true", "// no method", false, "found", null, TestName = "TryUpdateSchema_ShouldAcceptNoExecute_WhenTheOtherHalfExists")]
+	[TestCase("true", "// no method", true, "unanswered", "Could not check", TestName = "TryUpdateSchema_ShouldFail_WhenTheLookupOfTheOtherHalfIsNotAnswered")]
+	[TestCase("true", "protected override bool InternalExecute(", true, "found", null, TestName = "TryUpdateSchema_ShouldAcceptExecute_WhenPartialTaskHasItInItsOwnCode")]
+	[TestCase("true", "protected override bool InternalExecute(", false, "found", "no override of InternalExecute", TestName = "TryUpdateSchema_ShouldRequireExecute_WhenPartialTaskHasItInItsOwnCode")]
+	[TestCase("false", "// no method", true, "found", null, TestName = "TryUpdateSchema_ShouldAcceptExecute_WhenTaskIsNotPartial")]
+	[TestCase("false", "// no method", false, "found", "no override of InternalExecute", TestName = "TryUpdateSchema_ShouldRequireExecute_WhenTaskIsNotPartial")]
+	[Description("InternalExecute is declared once: a body with it is refused only when a partial task keeps the method in the source-code schema with the other half of the class.")]
+	public void TryUpdateSchema_ShouldRespectTheOtherHalf(string partial, string storedBody, bool declaresExecute,
+		string otherHalf, string expectedError) {
+		// Arrange
+		ArrangeUserTask(PartialTaskJson(partial, storedBody));
+		ArrangeOtherHalf(otherHalf == "found" ? SchemaFoundJson : string.Empty);
+
+		// Act
+		bool result = _command.TryUpdateSchema(PartialTaskUpdate(declaresExecute), out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().Be(expectedError is null, because: $"the class must declare the method once; error: {response.Error}");
+		if (expectedError is not null) {
+			response.Error.Should().Contain(expectedError, because: "the caller has to know what to change");
+		}
+	}
+
+	[TestCase("\"// old\"", true, "declared twice")]
+	[TestCase("null", true, "declared twice")]
+	[TestCase("null", false, "does nothing")]
+	[Description("A partial user task without InternalExecute and without a schema for the other half takes a body with or without the method, with a warning, so that a task that lost its code can be repaired.")]
+	public void TryUpdateSchema_ShouldAcceptWithWarning_WhenThereIsNoOtherHalf(string storedBody, bool declaresExecute,
+		string expectedWarning) {
+		// Arrange
+		ArrangeUserTask(PartialTaskJson("true", "// old").Replace("\"// old\"", storedBody));
+		ArrangeOtherHalf("""{"success": true, "rows": []}""");
+
+		// Act
+		bool result = _command.TryUpdateSchema(PartialTaskUpdate(declaresExecute), out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"nothing shows a second declaration; error: {response.Error}");
+		response.Warnings.Should().Contain(warning => warning.Contains("'UsrCheckTaskPartial'") && warning.Contains(expectedWarning),
+			because: "clio cannot know whether another schema has the method");
+	}
+
+	[Test]
+	[Description("The refusal for a partial user task without a schema for the other half shows the class with InternalExecute, because a class without it does nothing.")]
+	public void TryUpdateSchema_ShouldShowTheFullClass_WhenThereIsNoOtherHalf() {
+		// Arrange
+		ArrangeUserTask(PartialTaskJson("true", "// no method"));
+		ArrangeOtherHalf("""{"success": true, "rows": []}""");
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrCheckTask", Body = "return true;", DryRun = true };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the body has no class");
+		response.Error.Should().Contain("protected override bool InternalExecute(",
+			because: "a caller that copies the class must get a task that does something")
+			.And.NotContain("other half", because: "clio has just found no such schema");
+	}
+
+	private static string PartialTaskJson(string partial, string storedBody) =>
+		UserTaskSchemaJson.Replace("// old", storedBody).Replace("\"unknownSchemaField\"",
+			$"\"partial\": {partial}, \"unknownSchemaField\"");
+
+	private static SourceCodeSchemaUpdateOptions PartialTaskUpdate(bool declaresExecute) => new() {
+		SchemaName = "UsrCheckTask",
+		Body = declaresExecute ? UserTaskBody : UserTaskBody.Replace("override bool InternalExecute", "bool Check"),
+		DryRun = true
+	};
+
+	private void ArrangeOtherHalf(string response) =>
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(query => query.Contains("\"UsrCheckTaskPartial\"")))
+			.Returns(response);
+
+	[TestCase(true, "user-task")]
+	[TestCase(false, "source-code")]
+	[Description("The answer names the kind of the schema that was found, in a dry run too, because a user task and a source-code schema can share a name.")]
+	public void TryUpdateSchema_ShouldNameTheKind_WhenTheSchemaIsResolved(bool isUserTask, string expected) {
+		// Arrange
+		if (isUserTask) {
+			ArrangeUserTask();
+		} else {
+			ArrangeLookup("SourceCodeSchemaManager", SchemaFoundJson);
+			_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+			_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		}
+		_applicationClient.ExecuteNonReplayablePostRequest(UserTaskSaveSchemaUrl, Arg.Any<string>())
+			.Returns("""{"success": true}""");
+		SourceCodeSchemaUpdateOptions Request(bool dryRun) =>
+			new() { SchemaName = "UsrCheckTask", Body = UserTaskBody, DryRun = dryRun };
+
+		// Act
+		_command.TryUpdateSchema(Request(dryRun: true), out SourceCodeSchemaUpdateResponse dryRun);
+		_command.TryUpdateSchema(Request(dryRun: false), out SourceCodeSchemaUpdateResponse saved);
+
+		// Assert
+		new[] { dryRun.SchemaKind, saved.SchemaKind }.Should().AllBe(expected,
+			because: $"the caller must see which schema it changes; error: {saved.Error}");
 	}
 
 	[Test]
@@ -442,11 +543,11 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		_applicationClient.ReceivedWithAnyArgs(1).ExecuteNonReplayablePostRequest(default, default);
 	}
 
-	private void ArrangeUserTask() {
+	private void ArrangeUserTask(string schemaJson = UserTaskSchemaJson) {
 		ArrangeLookup("SourceCodeSchemaManager", """{"success": true, "rows": []}""");
 		ArrangeLookup("ProcessUserTaskSchemaManager", SchemaFoundJson);
 		_applicationClient.ExecutePostRequest(UserTaskGetSchemaUrl, Arg.Any<string>())
-			.Returns($$"""{"success": true, "schema": {{UserTaskSchemaJson}}}""");
+			.Returns($$"""{"success": true, "schema": {{schemaJson}}}""");
 	}
 
 	private void ArrangeLookup(string managerName, string response) =>

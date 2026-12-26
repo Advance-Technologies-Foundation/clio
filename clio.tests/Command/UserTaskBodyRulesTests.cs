@@ -109,6 +109,37 @@ public sealed class UserTaskBodyRulesTests {
 		secondProblem.Should().BeNull(because: "a caller that copies the skeleton must not be refused again");
 	}
 
+	[Test]
+	[Description("Accepts the class without InternalExecute, and refuses the class with it, when that method is in the other half of the class.")]
+	public void FindProblem_ShouldRefuseSecondExecute_WhenTheMethodIsElsewhere() {
+		// Arrange
+		string withoutExecute = ValidBody.Replace("override bool InternalExecute", "bool Check");
+
+		// Act
+		string accepted = UserTaskBodyRules.FindProblem(withoutExecute, TaskName, executeElsewhere: true);
+		string refused = UserTaskBodyRules.FindProblem(ValidBody, TaskName, executeElsewhere: true);
+
+		// Assert
+		accepted.Should().BeNull(because: "the platform returns such a task without the method");
+		refused.Should().Contain("declares InternalExecute").And.Contain("'UsrBankCheckPartial'",
+			because: "a second declaration breaks the build, and the caller has to find the schema with the first one");
+	}
+
+	[Test]
+	[Description("Shows a skeleton without InternalExecute that itself passes the rules when that method is in the other half of the class.")]
+	public void FindProblem_ShouldShowSkeletonWithoutExecute_WhenTheMethodIsElsewhere() {
+		// Arrange
+		string problem = UserTaskBodyRules.FindProblem("return true;", TaskName, executeElsewhere: true);
+		string skeleton = problem[problem.IndexOf('\n')..];
+
+		// Act
+		string secondProblem = UserTaskBodyRules.FindProblem(skeleton, TaskName, executeElsewhere: true);
+
+		// Assert
+		problem.Should().NotContain("no override of InternalExecute", because: "the method is not missing, it is in another schema");
+		secondProblem.Should().BeNull(because: "a caller that copies the skeleton must not be refused again");
+	}
+
 	private static string Change(string original, string replacement) {
 		// The source file may be checked out with any line ends.
 		string body = ValidBody.ReplaceLineEndings("\n");

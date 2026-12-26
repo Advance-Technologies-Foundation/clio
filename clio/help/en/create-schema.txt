@@ -16,7 +16,8 @@ DESCRIPTION
     no local workspace files are created.
 
     The schema-name must start with a letter and contain only letters, digits,
-    or underscores. The name must be unique within the environment.
+    or underscores. The name must be unique within the environment,
+    process user tasks included.
 
     The command validator reports missing schema-name/package-name and invalid
     schema-name errors together.

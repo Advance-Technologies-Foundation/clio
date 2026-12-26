@@ -6,7 +6,7 @@
 **Plan**: https://creatio.ghe.com/engineering/bpms-tools-research/pull/25
 
 The ids are those of the plan and are not renumbered. CU-19, CU-20, CU-24, ES-02, ES-04, G-5 and all PU tests belong to
-delivery 2. CU-25 and ES-05 are added here and are not in the plan. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
+delivery 2. CU-25 to CU-28 and ES-05 are added here and are not in the plan. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
 
 ## Risks
 
@@ -16,6 +16,7 @@ delivery 2. CU-25 and ES-05 are added here and are not in the plan. The agent sc
 | A parameter change resets directions or loses unknown fields | CU-04, CU-06 |
 | A compiler error is reported as success | CU-11, CU-22, G-4 |
 | A repeated write after a lost answer | CU-23 |
+| A repair of a task overwrites a source-code schema with the same name | CU-26 |
 | "Not required" is said while a compile is owed, or a second compile is asked for | CU-21 |
 | "No changes" breaks `compile-package` or `push-workspace` | CU-22 |
 | Source-code schemas change behavior in `get-schema` / `update-schema` | CU-17, CU-18, existing tests |
@@ -46,11 +47,14 @@ Test classes marked (new) are proposed names.
 | CU-15 | 3 | `get-schema` returns the body of a user task; both tool texts name user tasks | `GetSourceCodeSchemaCommandTests`, `GetSchemaToolTests` |
 | CU-16 | 3 | `update-schema` changes only `body`; every other field of the loaded JSON goes back equal | `SourceCodeSchemaUpdateCommandTests` |
 | CU-17 | 3 | Same name in both managers: source code wins, with ONE lookup request. A first lookup without an answer is an error, not a fall-through | `GetSourceCodeSchemaCommandTests`, `SourceCodeSchemaUpdateCommandTests` |
-| CU-18 | 3 | The answer of `update-schema` for a user task names the compile call and has the sentence about older cores; for source code it is unchanged | `SourceCodeSchemaUpdateCommandTests` |
+| CU-18 | 3 | The answer of `update-schema` for a user task names the compile call and has the sentence about older cores; for source code it gains only `schemaKind` | `SourceCodeSchemaUpdateCommandTests` |
 | CU-21 | 4 | create, modify and modify as new version: a request that carries an element with `type` = `userTask` gets the changed note ("… if you have, nothing is owed"); any other request keeps the note of today; a warning with the marker still removes it | `CreateBusinessProcessToolTests`, `ModifyBusinessProcessToolTests`, `ModifyProcessAsNewVersionToolTests` |
 | CU-22 | 2 | The platform answers "no changes" (build result 2): always at once. The two task verbs: "nothing was compiled", non-zero exit code. `compile-package`, with and without `--wait` and `--changed-only`, and `compile-creatio package-name`: a warning, exit code 0. `push-workspace` with an unchanged standalone package still succeeds | `PackageBuilderVerdictTests`, the `compile-package` and workspace installer tests |
 | CU-25 | 2 | `changed-only`: sends the incremental build and keeps the wait; every advice to run it again repeats the option; without a package it is refused and nothing is compiled; without the option the package compile is the rebuild of before | `CompilePackageCommand.Tests.cs`, `CompileCreatioToolTests`, `PackageBuilderVerdictTests` |
 | CU-23 | 1, 3 | `update-schema` with a body without the class: refused, no save; dry-run gives the same error. A lost answer to a user task save: "unknown, read the task before you repeat", and no second save; the same for both saves of create | `SourceCodeSchemaUpdateCommandTests`, `UserTaskSchemaWriterTests` (new) |
+| CU-26 | 1, 3 | The final name belongs to a C# source-code schema, or the environment does not tell: create is refused before the first write. `create-schema` refuses the name of a user task in the same way. `get-schema` and `update-schema` name the kind they found in `schemaKind`, dry-run included | `CreateUserTaskCommandTests`, `SourceCodeSchemaCreateCommandTests`, `GetSourceCodeSchemaCommandTests`, `SourceCodeSchemaUpdateCommandTests` |
+| CU-27 | 3 | `update-schema` on a partial task whose stored code has no `InternalExecute`: with a schema `<task>Partial` a body with the method is refused; without that schema the body is saved with a warning; no answer to the lookup is an error. The skeleton leaves the method out | `UserTaskBodyRulesTests`, `SourceCodeSchemaUpdateCommandTests` |
+| CU-28 | 4 | `run-process` without a run id for a task class that is not loaded: status `error` and the hint, not `not-started` | `RunProcessToolTests` |
 
 For CU-22 cover both values of `success` next to build result 2: the plan does not record which one the platform sends.
 `push-workspace` builds standalone packages only for a .NET Framework environment from a non-Windows host, so that test has to
@@ -96,6 +100,8 @@ Rules:
 | 2026-12-26 | G-6 | the same stand, compiled with `changed-only` | passed, 6 min |
 | 2026-12-26 | ten business requests to AI agents without memory of earlier work | the same stand | passed: the test cases TC-01 to TC-10 of the Jira task. The two requests that need no custom task did not get one. Checked by runs, and the processes with a custom task in the Process Designer |
 | 2026-12-26 | direction through the CLI | the same stand, linked workspace: `modify-user-task-parameters --set-direction "P1=In\|P2=Out"` | passed: In and Out are in `metadata.json` and in the database, the code is unchanged |
+| 2026-12-27 | ES-01, ES-03, ES-05 | .NET Framework, core 10.3.1560, FSM off, ordinary package | passed, 3 of 3 on the code merged with `master` and with the review fixes. ES-05 is skipped on a stand with FSM on |
+| 2026-12-27 | CU-26 and CU-27 by hand through the CLI, no write | the same stand | passed: create with the name of a source-code schema is refused and nothing is created, and so is `create-schema` with the name of a user task; `update-schema --dry-run` on the stock partial task `ApprovalUserTask` refuses a body with `InternalExecute` and accepts one without it |
 
 ## Not verified and not covered
 

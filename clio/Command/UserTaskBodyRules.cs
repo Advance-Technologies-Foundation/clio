@@ -28,8 +28,12 @@ internal static class UserTaskBodyRules {
 	/// <summary>Checks a body.</summary>
 	/// <param name="body">The C# body.</param>
 	/// <param name="taskName">The task's final schema name, prefix included.</param>
+	/// <param name="executeElsewhere">
+	/// Whether InternalExecute of this task is in a source-code schema with the other half of the class: the body must then
+	/// not declare it, because a second declaration breaks the build.
+	/// </param>
 	/// <returns>What is wrong together with the expected skeleton, or <see langword="null"/> when the shape is right.</returns>
-	internal static string FindProblem(string body, string taskName) {
+	internal static string FindProblem(string body, string taskName, bool executeElsewhere = false) {
 		// Comments and literals are blanked first, so a commented-out class does not count.
 		string code = CSharpSchemaLinter.CSharpTokens.Of(body).Code;
 		List<string> missing = [];
@@ -39,19 +43,43 @@ internal static class UserTaskBodyRules {
 		if (!Rule($@"\bpartial\s+class\s+{Regex.Escape(taskName)}\b").IsMatch(code)) {
 			missing.Add($"'partial class {taskName}' (the task's final name)");
 		}
-		if (!ExecuteOverride.IsMatch(code)) {
+		bool declaresExecute = ExecuteOverride.IsMatch(code);
+		if (executeElsewhere && declaresExecute) {
+			return $"The body of user task '{taskName}' is not saved: it declares InternalExecute, and this task keeps that method in "
+				+ $"a C# source-code schema with the other half of the class, '{OtherHalfName(taskName)}'. Leave the method out "
+				+ "here and change it in that schema.";
+		}
+		if (!executeElsewhere && !declaresExecute) {
 			missing.Add("override of InternalExecute");
 		}
 		return missing.Count == 0
 			? null
 			: $"The body of user task '{taskName}' is not saved: it has {string.Join(", ", missing.Select(part => $"no {part}"))}. "
-				+ $"A user task body is one half of a class, not a list of statements. Expected shape:\n{Skeleton(taskName)}";
+				+ $"A user task body is one half of a class, not a list of statements. Expected shape:\n{Skeleton(taskName, executeElsewhere)}";
 	}
+
+	/// <summary>The source-code schema that by convention has the other half of a partial task's class.</summary>
+	/// <param name="taskName">The task's schema name.</param>
+	internal static string OtherHalfName(string taskName) => taskName + "Partial";
+
+	/// <summary>Whether a body has its own override of InternalExecute.</summary>
+	/// <param name="body">The C# body.</param>
+	internal static bool DeclaresExecute(string body) =>
+		ExecuteOverride.IsMatch(CSharpSchemaLinter.CSharpTokens.Of(body).Code);
 
 	private static Regex Rule(string pattern) => new(pattern, RegexOptions.CultureInvariant, RegexTimeout);
 
-	private static string Skeleton(string taskName) =>
-		$$"""
+	private static string Skeleton(string taskName, bool executeElsewhere) => executeElsewhere
+		? $$"""
+		namespace {{RequiredNamespace}}
+		{
+			public partial class {{taskName}}
+			{
+				// InternalExecute of this task is in a source-code schema with the other half of this class.
+			}
+		}
+		"""
+		: $$"""
 		namespace {{RequiredNamespace}}
 		{
 			using Terrasoft.Core.Process;

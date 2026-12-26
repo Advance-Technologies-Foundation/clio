@@ -271,6 +271,9 @@ internal sealed class UserTaskDesignerServiceFake {
 	/// <summary>Rows the environment returns for a package lookup.</summary>
 	internal string PackageRows { get; set; } = "[]";
 
+	/// <summary>Rows the environment returns for a lookup of a C# source-code schema.</summary>
+	internal string SourceCodeRows { get; set; } = "[]";
+
 	/// <summary>The body a get returns after the second save, instead of the stored one.</summary>
 	internal string ReadBackBody { get; set; }
 
@@ -287,6 +290,9 @@ internal sealed class UserTaskDesignerServiceFake {
 
 	private string Handle(string url, string body, int timeout, int attempts, bool sentOnce) {
 		string operation = url[(url.LastIndexOf('/') + 1)..];
+		if (operation == "SelectQuery" && body.Contains("\"SourceCodeSchemaManager\"")) {
+			operation = "FindSourceCodeSchema";
+		}
 		bool isSave = operation == "SaveSchema";
 		// A save that the client may repeat is another operation, so an expected sequence does not match it.
 		Requests.Add(new Request(isSave && !(sentOnce && attempts == 1) ? "repeatable SaveSchema" : operation, url, body,
@@ -298,6 +304,8 @@ internal sealed class UserTaskDesignerServiceFake {
 		switch (operation) {
 			case "SelectQuery":
 				return $$"""{"success":true,"rows":{{PackageRows}}}""";
+			case "FindSourceCodeSchema":
+				return $$"""{"success":true,"rows":{{SourceCodeRows}}}""";
 			case "CreateNewSchema":
 				return Success(NewSchema());
 			case "SaveSchema":
