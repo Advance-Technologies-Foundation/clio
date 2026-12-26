@@ -26,6 +26,10 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 
 	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict (marked outcome-unconfirmed: true) can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
 	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check.";
+	/// <summary>
+	/// The note of a succeeded <c>package-name</c> compile: the verdict is about the build, and the site loads it later.
+	/// </summary>
+	internal const string PackageCompiledNote = "The build succeeded, but the site can still run its previous code. A .NET Framework site first rebuilds its client content and then reloads by itself, which can take 15 minutes or more; a .NET site runs the new code only after a restart. A run that shows the old code before that is no reason to change the code or to compile again.";
 	private const string TrackedHistoryUnavailableNote = " The environment's compilation history could not be read (see compilation-history-error).";
 	private const string UnconfirmedHistoryNote = "The compile request ended without a compile verdict. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc. Ask the user before starting another compile or restarting based on these rows.";
 
@@ -105,8 +109,8 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	/// </para>
 	/// <para>
 	/// <b>One row is not a finished compile.</b> A compile writes a row as each project's build ends, up to about
-	/// half a minute apart, and the runtime reload lands about two minutes after the last row of a process compile (see
-	/// <c>CompilationCompletionDecider</c>). "Finished" is "the newest row is more than seven minutes old": the
+	/// half a minute apart, and the runtime reload lands about two minutes after the last row of a compile that rebuilds little client
+	/// content (see <c>CompilationCompletionDecider</c>), and much later after one that rebuilds all of it. "Finished" is "the newest row is more than seven minutes old": the
 	/// five-minute quiet window <c>CompileConfigurationCommand.QuietFallback</c> uses when it sees no reload, plus two
 	/// minutes for a slower reload and for skew between this host's clock, which stamps <c>checked-utc</c>, and the
 	/// environment's, which stamped the rows.
@@ -142,7 +146,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		+ "minutes old that looks like a finished compile. Other compiles and schema publishes write rows too, so match by "
 		+ "time. Any of them with succeeded=false and errors means a build failed. Treat your compile as finished only "
 		+ "when its newest row is more than seven minutes old: until then more rows can follow, and the application "
-		+ "reloads about two minutes after the last one; after a package-name or full compile it first rebuilds its client "
+		+ "reloads about two minutes after the last one; after a package-name or full compile a .NET Framework site first rebuilds its client "
 		+ "content, which writes no row and can take 15 minutes or more. These rows cannot prove which compile wrote them, so ask the "
 		+ "user before a restart that rests on them alone. If no row was written since your call, the compile has "
 		+ "either not finished its first project yet or never started: a request still on its way when this MCP server "
@@ -340,6 +344,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			record.FinishedUtc,
 			record.ExitCode,
 			record.MessageTail,
+			Note: record is { Status: CompileOperationStatus.Succeeded, PackageName: not null } ? PackageCompiledNote : null,
 			ProcessName: record.ProcessName,
 			OutcomeUnconfirmed: record.OutcomeUnconfirmed ? true : null);
 

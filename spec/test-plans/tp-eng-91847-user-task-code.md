@@ -68,7 +68,7 @@ set both conditions.
 ## Stand gate, by hand (story 4)
 
 Fixture `CustomUserTaskGoldenE2ETests`: `LocalOnly` + `[Explicit]` + `McpE2E.Sandbox` + `McpE2E.Manual`, `NonParallelizable`, 25
-minutes per test. It compiles and restarts a stand, so it never runs in CI: it is a gate before the merge, not a regression gate.
+minutes per test on a fast stand and up to 90 where the reload is slow. It compiles and restarts a stand, so it never runs in CI: it is a gate before the merge, not a regression gate.
 
 | ID | What |
 |---|---|
@@ -89,11 +89,13 @@ Rules:
 |---|---|---|---|
 | 2026-12-26 | G-1 with G-4 | .NET Framework 4.8, core 10.3.0.0, FSM on, ordinary package | passed, 11 min |
 | 2026-12-26 | G-6 | the same stand | passed, 5 min |
+| 2026-12-26 | G-2 | .NET Framework, FSM off, ordinary package | passed: an insert signal on Account starts the process, the task runs, and its output decides whether the notes are written; every element in the log is completed |
+| 2026-12-26 | ten business requests to AI agents without memory of earlier work | the same stand | passed: the test cases TC-01 to TC-10 of the Jira task. The two requests that need no custom task did not get one. Checked by runs, and the processes with a custom task in the Process Designer |
 | 2026-12-26 | direction through the CLI | the same stand, linked workspace: `modify-user-task-parameters --set-direction "P1=In\|P2=Out"` | passed: In and Out are in `metadata.json` and in the database, the code is unchanged |
 
 ## Not verified and not covered
 
-- Not run on the final code: a .NET host, FSM off (G-3), the task behind a record signal (G-2), a real file inside a list, a second code
+- Not run on the final code: a .NET host, a real file inside a list, a second code
   change in an assembly package.
 - In G-1 the process was built in the package of the task; a process in another package is not covered.
 - A stored direction has no automated stand test: it was checked by hand, see the table.

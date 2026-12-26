@@ -335,7 +335,7 @@ public class RunProcessCommand(
 		+ "own effects. Requesting result-parameters forces the same process to run synchronously instead, "
 		+ "which is the only way to get a verdict for it.";
 
-	internal static string BuildRefusalMessage(string processCode, string errorCode, string message) {
+	internal static string BuildRefusalMessage(string processCode, string errorCode, string message, bool isNetCore) {
 		// Fenced: the platform's wording reaches an agent through the MCP result, and it can quote stored text.
 		string detail = UntrustedText.Fenced(message) ?? "the platform returned no details";
 		if (string.Equals(errorCode, ManualStartRefusedCode, StringComparison.Ordinal)) {
@@ -345,7 +345,8 @@ public class RunProcessCommand(
 				+ "the trigger instead, or add a manual start event to the process.";
 		}
 		return $"'{processCode}' was not started: {detail}."
-			+ DescribeErrorCode(errorCode);
+			+ DescribeErrorCode(errorCode)
+			+ (IsMissingUserTaskType(errorCode, message) ? BuildMissingUserTaskTypeHint(isNetCore) : string.Empty);
 	}
 
 	// True only for an accepted launch with no failure verdict.
@@ -716,7 +717,8 @@ public class RunProcessCommand(
 		}
 		int waitedSeconds = (int)Math.Round((UtcNow() - started).TotalSeconds);
 		state = AddParkedMessageWaits(options, processId, state, messageWaits);
-		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null);
+		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null,
+			environmentSettings.IsNetCore);
 	}
 
 	// The platform logs no row for a message wait (nor for a message throw or a start event), so the running elements
@@ -1039,7 +1041,7 @@ public class RunProcessCommand(
 	// waitedSeconds is how long the wait really lasted; requestedSeconds is set when the response deadline cut the
 	// requested wait short, so the answer never claims a wait that did not happen.
 	internal static void ApplyRunState(RunProcessResponse response, ProcessRunState state, int waitedSeconds,
-		int? requestedSeconds) {
+		int? requestedSeconds, bool isNetCore) {
 		if (state is null || !state.Found || state.StatusValue is null) {
 			(response.Warnings ??= []).Add($"The run answered `running`, but its SysProcessLog row "
 				+ $"{response.ProcessId} could not be read while waiting, so no later status is known. Read that row "
@@ -1052,8 +1054,8 @@ public class RunProcessCommand(
 		response.Status = ResolveStatusName(state.StatusValue.Value);
 		DropStaleResultValues(response, state.IsTerminal);
 		if (state.StatusValue == ErrorStatus) {
-			// No errorCode, so no missing-compiled-method hint: the host does not change this answer.
-			response.Error = DescribeFailure(null, state.ErrorSummary, response.VersionName, isNetCore: false);
+			// No errorCode, so no missing-compiled-method hint; a user task class that is not loaded shows in the text.
+			response.Error = DescribeFailure(null, state.ErrorSummary, response.VersionName, isNetCore);
 			return;
 		}
 		if (state.StatusValue == CancelledStatus) {
@@ -1440,7 +1442,10 @@ public class RunProcessCommand(
 		}
 		string fenced = UntrustedText.Fenced(logged);
 		if (fenced is not null) {
-			response.Error += $" The process log of this run reports: {fenced}";
+			response.Error += $" The process log of this run reports: {fenced}"
+				+ (IsMissingUserTaskType(null, logged)
+					? $".{BuildMissingUserTaskTypeHint(environmentSettings.IsNetCore)}"
+					: string.Empty);
 		}
 	}
 
@@ -1484,7 +1489,7 @@ public class RunProcessCommand(
 		if (noHandle && !platformResponse.Success) {
 			return new RunProcessResponse {
 				Status = NotStartedStatus,
-				Error = BuildRefusalMessage(processCode, errorCode, errorMessage)
+				Error = BuildRefusalMessage(processCode, errorCode, errorMessage, isNetCore)
 			};
 		}
 
@@ -1528,11 +1533,14 @@ public class RunProcessCommand(
 		string detail = UntrustedText.Fenced(message) ?? "the platform returned no error details";
 		return $"The process run failed: {detail}."
 			+ DescribeErrorCode(errorCode)
-			+ (IsMissingCompiledMethod(errorCode)
-				? BuildMissingCompiledMethodHint(processCode, isNetCore)
-				: IsMissingUserTaskType(errorCode, message)
-					? BuildMissingUserTaskTypeHint(isNetCore)
-					: string.Empty);
+			+ BuildFailureHint(errorCode, message, processCode, isNetCore);
+	}
+
+	private static string BuildFailureHint(string errorCode, string message, string processCode, bool isNetCore) {
+		if (IsMissingCompiledMethod(errorCode)) {
+			return BuildMissingCompiledMethodHint(processCode, isNetCore);
+		}
+		return IsMissingUserTaskType(errorCode, message) ? BuildMissingUserTaskTypeHint(isNetCore) : string.Empty;
 	}
 
 	// The platform fills errorCode with the exception's type name (ResponseUtils.CreateErrorInfo), so an identifier

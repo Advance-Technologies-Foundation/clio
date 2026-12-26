@@ -168,6 +168,21 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 	}
 
 	[Test]
+	[Description("Warns about a second result also when the save fails, because the warning comes before the write.")]
+	public void Execute_Should_Warn_About_A_Second_Result_Before_The_Save() {
+		// Arrange
+		_answers[SaveSchema] = () => throw new InvalidOperationException("save failed");
+
+		// Act
+		int result = _command.Execute(Options(add: "code=Reason;title=Reason;type=Text;resulting=true"));
+
+		// Assert
+		result.Should().Be(1, because: "the save failed");
+		_warnings.Should().Contain(warning => warning.Contains("more than one resulting parameter"),
+			because: "the task can be saved although the answer is lost, so the caller has to hear about it anyway");
+	}
+
+	[Test]
 	[Description("Does not warn when the call replaces the only result of the task: one parameter goes and another one is marked.")]
 	public void Execute_Should_Not_Warn_When_The_Result_Is_Replaced() {
 		// Act

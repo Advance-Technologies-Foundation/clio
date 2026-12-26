@@ -5,6 +5,7 @@ applies-to:
   - clio/Command/UserTaskCompilation.cs
   - clio/Command/RunProcessCommand.cs
   - clio/Command/McpServer/Tools/CompileStatusTool.cs
+  - clio/Command/CompileConfigurationCommand.cs
 ticket: ENG-91847
 date: 2026-12-26
 ---
@@ -23,6 +24,9 @@ rows are in `ConfActivityLog`, and the reload itself writes no row there. The si
 application domain (`ConfigurationBuilderFacade.BuildInternal`, with the feature `DetachRestartFromCompilation`, on by
 default in `Web.config`). `RebuildPackage` generates the content of the whole configuration, `BuildPackage` only what has
 changed. The new assembly is loaded by the reload, not by the build.
+
+`CompileConfigurationCommand.QuietFallback` (5 minutes) rests on a reload two minutes after the last row. On a site like
+this one that window ends before the reload; whether a full compile is affected was not measured.
 
 **What breaks if you ignore it** - clio reports the compile as finished when the history has been quiet for a while, so an
 agent runs the process, gets `TypeLoadException` or `ArgumentException` ("Could not load type"), takes the code for broken

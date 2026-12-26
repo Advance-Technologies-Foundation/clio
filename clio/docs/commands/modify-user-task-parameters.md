@@ -48,7 +48,10 @@ there: clio compile-configuration --all.
 
 A .NET environment runs the new code only after an application restart
 (clio restart-web-app). The command does not restart it. A .NET Framework
-environment reloads itself after the build.
+environment reloads itself after the build. If you compile the package with
+clio compile-package instead, the reload can come 15 minutes or more after the
+build: until then a new task fails with "Could not load type" and a changed one
+runs its previous code.
 
 ## MCP tools
 

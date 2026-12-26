@@ -250,7 +250,8 @@ public sealed class CompileStatusToolTests {
 		// Assert
 		response.Status.Should().Be("succeeded", because: "the verdict that arrived during the read wins over running");
 		response.ExitCode.Should().Be(0, because: "the compiler's own exit code is reported");
-		response.Note.Should().BeNull(because: "a confirmed verdict carries neither the pending nor the unconfirmed note");
+		response.Note.Should().Be(CompileStatusTool.PackageCompiledNote,
+			because: "a confirmed verdict carries neither the pending nor the unconfirmed note, only when the site loads the code");
 		response.OutcomeUnconfirmed.Should().BeNull(because: "the compiler returned its own verdict");
 	}
 
@@ -630,6 +631,27 @@ public sealed class CompileStatusToolTests {
 			because: "an explicit operation-id must be looked up directly, not resolved to the tenant's latest");
 		response.Status.Should().Be("succeeded", because: "the explicitly queried operation had finished with exit code 0");
 		response.ExitCode.Should().Be(0, because: "the finished operation's exit code must be surfaced");
+	}
+
+	[TestCase("MyPackage", null, 0, true)]
+	[TestCase("MyPackage", null, 1, false)]
+	[TestCase(null, "UsrProcess", 0, false)]
+	[TestCase(null, null, 0, false)]
+	[Description("A succeeded package compile says that the site loads the new code later; a failed one, a process compile and a full compile do not.")]
+	public void GetStatus_Should_Say_When_A_Compiled_Package_Starts_To_Run(string packageName, string processName,
+		int exitCode, bool expected) {
+		// Arrange
+		CompileOperationRegistry registry = new();
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", packageName, processName);
+		registry.Finish(operation.OperationId, exitCode, []);
+		CompileStatusTool tool = new(registry, CreateResolver("tenant-a"));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		(response.Note?.Contains("reloads by itself") ?? false).Should().Be(expected,
+			because: "an agent that runs the old code right after a succeeded package compile must know why");
 	}
 
 	[Test]

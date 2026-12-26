@@ -84,8 +84,8 @@ clio compile-package PkgOne,PkgTwo -e production
 Rebuilds two packages sequentially in the production environment
 
 clio compile-package MyPackage -e dev --wait
-Rebuilds MyPackage and returns only after the build has finished, so a probe or
-restart run next sees the new assembly
+Rebuilds MyPackage and returns only after the build has finished, so a restart run
+next loads the new assembly
 ```
 
 ## Output
@@ -125,6 +125,10 @@ whether to compile now or postpone. Declining postpones the compilation (nothing
 compiled, exit code 2) and prints how to run it later. Non-interactive hosts
 (scripts, CI, redirected stdin) and `--silent` proceed without asking.
 - The command performs rebuild, not incremental build
+- A .NET Framework environment rebuilds all of its client content after the build and
+only then reloads, so it can run its previous code for 15 minutes or more after this
+command has finished, also with `--wait`. A .NET environment runs the new code only
+after a restart
 - Package names are split by comma before execution
 - When one package compilation fails, the command exits with code 1
 - A failed build does not load the new code: the environment keeps serving the

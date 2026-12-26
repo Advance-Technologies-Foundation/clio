@@ -809,7 +809,7 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 			because: "an older core does not see the saved task, and clio does not read the core version");
 		owed.Contains("restart").Should().Be(isNetCore,
 			because: ".NET Framework reloads itself after a build, .NET runs the old code until a restart");
-		owed.Contains("reloads by itself: this can take 15 minutes or more").Should().Be(!isNetCore,
+		owed.Contains("a changed task runs its previous code").Should().Be(!isNetCore,
 			because: "the reload comes long after the build, and an agent that does not know it restarts the site");
 	}
 

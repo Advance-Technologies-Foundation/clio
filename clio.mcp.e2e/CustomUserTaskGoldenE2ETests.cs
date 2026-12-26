@@ -239,7 +239,8 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			});
 			using JsonDocument document = JsonDocument.Parse(text);
 			JsonElement run = document.RootElement.Clone();
-			bool completed = run.GetProperty("status").GetString() == "completed";
+			// An answer without a status is an error of the call: the site can be unavailable while it reloads.
+			bool completed = run.TryGetProperty("status", out JsonElement status) && status.GetString() == "completed";
 			if ((completed && answered?.Invoke(Values(run)) != false) || answered is null || DateTime.UtcNow > giveUpAt) {
 				completed.Should().BeTrue(because: "the task is compiled, so the run must finish: {0}", text);
 				return run;
