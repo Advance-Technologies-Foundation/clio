@@ -64,8 +64,8 @@ internal sealed class RelatedPageRoleResolver(
 			custom.Where(page => !string.IsNullOrWhiteSpace(page.Role)).Select(page => RelatedPageAudience.FindRoleId(page)),
 			custom.Where(page => string.IsNullOrWhiteSpace(page.Role)).Select(page => page.RoleName.Trim()));
 		HashSet<string> missing = [];
-		HashSet<string> external = [];
-		bool hasEmployeeRole = false;
+		Dictionary<Guid, string> external = [];
+		Dictionary<Guid, string> employee = [];
 		List<RelatedPageSpec> resolved = [];
 		foreach (RelatedPageSpec page in pages) {
 			if (!RelatedPageAudience.IsCustom(page)) {
@@ -79,13 +79,15 @@ internal sealed class RelatedPageRoleResolver(
 				// Nobody has a deleted role, so it needs no toggle: the caller accepts it only as a row already stored.
 				missing.Add(roleId);
 			} else if (role.ConnectionType == ExternalConnectionType) {
-				external.Add(roleId);
+				external[role.Id] = role.Name;
 			} else {
-				hasEmployeeRole = true;
+				employee[role.Id] = role.Name;
 			}
 		}
-		EnsureSupported(hasEmployeeRole, external.Count > 0);
-		return new RelatedPageRoleResolution(resolved, missing, external);
+		if (employee.Count + external.Count > 0) {
+			EnsureSupported(employee, external);
+		}
+		return new RelatedPageRoleResolution(resolved, missing, external.Keys.Select(id => id.ToString("D")).ToHashSet());
 	}
 
 	/// <inheritdoc />
@@ -108,8 +110,9 @@ internal sealed class RelatedPageRoleResolver(
 		return names;
 	}
 
-	private void EnsureSupported(bool hasEmployeeRole, bool hasExternalRole) {
-		string reason = supportProbe.FindUnsupportedReason(hasEmployeeRole, hasExternalRole);
+	private void EnsureSupported(
+		IReadOnlyDictionary<Guid, string> employeeRoles, IReadOnlyDictionary<Guid, string> externalRoles) {
+		string reason = supportProbe.FindUnsupportedReason(employeeRoles, externalRoles);
 		if (reason is not null) {
 			throw new ArgumentException(RelatedPageAddonMessages.UnsupportedAudience(reason));
 		}

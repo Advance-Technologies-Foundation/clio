@@ -272,6 +272,10 @@ public sealed class RelatedPageAddonRoleTests {
 			.SetName("Toggle_OnOnlyForOneRoleAndUser");
 		yield return new TestCaseData("Sales", """[{"Source":"DbFeatureProvider","State":true,"StateForCurrentUser":true}]""",
 			States((Employees, 0)), "All employees").SetName("Toggle_OffForAudienceWinsOverDefault");
+		yield return new TestCaseData("Sales", """[{"Source":"DbFeatureProvider","State":true,"StateForCurrentUser":true}]""",
+			States((SalesId, 0)), "Sales").SetName("Toggle_OffForRoleWinsOverDefault");
+		yield return new TestCaseData("Partners", null, States((ExternalUsers, 1), (PartnersId, 0)), "Partners")
+			.SetName("Toggle_OffForRoleWinsOverAudience");
 		yield return new TestCaseData("Sales", """[{"Source":"GlobalAppSettings","State":false,"StateForCurrentUser":false}]""",
 			States((Employees, 1)), "All employees").SetName("Toggle_OffInSiteConfiguration");
 	}
@@ -418,6 +422,20 @@ public sealed class RelatedPageAddonRoleTests {
 
 		// Assert
 		result.Warning.Should().Contain("'Partners'", because: "records of the other types have no page for the role");
+	}
+
+	[Test]
+	[Description("Keeps a stored row of a deleted role without asking for support when no other custom role is used.")]
+	public void Create_ShouldNotCheckSupport_WhenOnlyDeletedRoleIsUsed() {
+		// Arrange
+		_rowsBySchema["AdminUnitFeatureState"] = "[]";
+		StubStoredPages($"[{Row("dd000000-0000-0000-0000-000000000001", OtherPage, DeletedId)}]");
+
+		// Act
+		Create(Default(DeletedId), BaseDefault);
+
+		// Assert
+		_queriedSchemas.Should().NotContain("SysSchema", because: "the row affects nobody and must not block the others");
 	}
 
 	[Test]

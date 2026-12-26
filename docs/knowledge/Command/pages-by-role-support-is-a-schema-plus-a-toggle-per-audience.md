@@ -11,7 +11,8 @@ date: 2026-12-26
 
 - `SysSchema` has the source code schema `RelatedPagesUserRoles`, the server class that reads the roles of the user;
 - the feature `RelatedPagesByUserRole` is on for the audience of the role: `AdminUnitFeatureState` of "All employees",
-  or of "All external users" for a role with `ConnectionType` 1. Without such a row the default of the feature decides.
+  or of "All external users" for a role with `ConnectionType` 1. Without such a row the default of the feature decides. A state 0 of the role itself also counts as off: it wins over the
+  default, and with `UseTopDownFeatureStateHierarchy` also over the audience; clio cannot see that setting.
 
 `AppFeature.State` is that default. With the feature on for both audiences it still reads `false`;
 `StateForCurrentUser` is the state of the connected user only. When `AppFeature.Source` is not `DbFeatureProvider`, the

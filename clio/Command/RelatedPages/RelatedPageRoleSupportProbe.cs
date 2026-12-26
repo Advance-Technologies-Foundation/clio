@@ -11,13 +11,13 @@ namespace Clio.Command.RelatedPages;
 internal interface IRelatedPageRoleSupportProbe {
 	/// <summary>
 	/// Reads the environment and explains why pages by role do not work there. A toggle that is on only for one user or
-	/// one role does not count: it has to be on for the whole audience of the role.
+	/// one role does not count: it has to be on for the whole audience of the role, and not turned off for the role itself.
 	/// </summary>
-	/// <param name="forEmployees">The request has a custom role of employees.</param>
-	/// <param name="forExternalUsers">The request has a custom role of external users.</param>
+	/// <param name="employeeRoles">Names of the requested custom roles of employees, by UId.</param>
+	/// <param name="externalRoles">Names of the requested custom roles of external users, by UId.</param>
 	/// <returns>The reason, or <c>null</c> when the environment supports pages by role.</returns>
 	/// <exception cref="InvalidOperationException">The environment could not be read.</exception>
-	string FindUnsupportedReason(bool forEmployees, bool forExternalUsers);
+	string FindUnsupportedReason(IReadOnlyDictionary<Guid, string> employeeRoles, IReadOnlyDictionary<Guid, string> externalRoles);
 }
 
 /// <inheritdoc cref="IRelatedPageRoleSupportProbe" />
@@ -36,16 +36,17 @@ internal sealed class RelatedPageRoleSupportProbe(
 	private const string DatabaseSource = "DbFeatureProvider";
 
 	/// <inheritdoc />
-	public string FindUnsupportedReason(bool forEmployees, bool forExternalUsers) {
+	public string FindUnsupportedReason(
+		IReadOnlyDictionary<Guid, string> employeeRoles, IReadOnlyDictionary<Guid, string> externalRoles) {
 		try {
 			if (!HasRuntime()) {
 				return "this Creatio version does not choose pages by user role";
 			}
-			string[] disabledFor = FindDisabledAudiences(forEmployees, forExternalUsers).ToArray();
+			string[] disabledFor = FindDisabledRoles(employeeRoles, externalRoles).ToArray();
 			return disabledFor.Length == 0
 				? null
-				: $"the feature '{FeatureCode}' is off for {string.Join(" and ", disabledFor.Select(name => $"'{name}'"))}; "
-					+ "it has to be on for all of them, not only for one user or role";
+				: $"the feature '{FeatureCode}' is off for {string.Join(" and ", disabledFor.Select(name => $"'{RelatedPageAddonMessages.Echo(name)}'"))}; "
+					+ "it has to be on for the whole audience, not only for one user or role, and not off for the role itself";
 		} catch (Exception exception) {
 			throw new InvalidOperationException(
 				$"Could not check whether the environment supports pages by user role, so nothing was written: {exception.Message}",
@@ -56,7 +57,8 @@ internal sealed class RelatedPageRoleSupportProbe(
 	private bool HasRuntime() =>
 		Read<SchemaRow>("SysSchema", ["Name"], ("Name", RuntimeSchemaName), ("ManagerName", SourceCodeManager)).Count > 0;
 
-	private IEnumerable<string> FindDisabledAudiences(bool forEmployees, bool forExternalUsers) {
+	private IEnumerable<string> FindDisabledRoles(
+		IReadOnlyDictionary<Guid, string> employeeRoles, IReadOnlyDictionary<Guid, string> externalRoles) {
 		FeatureRow feature = Read<FeatureRow>("AppFeature", ["Source", "State", "StateForCurrentUser"], ("Code", FeatureCode))
 			.FirstOrDefault();
 		// A state from the site configuration has no rows per role: it is the same for everybody, so there the state for
@@ -68,11 +70,17 @@ internal sealed class RelatedPageRoleSupportProbe(
 		bool defaultState = isStoredPerRole
 			? feature?.State == true
 			: feature.State || feature.StateForCurrentUser;
-		if (forEmployees && !IsOn(states, SysAdminUnitIds.AllEmployees, defaultState)) {
+		if (employeeRoles.Count > 0 && !IsOn(states, SysAdminUnitIds.AllEmployees, defaultState)) {
 			yield return SysAdminUnitIds.AllEmployeesName;
 		}
-		if (forExternalUsers && !IsOn(states, SysAdminUnitIds.AllPortalUsers, defaultState)) {
+		if (externalRoles.Count > 0 && !IsOn(states, SysAdminUnitIds.AllPortalUsers, defaultState)) {
 			yield return SysAdminUnitIds.AllPortalUsersName;
+		}
+		// A state of the role itself wins over the default, and in the top-down mode of the platform over the audience too.
+		foreach ((Guid roleId, string name) in employeeRoles.Concat(externalRoles)) {
+			if (!IsOn(states, roleId, true)) {
+				yield return name;
+			}
 		}
 	}
 
