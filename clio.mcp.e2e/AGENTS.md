@@ -59,9 +59,10 @@ runs `.github/scripts/Select-McpE2eTestFilter.ps1`, which maps the changed files
 that reference `X`; a change to any other `clio/**/*.cs` runs the fixtures of every tool that
 transitively consumes it and of every CLI verb it reaches that a fixture covers; shared
 infrastructure (McpServer root files, `Support/**`, `cliogate/**`, package versions) still runs
-everything, because everything can observe it. Master builds keep the full default. The
-`McpE2E.NoEnvironment` tier runs on GitHub-hosted runners (`build.yml`, job `mcp-e2e-noenvironment`)
-and is excluded from pull-request runs on TeamCity.
+everything, because everything can observe it. Master builds run everything except the
+`McpE2E.NoEnvironment` tier. That tier runs on GitHub-hosted runners (`build.yml`, job
+`mcp-e2e-noenvironment`); pull-request runs on TeamCity skip it too, unless the repository variable
+`MCP_E2E_KEEP_NOENVIRONMENT_ON_TEAMCITY` is `true`.
 
 No TeamCity build is queued at all when the diff touches only documentation, only code no fixture
 can observe (pinned in `TestSelection/unreachable-product-files.txt`), or only fixtures that are
@@ -173,7 +174,7 @@ Environment variables should use the standard double-underscore form, for exampl
 - The repository includes [`run-e2e-tests.ps1`](./run-e2e-tests.ps1) for the common manual workflow.
 - From [`clio.mcp.e2e`](.), that script:
   - clears the existing `allure-report` output
-  - clears `bin\Debug\net8.0`
+  - clears `bin\Debug\net10.0`
   - runs `dotnet test .\clio.mcp.e2e.csproj`
   - runs all tests when no filter argument is provided
   - accepts a shorthand fixture name such as `ClearRedis` and resolves it to the matching `Clio.Mcp.E2E.*ToolE2ETests` `FullyQualifiedName` filter

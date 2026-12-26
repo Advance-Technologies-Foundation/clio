@@ -17,7 +17,7 @@ So the two surfaces disagree, and the CLI disagrees with its own help text, whic
 `defaults to 400,500,600`. Verified on this tree:
 
 ```
-dotnet clio/bin/Debug/net8.0/clio.dll build-theme --primary "#004fd6" \
+dotnet clio/bin/Debug/net10.0/clio.dll build-theme --primary "#004fd6" \
   --css-class-name Probe --heading-font "Inter" --output /tmp/probe.css
 # @import url('https://fonts.googleapis.com/css2?family=Inter&display=swap');
 ```

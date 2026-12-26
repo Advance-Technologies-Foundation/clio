@@ -128,13 +128,13 @@ For `.NET Framework` environments this is not needed — only the net472 assembl
 
 ```bash
 # Deploy
-dotnet run --project clio/clio.csproj --framework net8.0 -- push-pkg ./clio/cliogate/cliogate.gz -e <env>
+dotnet run --project clio/clio.csproj -- push-pkg ./clio/cliogate/cliogate.gz -e <env>
 
 # Verify version installed
-dotnet run --project clio/clio.csproj --framework net8.0 -- list-packages -e <env> | grep cliogate
+dotnet run --project clio/clio.csproj -- list-packages -e <env> | grep cliogate
 
 # Quick connectivity check
-dotnet run --project clio/clio.csproj --framework net8.0 -- get-info -e <env>
+dotnet run --project clio/clio.csproj -- get-info -e <env>
 ```
 
 The install command is `push-pkg`, **not** `push-package` (that verb does not exist).
@@ -690,7 +690,7 @@ dotnet publish clio-ring/ClioRing.Desktop/ClioRing.Desktop.csproj -c Release -r 
 ```
 
 For changes to the `clio ring` lifecycle command/bootstrap, also run the targeted Command-module
-tests under every target framework affected by the change. Release workflow or bootstrap changes
+tests. Release workflow or bootstrap changes
 require focused tests for checksum/host/path bounds, downgrade/repair behavior, concurrency, and
 locked-executable uninstall; a successful UI launch alone is not sufficient.
 

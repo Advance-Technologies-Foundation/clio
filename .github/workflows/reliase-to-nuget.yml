@@ -51,7 +51,7 @@ jobs:
         with:
           fetch-depth: 1  # Shallow clones should be disabled for a better relevancy of analysis
 
-      - name: Verify required .NET SDKs
+      - name: Verify required .NET SDK
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -60,13 +60,11 @@ jobs:
             throw "Failed to list installed .NET SDKs (exit code $LASTEXITCODE)."
           }
 
-          foreach ($majorVersion in 8, 10) {
-            if (-not ($installedSdks -match "^$majorVersion\.\d+\.\d+\s")) {
-              throw "Required .NET $majorVersion SDK is not installed on this self-hosted runner. Installed SDKs: $($installedSdks -join '; ')"
-            }
+          if (-not ($installedSdks -match "^10\.\d+\.\d+\s")) {
+            throw "Required .NET 10 SDK is not installed on this self-hosted runner. Installed SDKs: $($installedSdks -join '; ')"
           }
 
-          Write-Host "Required .NET 8 and .NET 10 SDKs are already installed."
+          Write-Host "Required .NET 10 SDK is already installed."
 
       - name: Extract Version from Tag
         id: extract_version
@@ -86,7 +84,7 @@ jobs:
 
       # The release is tag-only and is cut from a master commit that the `Build` workflow (build.yml) has
       # already tested: the same clio.tests suite, sharded across GitHub-hosted runners, plus the
-      # ConflictResolver, analyzer and .NET 8 jobs. Re-running the whole suite here on a single self-hosted
+      # ConflictResolver job and, when analyzer code changed, the analyzer job. Re-running the whole suite here on a single self-hosted
       # runner (with Coverlet instrumentation whose output nothing consumed) cost 6-9 minutes of a 9-17
       # minute release. Instead, confirm that the master push `Build` run for the tagged commit is green, and
       # refuse to publish otherwise. A tag that races the master push is tolerated: the step waits for an

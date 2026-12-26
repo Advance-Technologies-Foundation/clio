@@ -7,9 +7,9 @@ ticket: ENG-96211
 date: 2026-08-31
 ---
 
-**What is true** — measured on .NET 10 / Windows, three runs of each shape. Note the scope: `clio.tests`
-targets net10.0 only, while `clio` ships net8.0 **and** net10.0, so a .NET 10 servicing fix does not release
-clio from the workaround — the lowest shipped target framework has to cope first.
+**What is true** — measured on .NET 10 / Windows, three runs of each shape. clio runs on
+whatever .NET 10 runtime the machine has, so a servicing fix does not release clio from the workaround until
+every supported .NET 10 runtime carries it.
 
 | tree | `Directory.Delete(root, recursive: true)` |
 |---|---|

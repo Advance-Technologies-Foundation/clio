@@ -481,7 +481,7 @@ dotnet test tests/CrtProcessBuilder/CrtProcessBuilder.Tests.csproj -c dev-nf
 #    a technical requirement, and the earlier wording here ("never by editing descriptor.json") was
 #    too strong: a hand edit that moves both fields works, because the platform's comparison is
 #    "differs", not "is later" - measured, see fact 2.
-dotnet <clio>/clio/bin/Debug/net8.0/clio.dll set-pkg-version ./packages/CrtProcessBuilder `
+dotnet <clio>/clio/bin/Debug/net10.0/clio.dll set-pkg-version ./packages/CrtProcessBuilder `
   --package-version X.Y.Z.W
 
 # 2b. SCHEMA descriptors are NOT covered by that command - it stamps the package descriptor only. Check
@@ -530,11 +530,11 @@ Copy-Item packages/CrtProcessBuilder/descriptor.json <tmp>/export/packages/CrtPr
 #    already removed the only .pdb there is, so the flag changes nothing about the output - but the archive
 #    is pinned BYTE-FOR-BYTE by SHA-256, and the two paths have to produce the same bytes for that pin to
 #    mean anything. Any .pdb that ever appears outside Files/Bin would otherwise make them diverge.
-dotnet <clio>/clio/bin/Debug/net8.0/clio.dll compress <tmp>/export/packages/CrtProcessBuilder --skip-pdb `
+dotnet <clio>/clio/bin/Debug/net10.0/clio.dll compress <tmp>/export/packages/CrtProcessBuilder --skip-pdb `
   -d <clio>/clio/CrtProcessBuilder/CrtProcessBuilder.gz
 
 # 5. VERIFY the archive rather than trusting step 3 - its failure is silent.
-dotnet <clio>/clio/bin/Debug/net8.0/clio.dll extract-pkg-zip `
+dotnet <clio>/clio/bin/Debug/net10.0/clio.dll extract-pkg-zip `
   <clio>/clio/CrtProcessBuilder/CrtProcessBuilder.gz -d <tmp>
 ```
 
@@ -626,14 +626,14 @@ artifact has, since a `.gz` change renders in a diff as nothing but a byte count
 #
 #    RESTART any long-running `clio mcp` afterwards. It caches the archive's version for the life of the
 #    process, so it keeps reporting - and comparing against - the version it read at startup.
-dotnet build clio/clio.csproj -f net8.0
+dotnet build clio/clio.csproj
 
 # 7. Tests.
 dotnet test clio.tests/clio.tests.csproj --filter "TestCategory=Unit&(Module=Command|Module=McpServer|Module=Common)"
 
 # 8. Live, on a stand.
-dotnet clio/bin/Debug/net8.0/clio.dll install-process-builder -e <env>
-dotnet clio/bin/Debug/net8.0/clio.dll list-packages -e <env>
+dotnet clio/bin/Debug/net10.0/clio.dll install-process-builder -e <env>
+dotnet clio/bin/Debug/net10.0/clio.dll list-packages -e <env>
 ```
 
 `list-packages` must show the NEW version. If it still shows the old one, `ModifiedOnUtc` did not move —

@@ -8,13 +8,18 @@ Please give **[clio-explorer](https://marketplace.visualstudio.com/items?itemNam
 
 # Installation and features
 
-> **Prerequisite:** clio requires the **.NET SDK** (or, at minimum, both the .NET runtime
+> **Prerequisite:** clio requires the **.NET 10 SDK** (or, at minimum, both the .NET 10 runtime
 > **and** the ASP.NET Core shared runtime — `Microsoft.AspNetCore.App`). The SDK bundles the
 > ASP.NET Core shared framework, so SDK-based installs need nothing extra. Runtime-only
 > installs that ship only the base .NET runtime (`Microsoft.NETCore.App`) without ASP.NET Core
 > — e.g. minimal CI agents — are **not supported**: clio references the ASP.NET Core shared
 > framework (used by `clio mcp-http`) for all commands, so it will fail to start with a
 > "framework not found" error when ASP.NET Core is absent.
+>
+> With only the .NET 8 or .NET 9 SDK, `dotnet tool install clio` and `dotnet tool update clio` fail with
+> `Settings file 'DotnetToolSettings.xml' was not found in the package` and an installed clio keeps its
+> old version. Install the .NET 10 SDK and run the command again. Creatio sites that run on .NET 8 are
+> not affected.
 
 ## Windows
 
@@ -57,7 +62,7 @@ clio unregister
 
 ## MacOS / Linux
 
-1. Download [.net 8](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) for Mac/Linux
+1. Download the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) for Mac/Linux
 
 2. Register clio as the global tool, with the command:
 

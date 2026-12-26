@@ -61,8 +61,23 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 		misspelled.Error.Should().Contain("pageNames", because: "a dropped filter would widen the search");
 	}
 
+	internal static async Task<ProcessPageUsageResult> FindAsync(McpContractFixtureBase.ArrangeContext context,
+		Dictionary<string, object?> arguments) {
+		CallToolResult result = await context.Session.CallToolAsync(FindProcessPageUsagesTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = arguments }, context.CancellationTokenSource.Token);
+		return EntitySchemaStructuredResultParser.Extract<ProcessPageUsageResult>(result);
+	}
+}
+
+/// <summary>Live-site coverage for the find-process-page-usages MCP tool. Nothing is written.</summary>
+[TestFixture]
+[Category("McpE2E.Sandbox")]
+[AllureNUnit]
+[AllureFeature(FindProcessPageUsagesTool.ToolName)]
+[NonParallelizable]
+public sealed class FindProcessPageUsagesSandboxE2ETests : McpContractFixtureBase {
+
 	[Test]
-	[Category("McpE2E.Sandbox")]
 	[Description("On a live site the search follows continue-from to the end without a repeated schema, and an unknown page is refused.")]
 	[AllureTag(FindProcessPageUsagesTool.ToolName)]
 	[AllureName("find-process-page-usages searches a live site to the end")]
@@ -81,10 +96,10 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 
 		// Act
 		do {
-			replies.Add(await FindAsync(arrangeContext, arguments));
+			replies.Add(await FindProcessPageUsagesToolE2ETests.FindAsync(arrangeContext, arguments));
 			arguments["continue-from"] = replies[^1].ContinueFrom;
 		} while (replies[^1].ContinueFrom is not null && replies.Count < 20);
-		ProcessPageUsageResult unknownPage = await FindAsync(arrangeContext, new Dictionary<string, object?> {
+		ProcessPageUsageResult unknownPage = await FindProcessPageUsagesToolE2ETests.FindAsync(arrangeContext, new Dictionary<string, object?> {
 			["environment-name"] = settings.Sandbox.EnvironmentName, ["page-names"] = new[] { $"Usr{Guid.NewGuid():N}" }
 		});
 
@@ -96,12 +111,5 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 		replies.SelectMany(reply => reply.Usages ?? []).Select(usage => usage.UId).Should().OnlyHaveUniqueItems(
 			because: "no version is reported twice");
 		unknownPage.Success.Should().BeFalse(because: "an unknown page must not read as an unused one");
-	}
-
-	private static async Task<ProcessPageUsageResult> FindAsync(McpContractFixtureBase.ArrangeContext context,
-		Dictionary<string, object?> arguments) {
-		CallToolResult result = await context.Session.CallToolAsync(FindProcessPageUsagesTool.ToolName,
-			new Dictionary<string, object?> { ["args"] = arguments }, context.CancellationTokenSource.Token);
-		return EntitySchemaStructuredResultParser.Extract<ProcessPageUsageResult>(result);
 	}
 }

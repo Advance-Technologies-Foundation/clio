@@ -289,7 +289,7 @@ public sealed class TestResultsPayloadDumpSinkTests {
 		Directory.Exists(unrelated).Should().BeTrue(
 			because: "the sweep owns only directories carrying the fallback prefix");
 		Directory.Exists(recentFallback).Should().BeTrue(
-			because: "a sibling fallback inside the retention window may belong to a parallel net8.0/net10.0 process that is still running");
+			because: "a sibling fallback inside the retention window may belong to a parallel test process that is still running");
 		if (!OperatingSystem.IsWindows()) {
 			File.GetUnixFileMode(fallback).Should().Be(
 				UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,

@@ -3,10 +3,10 @@
 GitHub Actions runs the existing predicates across four unit workers and three integration
 workers. Each worker uses the same `dotnet test clio.tests.csproj` path as the unsharded workflow.
 TeamCity does not read this manifest or these scripts, so its unit, integration, and MCP end-to-end
-configuration is unchanged. Separate hosted jobs build the product for NET8 and run
-`Creatio.ConflictResolver.Tests` once, concurrently with all test workers.
+configuration is unchanged. A separate hosted job runs `Creatio.ConflictResolver.Tests`
+once, concurrently with all test workers.
 
-The standalone compatibility jobs are unchanged when sharding is disabled; only the `clio.tests`
+The standalone ConflictResolver job is unchanged when sharding is disabled; only the `clio.tests`
 matrix collapses to a single worker.
 
 The first shards select their listed fixtures. The final shard is a catch-all: it runs the base
@@ -44,8 +44,8 @@ TRX files from a representative GitHub run, then run:
 The script aggregates elapsed time by NUnit fixture and applies deterministic longest-processing-
 time-first balancing. It uses the TRX run's wall time as well as individual result durations, so
 test-run overhead is represented even when NUnit executes fixtures in parallel. `UnitFixedSeconds`
-accounts for work outside `clio.tests`. NET8 compatibility and ConflictResolver tests run in their
-own jobs, so neither belongs in these values.
+accounts for work outside `clio.tests`. ConflictResolver tests run in their own job, so
+they do not belong in these values.
 Replace those values with timings from the same representative run as the TRX files. Review and
 commit the updated `test-shards.json` so the manifest represents one coherent test inventory.
 The unit distribution uses successful hosted TRX artifacts from GitHub run `33689464318`. The

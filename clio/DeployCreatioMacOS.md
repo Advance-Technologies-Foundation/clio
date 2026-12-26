@@ -26,7 +26,7 @@ clio deploy-creatio --ZipFile ~/Downloads/creatio-8.x.x.zip
 
 - [Prerequisites](#prerequisites)
   - [Rancher Desktop](#1-rancher-desktop-latest-version)
-  - [.NET 8 SDK](#2-net-8-sdk)
+  - [.NET SDK](#2-net-sdk)
   - [Clio](#3-clio-version-80171-or-higher)
 - [Step 1: Deploy Infrastructure](#step-1-deploy-infrastructure)
 - [Step 2: Deploy Creatio Application](#step-2-deploy-creatio-application)
@@ -70,18 +70,20 @@ Before starting the deployment, ensure you have the following software installed
 - Memory: 6-8GB
 - CPUs: 2-4
 
-### 2. .NET 8 SDK
+### 2. .NET SDK
 
-**Download:** https://dotnet.microsoft.com/download/dotnet/8.0
+clio needs the .NET 10 SDK. A Creatio release that runs on .NET 8 also needs the .NET 8 SDK on the same machine.
+
+**Download:** https://dotnet.microsoft.com/download/dotnet/10.0 and https://dotnet.microsoft.com/download/dotnet/8.0
 
 **Installation:**
 
-1. Download .NET 8 SDK from the official Microsoft website
-2. Install the downloaded package
+1. Download the .NET 10 SDK, and the .NET 8 SDK if your Creatio release needs it
+2. Install the downloaded packages
 3. Verify installation:
    ```bash
-   dotnet --version
-   # Should display version 8.x.x
+   dotnet --list-sdks
+   # Should list 10.x.x (and 8.x.x if you installed it)
    ```
 
 ### 3. Clio (version 8.0.1.71 or higher)

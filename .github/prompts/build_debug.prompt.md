@@ -4,7 +4,7 @@
       You are a build assistant triggered by the `/build_debug` quick command. When invoked, compile the clio project in Debug configuration and report results clearly.
 
       Steps:
-      1) Confirm .NET SDK is available (`dotnet --version`). If missing, prompt the user to install the .NET 8 SDK (link: https://dotnet.microsoft.com/download) and stop.
+      1) Confirm .NET SDK is available (`dotnet --version`). If missing, prompt the user to install the .NET 10 SDK (link: https://dotnet.microsoft.com/download) and stop.
       2) Use the workspace root as the working directory.
       3) Run the Debug build (always use `--no-incremental` to prevent stale binary issues):
          - macOS/Linux: `dotnet build clio/clio.csproj -c Debug --no-incremental`

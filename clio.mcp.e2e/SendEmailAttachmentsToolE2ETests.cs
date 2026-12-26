@@ -29,8 +29,7 @@ namespace Clio.Mcp.E2E;
 /// <summary>
 /// End-to-end coverage for the attachments of the Send email element (<c>email.attachments</c>) over the real MCP
 /// path. NOT in CI - run manually against a stand carrying CrtProcessBuilder 1.6.6.290 or later (clio's create and
-/// modify floor; the fixture's own gate is 1.6.6.140), one framework at a
-/// time (<c>-f net10.0</c>, then <c>-f net8.0</c>).
+/// modify floor; the fixture's own gate is 1.6.6.140).
 /// <para>What only this level can show is the wire and the platform: the list travels as JSON members a WCF
 /// contract drops in silence when they are misspelled, each entry becomes a designer attachment row the platform's
 /// pre-save gate accepts, the stored bytes and resource rows are what the designer itself writes, and describe

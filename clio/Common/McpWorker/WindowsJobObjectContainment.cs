@@ -839,7 +839,7 @@ internal struct JobObjectExtendedLimitInformation {
 /// <summary>
 /// The Windows entry points job-object containment needs. Written in the classic <c>DllImport</c> style
 /// used elsewhere in clio core, deliberately not the source-generated <c>LibraryImport</c> style, which
-/// this project's <c>net8.0</c> floor and analyzer configuration do not require.
+/// this project's analyzer configuration does not require.
 /// </summary>
 internal static class NativeMethods {
 

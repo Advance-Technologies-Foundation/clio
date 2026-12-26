@@ -10,8 +10,8 @@
 #
 # Team_Atf_ClioUnitTests mirrors every test lane of build.yml in one build on one
 # TeamCity agent: clio.tests (unit and integration categories, ~13.6k tests, ~5 min),
-# then Clio.Analyzers.Tests, Creatio.ConflictResolver.Tests (net8.0),
-# cliogate.tests (net472) and the net8.0 compatibility build of clio, each as a
+# then Clio.Analyzers.Tests, Creatio.ConflictResolver.Tests and
+# cliogate.tests (net472), each as a
 # step that runs even when an earlier step failed. It is advisory: build.yml stays
 # the required check, and this status is the TeamCity-side comparison run that the
 # ENG-92669 fast-follow asked for. TeamCity keeps the per-test failure history

@@ -40,9 +40,9 @@ The fixtures are not stored in Clio. Pull the known-good installed packages from
 1. From the Clio repository root, build Clio and capture its executable path:
 
    ```powershell
-   dotnet build .\clio\clio.csproj -c Debug -f net8.0
+   dotnet build .\clio\clio.csproj -c Debug -f net10.0
    if ($LASTEXITCODE -ne 0) { throw "Clio build failed." }
-   $clioDll = (Resolve-Path .\clio\bin\Debug\net8.0\clio.dll).Path
+   $clioDll = (Resolve-Path .\clio\bin\Debug\net10.0\clio.dll).Path
    $workspace = "F:\Projects\Issue-Workspaces\issue-<id>"
 
    $donorJson = & dotnet $clioDll list-packages -e <fixture-donor-environment> --Json true
@@ -123,7 +123,7 @@ From the Clio repository, invoke the bundled runner:
   -SeedKeyPrefix LOCAL-<unique-run-id>
 ```
 
-The runner performs its fail-closed workspace, registration, URL, HTTPS, and endpoint-lock preflight before it sets the destructive opt-in. It then builds `clio.mcp.e2e` for `net8.0` and runs the entire project with a TRX logger. Pass `-DatabaseProvider <name>` to opt into database-provider tests; otherwise the runner clears ambient provider configuration and those tests may skip.
+The runner performs its fail-closed workspace, registration, URL, HTTPS, and endpoint-lock preflight before it sets the destructive opt-in. It then builds `clio.mcp.e2e` for `net10.0` and runs the entire project with a TRX logger. Pass `-DatabaseProvider <name>` to opt into database-provider tests; otherwise the runner clears ambient provider configuration and those tests may skip.
 
 ## Acceptance and handoff
 

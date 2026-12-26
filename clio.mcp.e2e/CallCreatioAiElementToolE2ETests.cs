@@ -23,8 +23,8 @@ namespace Clio.Mcp.E2E;
 
 /// <summary>
 /// End-to-end coverage for the Call Creatio.ai (Sub-agent) element (<c>type:"callCreatioAi"</c>, the <c>creatioAi</c>
-/// block) over the real MCP path. Run manually against a stand, one framework at a time (<c>-f net10.0</c>, then
-/// <c>-f net8.0</c>); the process-designer lane runs it with the whole <c>McpE2E.ProcessDesigner</c> category.
+/// block) over the real MCP path. Run manually against a stand;
+/// the process-designer lane runs it with the whole <c>McpE2E.ProcessDesigner</c> category.
 /// <para>What only this level can show is the wire and the platform: the block travels as JSON members the server
 /// contract must declare, the Sub-agent resolves against the stand's CrtCopilot catalog, the selection generates the
 /// Sub-agent's parameters on a real saved schema, and describe reads the block, the fixed outputs and the status
