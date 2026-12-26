@@ -1,4 +1,7 @@
+using System.Collections.Generic;
+using System.Linq;
 using Clio.Command.ProcessModel;
+using Clio.Tests.Common;
 using FluentAssertions;
 using NUnit.Framework;
 
@@ -204,6 +207,8 @@ public sealed class ManagerMapResolveDataIdTests {
 	[TestCase("ReadDataUserTask", ManagerMap.EventType.UserTask)]     // *UserTask suffix, mixed case
 	[TestCase("readData", ManagerMap.EventType.UserTask)]            // build token: the data-id ends in UserTask, the token does not
 	[TestCase("changeData", ManagerMap.EventType.UserTask)]          // build token for the Modify data element
+	[TestCase("addData", ManagerMap.EventType.UserTask)]             // build token for the Add data element
+	[TestCase("deleteData", ManagerMap.EventType.UserTask)]          // build token for the Delete data element
 	[TestCase("changeAccessRights", ManagerMap.EventType.UserTask)]  // build token for Change access rights (ENG-92717)
 	[TestCase("changeaccessrights", ManagerMap.EventType.UserTask)]  // lowercase build/describe spelling
 	public void ResolveDataId_ShouldAcceptBuildAndDescribeTokensCaseInsensitively_WhenVocabularyOrCaseDrifts(
@@ -214,6 +219,27 @@ public sealed class ManagerMapResolveDataIdTests {
 		// Assert
 		actual.Should().Be(expected,
 			because: "the validator must accept the build/describe tokens and any casing so the three surfaces share one vocabulary — otherwise a valid graph (or a describe read-back) degrades to all-Unknown");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("EVERY element type token the bundled CrtProcessBuilder declares resolves to a known EventType. One missing arm is a hard UNKNOWN error from validate-process-graph on a graph the server builds, so the tokens are read from the archive and not from a copy here: a rebundle that brings a new token fails until its arm exists.")]
+	public void ResolveDataId_ShouldKnowEveryElementTypeTokenOfTheBundledPackage() {
+		// Arrange
+		IReadOnlyList<string> tokens =
+			BundledProcessBuilderSource.ElementTypeTokens(BundledProcessBuilderSource.ReadAsText());
+
+		// Act
+		string[] unknown = tokens
+			.Where(token => ManagerMap.ResolveDataId(token) == ManagerMap.EventType.Unknown)
+			.ToArray();
+
+		// Assert
+		tokens.Should().Contain(["startevent", "deletedata", "endevent"],
+			because: "an empty or cut list would make the next check pass on nothing");
+		unknown.Should().BeEmpty(
+			because: "each of these is a type create-business-process builds and describe-business-process reports, "
+				+ "so it needs an arm in ManagerMap.ResolveDataId");
 	}
 
 	[Test]

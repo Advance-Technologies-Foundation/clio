@@ -1206,13 +1206,13 @@ public static class ManagerMap{
 			// none ends with the "usertask" suffix the arm below matches on, so a missing entry resolves a VALID
 			// graph to Unknown and validate-process-graph rejects it. The camelCase data-ids
 			// emailTemplateUserTask / approvalUserTask / openEditPageUserTask are already covered by that suffix arm.
-			// "readdata" / "changedata" / "adddata" / "changeaccessrights" are the same case: dedicated build/describe
-			// tokens whose data-ids (readDataUserTask / changeDataUserTask / changeAdminRightsUserTask) already
-			// resolve through that suffix arm, while the token a descriptor actually carries does not end in
+			// "readdata" / "changedata" / "adddata" / "deletedata" / "changeaccessrights" are the same case: dedicated
+			// build/describe tokens whose data-ids (readDataUserTask / changeDataUserTask / addDataUserTask /
+			// deleteDataUserTask / changeAdminRightsUserTask) already resolve through that suffix arm, while the token a descriptor actually carries does not end in
 			// "usertask" and would otherwise fall to Unknown — a hard validator Error on a graph that builds fine.
-			// "preconfiguredpage" is the same case once more, and it was the last build token still missing: the
-			// element's own data-id is PreconfiguredPageUserTask, which the suffix arm below covers, while the
-			// token a DESCRIPTOR carries does not end in "usertask" and fell to Unknown.
+			// "preconfiguredpage" is the same case once more: the element's own data-id is
+			// PreconfiguredPageUserTask, which the suffix arm below covers, while the token
+			// a DESCRIPTOR carries does not end in "usertask" and fell to Unknown.
 			// "fileprocessing" / "processfile" are the Process file element's build token and its alias (ENG-96505):
 			// CrtProcessBuilder 1.6.6.103 builds both and describe emits the token, never the alias. A
 			// descriptor carries a token, not a data-id; the three data-ids (Object/Process/ReportFileProcessingUserTask) end
@@ -1222,7 +1222,7 @@ public static class ManagerMap{
 			// "callcreatioai" is the Call Creatio.ai (Sub-agent) element's build token (ENG-108506); its data-id
 			// ExecuteIntentUserTask ends in the suffix and needs no entry.
 			"usertask" or "performtask" or "sendemail" or "approval" or "openeditpage" or "readdata"
-					or "changedata" or "adddata" or "changeaccessrights" or "preconfiguredpage"
+					or "changedata" or "adddata" or "deletedata" or "changeaccessrights" or "preconfiguredpage"
 					or "fileprocessing" or "processfile" or "sendchatmessage" or "callcreatioai" => EventType.UserTask,
 			// The five intermediate event kinds CrtProcessBuilder builds (ENG-92722): each build token and its canvas
 			// data-id resolve to the EXACT kind, ahead of the two coarse prefix arms below, so a catch timer or a catch
