@@ -156,6 +156,8 @@ public class CompileNotRequiredNoteGateTests {
 
 		// Assert
 		noted.Note.Should().Contain("the process itself needs no compile").And.Contain("`compile-creatio package-name=")
+			.And.Contain("on a core older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only`",
+				because: "an older core does not see a saved task as a change")
 			.And.EndWith("if you have, nothing is owed", because: "without it an agent compiles a second time in the normal order")
 			.And.NotContain(CommandExecutionResult.CompileNotRequiredNote,
 				because: "'not required' would hide the compile that a changed task still needs");

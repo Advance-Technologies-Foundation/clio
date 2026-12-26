@@ -15,6 +15,13 @@ internal static partial class UserTaskCompilation {
 	[GeneratedRegex(@"^[\p{L}\p{N}_][\p{L}\p{N}_.\-]{0,127}\z", RegexOptions.CultureInvariant)]
 	private static partial Regex PackageNamePattern();
 
+	/// <summary>
+	/// The exception that every answer naming the package compile of a user task has to state, because clio does not
+	/// read the core version.
+	/// </summary>
+	internal const string OlderCoreAdvice =
+		"on a core older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only` instead";
+
 	private static readonly TimeSpan BuildTimeout =
 		TimeSpan.FromSeconds(CompilePackageOptions.DefaultWaitTimeoutSeconds);
 
@@ -29,7 +36,7 @@ internal static partial class UserTaskCompilation {
 		string package = PackageNamePattern().IsMatch(packageName ?? string.Empty) ? packageName : "<package of the task>";
 		string text = $"The user task cannot run {McpServer.Tools.CommandExecutionResult.CompileRequiredWarningMarker}: "
 			+ $"call `compile-creatio package-name={package} changed-only=true` (CLI: `clio compile-package {package} "
-			+ "--changed-only --wait`); on a core older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only` instead.";
+			+ "--changed-only --wait`); " + OlderCoreAdvice + ".";
 		return isNetCore
 			? text + " This environment runs on .NET: after the compile the application must also be restarted "
 				+ "(ask the user, then `restart-by-environment-name`); until then it runs the code it loaded at startup."

@@ -41,8 +41,9 @@ The build inside the commands changes in [story 2](story-eng-91847-user-task-cod
   after the schema prefix is applied (CU-02).
 - AC3: without a body the requests are as today and the answer says that the task does nothing yet (CU-03).
 - AC4: a lost answer to either save is "unknown, read the task before you repeat", and no second save is sent (CU-23, create part).
-- AC5: the contract, the short form and the prompt name `body`; its text asks for the user's consent and names the guide; the
-  budgets hold with no ceiling raise (CU-08; the docs part is in story 4).
+- AC5: the contract, the short form and the prompt name `body`; its text asks for the user's consent; the budgets hold with no
+  ceiling raise (CU-08; the docs part is in story 4). The guide name comes with the re-pin of `curated-knowledge-names.json`
+  (ADR, settled point 7).
 
 ## Definition of Done
 

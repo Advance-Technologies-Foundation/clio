@@ -74,7 +74,6 @@ public sealed class CustomUserTaskGoldenE2ETests {
 					"IsValid = remainder == 1;", StringComparison.Ordinal)
 			});
 			created.Should().Contain(ExitCodeZero, because: "the body has the right shape, and only the build checks C#: {0}", created);
-			compiles.TaskExists = true;
 			CompileOutcome broken = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			string repaired = await CallAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = IbanBody(taskName, "The control digits do not match.")
@@ -158,7 +157,6 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				["body"] = TypedBody(taskName)
 			});
 			created.Should().Contain(ExitCodeZero, because: "all types are supported: {0}", created);
-			compiles.TaskExists = true;
 			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
 			compiled.Succeeded.Should().BeTrue(because: "the body is valid C#: {0}", compiled.Text);
 			await CompileE2ESupport.RestartOnNetCoreHostAsync(context);
@@ -416,9 +414,6 @@ public sealed class CustomUserTaskGoldenE2ETests {
 	/// <summary>What the compiles of one test left behind, and so what may be deleted.</summary>
 	private sealed class CompileTracker {
 
-		/// <summary>Whether the task was saved.</summary>
-		public bool TaskExists { get; set; }
-
 		/// <summary>Whether the process that uses the task was created.</summary>
 		public bool ProcessExists { get; set; }
 
@@ -436,10 +431,9 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		}
 
 		/// <summary>Deletes a task that does not compile and the process that uses it; keeps and names everything else.</summary>
+		/// <remarks>It never skips the task: a create call can save the task and still fail, and deleting a task that
+		/// does not exist only writes a line to the error output.</remarks>
 		public async Task CleanUpAsync(ProcessDesignerArrangeContext context, string taskName, string processName) {
-			if (!TaskExists) {
-				return;
-			}
 			if (!OutcomeUnknown && !LastSucceeded) {
 				if (ProcessExists) {
 					await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName);

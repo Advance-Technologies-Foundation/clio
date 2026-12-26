@@ -88,6 +88,7 @@ public sealed class UserTaskSchemaWriterTests {
 	[TestCase("the second save is refused")]
 	[TestCase("the schema cannot be loaded before the second save")]
 	[TestCase("the stored code cannot be read back")]
+	[TestCase("the environment refuses a new sign-in")]
 	[Description("Says that the task exists without its code, and how to add the code, whatever stops the code after the first save.")]
 	public void Create_ShouldSayTaskExistsWithoutCode_WhenBodyIsNotConfirmed(string failure) {
 		// Arrange
@@ -103,6 +104,9 @@ public sealed class UserTaskSchemaWriterTests {
 				break;
 			case "the schema cannot be loaded before the second save":
 				_service.Answer("GetSchema", 1, () => throw new AggregateException(new HttpRequestException("reset")));
+				break;
+			case "the environment refuses a new sign-in":
+				_service.Answer("GetSchema", 1, () => throw new CreatioLoginFailedException("Unauthorized"));
 				break;
 			default:
 				_service.Answer("GetSchema", 2, () => """{"success":false,"errorInfo":{"message":"gone"}}""");

@@ -61,7 +61,8 @@ public record CommandExecutionResult(
 	/// </summary>
 	public const string UserTaskCompileNote = "the process itself needs no compile. A custom user task that it uses must "
 		+ "have been compiled after its last change: if you created or changed one and have not compiled it since, call "
-		+ "`compile-creatio package-name=<its package> changed-only=true`; if you have, nothing is owed";
+		+ "`compile-creatio package-name=<its package> changed-only=true` (" + UserTaskCompilation.OlderCoreAdvice
+		+ "); if you have, nothing is owed";
 
 	/// <summary>
 	/// Substring of the server's own "cannot execute until the configuration is compiled" warning. Matching on

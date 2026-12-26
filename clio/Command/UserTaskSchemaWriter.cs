@@ -96,8 +96,8 @@ public sealed class UserTaskSchemaWriter(IApplicationClient applicationClient, I
 				return;
 			}
 			problem = "the environment accepted the code, but returns another body.";
-		} catch (Exception exception) when (exception is InvalidOperationException
-			|| SchemaDesignerHelper.IsTransportFailure(exception)) {
+		} catch (Exception exception) when (exception is not OutOfMemoryException) {
+			// The first save has created the task, so every failure from here on, a refused sign-in included, has to say so.
 			problem = exception.Message;
 		}
 		throw new UserTaskCodeNotConfirmedException(

@@ -263,13 +263,14 @@ public class RunProcessCommand(
 			|| message.Contains("Could not load type", StringComparison.Ordinal));
 
 	// A package compile ends with the rebuild of the client content, and only then does a .NET Framework site reload
-	// (measured: 12 minutes after the build, under a minute with changed-only). The compile has already answered by then, so an agent restarts the site
-	// for nothing unless the failed run itself says to wait.
+	// (measured: 12 minutes after the build, under a minute with changed-only). The compile has already answered by
+	// then, so an agent restarts the site for nothing unless the failed run itself says to wait.
 	internal static string BuildMissingUserTaskTypeHint(bool isNetCore) {
 		const string cause = " The running code does not have this class: it is most often a custom user task whose "
-			+ "package is not compiled yet, or whose new code is not loaded yet.";
+			+ "package is not compiled yet, or whose new code is not loaded yet. The run stops when it reaches that "
+			+ "element, and the elements before it may already have run: check what they changed before you run again.";
 		const string neverCompiled = " If it was never compiled, ask the user, then run compile-creatio with package-name "
-			+ "set to the package of the task and changed-only=true.";
+			+ "set to the package of the task and changed-only=true; " + UserTaskCompilation.OlderCoreAdvice + ".";
 		return isNetCore
 			? cause + " If the package compiled successfully and no restart followed, do not compile again: ask the user, "
 				+ "then run restart-by-environment-name. If a restart followed too, stop and tell the user."
@@ -336,7 +337,7 @@ public class RunProcessCommand(
 		+ "own effects. Requesting result-parameters forces the same process to run synchronously instead, "
 		+ "which is the only way to get a verdict for it.";
 
-	internal static string BuildRefusalMessage(string processCode, string errorCode, string message, bool isNetCore) {
+	internal static string BuildRefusalMessage(string processCode, string errorCode, string message) {
 		// Fenced: the platform's wording reaches an agent through the MCP result, and it can quote stored text.
 		string detail = UntrustedText.Fenced(message) ?? "the platform returned no details";
 		if (string.Equals(errorCode, ManualStartRefusedCode, StringComparison.Ordinal)) {
@@ -346,8 +347,7 @@ public class RunProcessCommand(
 				+ "the trigger instead, or add a manual start event to the process.";
 		}
 		return $"'{processCode}' was not started: {detail}."
-			+ DescribeErrorCode(errorCode)
-			+ (IsMissingUserTaskType(errorCode, message) ? BuildMissingUserTaskTypeHint(isNetCore) : string.Empty);
+			+ DescribeErrorCode(errorCode);
 	}
 
 	// True only for an accepted launch with no failure verdict.
@@ -1477,10 +1477,11 @@ public class RunProcessCommand(
 			&& platformResponse.ProcessStatus == InactiveStatus;
 
 		// With UseOldStartupExceptionHandling on, the platform rethrows a run's exception and returns no id, which
-		// reads as a refusal - but the missing compiled method is thrown when the flow REACHES the script task, so
-		// the elements before it ran. Reported as a failed run, so a caller does not re-run them as not-started.
+		// reads as a refusal - but the missing compiled method and the missing class of a user task are thrown when the
+		// flow REACHES that element, so the elements before it ran. Reported as a failed run, so a caller does not
+		// re-run them as not-started.
 		if (noHandle && !platformResponse.Success
-				&& IsMissingCompiledMethod(errorCode)) {
+				&& (IsMissingCompiledMethod(errorCode) || IsMissingUserTaskType(errorCode, errorMessage))) {
 			return new RunProcessResponse {
 				Status = StatusNames[ErrorStatus],
 				Error = DescribeFailure(errorCode, errorMessage, processCode, isNetCore)
@@ -1490,7 +1491,7 @@ public class RunProcessCommand(
 		if (noHandle && !platformResponse.Success) {
 			return new RunProcessResponse {
 				Status = NotStartedStatus,
-				Error = BuildRefusalMessage(processCode, errorCode, errorMessage, isNetCore)
+				Error = BuildRefusalMessage(processCode, errorCode, errorMessage)
 			};
 		}
 

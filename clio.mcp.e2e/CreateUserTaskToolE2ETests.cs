@@ -71,7 +71,7 @@ public sealed class CreateUserTaskToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("Verifies the published create-user-task contract carries the C# code argument with the duty to ask the user and the name of the guide, and does not require a workspace.")]
+	[Description("Verifies the published create-user-task contract carries the C# code argument with the duty to ask the user, and does not require a workspace.")]
 	[AllureTag(ToolName)]
 	[AllureName("create-user-task publishes the code body argument and an optional workspace")]
 	public async Task CreateUserTask_Should_Publish_Body_And_Optional_Workspace() {
