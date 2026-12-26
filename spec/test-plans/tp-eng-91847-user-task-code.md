@@ -63,7 +63,7 @@ set both conditions.
 | EN-02 | 4 | no stand | an unknown argument is refused by the tool before the environment is looked up. A bad body needs the name prefix of the environment: ES-05, and CU-02 and CU-23 without a stand |
 | ES-01 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | a stock generic task with input and output: saved, described, run |
 | ES-03 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | an unknown task name is refused |
-| ES-05 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | a custom task keeps its code when its parameters change, gives the new code back after `update-schema`, and code of the wrong shape is refused by create and update |
+| ES-05 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | a custom task keeps its code when its parameters change, gives the new code back after `update-schema`, and code of the wrong shape is refused by create and update. Ignored with FSM on, where the deleted task can leave a `.cs` file that breaks the next build |
 
 ## Stand gate, by hand (story 4)
 

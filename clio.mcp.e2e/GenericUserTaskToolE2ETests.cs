@@ -111,6 +111,7 @@ public sealed class GenericUserTaskToolE2ETests {
 		// Arrange
 		await using ProcessDesignerArrangeContext context =
 			await ProcessDesignerE2EArrange.StartAsync("custom user task code", MinimumPackageVersion);
+		await IgnoreInFileSystemModeAsync(context);
 		string taskName = $"UsrClioTaskCodeE2e{Guid.NewGuid().ToString("N")[..12]}";
 		try {
 			// Act
@@ -152,6 +153,17 @@ public sealed class GenericUserTaskToolE2ETests {
 			// Also after a failed create: the task can be saved although the answer is a failure.
 			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
 		}
+	}
+
+	// In file system mode a deleted task leaves its .cs file in the package folder when clio does not see that folder,
+	// and that file breaks the next build of the whole configuration.
+	private static async Task IgnoreInFileSystemModeAsync(ProcessDesignerArrangeContext context) {
+		string mode = Text(await ProcessDesignerE2EArrange.CallToolAsync(context, FsmModeTool.GetFsmModeToolName,
+			new Dictionary<string, object?> { ["environmentName"] = context.EnvironmentName }));
+		if (mode.Contains("\"mode\":\"on\"", StringComparison.Ordinal)) {
+			Assert.Ignore("The stand is in file system mode, where the deleted task could leave a file that breaks its builds.");
+		}
+		mode.Should().Contain("\"mode\":\"off\"", because: "the test writes only when the mode is known: {0}", mode);
 	}
 
 	private static Task<string> CreateTaskAsync(ProcessDesignerArrangeContext context, string taskName, string body) =>
