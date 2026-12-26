@@ -198,15 +198,16 @@ public sealed class ProcessEnabledService(
 		} else if (actual != requested) {
 			parts.Add($"The environment reports it as {Word(actual.Value)}."
 				+ (answered ? "" : " " + WhereToCheck + " before you try again."));
-		} else {
+		} else if (requested) {
 			// The platform stores the state first and updates the timer jobs after it.
-			parts.Add($"The environment reports it as {Word(actual.Value)}, but its start timers may not have been "
+			parts.Add("The environment reports it as enabled, but its start timers may not have been "
 				+ "updated. Another call with the same value changes nothing. "
 				+ WhereToCheck + ". To repeat the operation, set the opposite value and then this one, each only "
-				+ "after the user's yes: "
-				+ (requested
-					? "manual starts, signals and timers do not start it in between."
-					: "while it is enabled in between, signals and timers can start it."));
+				+ "after the user's yes: manual starts, signals and timers do not start it in between.");
+		} else {
+			// The platform checks the state when a timer fires, so a timer job that was left behind starts nothing.
+			parts.Add("The environment reports it as disabled. A timer that is still in the schedule does not start it, "
+				+ "so do not repeat the operation.");
 		}
 		return string.Join(" ", parts);
 	}

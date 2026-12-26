@@ -178,10 +178,10 @@ public sealed class ProcessEnabledServiceTests {
 			.WithMessage("*reports it as enabled*start timers may not have been updated*");
 	}
 
-	[TestCase(true, "manual starts, signals and timers do not start it in between")]
-	[TestCase(false, "signals and timers can start it")]
-	[Description("The advice to repeat the operation asks for the user's yes and says what the state in between does.")]
-	public void SetEnabled_ShouldAskFirstForARepeat_WhenOnlyTheTimersAreInDoubt(bool requested, string inBetween) {
+	[TestCase(true, "*only after the user's yes*manual starts, signals and timers do not start it in between*")]
+	[TestCase(false, "*reports it as disabled*do not repeat the operation*")]
+	[Description("Only an enable is worth a repeat, after the user's yes; a timer left behind by a disable starts nothing.")]
+	public void SetEnabled_ShouldAdviseARepeatOnlyForAnEnable_WhenOnlyTheTimersAreInDoubt(bool requested, string advice) {
 		// Arrange
 		_row["Enabled"] = !requested;
 		Answer("{}", stateAfter: requested);
@@ -191,8 +191,7 @@ public sealed class ProcessEnabledServiceTests {
 
 		// Assert
 		act.Should().Throw<ProcessEnabledException>(because: "the timers are not confirmed")
-			.WithMessage($"*only after the user's yes*{inBetween}*",
-				because: "a repeat passes through the state the user did not ask for");
+			.WithMessage(advice, because: "a repeated disable would enable the process for a moment with no benefit");
 	}
 
 	[Test]
@@ -265,7 +264,7 @@ public sealed class ProcessEnabledServiceTests {
 	}
 
 	[TestCase("old", "reports it as enabled")]
-	[TestCase("requested", "start timers may not have been updated")]
+	[TestCase("requested", "do not repeat the operation")]
 	[TestCase("gone", "so it is unknown")]
 	[Description("A write that hangs ends the wait: the state is read back and, whatever it shows, the caller hears that the request may still complete.")]
 	public void SetEnabled_ShouldStopWaiting_WhenTheWriteHangs(string readBack, string expected) {
@@ -279,14 +278,14 @@ public sealed class ProcessEnabledServiceTests {
 			release.Wait(TimeSpan.FromSeconds(30));
 			return Success;
 		});
-		ProcessEnabledService sut = new(_provider, _client, _urls) { WriteBudget = TimeSpan.FromSeconds(1) };
+		ProcessEnabledService sut = new(_provider, _client, _urls) { WriteBudget = TimeSpan.FromSeconds(5) };
 
 		// Act
 		Action act = () => sut.SetEnabled(new ProcessIdentity(Code, null, null), false);
 
 		// Assert
 		act.Should().Throw<ProcessEnabledException>(because: "a sign-in before the request has no timeout of its own")
-			.WithMessage($"*no answer within 1 seconds*may still complete*{expected}*");
+			.WithMessage($"*no answer within 5 seconds*may still complete*{expected}*");
 		release.Set();
 	}
 

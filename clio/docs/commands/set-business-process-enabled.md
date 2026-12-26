@@ -77,9 +77,9 @@ message names it or says that it is unknown. After a lost answer the request may
 state again before a retry. A read of the state takes at most 10 seconds and the request
 at most 30, so the command answers within 50 seconds.
 
-When the message says that the start timers may not have been updated, the same call again changes nothing: set
-the opposite value and then the needed one. To repeat a disable this way, the process is enabled for a moment,
-and signals and timers can start it.
+When the message after an enable says that the start timers may not have been updated, the same call again changes
+nothing: disable the process and then enable it. A disable that already shows as disabled needs no repeat, because
+a timer that is still in the schedule does not start a disabled process.
 
 ## MCP
 
