@@ -227,7 +227,7 @@ internal static class RelatedPageArgReader {
 	];
 
 	internal static bool TryRead(RelatedPageArg page, out RelatedPageSpec spec, out string? error) {
-		spec = null!;
+		spec = null;
 		Dictionary<string, JsonElement> extra = page.ExtensionData ?? [];
 		string? unknownKey = extra.Keys.FirstOrDefault(key => ReturnedKeys.All(returned => returned.Key != key));
 		if (unknownKey is not null) {
@@ -246,7 +246,7 @@ internal static class RelatedPageArgReader {
 			// A null means "not set", as for the documented keys.
 			returnedEntry = JsonSerializer.SerializeToElement(
 					extra.Where(pair => pair.Value.ValueKind != JsonValueKind.Null).ToDictionary())
-				.Deserialize<RelatedPageEntryDto>(EntryOptions)!;
+				.Deserialize<RelatedPageEntryDto>(EntryOptions);
 		} catch (JsonException exception) {
 			error = $"An entry of pages has a value of a wrong type at '{McpToolArgumentSupport.DescribeCallerKey(exception.Path ?? "$")}'.";
 			return false;
