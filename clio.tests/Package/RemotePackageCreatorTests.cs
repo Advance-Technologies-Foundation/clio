@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Common;
+using Clio.Common.Responses;
 using Clio.Package;
 using Clio.Package.Responses;
 using FluentAssertions;
@@ -77,7 +82,7 @@ public class RemotePackageCreatorTests
 		new(new PackageDescriptor { Name = name, UId = Guid.NewGuid(), PackageVersion = "1.0.0" }, string.Empty, []);
 
 	private void ArrangeReadBack(string name, int installType, params string[] dependencies) {
-		_applicationClient.ExecutePostRequest<PackagePropertiesResponse>(PropertiesUrl, Arg.Any<string>())
+		ReadBackCall()
 			.Returns(new PackagePropertiesResponse {
 				Success = true,
 				Package = new WorkspacePackageDto {
@@ -91,6 +96,69 @@ public class RemotePackageCreatorTests
 					}
 				}
 			});
+	}
+
+	private PackagePropertiesResponse ReadBackCall() =>
+		_applicationClient.ExecutePostRequest<PackagePropertiesResponse>(PropertiesUrl, Arg.Any<string>(),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+
+	private void ArrangeCreateFailure(Exception exception) =>
+		_applicationClient.ExecuteNonReplayablePostRequest(CreateUrl, Arg.Any<string>()).Throws(exception);
+
+	private void ArrangeCreateAnswer(string answer) =>
+		_applicationClient.ExecuteNonReplayablePostRequest(CreateUrl, Arg.Any<string>()).Returns(answer);
+
+	private void ArrangeReadBackError(string errorCode, string message = "Error in the application.") =>
+		ReadBackCall().Returns(new PackagePropertiesResponse {
+			Success = false, ErrorInfo = new Clio.Common.Responses.ErrorInfo { ErrorCode = errorCode, Message = message }
+		});
+
+	private void ArrangePackageIsAbsent() => ArrangeReadBackError("ItemNotFoundException");
+
+	private static IEnumerable<TestCaseData> FailuresAfterSending() {
+		yield return new TestCaseData(new TaskCanceledException("timed out")).SetArgDisplayNames("TaskCanceled");
+		yield return new TestCaseData(new OperationCanceledException("timed out")).SetArgDisplayNames("OperationCanceled");
+		yield return new TestCaseData(new TimeoutException("timed out")).SetArgDisplayNames("Timeout");
+		yield return new TestCaseData(new WebException("timed out", WebExceptionStatus.Timeout))
+			.SetArgDisplayNames("WebExceptionTimeout");
+		yield return new TestCaseData(new AggregateException(new TaskCanceledException("timed out")))
+			.SetArgDisplayNames("AggregatedTaskCanceled");
+		yield return new TestCaseData(new HttpRequestException("timed out",
+				new SocketException((int)SocketError.TimedOut)))
+			.SetArgDisplayNames("SocketTimedOut");
+		yield return new TestCaseData(new HttpRequestException("connection reset",
+				new SocketException((int)SocketError.ConnectionReset)))
+			.SetArgDisplayNames("ConnectionReset");
+		yield return new TestCaseData(new HttpRequestException("no data",
+				new SocketException((int)SocketError.NoData)))
+			.SetArgDisplayNames("NoData");
+		yield return new TestCaseData(new WebException("connection reset", new HttpRequestException("connection reset"),
+				WebExceptionStatus.ConnectFailure, null))
+			.SetArgDisplayNames("WebExceptionWrappingAReset");
+		yield return new TestCaseData(new AggregateException(
+				new SocketException((int)SocketError.ConnectionRefused),
+				new SocketException((int)SocketError.ConnectionReset)))
+			.SetArgDisplayNames("AggregatedRefusedAndReset");
+	}
+
+	private static IEnumerable<TestCaseData> NeverSentFailures() {
+		yield return new TestCaseData(new AggregateException(new HttpRequestException("refused",
+				new SocketException((int)SocketError.ConnectionRefused))))
+			.SetArgDisplayNames("AggregatedConnectionRefused");
+		yield return new TestCaseData(new HttpRequestException("unknown host",
+				new SocketException((int)SocketError.HostNotFound)))
+			.SetArgDisplayNames("HostNotFound");
+		yield return new TestCaseData(new HttpRequestException("name resolution failed for now",
+				new SocketException((int)SocketError.TryAgain)))
+			.SetArgDisplayNames("TryAgain");
+		yield return new TestCaseData(new HttpRequestException(HttpRequestError.NameResolutionError, "unknown host"))
+			.SetArgDisplayNames("NameResolutionError");
+		yield return new TestCaseData(new WebException("refused",
+				new HttpRequestException("refused", new SocketException((int)SocketError.ConnectionRefused)),
+				WebExceptionStatus.ConnectFailure, null))
+			.SetArgDisplayNames("WebExceptionConnectionRefused");
+		yield return new TestCaseData(new WebException("unknown host", WebExceptionStatus.NameResolutionFailure))
+			.SetArgDisplayNames("WebExceptionNameResolution");
 	}
 
 	private static RemotePackageCreateRequest Request(string name, string[] dependencies = null,
@@ -271,7 +339,7 @@ public class RemotePackageCreatorTests
 
 		// Assert
 		_applicationClient.Received(1).ExecuteNonReplayablePostRequest(CreateUrl, Arg.Any<string>());
-		_applicationClient.DidNotReceive().ExecutePostRequest<Clio.Common.Responses.BaseResponse>(CreateUrl, Arg.Any<string>());
+		_applicationClient.DidNotReceive().ExecutePostRequest<BaseResponse>(CreateUrl, Arg.Any<string>());
 	}
 
 	[Test]
@@ -279,7 +347,7 @@ public class RemotePackageCreatorTests
 	public void Create_ShouldReportCreated_WhenTransportFailsButPackageExists() {
 		// Arrange
 		_applicationClient.ExecuteNonReplayablePostRequest(CreateUrl, Arg.Any<string>())
-			.Throws(new System.Net.Http.HttpRequestException("connection reset"));
+			.Throws(new HttpRequestException("connection reset"));
 		ArrangeReadBack("UsrCalls", 0);
 
 		// Act
@@ -291,28 +359,10 @@ public class RemotePackageCreatorTests
 	}
 
 	[Test]
-	[Description("Refuses when the create request fails in transport and the readback finds no package.")]
-	public void Create_ShouldThrow_WhenTransportFailsAndPackageIsAbsent() {
-		// Arrange
-		_applicationClient.ExecuteNonReplayablePostRequest(CreateUrl, Arg.Any<string>())
-			.Throws(new System.Net.Http.HttpRequestException("connection reset"));
-		_applicationClient.ExecutePostRequest<PackagePropertiesResponse>(PropertiesUrl, Arg.Any<string>())
-			.Returns(new PackagePropertiesResponse { Success = false });
-
-		// Act
-		Action act = () => _creator.Create(Request("Calls"));
-
-		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "no package exists after the failed request")
-			.WithMessage("*connection reset*");
-	}
-
-	[Test]
 	[Description("Reports a created package with an incomplete reason when the readback after creation fails, instead of reporting nothing created.")]
 	public void Create_ShouldReportIncomplete_WhenReadbackFailsAfterCreation() {
 		// Arrange
-		_applicationClient.ExecutePostRequest<PackagePropertiesResponse>(PropertiesUrl, Arg.Any<string>())
-			.Returns(new PackagePropertiesResponse { Success = false });
+		ReadBackCall().Returns(new PackagePropertiesResponse { Success = false });
 
 		// Act
 		RemotePackageCreateResult result = _creator.Create(Request("Calls"));
@@ -322,6 +372,8 @@ public class RemotePackageCreatorTests
 		result.IncompleteReason.Should().Contain("reading it back failed",
 			because: "the caller must know the package exists although its state could not be read");
 		result.InstallType.Should().BeNull(because: "nothing was read back");
+		result.Dependencies.Should().BeNull(because: "an empty list would claim that the package has no dependencies");
+		result.Description.Should().BeNull(because: "the requested description is not the stored one");
 	}
 
 	[Test]
@@ -343,9 +395,9 @@ public class RemotePackageCreatorTests
 	public void Create_ShouldThrowOutcomeUnknown_WhenCreateAndCheckBothFailInTransport() {
 		// Arrange
 		_applicationClient.ExecuteNonReplayablePostRequest(CreateUrl, Arg.Any<string>())
-			.Throws(new System.Net.Http.HttpRequestException("connection reset"));
-		_applicationClient.ExecutePostRequest<PackagePropertiesResponse>(PropertiesUrl, Arg.Any<string>())
-			.Throws(new System.Net.Http.HttpRequestException("connection reset"));
+			.Throws(new HttpRequestException("connection reset"));
+		ReadBackCall()
+			.Throws(new HttpRequestException("connection reset"));
 
 		// Act
 		Action act = () => _creator.Create(Request("Calls"));
@@ -354,6 +406,164 @@ public class RemotePackageCreatorTests
 		act.Should().Throw<PackageCreationOutcomeUnknownException>(
 				because: "the server may have stored the package, so reporting that nothing was created would be false")
 			.WithMessage("*list-packages*");
+	}
+
+	[TestCaseSource(nameof(FailuresAfterSending))]
+	[Description("Reports an unknown outcome when the create request times out or loses its connection and the package is not found, because the environment may still be saving it.")]
+	public void Create_ShouldThrowOutcomeUnknown_WhenRequestMayHaveBeenSentAndPackageIsNotFoundYet(Exception failure) {
+		// Arrange
+		ArrangeCreateFailure(failure);
+		ArrangePackageIsAbsent();
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().Throw<PackageCreationOutcomeUnknownException>(
+				because: "a failure on the client side does not stop the server, so an immediate not-found proves nothing")
+			.WithMessage("*may still be creating it*list-packages*");
+	}
+
+	[Test]
+	[Description("Treats the package as created when the create request times out but the readback finds the UId clio sent.")]
+	public void Create_ShouldReportCreated_WhenCreateTimesOutButPackageExists() {
+		// Arrange
+		ArrangeCreateFailure(new WebException("timed out", WebExceptionStatus.Timeout));
+		ArrangeReadBack("UsrCalls", 0);
+
+		// Act
+		RemotePackageCreateResult result = _creator.Create(Request("Calls"));
+
+		// Assert
+		result.PackageName.Should().Be("UsrCalls", because: "the server finished the request after the client gave up");
+		result.IncompleteReason.Should().BeNull(because: "the readback confirmed the package");
+	}
+
+	[TestCaseSource(nameof(NeverSentFailures))]
+	[Description("Refuses without a readback when the failure proves that the create request never reached the environment.")]
+	public void Create_ShouldRefuseWithoutReadBack_WhenRequestWasNeverSent(Exception failure) {
+		// Arrange
+		ArrangeCreateFailure(failure);
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().ThrowExactly<InvalidOperationException>(because: "a request that was never sent created nothing")
+			.WithMessage("*never reached*Nothing was created*");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest<PackagePropertiesResponse>(default, default);
+	}
+
+	[Test]
+	[Description("Reports an unknown outcome when the check after a failed create cannot authenticate.")]
+	public void Create_ShouldThrowOutcomeUnknown_WhenReadBackCannotAuthenticate() {
+		// Arrange
+		ArrangeCreateFailure(new HttpRequestException("connection reset"));
+		ReadBackCall().Throws(new InvalidOperationException(
+			"Creatio session expired and the automatic re-authentication did not restore it."));
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().Throw<PackageCreationOutcomeUnknownException>(
+			because: "a check that could not sign in says nothing about the package");
+	}
+
+	[TestCase("SecurityException")]
+	[TestCase("SqlException")]
+	[TestCase(null)]
+	[Description("Reports an unknown outcome when the check after a failed create is answered with an error other than not-found.")]
+	public void Create_ShouldThrowOutcomeUnknown_WhenReadBackAnswersWithAServerError(string errorCode) {
+		// Arrange
+		ArrangeCreateFailure(new HttpRequestException("connection reset"));
+		ArrangeReadBackError(errorCode);
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().Throw<PackageCreationOutcomeUnknownException>(
+			because: "only ItemNotFoundException states that the package does not exist");
+	}
+
+	[Test]
+	[Description("Checks the package instead of refusing when the create request fails with a WebException, which derives from InvalidOperationException.")]
+	public void Create_ShouldReadBack_WhenCreateFailsWithAWebException() {
+		// Arrange
+		ArrangeCreateFailure(new WebException("connection closed", WebExceptionStatus.ConnectionClosed));
+		ArrangeReadBack("UsrCalls", 0);
+
+		// Act
+		RemotePackageCreateResult result = _creator.Create(Request("Calls"));
+
+		// Assert
+		result.PackageName.Should().Be("UsrCalls", because: "a transport failure is not a refusal, whatever its base type");
+	}
+
+	[TestCase("")]
+	[TestCase("{}")]
+	[TestCase("<html><title>504 Gateway Time-out</title></html>")]
+	[Description("Reports an unknown outcome when the create answer states no result and the package is not found.")]
+	public void Create_ShouldThrowOutcomeUnknown_WhenCreateAnswerStatesNoResult(string answer) {
+		// Arrange
+		ArrangeCreateAnswer(answer);
+		ArrangePackageIsAbsent();
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().Throw<PackageCreationOutcomeUnknownException>(
+			because: "a gateway can give up while the environment is still saving the package");
+	}
+
+	[Test]
+	[Description("Refuses when the create request is answered as unauthenticated and the environment answers that the package does not exist.")]
+	public void Create_ShouldRefuse_WhenSessionExpiredAndPackageIsAbsent() {
+		// Arrange
+		ArrangeCreateAnswer("{\"Message\":\"Authentication failed.\",\"StackTrace\":null}");
+		ArrangePackageIsAbsent();
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().ThrowExactly<InvalidOperationException>(
+				because: "the environment finished the request at sign-in and then stated that the package does not exist")
+			.WithMessage("*session*Nothing was created*");
+	}
+
+	[Test]
+	[Description("Bounds the check after a failed create, so an environment that stopped answering cannot hang the call.")]
+	public void Create_ShouldBoundTheReadBack_WhenCreateFailed() {
+		// Arrange
+		ArrangeCreateFailure(new HttpRequestException("connection reset"));
+		ArrangePackageIsAbsent();
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls"));
+
+		// Assert
+		act.Should().Throw<PackageCreationOutcomeUnknownException>(because: "the environment may still be creating the package");
+		_applicationClient.Received(1).ExecutePostRequest<PackagePropertiesResponse>(PropertiesUrl, Arg.Any<string>(),
+			Arg.Is<int>(timeout => timeout > 0), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("Refuses an unknown application-code before the create request is sent.")]
+	public void Create_ShouldRefuseAndCreateNothing_WhenApplicationIsUnknown() {
+		// Arrange
+		_applicationInfoService.FindApplicationId(_environmentSettings, "NoSuchApp")
+			.Throws(new InvalidOperationException("Application 'NoSuchApp' not found."));
+
+		// Act
+		Action act = () => _creator.Create(Request("Calls", applicationCode: "NoSuchApp"));
+
+		// Assert
+		act.Should().ThrowExactly<InvalidOperationException>(because: "a package cannot be created in an unknown application")
+			.WithMessage("*NoSuchApp*not found*");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecuteNonReplayablePostRequest(default, default);
 	}
 
 }
