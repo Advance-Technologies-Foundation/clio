@@ -140,6 +140,7 @@ internal readonly record struct SchemaResolveResult(string UId, SchemaResolveSta
 internal static class SchemaDesignerHelper {
 
 	private const string SelectQueryRoute = "/DataService/json/SyncReply/SelectQuery";
+	private const string RowCountKey = "rowCount";
 	private const string ValueKey = "value";
 	private const string ExpressionTypeKey = "expressionType";
 
@@ -290,10 +291,10 @@ internal static class SchemaDesignerHelper {
 		if (kind == SchemaDesignerKind.SqlScript) {
 			query["rootSchemaName"] = "VwSysSqlScriptInPackage";
 			((JObject)query[FiltersKey]["items"]).Remove("byManager");
-			query["rowCount"] = 2;
+			query[RowCountKey] = 2;
 		}
 		if (kind == SchemaDesignerKind.UserTask)
-			query["rowCount"] = 2;
+			query[RowCountKey] = 2;
 		string url = kind == SchemaDesignerKind.SqlScript
 			? urlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select) : urlBuilder.Build(SelectQueryRoute);
 		string responseJson = client.ExecutePostRequest(url, query.ToString(Formatting.None), requestTimeout);
@@ -676,7 +677,7 @@ internal static class SchemaDesignerHelper {
 				}
 			},
 			[FiltersKey] = BuildNameAndManagerFilters(schemaName, managerName),
-			["rowCount"] = 1
+			[RowCountKey] = 1
 		};
 	}
 
@@ -709,7 +710,7 @@ internal static class SchemaDesignerHelper {
 			},
 			[FiltersKey] = BuildNameAndManagerFilters(schemaName, managerName),
 			// -1 = no limit: return every layer so a multi-package replacing chain enumerates in full.
-			["rowCount"] = -1
+			[RowCountKey] = -1
 		};
 	}
 

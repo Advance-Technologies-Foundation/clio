@@ -25,10 +25,11 @@ internal sealed record UserTaskDirectionPlan(string PackageName, string TaskName
 	/// <returns>The plan.</returns>
 	internal static UserTaskDirectionPlan Create(IUserTaskMetadataDirectionApplier applier, string packageName,
 		string taskName, bool hasWorkspace, IReadOnlyDictionary<string, int> directions) {
-		string obstacle = directions.Count == 0 ? null
-			: hasWorkspace ? applier.FindObstacle(packageName)
-			: "no workspace was given";
-		DateTime? metadataWrittenAt = directions.Count > 0 && obstacle is null
+		if (directions.Count == 0) {
+			return new UserTaskDirectionPlan(packageName, taskName, directions, null, null);
+		}
+		string obstacle = hasWorkspace ? applier.FindObstacle(packageName) : "no workspace was given";
+		DateTime? metadataWrittenAt = obstacle is null
 			? applier.FindMetadataWriteTime(packageName, taskName)
 			: null;
 		return new UserTaskDirectionPlan(packageName, taskName, directions, obstacle, metadataWrittenAt);
