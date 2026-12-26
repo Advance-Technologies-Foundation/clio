@@ -84,6 +84,12 @@ clio get-info -e <ENVIRONMENT_NAME>
   the original maintainer is preserved in the `Description` field. When the combined value would
   exceed 250 characters, ClioGate truncates only the human-readable description prefix and preserves
   the complete maintainer marker used by `lock-package`.
+- Creatio caches per session whether a package is editable. With cliogate 2.0.0.56 or later the new state
+  applies at once to the session that ran the command. Other sessions that already read the package, such as
+  an open browser, keep the old answer until they sign in again. If saves still fail with "It is either
+  created by third-party publisher or installed from the file archive", sign in again or run
+  `clio restart-web-app -e <ENVIRONMENT_NAME>`. Older cliogate versions refresh no session.
+- A package created with `create-package` is already editable and does not need `unlock-package`.
 - Lock packages again with `lock-package` after completing changes to protect them.
 - This command replaced a DataService-based implementation that silently failed with a
   `SecurityException` on `SysPackage` for some permission configurations (see issue #585).
