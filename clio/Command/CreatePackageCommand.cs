@@ -65,8 +65,8 @@ public sealed record CreatePackageResponse
 
 	/// <summary>
 	/// Gets whether the package exists in the environment after the call. <see langword="false"/> means the
-	/// request was refused and nothing changed; <see langword="null"/> means the outcome is unknown because the
-	/// create request failed in transport and the environment could not be asked afterwards.
+	/// request was refused or never reached the environment, and nothing changed; <see langword="null"/> means the
+	/// outcome is unknown: the create request failed, and the package may exist or may still be being created.
 	/// </summary>
 	[JsonPropertyName("package-created")]
 	public bool? PackageCreated { get; init; }
@@ -163,7 +163,8 @@ public class CreatePackageCommand : RemoteCommand<CreatePackageOptions>
 	/// </summary>
 	/// <param name="options">Package to create.</param>
 	/// <returns>
-	/// The structured result: the readback on success; the refusal with <c>package-created=false</c>; or,
+	/// The structured result: the readback on success; the refusal with <c>package-created=false</c>; an unknown
+	/// outcome with <c>package-created=null</c>; or,
 	/// when the package was created but a later step failed, the readback with <c>success=false</c>.
 	/// </returns>
 	public virtual CreatePackageResponse CreatePackage(CreatePackageOptions options) {
