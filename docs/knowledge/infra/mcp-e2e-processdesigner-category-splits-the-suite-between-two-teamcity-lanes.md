@@ -13,10 +13,11 @@ date: 2026-10-20
 `[Category(McpE2ECategories.ProcessDesigner)]`: the 22 process-designer fixture files and the two Sandbox
 tests of `TriggerSmokeToolE2ETests` on 2026-10-20. Two TeamCity configurations read the category, each
 through the default of its own `McpE2eTestFilter` parameter: `Team_Atf_ClioMcpE2eTests` excludes it
-(`TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual`, its stand has no CrtProcessBuilder),
+(`TestCategory!=McpE2E.NoEnvironment&TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual`,
+its stand has no CrtProcessBuilder),
 and `TestLab_LoadTesting_ClioMcpTest_ClioMcpE2eProcessDesigner` runs only it
 (`TestCategory=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual`). The repository mirrors both defaults
-in `mcp-e2e-selection.json` (`baseFilter`, `processDesignerLane.baseFilter`), pull-request runs send the
+in `mcp-e2e-selection.json` (`noEnvironmentCategory` plus `baseFilter`, `processDesignerLane.baseFilter`), pull-request runs send the
 mirrors, and `McpE2eSelectionCoverageTests` pins the mirrors to the compiled constant and to each other.
 Nothing in the repository can read the TeamCity defaults themselves.
 

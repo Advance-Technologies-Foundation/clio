@@ -52,6 +52,32 @@ public sealed class McpFixturePolicyTests {
 	}
 
 	[Test]
+	[Description("Verifies that no e2e test carries both the NoEnvironment and the Sandbox category, on the method or through its fixture.")]
+	public void E2eTests_ShouldCarryOneTier_WhenTheyDeclareNoEnvironmentOrSandbox() {
+		// Arrange
+		IReadOnlyList<Type> candidates = GetFixturesWithCategory("McpE2E.Sandbox");
+
+		// Act
+		string[] bothTiers = candidates
+			.SelectMany(fixture => fixture.GetMethods(BindingFlags.Instance | BindingFlags.Public)
+				.Where(method => method.GetCustomAttributes(inherit: true)
+					.Any(attribute => attribute is TestAttribute or TestCaseAttribute or TestCaseSourceAttribute))
+				.Where(method => {
+					string[] categories = method.GetCustomAttributes<CategoryAttribute>(inherit: true)
+						.Concat(fixture.GetCustomAttributes<CategoryAttribute>(inherit: true))
+						.Select(category => category.Name).ToArray();
+					return categories.Contains("McpE2E.NoEnvironment") && categories.Contains("McpE2E.Sandbox");
+				})
+				.Select(method => $"{fixture.Name}.{method.Name}"))
+			.OrderBy(name => name, StringComparer.Ordinal)
+			.ToArray();
+
+		// Assert
+		bothTiers.Should().BeEmpty(
+			because: "TeamCity excludes the NoEnvironment tier and the GitHub job has no stand, so a test with both categories runs against a stand nowhere");
+	}
+
+	[Test]
 	[Description("Verifies that NoEnvironment-only fixtures are not forced to be NonParallelizable by the Sandbox guard.")]
 	public void SandboxFixtureGuard_ShouldIgnoreNoEnvironmentOnlyFixtures() {
 		// Arrange

@@ -23,7 +23,7 @@ Two ways out. Either install Rosetta once (`softwareupdate --install-rosetta`), 
 for a local run:
 
 ```bash
-dotnet test clio.mcp.e2e/clio.mcp.e2e.csproj -c Debug -f net8.0 -p:AspectInjector_Enabled=false
+dotnet test clio.mcp.e2e/clio.mcp.e2e.csproj -c Debug -p:AspectInjector_Enabled=false
 ```
 
 Skipping it costs only the Allure `[AllureStep]` aspects, which affect the Allure report and nothing

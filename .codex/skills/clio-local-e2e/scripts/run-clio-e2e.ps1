@@ -11,8 +11,8 @@ param(
     [ValidateSet("Debug", "Release")]
     [string] $Configuration = "Debug",
 
-    [ValidateSet("net8.0", "net10.0")]
-    [string] $Framework = "net8.0",
+    [ValidateSet("net10.0")]
+    [string] $Framework = "net10.0",
 
     [string] $DatabaseProvider,
 

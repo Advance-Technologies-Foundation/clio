@@ -14,7 +14,7 @@ date: 2026-11-05
 ---
 
 **What is true** - the process-designer lane's step "Prepare site" builds `clio.mcp.e2e` from the branch
-under test, like the existing lane, and then runs `dotnet clio.mcp.e2e/bin/Debug/net8.0/clio.dll
+under test, like the existing lane, and then runs `dotnet clio.mcp.e2e/bin/Debug/net10.0/clio.dll
 install-process-builder -e dev` (when `InstallProcessBuilder` is `true`: the lane's default, and pull-request
 runs send it too). The command installs `<folder of that clio.dll>/CrtProcessBuilder/CrtProcessBuilder.gz`,
 which the build copies from `clio/CrtProcessBuilder/`, waits for the restart and fails unless

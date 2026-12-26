@@ -76,15 +76,23 @@ public sealed class ListEntityClientSchemasToolE2ETests : McpContractFixtureBase
 		response.Error.Should().Contain(invalidEnvironmentName,
 			because: "the structured failure should identify the missing environment name");
 	}
+}
+
+/// <summary>Live-site coverage for the list-entity-client-schemas MCP tool. Nothing is written.</summary>
+[TestFixture]
+[Category("McpE2E.Sandbox")]
+[AllureNUnit]
+[AllureFeature(ListEntityClientSchemasTool.ToolName)]
+[NonParallelizable]
+public sealed class ListEntityClientSchemasSandboxE2ETests : McpContractFixtureBase {
 
 	[Test]
-	[Category("McpE2E.Sandbox")]
 	[Description("Against a live stand, returns a resolved typeColumnDisplayValue for each per-type edit page of a typed entity, exercising the GUID->caption join through the real MCP server (ENG-96553).")]
 	[AllureTag(ListEntityClientSchemasTool.ToolName)]
 	[AllureName("list-entity-client-schemas MCP tool resolves type display names on a typed entity")]
 	public async Task ListEntityClientSchemas_Should_Resolve_Type_Display_Names_For_Typed_Entity_On_Stand() {
-		// Arrange - needs a registered sandbox stand; skip gracefully when none is configured so the NoEnvironment
-		// run stays green. The entity defaults to Case but is overridable via MCP_E2E_TYPED_ENTITY, because the
+		// Arrange - needs a registered sandbox stand; skip gracefully when none is configured.
+		// The entity defaults to Case but is overridable via MCP_E2E_TYPED_ENTITY, because the
 		// configured sandbox product varies (e.g. Studio has no Case): the test SKIPS rather than fails when the
 		// entity is absent or not typed on the stand, and only asserts the display-name join when it applies.
 		McpE2ESettings settings = TestConfiguration.Load();

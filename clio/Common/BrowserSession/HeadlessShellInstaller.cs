@@ -350,7 +350,7 @@ public sealed class HeadlessShellInstaller : IHeadlessShellInstaller {
 		+ "its credentials (https_proxy=http://user:password@proxy:port); clio does not send the Windows login to a "
 		+ "system or auto-detected proxy.";
 
-	// net10 sets StatusCode on a proxy-tunnel 407; net8 leaves it null and only the message names the status, so the
+	// .NET sets StatusCode on a proxy-tunnel 407. If it is ever missing, only the message names the status, so the
 	// exact phrase is matched (a bare "407" would also match a port such as :4070).
 	private static bool IsProxyLoginRequired(Exception exception) =>
 		exception is HttpRequestException { StatusCode: HttpStatusCode.ProxyAuthenticationRequired }

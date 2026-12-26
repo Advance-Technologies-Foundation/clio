@@ -8,7 +8,7 @@
 # unit-test job with MSB1009 on that runner only. A hosted runner is a clean machine
 # per job, and for a public repository it costs nothing.
 # The SDK is pinned rather than inherited from the image. The main unit and integration
-# suites intentionally run only on net10.0; product multi-targeting is validated elsewhere.
+# suites run on net10.0, the only target of the product.
 name: Build
 on:
   push:
@@ -81,36 +81,6 @@ jobs:
           "unit-matrix=$unit" >> $env:GITHUB_OUTPUT
           "integration-matrix=$integration" >> $env:GITHUB_OUTPUT
 
-  # ── .NET 8 product compatibility (one hosted runner, concurrent with tests) ──
-  net8-compatibility:
-    name: .NET 8 Product Compatibility
-    needs: changes
-    permissions:
-      contents: read
-    if: >-
-      needs.changes.outputs.clio-src == 'true' ||
-      needs.changes.outputs.tests   == 'true' ||
-      github.ref == 'refs/heads/master'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-
-      - name: Build NET8 product compatibility
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Set-Location $env:GITHUB_WORKSPACE
-          dotnet build .\clio\clio.csproj `
-            --framework net8.0 `
-            -p:RunAnalyzers=false
-
   # ── ConflictResolver tests (one hosted runner, concurrent with unit shards) ──
   conflict-resolver-tests:
     name: ConflictResolver Tests
@@ -130,7 +100,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Run ConflictResolver tests
         shell: powershell
@@ -214,7 +184,7 @@ jobs:
     # The Unix file-mode leg is aggregated HERE, not left as a separate context: the branch ruleset requires
     # `Unit Tests`, so a job it does not depend on can fail while every required context stays green - a
     # mutation removing UnixCreateMode would have merged. Aggregating it makes the required gate cover it.
-    needs: [changes, unit-test-shards, unix-file-mode-tests, net8-compatibility, conflict-resolver-tests]
+    needs: [changes, unit-test-shards, unix-file-mode-tests, conflict-resolver-tests]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
@@ -227,7 +197,6 @@ jobs:
             github.ref == 'refs/heads/master') &&
            (needs.unit-test-shards.result != 'success' ||
             needs.unix-file-mode-tests.result != 'success' ||
-            needs.net8-compatibility.result != 'success' ||
             needs.conflict-resolver-tests.result != 'success'))
         run: exit 1
 
@@ -263,9 +232,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
+          dotnet-version: 10.0.x
 
       - name: Run Unix file-mode confidentiality tests
         shell: bash
@@ -276,9 +243,9 @@ jobs:
   # ── MCP e2e, NoEnvironment tier (one hosted runner, no Creatio) ──────────
   # The clio.mcp.e2e fixtures tagged McpE2E.NoEnvironment start the real `clio mcp-server` child
   # process but never reach a Creatio stand, so they run here in ~10 minutes instead of inside the
-  # ~45-minute TeamCity build (Team_Atf_ClioMcpE2eTests), which the teamcity-mcp-e2e workflow now
-  # asks to skip this tier. Windows, like the TeamCity agents, so a path or process difference
-  # cannot pass here and fail there. Only net10.0: the TeamCity build still covers net8.0.
+  # ~45-minute TeamCity build (Team_Atf_ClioMcpE2eTests), which skips this tier
+  # on pull requests and on master. Windows, like the TeamCity agents, so a path or process difference
+  # cannot pass here and fail there.
   # Advisory for now: it is not part of the required "Unit Tests" gate until its stability on
   # hosted runners is known.
   mcp-e2e-noenvironment:

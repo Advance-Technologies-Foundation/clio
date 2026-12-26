@@ -58,7 +58,7 @@
     configuration you actually run with carrying the previous archive, silently.
 
 .PARAMETER Framework
-    Target framework of that output, for example net8.0 or net10.0. Same auto-detection as -Configuration.
+    Target framework of that output, for example net10.0. Same auto-detection as -Configuration.
 
 .PARAMETER SkipTests
     Skip the package's own build and unit tests. For a docs-only or descriptor-only rebundle.
@@ -646,9 +646,9 @@ Replace-InFile $pinsFile 'ExpectedProducingCommit = "[^"]*";' "ExpectedProducing
 
 # ---------------------------------------------------------------- 7. rebuild, or verify nothing
 Step '7. Rebuild clio (an install resolves the archive from the BUILD OUTPUT, not the repository)'
-# Only the TFM this script drove clio from. Building every TFM is more thorough but routinely fails on
-# Windows: a running `clio.exe mcp` holds clio.exe for its framework, and that failure has nothing to do
-# with the rebundle. Other TFMs' outputs stay stale until they are built - said out loud below rather
+# Only the output this script drove clio from. Building every configuration is more thorough but routinely
+# fails on Windows: a running `clio.exe mcp` holds the clio.exe it runs from, and that failure has nothing
+# to do with the rebundle. Other outputs stay stale until they are built - said out loud below rather
 # than left for someone to discover through an install that shipped the previous archive.
 dotnet build (Join-Path $clioRoot 'clio\clio.csproj') -c $chosen.Configuration -f $chosen.Framework --nologo -v q
 if ($LASTEXITCODE -ne 0) {

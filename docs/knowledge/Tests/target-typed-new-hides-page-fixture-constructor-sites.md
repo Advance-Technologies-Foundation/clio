@@ -20,6 +20,5 @@ large enough that it is the de-facto style.
 
 **What breaks if you ignore it** — adding a constructor parameter to one of these types and then
 grepping `new PageUpdateCommand(` to find the call sites reports the minority of them. The rest
-surface as a long compile-error list from a file you believed you had already covered, one framework
-at a time, which reads as a flaky build rather than an incomplete edit. Search for the declared type
+surface as a long compile-error list from a file you believed you had already covered. Search for the declared type
 name (`PageUpdateCommand `) or for `= new(`, not for `new <Type>(`.

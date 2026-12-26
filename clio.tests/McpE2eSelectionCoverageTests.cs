@@ -159,7 +159,7 @@ internal sealed class McpE2eSelectionCoverageTests {
 	}
 
 	[Test]
-	[Description("The manifest's base filter equals the default of the TeamCity parameter McpE2eTestFilter, and the NoEnvironment category is the one build.yml runs, so the three copies of the tier boundary agree.")]
+	[Description("The manifest's NoEnvironment exclusion plus its base filter equals the default of the TeamCity parameter McpE2eTestFilter, and the NoEnvironment category is the one build.yml runs, so the three copies of the tier boundary agree.")]
 	public void Manifest_ShouldKeepTheTeamCityBaseFilter_AndBuildWorkflowShouldRunTheNoEnvironmentTier() {
 		// Arrange
 		JsonElement manifest = ReadManifest();
@@ -173,14 +173,14 @@ internal sealed class McpE2eSelectionCoverageTests {
 		string run = string.Join("\n", GetSteps(noEnvironmentJob).Where(step => step.ContainsKey("run")).Select(step => step["run"].ToString()));
 
 		// Assert
-		baseFilter.Should().Be("TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual",
+		$"TestCategory!={noEnvironment}&{baseFilter}".Should().Be("TestCategory!=McpE2E.NoEnvironment&TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual",
 			because: "this is the default of the TeamCity parameter McpE2eTestFilter; changing one side without the other changes what master builds run");
 		noEnvironment.Should().Be("McpE2E.NoEnvironment",
-			because: "the TeamCity pull-request filter excludes this category by name and build.yml must run exactly it");
+			because: "the TeamCity filter excludes this category by name and build.yml must run exactly it");
 		noEnvironmentJob["if"].Should().Be(unitShardJob["if"],
 			because: "the NoEnvironment tier is a code gate and must run under the same change conditions as the unit shards");
 		run.Should().Contain($"TestCategory={noEnvironment}",
-			because: "the hosted job must run the tier the TeamCity pull-request run skips");
+			because: "the hosted job must run the tier the TeamCity runs skip");
 		foreach (string exclusion in baseFilter.Split('&')) {
 			run.Should().Contain(exclusion,
 				because: "the hosted job must keep every exclusion of the TeamCity base filter, or manual/process-designer fixtures start running without a stand");
@@ -359,7 +359,7 @@ internal sealed class McpE2eSelectionCoverageTests {
 
 	[Test]
 	[NonParallelizable] // sets BASE_SHA, HEAD_SHA, KEEP_NOENVIRONMENT and GITHUB_OUTPUT on the process while the step runs
-	[Description("A manual run (workflow_dispatch) has no diff to classify, and the select step then sends the manifest's base filter for the process-designer lane instead of leaving the configuration's McpE2eTestFilter default to decide, while the existing lane keeps the TeamCity default (the full suite); the step's own code is run here with no base commit and its outputs are read back.")]
+	[Description("A manual run (workflow_dispatch) has no diff to classify, and the select step then sends the manifest's base filter for the process-designer lane instead of leaving the configuration's McpE2eTestFilter default to decide, while the existing lane keeps the TeamCity default (the full suite without the NoEnvironment tier); the step's own code is run here with no base commit and its outputs are read back.")]
 	public void TriggerWorkflow_ShouldPinTheProcessDesignerFilter_OnAManualRun() {
 		// Arrange
 		Dictionary<object, object> selectJob = GetMap(ReadWorkflowJobs(TriggerWorkflowPath), "select");
@@ -395,7 +395,7 @@ internal sealed class McpE2eSelectionCoverageTests {
 			outputs.Should().ContainKey("mode", because: "the existing lane's attempts branch on this output").WhoseValue
 				.Should().Be("full", because: "the existing lane runs in full on a manual run");
 			outputs.Should().ContainKey("filter", because: "the existing lane's attempts read their filter from this output").WhoseValue
-				.Should().BeEmpty(because: "the existing lane keeps the TeamCity default on a manual run - the full suite with the NoEnvironment tier - as the workflow header documents");
+				.Should().BeEmpty(because: "the existing lane keeps the TeamCity default on a manual run - the full suite without the NoEnvironment tier - as the workflow header documents");
 		} finally {
 			File.Delete(outputPath);
 			foreach (KeyValuePair<string, string?> variable in savedVariables) {
@@ -725,8 +725,8 @@ internal sealed class McpE2eSelectionCoverageTests {
 	}
 
 	[Test]
-	[Description("A full run that keeps the NoEnvironment tier sends no filter at all, so the TeamCity parameter default applies unchanged.")]
-	public void Script_ShouldSendNoFilter_WhenFullRunKeepsNoEnvironmentTier() {
+	[Description("A full run that keeps the NoEnvironment tier sends the base filter explicitly, because the TeamCity parameter default excludes that tier.")]
+	public void Script_ShouldSendTheBaseFilter_WhenFullRunKeepsNoEnvironmentTier() {
 		// Arrange
 		string[] changed = ["Directory.Packages.props"];
 
@@ -736,8 +736,8 @@ internal sealed class McpE2eSelectionCoverageTests {
 		// Assert
 		selection.GetProperty("mode").GetString().Should().Be("full",
 			because: "a package-version change can affect every fixture");
-		selection.GetProperty("filter").GetString().Should().BeEmpty(
-			because: "an empty filter means the queue script does not send McpE2eTestFilter and TeamCity uses its default");
+		selection.GetProperty("filter").GetString().Should().Be("TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual",
+			because: "an empty filter would hand the choice to the TeamCity default, which excludes the NoEnvironment tier this switch keeps");
 	}
 
 	[Test]

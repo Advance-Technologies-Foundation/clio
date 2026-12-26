@@ -121,8 +121,8 @@ internal sealed class TestResultsPayloadDumpSink : IMcpPayloadDumpSink {
 	/// How long a dump survives before a later run's retention sweep deletes it (GitHub issue #1593).
 	/// </summary>
 	/// <remarks>
-	/// A window, not "everything before this run": <c>dotnet test</c> runs this multi-targeted project's
-	/// frameworks as parallel processes sharing one <c>TestResults</c>, so a cutoff at this process's own
+	/// A window, not "everything before this run": two test processes started from one
+	/// checkout share one <c>TestResults</c>, so a cutoff at this process's own
 	/// start would delete what the sibling process wrote seconds earlier. Seven days keeps a failure's dump
 	/// through a weekend for whoever is debugging it and still bounds what a long-lived agent accumulates.
 	/// </remarks>

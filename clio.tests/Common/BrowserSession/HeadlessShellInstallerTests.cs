@@ -531,8 +531,8 @@ public sealed class HeadlessShellInstallerTests {
 				because: "the user learns how to authenticate without clio handing out the Windows login");
 	}
 
-	[TestCase(true, TestName = "net10 shape: StatusCode set")]
-	[TestCase(false, TestName = "net8 shape: no StatusCode, only the message")]
+	[TestCase(true, TestName = "407 with StatusCode set")]
+	[TestCase(false, TestName = "407 with no StatusCode, only the message")]
 	[Description("A proxy-tunnel 407 whose .NET message names the proxy URI with its user:password never puts the password into the answer, gets the login hint, and is not called offline.")]
 	public async Task InstallAsync_Should_Not_Echo_A_Proxy_Password_On_407(bool withStatusCode) {
 		// Arrange - the message .NET writes for a refused tunnel, with the URI it was handed.
