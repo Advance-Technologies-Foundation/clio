@@ -153,14 +153,13 @@ clio/Common/SkillRepositoryResolver.cs
 clio/Common/Skills/Agents/ClaudeAgent.cs
 clio/Common/Skills/Agents/CodexAgent.cs
 clio/Common/Skills/Agents/CursorAgent.cs
-clio/Common/Skills/CodexTomlConfigEditor.cs
 clio/Common/Skills/CursorPluginRuntimeInstaller.cs
 clio/Common/Skills/CursorRuleWriter.cs
-clio/Common/Skills/ICodexTomlConfigEditor.cs
 clio/Common/Skills/ICursorPluginRuntimeInstaller.cs
 clio/Common/Skills/ICursorRuleWriter.cs
 clio/Common/Skills/IJsonConfigEditor.cs
 clio/Common/Skills/JsonConfigEditor.cs
+clio/Common/Skills/ToolkitAutoUpdateLauncher.cs
 clio/Common/StringParser.cs
 clio/Common/UpdateCheckCache.cs
 clio/Common/WebServiceManager.cs

@@ -132,7 +132,9 @@ public sealed record ProcessExecutionOptions {
 	/// Only <see cref="IProcessExecutor.FireAndForgetAsync"/> reads it. A detached child otherwise inherits this
 	/// process's stdout and stderr, and under the MCP server stdout is the JSON-RPC pipe: a chatty child (a
 	/// browser logging "DevTools listening on ...") would write into the protocol stream. The pipes are read to
-	/// the end in the background so the child can never block on a full one.
+	/// the end in the background so the child can never block on a full one. On Windows the child also does not
+	/// inherit this process's own standard handles, so a caller capturing our output is not held until the child
+	/// exits.
 	/// </remarks>
 	public bool DiscardOutput { get; init; }
 
@@ -371,7 +373,11 @@ public class ProcessExecutor(ILogger logger) : IProcessExecutor{
 		try {
 			process.StartInfo = CreateStartInfo(options, redirectOutput: options.DiscardOutput);
 
-			bool started = process.Start();
+			// A child whose output is discarded must not keep OUR output open either: see
+			// WindowsStandardHandleInheritance. A child that shares our output needs those handles.
+			bool started = options.DiscardOutput
+				? WindowsStandardHandleInheritance.RunSuspended(process.Start)
+				: process.Start();
 			DateTimeOffset? processStartedAt = null;
 			if (started) {
 				// Closed explicitly rather than left to Process.Dispose, which only closes an unread
