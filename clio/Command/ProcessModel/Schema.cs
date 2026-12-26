@@ -1254,9 +1254,11 @@ public static class ManagerMap{
 	/// <remarks>
 	/// Only the start-event classes are mapped; anything else is <see cref="EventType.Unknown"/>. From CrtProcessBuilder
 	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a package that does not build the message
-	/// start describes one with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback the binding warnings
-	/// would lose the link from a throw to such a start. A package that builds it
-	/// reports <c>messagestart</c>, which <see cref="ResolveDataId"/> resolves (ENG-92720).
+	/// start describes one with no <c>buildType</c> at all (ENG-91849, Q7). The fallback keeps a plain, signal or timer
+	/// start with no <c>buildType</c> counted as a start by the binding warnings. A message start is recognised but not
+	/// counted, because it begins no run, and not linked to a throw, because describe gives no message name without a
+	/// <c>buildType</c>. A package that builds it reports <c>messagestart</c>, which <see cref="ResolveDataId"/>
+	/// resolves (ENG-92720).
 	/// </remarks>
 	/// <param name="runtimeType">The element's runtime class name. <see langword="null"/>/empty is allowed.</param>
 	/// <returns>The matching start <see cref="EventType"/>, or <see cref="EventType.Unknown"/>.</returns>

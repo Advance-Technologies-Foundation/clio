@@ -50,7 +50,7 @@ message)); a duplicate-timer refusal (Q6: several timer starts are allowed).
 | R5 | `describe-business-process` reports the block in its write shape, plus the read-back keys `storedCron`, `designerKind` and `scheduled` (Q4: whether this version's Quartz job exists and its next fire time, or why not). | package + clio DTO |
 | R6 | The summary digest lists timer starts (`startTimers[]`); `timer.scheduled` is left out of the checksum and of the write digest's change list, because it is live scheduler state, not content. | clio |
 | R7 | The data id `timerstart` resolves to the timer start event type, so `validate-process-graph` and the binding warnings know the build token. | clio |
-| R8 | A message start no longer describes as `startevent` (Q7: package P4). clio's start detection falls back to the runtime `Type` when `buildType` is null, so a message start still counts as a start. | package + clio |
+| R8 | A message start no longer describes as `startevent` (Q7: package P4). clio's start detection falls back to the runtime `Type` when `buildType` is null, so a message start still counts as a start. *The last clause is superseded by ENG-92720 D14: a message start begins no run and does not count.* | package + clio |
 | R9 | The tool contracts name only the type, the block, `setTimer` and the guide pointer, paid by named swaps with no ceiling raise (Q10). | clio |
 | R10 | The guide `process-timer-start` owns every rule of the block and the confirm-before-save gate; it stays off the guidance digest card (Q11). The read-only sentences are swept. | clio-knowledge |
 | R11 | Post-save notices ("scheduled, next run …" / "saved but NOT scheduled because …" / "the edit was written but the save did not finish …") reach the caller unchanged. | package (clio relays) |
@@ -63,7 +63,8 @@ message)); a duplicate-timer refusal (Q6: several timer starts are allowed).
 - The key check accepts the block on create, `addElement` and `setTimer`, tolerates the read-back keys, refuses unknown
   keys with the block's accepted keys and points `setElement` + `timer` to `setTimer` (TC-U-02 to TC-U-08).
 - The describe DTO reads the block and `scheduled` and keeps unknown members; the digest lists timer starts and its
-  checksum ignores `scheduled`; `timerstart` resolves; a message start counts as a start (TC-U-01, TC-U-09 to TC-U-12).
+  checksum ignores `scheduled`; `timerstart` resolves; a message start counts as a start (TC-U-01, TC-U-09 to TC-U-12;
+  the message start part is superseded by ENG-92720 D14).
 - The contracts and prompts name the type, the block, `setTimer` and the guide; the budgets hold with no ceiling raise
   (TC-U-13 to TC-U-17).
 - The e2e cases build each kind, round-trip, add and replace a start, change it in place, read `scheduled`, cover the

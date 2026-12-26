@@ -71,6 +71,12 @@ list.
 `run-process` text do not depend on the archive. The key check, the call shape, the tool texts, the floors and the
 wire-name probes are compared with the bundled archive by drift tests, so they land in one commit with it.
 
+**D14 - In the parameter-binding warnings a message start is not a start that begins a run.** This reverses the last
+part of ENG-91849 D5. Nothing launches a run through a message start, so "a run started by" it would be a false
+warning on the very shape the element is built for. A throw leads to the starts and waits of its name instead. A throw
+inside an event sub-process counts as sent in every run, as in the package's own notices: a missed warning is better
+than a false one.
+
 ## Consequences
 
 - clio: one token on an existing `ManagerMap` arm, one describe member, one key set, contract and prompt clauses, the

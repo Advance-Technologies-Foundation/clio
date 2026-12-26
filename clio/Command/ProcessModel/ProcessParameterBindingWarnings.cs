@@ -330,8 +330,10 @@ public static class ProcessParameterBindingWarnings {
 	/// <summary>
 	/// The element names, the start events among them, the Formula elements writing each process parameter and the
 	/// directed ways between them: the flows, and the jump from a message throw to each message start and message wait
-	/// of exactly its name, which the same run makes. Named apart from <see cref="ProcessGraph"/>, the validator's planned graph,
-	/// because this one is read from a descriptor or a describe read-back and answers only reachability.
+	/// of exactly its name, which the same run makes. A throw inside an event sub-process is taken as sent in every run:
+	/// what fires it is not followed, and a warning that may be false is not given. Named apart from
+	/// <see cref="ProcessGraph"/>, the validator's planned graph, because this one is read from a descriptor or a
+	/// describe read-back and answers only reachability.
 	/// </summary>
 	private sealed class BindingGraph {
 		private readonly HashSet<string> _elements = new(StringComparer.OrdinalIgnoreCase);
@@ -341,6 +343,7 @@ public static class ProcessParameterBindingWarnings {
 		private readonly List<string?> _signalStartObjects = [];
 		private readonly List<(string Element, string Message)> _messageThrows = [];
 		private readonly List<(string Element, string Message)> _messageReceivers = [];
+		private readonly List<string> _nestedThrowMessages = [];
 
 		/// <summary>The start events that begin a run: every start but a message start, which joins a run already going.</summary>
 		internal List<string> Starts { get; } = [];
@@ -400,6 +403,7 @@ public static class ProcessParameterBindingWarnings {
 					runtimeType: element?.Type,
 					message: (element?.MessageThrow ?? element?.MessageStart ?? element?.MessageWait)?.Name);
 				graph.AddFormulaWriter(element?.Name, element?.Formula?.Target?.ResultProcessParameter);
+				graph.AddNestedThrows(element?.EventSubProcess);
 			}
 			foreach (DescribedFlow flow in described.Flows ?? []) {
 				graph.AddFlow(flow?.Source, flow?.Target);
@@ -471,13 +475,28 @@ public static class ProcessParameterBindingWarnings {
 			}
 		}
 
-		// The platform compares message names case-sensitively.
+		private void AddNestedThrows(DescribedEventSubProcess? eventSubProcess) =>
+			_nestedThrowMessages.AddRange((eventSubProcess?.Elements ?? [])
+				.Where(nested => ManagerMap.ResolveDataId(nested?.BuildType) == ManagerMap.EventType.IntermediateThrowMessageEvent
+					&& !string.IsNullOrWhiteSpace(nested?.Message))
+				.Select(nested => nested.Message.Trim()));
+
 		private void LinkMessages() {
 			foreach ((string thrower, string message) in _messageThrows) {
-				foreach ((string receiver, _) in _messageReceivers.Where(r =>
-					string.Equals(r.Message, message, StringComparison.Ordinal))) {
-					AddFlow(thrower, receiver);
+				LinkToReceivers(thrower, message);
+			}
+			foreach (string message in _nestedThrowMessages) {
+				foreach (string start in Starts) {
+					LinkToReceivers(start, message);
 				}
+			}
+		}
+
+		// The platform compares message names case-sensitively.
+		private void LinkToReceivers(string from, string message) {
+			foreach ((string receiver, _) in _messageReceivers.Where(r =>
+				string.Equals(r.Message, message, StringComparison.Ordinal))) {
+				AddFlow(from, receiver);
 			}
 		}
 

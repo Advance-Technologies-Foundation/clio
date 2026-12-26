@@ -79,6 +79,33 @@ public class ProcessParameterBindingWarningsTests {
 
 	private static string AddMapping(string mapping) => $$"""{"op":"addMapping","mapping":{{mapping}}}""";
 
+	// Two signal starts lead to ReadA; ReadB stands only behind the element that receives a message.
+	private static DescribeProcessResult MessageBranchProcess(string receiverType, string message) {
+		DescribedIntermediateEventName name = new() { Name = message };
+		bool isStart = receiverType == "messagestart";
+		DescribeProcessResult process = TwoStartProcess();
+		process.Elements.Add(new DescribedElement {
+			Name = "Receiver", BuildType = receiverType,
+			Type = isStart ? "ProcessSchemaStartMessageEvent" : "ProcessSchemaIntermediateCatchMessageEvent",
+			MessageStart = isStart ? name : null, MessageWait = isStart ? null : name
+		});
+		process.Flows = [
+			new DescribedFlow { Source = "SigA", Target = "ReadA" },
+			new DescribedFlow { Source = "SigB", Target = "ReadA" },
+			new DescribedFlow { Source = "Receiver", Target = "ReadB" }
+		];
+		return process;
+	}
+
+	private static void AssertMissedByBothStarts(IReadOnlyList<string> warnings, bool missed) {
+		if (missed) {
+			warnings.Should().ContainSingle(w => w.Contains("started by 'SigA', 'SigB' does not reach"),
+				because: "nothing in either run sends the message that leads to ReadB");
+			return;
+		}
+		warnings.Should().BeEmpty(because: "the message is sent in the run of either start, and it leads to ReadB");
+	}
+
 	// mergeFrom covers only signal starts on one object, so a remedy that named it alone would leave a process with
 	// a timer start, starts on two objects or gateway branches no remedy at all; the Formula per branch stays, after
 	// the merge and conditioned on the cases the merge cannot take. The merge names a NEW parameter - the server
@@ -594,6 +621,78 @@ public class ProcessParameterBindingWarningsTests {
 		string expected = string.Join(", ", missedStarts.Split('|').Select(start => $"'{start}'"));
 		warnings.Should().ContainSingle(w => w.Contains($"started by {expected} does not reach"),
 			because: "exactly the starts whose runs never get to the message branch miss the source");
+	}
+
+	[TestCase("Order changed", TestName = "ForDescriptor_ShouldReachTheMessageWait_ThroughTheThrow")]
+	[TestCase("order changed", TestName = "ForDescriptor_ShouldNotReachTheMessageWait_ThroughAThrowOfAnotherName")]
+	[Description("In a build descriptor a throw leads to the message wait of exactly its name: the start on the throw's path reaches the source behind the wait, and with a name that differs in letter case only the start on the wait's own path does.")]
+	public void ForDescriptor_ShouldFollowAMessageToItsWait(string waitMessage) {
+		// Arrange
+		string descriptor = $$"""
+			{"elements":[{"name":"SigA","type":"signalStart","signal":{"entity":"Contact","on":"added"} },
+				{"name":"SigB","type":"signalStart","signal":{"entity":"Contact","on":"modified"} },
+				{"name":"Throw1","type":"messageThrow","messageThrow":{"name":"Order changed"} },
+				{"name":"Wait1","type":"messageWait","messageWait":{"name":"{{waitMessage}}" } },
+				{"name":"ReadB","type":"readData"}],
+			"flows":[{"source":"SigA","target":"Throw1"},{"source":"SigB","target":"Wait1"},
+				{"source":"Wait1","target":"ReadB"}],
+			"mappings":[{{ReadBName}}]}
+			""";
+
+		// Act
+		IReadOnlyList<string> warnings = ProcessParameterBindingWarnings.ForDescriptor(descriptor);
+
+		// Assert
+		if (waitMessage == "Order changed") {
+			warnings.Should().BeEmpty(because: "the throw on SigA's path continues the wait that leads to ReadB");
+			return;
+		}
+		warnings.Should().ContainSingle(w => w.Contains("started by 'SigA' does not reach"),
+			because: "the throw continues no wait of another name, so only SigB's own path leads to ReadB");
+	}
+
+	[TestCase("messagestart", "Order changed", false, TestName = "ForOperations_ShouldReachTheMessageStart_ThroughTheThrow")]
+	[TestCase("messagewait", "Order changed", false, TestName = "ForOperations_ShouldReachTheMessageWait_ThroughTheThrow")]
+	[TestCase("messagestart", "order changed", true, TestName = "ForOperations_ShouldNotReachTheMessageStart_ThroughAThrowOfAnotherName")]
+	[TestCase("messagewait", "order changed", true, TestName = "ForOperations_ShouldNotReachTheMessageWait_ThroughAThrowOfAnotherName")]
+	[Description("On the saved graph a throw leads to the message start and to the message wait of exactly its name, so both starts on the throw's path reach the source behind it; a name that differs in letter case leads nowhere.")]
+	public void ForOperations_ShouldFollowAMessageToItsReceiver(string receiverType, string receiverMessage, bool missed) {
+		// Arrange
+		DescribeProcessResult after = MessageBranchProcess(receiverType, receiverMessage);
+		after.Elements.Add(new DescribedElement {
+			Name = "Throw1", Type = "ProcessSchemaIntermediateThrowMessageEvent", BuildType = "messagethrow",
+			MessageThrow = new DescribedIntermediateEventName { Name = "Order changed" }
+		});
+		after.Flows.Add(new DescribedFlow { Source = "ReadA", Target = "Throw1" });
+
+		// Act
+		IReadOnlyList<string> warnings = ProcessParameterBindingWarnings.ForOperations($"[{AddMapping(ReadBName)}]",
+			null, after);
+
+		// Assert
+		AssertMissedByBothStarts(warnings, missed);
+	}
+
+	[TestCase("messagethrow", "Order changed", false, TestName = "ForOperations_ShouldReachTheMessageStart_ThroughANestedThrow")]
+	[TestCase("messagethrow", "order changed", true, TestName = "ForOperations_ShouldNotReachTheMessageStart_ThroughANestedThrowOfAnotherName")]
+	[TestCase(null, "Order changed", true, TestName = "ForOperations_ShouldNotReachTheMessageStart_ThroughANestedStartOfItsName")]
+	[Description("A throw inside an event sub-process counts as sent in every run, so the source behind the message start of its name is not reported as missed; a nested throw of another name, and a nested message start (no buildType), which sends nothing, do not count.")]
+	public void ForOperations_ShouldTakeANestedThrowAsSentInEveryRun(string nestedType, string nestedMessage, bool missed) {
+		// Arrange
+		DescribeProcessResult after = MessageBranchProcess("messagestart", "Order changed");
+		after.Elements.Add(new DescribedElement {
+			Name = "EventSub", Type = "ProcessSchemaEventSubProcess",
+			EventSubProcess = new DescribedEventSubProcess {
+				Elements = [null, new DescribedNestedElement { Name = "Nested1", BuildType = nestedType, Message = nestedMessage }]
+			}
+		});
+
+		// Act
+		IReadOnlyList<string> warnings = ProcessParameterBindingWarnings.ForOperations($"[{AddMapping(ReadBName)}]",
+			null, after);
+
+		// Assert
+		AssertMissedByBothStarts(warnings, missed);
 	}
 
 	[Test]
