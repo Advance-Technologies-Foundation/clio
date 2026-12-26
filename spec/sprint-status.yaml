@@ -5721,3 +5721,15 @@ stories:
     test_plan: spec/test-plans/tp-find-process-page-usages.md
     depends_on: []
     blocks: []
+  # --- set-business-process-enabled (ENG-111613, GitHub issue 2062) - added 2026-12-25 ---
+  - id: story-set-business-process-enabled-1
+    title: "Enable or disable a business process from the CLI and MCP"
+    feature: "set-business-process-enabled"
+    repo: "clio"
+    size: S
+    status: review
+    jira: ENG-111613
+    file: spec/stories/story-set-business-process-enabled-1.md
+    prd: spec/prd/spec-set-business-process-enabled.md
+    depends_on: []
+    blocks: []

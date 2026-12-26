@@ -356,7 +356,8 @@
         "clio/Command/FindProcessPageUsagesCommand.cs",
         "clio/Command/ProcessPageUsages/",
         "clio/Command/ProcessMetadataScan.cs",
-        "clio/Command/McpServer/Tools/FindProcessPageUsagesTool.cs"
+        "clio/Command/McpServer/Tools/FindProcessPageUsagesTool.cs",
+        "clio/Command/SetBusinessProcessEnabledCommand.cs"
       ]
     },
     {

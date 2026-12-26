@@ -434,6 +434,8 @@ public sealed class ToolContractShortFormTests {
 
 	[TestCase("set-active-business-process-version", "ASK FIRST")]
 	[TestCase("set-active-business-process-version", "on your own initiative")]
+	[TestCase("set-business-process-enabled", "ASK FIRST in both directions")]
+	[TestCase("set-business-process-enabled", "after the user's yes")]
 	[TestCase("modify-business-process-as-new-version", "Never chain the two")]
 	[TestCase("modify-business-process-as-new-version", "permanent")]
 	[TestCase("create-business-process", "get an explicit yes")]

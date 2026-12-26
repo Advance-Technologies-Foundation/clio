@@ -257,6 +257,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// short first sentence "Finds process steps that open a page." and by three more the cut truncated: update-theme
 	// ("Updates a custom theme."), delete-theme ("Deletes a custom theme.") and list-entity-client-schemas ("Resolves
 	// the page roles of an entity."). Measured 18589, 99 under.
+	// set-business-process-enabled, one more line with the purpose "Enables or disables a process.": measured 18745, 57
+	// over. Paid by four first sentences the cut truncated, the rest of each now its second: run-process ("Runs a
+	// business process."), trigger-smoke ("Tests a record-triggered process."), get-process-page-facts ("Reads facts
+	// for a Pre-configured page.") and get-classic-page-sources ("Writes Classic page sources to a file."). Measured
+	// 18685, 3 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

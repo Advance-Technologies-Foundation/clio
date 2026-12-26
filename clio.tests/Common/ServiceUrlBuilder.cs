@@ -197,6 +197,10 @@ internal class ServiceUrlBuilderCommandTests
 			// ENG-103024: run-process cleanup cancels a parked run before deleting what it created.
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CancelProcessExecution, "https://localhost/0/ServiceModel/ProcessEngineService.svc/CancelExecution");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CancelProcessExecution, "https://localhost/ServiceModel/ProcessEngineService.svc/CancelExecution");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.EnableProcess, "https://localhost/0/ServiceModel/ProcessEngineService.svc/EnableProcess");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.EnableProcess, "https://localhost/ServiceModel/ProcessEngineService.svc/EnableProcess");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.DisableProcess, "https://localhost/0/ServiceModel/ProcessEngineService.svc/DisableProcess");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.DisableProcess, "https://localhost/ServiceModel/ProcessEngineService.svc/DisableProcess");
 			// ENG-101678: get/update-entity-connections read the effective Connections list of an object.
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.GetEntityConnections, "https://localhost/0/rest/EntityConnectionsService/GetConnections");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.GetEntityConnections, "https://localhost/rest/EntityConnectionsService/GetConnections");

@@ -632,7 +632,22 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     (<c>CopilotIntentSchemaDesignerService.GetActiveApiCopilotIntentSchemas</c>): Workflows-mode Sub-agents the
 		///     user can select, keyed by caption. Fails for every user while two of them share a caption.
 		/// </summary>
-		CopilotIntentGetActiveApiSchemas = 152
+		CopilotIntentGetActiveApiSchemas = 152,
+
+		/// <summary>
+		///     Enables a business process with all its versions and schedules the start timers of the active one
+		///     (<c>ProcessEngineService.EnableProcess</c>). POST without a body; the query string carries
+		///     <c>sysSchemaId</c>, the <c>SysSchema.Id</c> and not the schema UId. A refusal is HTTP 200 with
+		///     <c>success: false</c>. Requires <c>CanManageProcessDesign</c>.
+		/// </summary>
+		EnableProcess = 153,
+
+		/// <summary>
+		///     Disables a business process with all its versions and removes their start timers from the schedule
+		///     (<c>ProcessEngineService.DisableProcess</c>). Running instances are not cancelled. Same request, answer
+		///     and permission as <see cref="EnableProcess"/>.
+		/// </summary>
+		DisableProcess = 154
 
 	}
 
@@ -798,6 +813,8 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.CopilotIntentGetSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema"},
 		{KnownRoute.CopilotIntentSaveSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema"},
 		{KnownRoute.CopilotIntentGetActiveApiSchemas, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas"},
+		{KnownRoute.EnableProcess, "ServiceModel/ProcessEngineService.svc/EnableProcess"},
+		{KnownRoute.DisableProcess, "ServiceModel/ProcessEngineService.svc/DisableProcess"},
 	};
 
 	private EnvironmentSettings _environmentSettings;
