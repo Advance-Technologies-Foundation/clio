@@ -480,7 +480,7 @@ internal sealed class RelatedPageAddonService(
 			.Where(page => page.IsAdd && roles.ExternalRoleIds.Contains(page.Role)
 				&& !roles.Pages.Any(candidate => CanOpenRecordFor(candidate, page)))
 			.DistinctBy(page => page.Role)
-			.Select(page => $"'{RelatedPageAddonMessages.Echo(page.RoleName ?? page.Role)}'").ToArray();
+			.Select(page => $"'{RelatedPageAddonMessages.Echo(string.IsNullOrWhiteSpace(page.RoleName) ? page.Role : page.RoleName)}'").ToArray();
 		return withoutDefault.Length == 0
 			? null
 			: $"External roles {string.Join(", ", withoutDefault)} have an add page but no page to open a record: add an "

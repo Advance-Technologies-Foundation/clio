@@ -439,6 +439,32 @@ public sealed class RelatedPageAddonRoleTests {
 	}
 
 	[Test]
+	[Description("Refuses the UId of a deleted role together with a role name, also when the add-on has a row for the role.")]
+	public void Create_ShouldWriteNothing_WhenDeletedRoleHasName() {
+		// Arrange
+		StubStoredPages($"[{Row("dd000000-0000-0000-0000-000000000001", OtherPage, DeletedId)}]");
+
+		// Act
+		Action act = () => Create(Default(DeletedId, "Sales"), BaseDefault);
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*no role with the UId*",
+			because: "the entry names a role that exists, so ignoring the name would bind the page to nobody");
+		AssertNothingSaved();
+	}
+
+	[Test]
+	[Description("Names the external role by its UId in the warning when the entry has a blank role name.")]
+	public void Create_ShouldWarnWithRoleId_WhenRoleNameIsBlank() {
+		// Act
+		RelatedPageAddonResult result = Create(
+			new RelatedPageSpec("Add", IsAdd: true, Role: PartnersId, RoleName: ""), BaseDefault);
+
+		// Assert
+		result.Warning.Should().Contain($"'{PartnersId}'", because: "the warning has to say which role it is about");
+	}
+
+	[Test]
 	[Description("Keeps a stored row of a deleted role when the toggle is on only for external users.")]
 	public void Create_ShouldKeepDeletedRole_WhenToggleIsOnForExternalUsersOnly() {
 		// Arrange

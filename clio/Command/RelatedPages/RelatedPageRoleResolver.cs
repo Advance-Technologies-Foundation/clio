@@ -128,12 +128,15 @@ internal sealed class RelatedPageRoleResolver(
 		};
 	}
 
-	// Null when no unit has the UId. The caller decides: a stored row may still point at a deleted role.
+	// Null when no unit has the UId. The caller decides: a stored row may still point at a deleted role. With a name the
+	// entry means an existing role, so there the UId is a mistake.
 	private static RoleRow FindById(IReadOnlyList<RoleRow> units, RelatedPageSpec page) {
 		string roleId = RelatedPageAudience.FindRoleId(page);
 		RoleRow unit = units.FirstOrDefault(row => row.Id.ToString("D") == roleId);
 		if (unit is null) {
-			return null;
+			return string.IsNullOrWhiteSpace(page.RoleName)
+				? null
+				: throw new ArgumentException(RelatedPageAddonMessages.RoleIdNotFound(roleId));
 		}
 		if (!IsRole(unit)) {
 			throw new ArgumentException(RelatedPageAddonMessages.NotARole(roleId));

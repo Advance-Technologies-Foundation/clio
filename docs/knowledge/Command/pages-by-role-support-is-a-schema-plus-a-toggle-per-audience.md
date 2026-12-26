@@ -13,6 +13,8 @@ date: 2026-12-26
 - the feature `RelatedPagesByUserRole` is on for the audience of the role: `AdminUnitFeatureState` of "All employees",
   or of "All external users" for a role with `ConnectionType` 1. Without such a row the default of the feature decides. A state 0 of the role itself also counts as off: it wins over the
   default, and with `UseTopDownFeatureStateHierarchy` also over the audience; clio cannot see that setting.
+  A state 0 of a parent role between the role and the audience is NOT checked: it matters only with that setting, and
+  without it the refusal would be wrong.
 
 `AppFeature.State` is that default. With the feature on for both audiences it still reads `false`;
 `StateForCurrentUser` is the state of the connected user only. When `AppFeature.Source` is not `DbFeatureProvider`, the
