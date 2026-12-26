@@ -171,9 +171,10 @@ public sealed class ODataReadToFileTool(
 				"The call was cancelled before the response was received; no output file was written.",
 				ODataReadErrorCodes.Transport);
 		} catch (Exception ex) {
-			return ODataReadResponse.Failure(
-				SensitiveErrorTextRedactor.Redact(ex.Message), ODataReadErrorCodes.Transport,
-				entity: string.IsNullOrWhiteSpace(args.Entity) ? null : args.Entity.Trim());
+			string entity = string.IsNullOrWhiteSpace(args.Entity) ? null : args.Entity.Trim();
+			return ODataReadStatus.ClassifyFault(entity, ex)
+				?? ODataReadResponse.Failure(
+					SensitiveErrorTextRedactor.Redact(ex.Message), ODataReadErrorCodes.Transport, entity: entity);
 		}
 	}
 
