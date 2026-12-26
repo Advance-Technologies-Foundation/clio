@@ -23,9 +23,10 @@ Between the last build row and the reload nothing is written to `CompilationHist
 rows are in `ConfActivityLog`, and the reload itself writes no row there. The site did reload by itself both times.
 
 After a compile error and its repair the difference is larger. A failed `RebuildPackage` also regenerates all client
-content, about 11 minutes. In one run the repaired code was built by `RebuildPackage`, the build rows said success, and the
-site neither generated content nor reloaded: the new class was still missing 46 minutes later. The cause is not known.
-`BuildPackage` in the same situation ran the repaired code in about 3 minutes.
+content, about 11 minutes. The repaired code was then built by `RebuildPackage` twice. One run took about 15 minutes to the
+new code. In the other the build rows said success, but the site neither generated content nor reloaded, and the new class
+was still missing 46 minutes later; the cause is not known. `BuildPackage` in the same situation ran the repaired code in
+about 3 minutes.
 
 `compile-creatio package-name` waits 600 s. A rebuild can answer only after its client content is ready, so on such a site
 the call can end with "did not finish within 600 s" although `CompilationHistory` says that the build succeeded.

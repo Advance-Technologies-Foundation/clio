@@ -6,7 +6,7 @@
 **Plan**: https://creatio.ghe.com/engineering/bpms-tools-research/pull/25
 
 The ids are those of the plan and are not renumbered. CU-19, CU-20, CU-24, ES-02, ES-04, G-5 and all PU tests belong to
-delivery 2. ES-05 is added here and is not in the plan. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
+delivery 2. CU-25 and ES-05 are added here and are not in the plan. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
 
 ## Risks
 
@@ -49,7 +49,7 @@ Test classes marked (new) are proposed names.
 | CU-18 | 3 | The answer of `update-schema` for a user task names the compile call and has the sentence about older cores; for source code it is unchanged | `SourceCodeSchemaUpdateCommandTests` |
 | CU-21 | 4 | create, modify and modify as new version: a request that carries an element with `type` = `userTask` gets the changed note ("… if you have, nothing is owed"); any other request keeps the note of today; a warning with the marker still removes it | `CreateBusinessProcessToolTests`, `ModifyBusinessProcessToolTests`, `ModifyProcessAsNewVersionToolTests` |
 | CU-22 | 2 | The platform answers "no changes" (build result 2): always at once. The two task verbs: "nothing was compiled", non-zero exit code. `compile-package`, with and without `--wait` and `--changed-only`, and `compile-creatio package-name`: a warning, exit code 0. `push-workspace` with an unchanged standalone package still succeeds | `PackageBuilderVerdictTests`, the `compile-package` and workspace installer tests |
-| CU-24 | 2 | `changed-only`: sends the incremental build and keeps the wait; every advice to run it again repeats the option; without a package it is refused and nothing is compiled; without the option the package compile is the rebuild of before | `CompilePackageCommand.Tests.cs`, `CompileCreatioToolTests`, `PackageBuilderVerdictTests` |
+| CU-25 | 2 | `changed-only`: sends the incremental build and keeps the wait; every advice to run it again repeats the option; without a package it is refused and nothing is compiled; without the option the package compile is the rebuild of before | `CompilePackageCommand.Tests.cs`, `CompileCreatioToolTests`, `PackageBuilderVerdictTests` |
 | CU-23 | 1, 3 | `update-schema` with a body without the class: refused, no save; dry-run gives the same error. A lost answer to a user task save: "unknown, read the task before you repeat", and no second save; the same for both saves of create | `SourceCodeSchemaUpdateCommandTests`, `UserTaskSchemaWriterTests` (new) |
 
 For CU-22 cover both values of `success` next to build result 2: the plan does not record which one the platform sends.
@@ -88,16 +88,18 @@ Rules:
 
 | Date | ID | Host, core, FSM, package type | Result |
 |---|---|---|---|
-| 2026-12-26 | G-1 with G-4 | .NET Framework 4.8, core 10.3.0.0, FSM on, ordinary package | passed, 11 min |
-| 2026-12-26 | G-6 | the same stand | passed, 5 min |
+| 2026-12-26 | G-1 with G-4 | .NET Framework 4.8, core 10.3.0.0, FSM on, ordinary package, compiled without `changed-only` | passed, 11 min |
+| 2026-12-26 | G-6 | the same stand, compiled without `changed-only` | passed, 5 min |
 | 2026-12-26 | G-2 | .NET Framework, FSM off, ordinary package | passed: an insert signal on Account starts the process, the task runs, and its output decides whether the notes are written; every element in the log is completed |
+| 2026-12-26 | G-1 with G-4 and G-6 | .NET Framework, core 10.3.1560, FSM off, ordinary package, compiled without `changed-only` | both failed: after the compile error and its repair the site did not load the new code within 30 min; in the other test clio stopped waiting after 600 s although the build had succeeded. This is why the fixture compiles with `changed-only` |
+| 2026-12-26 | G-3 (G-1 with G-4, FSM off) | the same stand, compiled with `changed-only` | passed, 13 min |
+| 2026-12-26 | G-6 | the same stand, compiled with `changed-only` | passed, 6 min |
 | 2026-12-26 | ten business requests to AI agents without memory of earlier work | the same stand | passed: the test cases TC-01 to TC-10 of the Jira task. The two requests that need no custom task did not get one. Checked by runs, and the processes with a custom task in the Process Designer |
 | 2026-12-26 | direction through the CLI | the same stand, linked workspace: `modify-user-task-parameters --set-direction "P1=In\|P2=Out"` | passed: In and Out are in `metadata.json` and in the database, the code is unchanged |
 
 ## Not verified and not covered
 
-- Not run on the final code: a .NET host, an environment prepared with FSM off for G-3, a real file inside a list, a second code
-  change in an assembly package.
+- Not run on the final code: a .NET host, a real file inside a list, a second code change in an assembly package.
 - In G-1 the process was built in the package of the task; a process in another package is not covered.
 - A stored direction has no automated stand test: it was checked by hand, see the table.
 - A core before 10.2.261 is not covered: the sentence about the full compile rests on the platform source.

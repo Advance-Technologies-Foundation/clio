@@ -46,7 +46,7 @@ second owner); `Rebuild` in the CLI verbs (it also rebuilds all static content).
 
 **D2a - `changed-only` is an option of the package compile, not its new default.** `compile-creatio package-name` and
 `compile-package` send `RebuildPackage`, which regenerates the client content of the whole configuration before the site
-reloads: 11 to 16 minutes on one site, and after a compile error and its repair one run did not reload at all. With
+reloads: 11 to 16 minutes on one site, and after a compile error and its repair one of two runs did not reload at all. With
 `changed-only` they send `BuildPackage`, and the new code ran in about 3 minutes, also after a compile error. "No changes" is
 a warning, because an agent may repeat a build that ended well. *Rejected*: `BuildPackage` for every package compile
 (`compile-package` also repairs client content that has not changed, and that would be lost without a word).
