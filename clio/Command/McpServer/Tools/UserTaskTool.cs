@@ -296,6 +296,13 @@ public record UserTaskParameterArgs(
 	IEnumerable<UserTaskParameterArgs> Items = null
 ) : UserTaskNestedArgs {
 
+	/// <summary>
+	/// The keys of one parameter, for the description of a list of them: the contract of a hidden tool shows such a
+	/// list as a plain array, so its description is the only place where a caller sees them.
+	/// </summary>
+	internal const string Shape = "{code, title, type, direction, required, lookup (object name, for type Lookup), items (same objects, for a list)}. "
+		+ "type: Text, Unlimited text, Integer, Float, Money, Boolean, Date, DateTime, Time, Guid, Lookup, Serializable list of composite values, File (only in items).";
+
 	internal override string DisplayName => Code;
 
 	internal override IEnumerable<UserTaskNestedArgs> Children => Items;
@@ -426,11 +433,11 @@ public record CreateUserTaskArgs(
 	string Culture = null,
 
 	[property:JsonPropertyName("parameters")]
-	[Description("Optional initial parameters to create with the user task.")]
+	[Description("Optional initial parameters. Each: " + UserTaskParameterArgs.Shape)]
 	IEnumerable<UserTaskParameterArgs> Parameters = null,
 
 	[property:JsonPropertyName("body")]
-	[Description("C# code of the task. Server code: ask the user before adding it. A `partial class <final task name>` in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute; parameters are properties of the class. Another shape is refused with the expected skeleton, before anything is created.")]
+	[Description("C# code of the task. Server code: ask the user before adding it. A `partial class <final task name>` in namespace Terrasoft.Core.Process.Configuration that overrides only InternalExecute; parameters are properties of the class. Another shape is refused with the expected skeleton, before anything is created.")]
 	string Body = null,
 
 	[property:JsonPropertyName("body-file")]
@@ -466,11 +473,11 @@ public record ModifyUserTaskParametersArgs(
 	string Culture = null,
 
 	[property:JsonPropertyName("add-parameters")]
-	[Description("Parameters to add to the existing user task.")]
+	[Description("Parameters to add. Each: " + UserTaskParameterArgs.Shape)]
 	IEnumerable<UserTaskParameterArgs> AddParameters = null,
 
 	[property:JsonPropertyName("add-parameter-items")]
-	[Description("Child items to add to existing or newly added composite list parameters.")]
+	[Description("Child items to add to a composite list parameter. Each: {parent-parameter-name, code, title, type}, more keys as in add-parameters.")]
 	IEnumerable<UserTaskParameterItemArgs> AddParameterItems = null,
 
 	[property:JsonPropertyName("remove-parameter-names")]
@@ -478,7 +485,7 @@ public record ModifyUserTaskParametersArgs(
 	IEnumerable<string> RemoveParameterNames = null,
 
 	[property:JsonPropertyName("set-parameter-directions")]
-	[Description("Direction updates for existing parameters on the user task.")]
+	[Description("Direction updates for existing parameters. Each: {parameter-name, direction}, direction In, Out or Variable.")]
 	IEnumerable<UserTaskParameterDirectionArgs> SetParameterDirections = null
 ) {
 

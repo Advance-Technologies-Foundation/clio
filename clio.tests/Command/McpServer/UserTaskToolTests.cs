@@ -2,9 +2,13 @@ using Microsoft.AspNetCore.Http;
 using System.IO.Abstractions.TestingHelpers;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Prompts;
@@ -273,6 +277,35 @@ public class UserTaskToolTests {
 		_commandResolver.ReceivedCalls().Should().BeEmpty(because: "nothing runs after a refusal");
 	}
 
+	[TestCase(CreateTool, "parameters", typeof(UserTaskParameterArgs))]
+	[TestCase(ModifyTool, "add-parameters", typeof(UserTaskParameterArgs))]
+	[TestCase(ModifyTool, "add-parameter-items", typeof(UserTaskParameterItemArgs))]
+	[TestCase(ModifyTool, "set-parameter-directions", typeof(UserTaskParameterDirectionArgs))]
+	[Description("The full contract names the required keys of the objects in a list argument, and only keys that exist.")]
+	[Category("Unit")]
+	public void Contract_ShouldNameTheKeysOfNestedObjects(string toolName, string argument, Type nestedType) {
+		// Arrange
+		ToolContractGetTool tool = BuildContractTool();
+		(string Name, bool Required)[] keys = [.. nestedType.GetConstructors()
+			.OrderByDescending(constructor => constructor.GetParameters().Length).First().GetParameters()
+			.Select(parameter => nestedType.GetProperty(parameter.Name!)!)
+			.Select(property => (property.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name,
+				property.GetCustomAttribute<RequiredAttribute>() is not null
+				|| nestedType.GetConstructors().SelectMany(constructor => constructor.GetParameters())
+					.Any(parameter => parameter.Name == property.Name && parameter.GetCustomAttribute<RequiredAttribute>() is not null)))];
+
+		// Act
+		string description = tool.GetToolContracts(new ToolContractGetArgs([toolName], ToolContractShortForm.FullDetail))
+			.Tools!.Single().InputSchema.Properties.Single(property => property.Name == argument).Description;
+
+		// Assert
+		string shape = description[description.IndexOf('{')..(description.IndexOf('}') + 1)];
+		string[] named = [.. Regex.Replace(shape, @"\([^)]*\)", string.Empty).Trim('{', '}').Split(',').Select(key => key.Trim())];
+		named.Should().Contain(keys.Where(key => key.Required).Select(key => key.Name),
+			because: "the contract shows the list as a plain array, so a caller sees its keys only in the description");
+		named.Should().BeSubsetOf(keys.Select(key => key.Name), because: "an unknown key is refused");
+	}
+
 	[TestCase(ToolContractShortForm.FullDetail)]
 	[TestCase(ToolContractShortForm.ShortDetail)]
 	[Description("Both forms of the create-user-task contract publish the code argument with the duty to ask the user and the shape of the code, and do not require a workspace.")]
@@ -288,7 +321,8 @@ public class UserTaskToolTests {
 		string body = contract.InputSchema.Properties.Should().ContainSingle(property => property.Name == "body",
 			because: "the code of the task is an argument of the tool").Which.Description;
 		body.Should().Contain("ask the user before adding it", because: "it is server code, the user has to agree to it");
-		body.Should().Contain("overrides InternalExecute", because: "a body of another shape is refused");
+		body.Should().Contain("overrides only InternalExecute",
+			because: "a body of another shape is refused, and a guessed second override breaks the build");
 		contract.InputSchema.Properties.Should().Contain(property => property.Name == "body-file",
 			because: "a large body is sent as a file");
 		contract.InputSchema.Required.Should().BeEquivalentTo(["code", "package-name", "title", "environment-name"],
