@@ -98,9 +98,11 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 			because: $"HTTP {(int)status} says why the read failed, and the body does not");
 		model.TryGetProperty(expectedMember == "unreachable" ? "not-confirmed" : "unreachable", out _).Should().BeFalse(
 			because: "one entity has one cause");
-		again.GetProperty("warnings").EnumerateArray().Should().ContainSingle(
-			because: "the reply carries one warning per entity").Which.GetString().Should().Contain(expectedWarning,
-			because: "the warning tells the agent what to do about that cause");
+		string? warning = again.GetProperty("warnings").EnumerateArray().Should().ContainSingle(
+			because: "the reply carries one warning per entity").Which.GetString();
+		warning.Should().Contain(expectedWarning, because: "the warning tells the agent what to do about that cause");
+		warning.Should().NotContain("compile-creatio",
+			because: "a full compile does not restore a stale OData model on .NET (APD-21902)");
 	}
 
 	// Records a batch, leaves its result with an unconfirmed OData model, and sends the same batch again. Returns the
