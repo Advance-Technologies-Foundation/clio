@@ -34,8 +34,9 @@ public sealed record RemotePackageCreateRequest(
 /// <param name="PackageUId">Identifier of the created package.</param>
 /// <param name="PackageName">Name the package was created with, including the prefix clio added.</param>
 /// <param name="Maintainer">Maintainer the environment assigned, from its <c>Maintainer</c> system setting.</param>
-/// <param name="Description">Stored package description.</param>
-/// <param name="Dependencies">Direct dependencies the package declares after creation.</param>
+/// <param name="Description">Stored package description, or <see langword="null"/> when the readback failed.</param>
+/// <param name="Dependencies">Direct dependencies the package declares after creation, or <see langword="null"/> when the
+/// readback failed.</param>
 /// <param name="InstallType">Stored <c>InstallType</c>; <c>0</c> means the package is editable.</param>
 /// <param name="ApplicationCode">Application the package was created in, or <see langword="null"/>.</param>
 /// <param name="IncompleteReason">
@@ -67,8 +68,8 @@ public sealed record RemotePackageCreateResult(
 #region Class: PackageCreationOutcomeUnknownException
 
 /// <summary>
-/// Thrown when the create request failed in transport and the environment could not be asked afterwards
-/// whether the package was stored, so it may or may not exist.
+/// Thrown when the create request got no usable answer and nothing proves whether the package was stored: the
+/// check afterwards failed, or it did not find the package while the environment may still be creating it.
 /// </summary>
 public sealed class PackageCreationOutcomeUnknownException(string message, Exception innerException)
 	: Exception(message, innerException);
@@ -102,10 +103,12 @@ public interface IRemotePackageCreator
 	/// <exception cref="ArgumentException">The package name is empty.</exception>
 	/// <exception cref="InvalidOperationException">
 	/// The request was refused and nothing was created: the name is taken, a dependency or the application
-	/// does not exist, or the environment rejected the creation.
+	/// does not exist, the environment rejected the creation, the create request never reached the environment, or
+	/// it was answered as unauthenticated and the environment then answered that the package does not exist.
 	/// </exception>
 	/// <exception cref="PackageCreationOutcomeUnknownException">
-	/// The create request failed in transport and whether the package exists could not be checked.
+	/// The create request failed and whether the package exists is unknown: the check afterwards failed, or it did
+	/// not find the package while the environment may still be creating it.
 	/// </exception>
 	RemotePackageCreateResult Create(RemotePackageCreateRequest request);
 

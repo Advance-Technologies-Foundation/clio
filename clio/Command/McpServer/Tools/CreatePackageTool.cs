@@ -64,7 +64,8 @@ public sealed class CreatePackageTool(
 				 failure kinds apart: false means nothing changed; true with success=false means the package
 				 exists but a later step failed, and error says which (dependencies not applied: add them with
 				 add-package-dependency; readback failed: check it with list-packages); null means the create
-				 request failed in transport and the outcome is unknown: check list-packages before retrying.
+				 request failed or timed out and the outcome is unknown: the package may exist or appear later,
+				 so check list-packages before retrying.
 				 Returns package-uid, package-name, maintainer, description, dependencies, install-type, type and
 				 editable. Not idempotent: a second call with the same name is refused as a duplicate.
 				 """)]

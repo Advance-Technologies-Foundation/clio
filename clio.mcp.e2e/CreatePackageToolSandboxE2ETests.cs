@@ -41,7 +41,7 @@ public sealed class CreatePackageToolSandboxE2ETests : McpContractFixtureBase {
 	[Test]
 	[AllureTag(ToolName)]
 	[AllureName("create-package creates an editable package and refuses a duplicate")]
-	[Description("Creates a uniquely named package with a dependency, verifies the readback, list-packages and get-target-package, then verifies a second call with the same name is refused and changes nothing.")]
+	[Description("Creates a uniquely named package with a dependency, verifies the readback, list-packages, get-target-package and that no SysPackageInInstalledApp row exists for it, then verifies a second call with the same name is refused and changes nothing.")]
 	public async Task CreatePackage_Should_Create_Editable_Package_And_Refuse_Duplicate() {
 		// Arrange
 		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(5));
@@ -54,6 +54,7 @@ public sealed class CreatePackageToolSandboxE2ETests : McpContractFixtureBase {
 			CreatePackageResponse duplicate = await CreateAsync(context, requestedName);
 			IReadOnlyList<GetPkgListEnvelope> listed = await ListAsync(context, created.PackageName!);
 			GetTargetPackageResponse target = await GetTargetAsync(context, created.PackageName!);
+			ClioCliCommandResult membership = await ReadMembershipAsync(context, created.PackageUId!);
 
 			// Assert
 			AllureApi.Step("Assert the package was created with its readback", () => {
@@ -73,6 +74,11 @@ public sealed class CreatePackageToolSandboxE2ETests : McpContractFixtureBase {
 				listed.Single(package => package.Name == created.PackageName).Type.Should().Be(0,
 					because: "list-packages reports the created package as an ordinary package");
 				target.Success.Should().BeTrue(because: target.Error ?? "get-target-package accepts the created package");
+			});
+			AllureApi.Step("Assert the package is standalone", () => {
+				membership.ExitCode.Should().Be(0, because: membership.StandardError);
+				membership.StandardOutput.Should().Contain("\"value\": []",
+					because: "a package created without application-code must have no SysPackageInInstalledApp row");
 			});
 			AllureApi.Step("Assert a repeated name is refused without changes", () => {
 				duplicate.Success.Should().BeFalse(because: "an existing package must never be overwritten");
@@ -100,11 +106,7 @@ public sealed class CreatePackageToolSandboxE2ETests : McpContractFixtureBase {
 			// Act
 			CreatePackageResponse created = await CreateAsync(context, requestedName, SeededApplicationCode);
 			createdName = created.PackageName;
-			ClioCliCommandResult membership = await ClioCliCommandRunner.RunAsync(_settings, [
-				"call-service", "--method", "GET", "-e", _environmentName, "--service-path",
-				$"odata/SysPackageInInstalledApp?$filter=SysPackage/UId%20eq%20{created.PackageUId}"
-					+ "&$expand=SysInstalledApp($select=Code)"
-			], cancellationToken: context.CancellationTokenSource.Token);
+			ClioCliCommandResult membership = await ReadMembershipAsync(context, created.PackageUId!);
 
 			// Assert
 			AllureApi.Step("Assert the package was created in the application", () => {
@@ -119,6 +121,13 @@ public sealed class CreatePackageToolSandboxE2ETests : McpContractFixtureBase {
 			await DeleteAsync(createdName);
 		}
 	}
+
+	private Task<ClioCliCommandResult> ReadMembershipAsync(ArrangeContext context, string packageUId) =>
+		ClioCliCommandRunner.RunAsync(_settings, [
+			"call-service", "--method", "GET", "-e", _environmentName, "--service-path",
+			$"odata/SysPackageInInstalledApp?$filter=SysPackage/UId%20eq%20{packageUId}"
+				+ "&$expand=SysInstalledApp($select=Code)"
+		], cancellationToken: context.CancellationTokenSource.Token);
 
 	private async Task DeleteAsync(string? packageName) {
 		if (packageName is null) {

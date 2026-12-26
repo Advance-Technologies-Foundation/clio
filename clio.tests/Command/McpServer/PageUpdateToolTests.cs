@@ -455,8 +455,8 @@ public sealed class PageUpdateToolTests {
 	}
 
 	[Test]
-	[Description("The update-page tool [Description] surfaces the single-sourced custom-CSS policy and routes it to the page-modification-components sub-guide (ENG-92541 RC-3/RB-A5/RB-A7).")]
-	public void UpdatePage_Description_Should_Carry_CustomCssPolicy_RoutedToComponentsSubGuide() {
+	[Description("The update-page tool [Description] surfaces the single-sourced custom-CSS policy and routes it to the page-modification-design sub-guide (ENG-92541 RC-3/RB-A5/RB-A7).")]
+	public void UpdatePage_Description_Should_Carry_CustomCssPolicy_RoutedToDesignSubGuide() {
 		// Arrange
 		System.ComponentModel.DescriptionAttribute descriptionAttribute =
 			typeof(PageUpdateTool).GetMethod(nameof(PageUpdateTool.UpdatePage))!
@@ -482,8 +482,8 @@ public sealed class PageUpdateToolTests {
 			because: "AC4: the upgrade-compatibility risk must be stated before the agent applies CSS");
 		description.Should().Contain("explicit confirmation",
 			because: "AC5: the description must require explicit user confirmation before applying custom CSS");
-		description.Should().Contain("page-modification-components",
-			because: "the CSS trigger must route to the sub-guide that carries the STOP block — the entry page-modification guide's GATE table has no general visual-styling row, so pointing there would leave the policy unreachable on the style-an-existing-component path (RC-3)");
+		description.Should().Contain("page-modification-design",
+			because: "the CSS trigger must route to the sub-guide that carries the custom-CSS rule; page-modification-components has no CSS rule, so an agent sent there never reads it (RC-3, clio#2065)");
 	}
 
 	[Test]
