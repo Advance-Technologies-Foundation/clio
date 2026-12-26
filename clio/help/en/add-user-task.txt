@@ -92,9 +92,10 @@ PARAMETERS
     Use Unlimited text for a string of unlimited length, such as an ErrorMessage
     output. Text and String are the plain text type.
 
-    resulting says whether the parameter is offered as a result of the element. The
-    default is true. It is false for a parameter with direction=In, for a list
-    parameter and for list items.
+    resulting marks the one result of the element. The default is false, and an output
+    does not need it: every parameter can be mapped and used in a condition. Creatio
+    accepts one resulting parameter: with two, a process that has a condition or a
+    gateway after the task cannot be saved, and the command warns about it.
 
 PARAMETER DIRECTIONS
     The default direction is Variable, which maps both ways. In and Out are stored

@@ -193,6 +193,7 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 		}
 		directions.Store(_directionApplier, Logger);
 		UserTaskSchemaSupport.WarnItemDirections(Logger, itemDefinitions);
+		UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
 		string packageName = schema["package"]?["name"]?.ToString() ?? package.Name;
 		if (options.SkipBuild) {
 			Logger.WriteInfo(UserTaskCompilation.DescribeOwedCompile(packageName, EnvironmentSettings.IsNetCore));
@@ -586,6 +587,20 @@ internal static class UserTaskSchemaSupport {
 		}
 	}
 
+	/// <summary>Warns when more than one parameter of the task is marked as its result.</summary>
+	/// <remarks>The platform reads the ONE result of an element and throws when it finds two.</remarks>
+	internal static void WarnSeveralResults(ILogger logger, string taskName, JArray parameters) {
+		string[] names = parameters.OfType<JObject>()
+			.Where(parameter => parameter["resulting"]?.Value<bool?>() == true)
+			.Select(parameter => parameter["name"]?.ToString())
+			.ToArray();
+		if (names.Length > 1) {
+			logger.WriteWarning($"User task '{taskName}' has more than one resulting parameter ({string.Join(", ", names)}). "
+				+ "Creatio accepts one: a process with a condition or a gateway after this task cannot be saved. Keep "
+				+ "resulting on one parameter at most; every output can be mapped without it.");
+		}
+	}
+
 	/// <summary>Converts requested values to the JSON of the designer service.</summary>
 	/// <remarks>The text of a value is kept: a title that looks like a date must not become one.</remarks>
 	internal static JArray ToJson<T>(IEnumerable<T> values) {
@@ -816,7 +831,6 @@ internal static class UserTaskSchemaSupport {
 		bool isLookup = string.Equals(typeName.Trim(), "Lookup", StringComparison.OrdinalIgnoreCase);
 		bool isCompositeSerializableList = parameterType.TypeId == CompositeSerializableListTypeId;
 		UserTaskLookupSchema lookupSchema = ResolveLookupSchema(definition, isLookup, lookupSchemaResolver);
-		bool defaultResulting = !(isCompositeListItem || isCompositeSerializableList) && direction != InDirection;
 		bool defaultSerializable = !(isCompositeListItem || isCompositeSerializableList);
 
 		return new UserTaskParameterDto {
@@ -833,7 +847,7 @@ internal static class UserTaskSchemaSupport {
 			ReferenceSchemaUId = lookupSchema?.UId,
 			ReferenceSchemaName = null,
 			Required = ReadBoolean(definition, "required"),
-			Resulting = ReadBoolean(definition, "resulting") ?? defaultResulting,
+			Resulting = ReadBoolean(definition, "resulting") ?? false,
 			ContainsPerformerId = ReadBoolean(definition, "containsPerformerId"),
 			LazyLoad = ReadBoolean(definition, "lazyLoad"),
 			Serializable = ReadBoolean(definition, "serializable") ?? defaultSerializable,

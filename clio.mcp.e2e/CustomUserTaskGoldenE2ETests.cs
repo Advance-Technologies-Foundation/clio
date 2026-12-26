@@ -340,9 +340,14 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		  "elements": [
 		    { "name": "Start1", "type": "startEvent" },
 		    { "name": "Check", "type": "userTask", "userTaskName": "{{taskName}}" },
+		    { "name": "ValidEnd", "type": "endEvent" },
 		    { "name": "End1", "type": "endEvent" }
 		  ],
-		  "flows": [ { "source": "Start1", "target": "Check" }, { "source": "Check", "target": "End1" } ],
+		  "flows": [
+		    { "source": "Start1", "target": "Check" },
+		    { "source": "Check", "target": "ValidEnd", "kind": "conditional", "condition": "[#Check.IsValid#]", "label": "Valid" },
+		    { "source": "Check", "target": "End1", "kind": "default", "label": "Not valid" }
+		  ],
 		  "mappings": [
 		    { "elementName": "Check", "elementParameter": "Iban", "processParameter": "Iban" },
 		    { "targetProcessParameter": "IsValid", "sourceElement": "Check", "sourceElementParameter": "IsValid" },

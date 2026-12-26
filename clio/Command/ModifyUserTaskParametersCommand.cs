@@ -165,6 +165,9 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 			return;
 		}
 		UserTaskSchemaSupport.WarnItemDirections(Logger, itemDefinitions);
+		if (changesParameters) {
+			UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
+		}
 		if (options.SkipBuild) {
 			Logger.WriteInfo(UserTaskCompilation.DescribeOwedCompile(packageName, EnvironmentSettings.IsNetCore));
 		} else {

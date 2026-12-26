@@ -155,6 +155,18 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 		base.TearDown();
 	}
 
+	[TestCase("code=Reason;title=Reason;type=Text", false)]
+	[TestCase("code=Reason;title=Reason;type=Text;resulting=true", true)]
+	[Description("Warns when a change gives the task a second result, because Creatio then refuses to save a process that branches after it.")]
+	public void Execute_Should_Warn_When_A_Change_Adds_A_Second_Result(string parameter, bool expected) {
+		// Act
+		_command.Execute(Options(add: parameter));
+
+		// Assert
+		_warnings.Any(warning => warning.Contains("more than one resulting parameter (ExistingText, Reason)")).Should()
+			.Be(expected, because: "the task already has one result, and a new parameter is no result unless the caller asks");
+	}
+
 	[Test]
 	[Description("Loads a workspace user task, removes a parameter, adds another one with a direction, saves once, stores the direction and then builds the owning package once.")]
 	public void Execute_Should_Add_And_Remove_Parameters_On_Existing_UserTask() {

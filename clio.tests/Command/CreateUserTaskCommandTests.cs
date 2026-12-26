@@ -908,19 +908,40 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 
 	[TestCase("direction=In", false)]
 	[TestCase("direction=0", false)]
-	[TestCase("direction=Out", true)]
-	[TestCase("direction=Variable", true)]
-	[TestCase("", true)]
+	[TestCase("direction=Out", false)]
+	[TestCase("direction=Variable", false)]
+	[TestCase("", false)]
+	[TestCase("resulting=true", true)]
 	[TestCase("direction=In;resulting=true", true)]
 	[TestCase("direction=Out;resulting=false", false)]
-	[Description("Leaves a declared input out of the results of the task unless the caller says otherwise.")]
-	public void BuildParameters_Should_Derive_Resulting_From_Direction(string settings, bool expected) {
+	[Description("Marks a parameter as the result of the task only when the caller asks for it.")]
+	public void BuildParameters_Should_Mark_A_Result_Only_On_Request(string settings, bool expected) {
 		// Act
 		UserTaskParameterDto parameter = BuildParameters($"code=Value;title=Value;type=Text;{settings}")[0];
 
 		// Assert
 		parameter.Resulting.Should().Be(expected,
-			because: "an input is not a result of the task, and an explicit value always wins");
+			because: "a task has one result at most, so two outputs must not become two results by default");
+	}
+
+	[TestCase("resulting=true", "resulting=true", 1)]
+	[TestCase("resulting=true", "resulting=false", 0)]
+	[TestCase("direction=Out", "direction=Out", 0)]
+	[Description("Warns about a second result of the task, because Creatio then refuses to save a process that branches after it.")]
+	public void Execute_Should_Warn_About_Several_Results(string first, string second, int expectedWarnings) {
+		// Arrange
+		CreateUserTaskOptions options = Options();
+		options.Parameters = [
+			$"code=IsValid;title=Is valid;type=Boolean;{first}", $"code=Reason;title=Reason;type=Text;{second}"
+		];
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "several results are a warning, the task itself is valid");
+		_logger.Received(expectedWarnings).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("more than one resulting parameter (IsValid, Reason)")));
 	}
 
 	[Test]
@@ -1054,7 +1075,7 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 				"parameters": [
 					{
 						"name": "IsError", "caption": [{ "cultureName": "en-US", "value": "Is error" }], "itemProperties": [],
-						"type": 12, "resulting": true, "serializable": true, "direction": 1, "icon": "data-type-boolean-icon.svg"
+						"type": 12, "resulting": false, "serializable": true, "direction": 1, "icon": "data-type-boolean-icon.svg"
 					},
 					{
 						"name": "ResultMessage", "caption": [{ "cultureName": "en-US", "value": "Result message" }],

@@ -38,7 +38,7 @@ Test classes marked (new) are proposed names.
 | CU-07 | 2 | Without `workspace-path` the package UId is read from the environment; an unknown package fails before any write | `CreateUserTaskCommandTests` |
 | CU-08 | 1, 4 | Contract, short form, prompt and docs name `body`; its text asks for the user's consent and names the guide; budgets hold | `UserTaskToolTests`, `ToolContractPayloadBudgetTests` |
 | CU-09 | 2 | Top-level `Guid` and `Unique identifier` are sent as 0. The existing test that pins 11 is corrected | `CreateUserTaskCommandTests` |
-| CU-10 | 2 | `resulting` omitted: false for a declared `In`, true otherwise; an explicit value wins | `CreateUserTaskCommandTests` |
+| CU-10 | 2 | `resulting` omitted: false; an explicit value wins; several results of one task give a warning on create and modify | `CreateUserTaskCommandTests`, `ModifyUserTaskParametersCommandTests` |
 | CU-11 | 2, 4 | MCP tools: no build request; the answer has the marker "until the configuration is compiled", the compile call with the package, and always the sentence about the full compile on a core older than 10.2.261, with no version request; the published fact "rebuilds the environment" is false for both tools. CLI verbs: compiler errors give a non-zero exit code with file, line and text; no delete request; a build that does not report in time is "unknown" with a non-zero exit code | `CreateUserTaskCommandTests`, `ModifyUserTaskParametersCommandTests`, `UserTaskToolTests` |
 | CU-12 | 2 | CLI: a call with body AND direction builds once | `CreateUserTaskCommandTests` |
 | CU-13 | 2 | A title with `;` and `=` from the MCP tool arrives unchanged | `UserTaskToolTests` |

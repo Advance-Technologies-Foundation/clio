@@ -42,7 +42,7 @@ a parameter change breaks nothing that already works, and a compiler error is ne
   a direction that cannot be stored is refused before any write (CU-06).
 - AC4: without `workspace-path` the package UId is read from the environment; an unknown package fails before any write (CU-07).
 - AC5: `Guid` and `Unique identifier` are sent as 0; the test that pins 11 is corrected (CU-09).
-- AC6: `resulting` defaults to false for a declared `In`, true otherwise; an explicit value wins (CU-10).
+- AC6: `resulting` defaults to false; an explicit value wins; a task with several results gets a warning (CU-10).
 - AC7: the MCP tools send no build request; the answer has the marker sentence, the compile call with the package and the sentence
   about older cores. The CLI verbs print compiler errors with file, line and text and exit non-zero; an unreported build is
   "unknown" and exits non-zero; nothing is deleted (CU-11; the published fact is in story 4).

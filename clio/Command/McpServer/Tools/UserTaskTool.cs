@@ -272,7 +272,7 @@ public record UserTaskParameterArgs(
 	string Direction = null,
 
 	[property:JsonPropertyName("resulting")]
-	[Description("Whether the parameter is offered as a result of the element. Defaults to true; to false when direction is In and for a Serializable list of composite values.")]
+	[Description("Marks THE ONE result of the element. Defaults to false; leave it out: every output can be mapped and used in a condition without it. With two, a process that branches after the task cannot be saved.")]
 	bool? Resulting = null,
 
 	[property:JsonPropertyName("serializable")]
