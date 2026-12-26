@@ -722,7 +722,7 @@ internal sealed class DataBindingDbService(
 				+ $"{DescribeCreatedRows(createdRows)} Saving binding "
 				+ $"'{bindingName}' of package '{options.PackageName}' then failed too, so the binding was NOT saved: "
 				+ exception.Message,
-				exception, [.. createdRows.Select(row => row.Id)]);
+				exception, [.. createdRows.Select(row => row.Id)], [.. createdRows, .. skippedRows]);
 		}
 
 		if (localizationFailure is not null) {
@@ -730,7 +730,7 @@ internal sealed class DataBindingDbService(
 				$"{localizationFailure.Message}{DescribeWrittenLocalizations(localizationFailure)}"
 				+ $"{DescribeCreatedRows(createdRows)} The rows and binding '{bindingName}' of package "
 				+ $"'{options.PackageName}' were saved; run the same call again to retry the translations.",
-				localizationFailure, [.. createdRows.Select(row => row.Id)]);
+				localizationFailure, [.. createdRows.Select(row => row.Id)], [.. createdRows, .. skippedRows]);
 		}
 
 		WarnUncarriedBinaryColumns(bindingName, schema, savedSchema);
@@ -2360,7 +2360,14 @@ public sealed record DataBindingDbOutcome {
 			return outcome;
 		}
 		IReadOnlyList<string>? createdRowIds = classified.CreatedRowIds.Count == 0 ? null : classified.CreatedRowIds;
-		return outcome with { ErrorCode = classified.ErrorCode, CreatedRowIds = createdRowIds };
+		DataBindingCreatedRow[] created = [.. classified.ProcessedRows.Where(row => row.MatchedBy is null)];
+		DataBindingCreatedRow[] skipped = [.. classified.ProcessedRows.Where(row => row.MatchedBy is not null)];
+		return outcome with {
+			ErrorCode = classified.ErrorCode,
+			CreatedRowIds = createdRowIds,
+			RowsCreated = classified.ProcessedRows.Count == 0 ? null : created,
+			RowsSkipped = classified.ProcessedRows.Count == 0 ? null : skipped
+		};
 	}
 }
 
@@ -2416,7 +2423,8 @@ public sealed record DataBindingCreatedRow(
 /// instead of on the message, which stays as it was.
 /// </summary>
 public sealed class DataBindingDbException(string errorCode, string message, Exception? innerException = null,
-	IReadOnlyList<string>? createdRowIds = null) : InvalidOperationException(message, innerException) {
+	IReadOnlyList<string>? createdRowIds = null, IReadOnlyList<DataBindingCreatedRow>? processedRows = null)
+	: InvalidOperationException(message, innerException) {
 
 	/// <summary>An argument has the wrong shape, or the arguments of the call do not go together.</summary>
 	public const string Argument = "argument";
@@ -2435,4 +2443,11 @@ public sealed class DataBindingDbException(string errorCode, string message, Exc
 
 	/// <summary>The ids of the rows this call inserted before it failed; empty when it inserted none.</summary>
 	public IReadOnlyList<string> CreatedRowIds { get; } = createdRowIds ?? [];
+
+	/// <summary>
+	/// The rows this call created or bound to an existing record before it failed, each with its position in the
+	/// request. Set only by the translation failures, which come after every row was handled; empty for any other
+	/// failure, even one after the rows were inserted.
+	/// </summary>
+	public IReadOnlyList<DataBindingCreatedRow> ProcessedRows { get; } = processedRows ?? [];
 }

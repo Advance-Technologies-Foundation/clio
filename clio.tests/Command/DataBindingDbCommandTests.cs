@@ -2492,6 +2492,47 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("APD-20579: when a translation write fails after the rows were handled, the failure still reports the inserted row and the row bound to an existing record, each with its index, and the binding is saved.")]
+	public void CreateDataBindingDb_Should_Report_Processed_Rows_When_Translations_Fail() {
+		// Arrange
+		_schemaResponseJson = BuildSchemaResponseJson(
+			"UsrRepairStatus",
+			(Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617"), "Id", 0),
+			(Guid.Parse("736c30a7-c0ec-4fa9-b034-2552b319b633"), "Name", 28));
+		_bindingLookupResponseJson = """{"rows":[],"success":true}""";
+		_existingEntityNamesJson = $$"""{"rows":[{"Name":"Done","Id":"{{ExistingRowId}}"}],"success":true}""";
+		DataBindingLocalizationPlan plan = new("en-US");
+		_localizer.Validate(default!, default, default!, default!).ReturnsForAnyArgs(plan);
+		_localizer.Write(default!, default!, default!).ThrowsForAnyArgs(new InvalidOperationException("Translation write failed."));
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev",
+			PackageName = PackageName,
+			SchemaName = "UsrRepairStatus",
+			RowsJson = """
+				[
+				  {"values":{"Name":"Done"},"localizations":{"uk-UA":{"Name":"Готово"}}},
+				  {"values":{"Name":"New"},"localizations":{"uk-UA":{"Name":"Нове"}}}
+				]
+				"""
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "the translation write failed");
+		_createCommand.Outcome!.ErrorCode.Should().Be(DataBindingDbException.TranslationsFailedBindingSaved,
+			because: "the rows and the binding were saved before the failure was reported");
+		_createCommand.Outcome.RowsSkipped!.Select(row => (row.Id, row.Index)).Should().Equal(
+			[(ExistingRowId.ToString(), (int?)0)],
+			because: "the first row was bound to the existing record named Done");
+		_createCommand.Outcome.RowsCreated.Should().ContainSingle(because: "the second row was inserted")
+			.Which.Index.Should().Be(1, because: "the inserted row keeps its position in the request");
+		_createCommand.Outcome.CreatedRowIds.Should().Equal([_createCommand.Outcome.RowsCreated![0].Id],
+			because: "the created ids and the created rows name the same record");
+	}
+
+	[Test]
 	[Description("ENG-105291: warns about a translation that was written but could not be read back, and names why the site's default culture could not be read.")]
 	public void CreateDataBindingDb_Should_Warn_With_Reason_When_Localization_Is_Not_Verified() {
 		// Arrange
