@@ -95,6 +95,28 @@ public class CreateBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("create-business-process replaces the compile-not-required note when the request itself adds an element of type userTask: the task behind it may be a custom one that still needs a compile.")]
+	public void CreateBusinessProcess_Should_Emit_UserTaskCompileNote_When_The_Request_Adds_A_User_Task() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<CreateBusinessProcessCommand>(Arg.Any<CreateBusinessProcessOptions>()).Returns(new FakeCreateBusinessProcessCommand());
+		CreateBusinessProcessTool tool = new(new FakeCreateBusinessProcessCommand(), ConsoleLogger.Instance, commandResolver);
+		const string payload = """{"name":"UsrProc","packageName":"Custom","elements":[{"name":"Check1","type":"userTask","userTaskName":"UsrCheckTask"}],"flows":[]}""";
+
+		// Act
+		CommandExecutionResult result = tool.CreateBusinessProcess(
+			new CreateBusinessProcessArgs("docker_fix2", JsonArgument.Text(payload), "MyApp"));
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "the fake command reports success");
+		result.Note.Should().Be(CommandExecutionResult.UserTaskCompileNote,
+			because: "a flat 'not required' would let the agent run a process whose task was never compiled");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("create-business-process suppresses the compile-not-required note when the create FAILS — a failed mutation must not be told 'no compile needed' (ENG-95706; mirrors UpdateEntitySchema_Should_NotEmitCompileNotRequiredNote_WhenUpdateFails).")]
 	public void CreateBusinessProcess_Should_Not_Emit_CompileNotRequiredNote_On_Failure() {
 		// Arrange

@@ -143,9 +143,7 @@ namespace Clio.Command {
 				if (saveError != null) {
 					response = new SourceCodeSchemaCreateResponse {
 						Success = false,
-						Error = outcomeUnknown
-							? $"{saveError} {SchemaDesignerHelper.SaveOutcomeUnknownNote}"
-							: saveError,
+						Error = SchemaDesignerHelper.DescribeSaveFailure(saveError, outcomeUnknown),
 						Warnings = warnings
 					};
 					LogFailure(response.Error);

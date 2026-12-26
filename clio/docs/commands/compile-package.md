@@ -108,6 +108,8 @@ Without `--wait`, when the build ended only because compilation activity paused,
 warning says the result was not reported yet and suggests `--wait`. When the
 environment returns no build result at all (older hosts), a warning says so and the
 outcome is taken from the compilation history.
+When the environment answers that nothing had to be built, a warning says that
+nothing was compiled, and the exit code stays 0.
 
 ## Prerequisites
 

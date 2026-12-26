@@ -349,7 +349,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="create-user-task-page"></a>
 - [`create-user-task-page`](docs/commands/create-user-task-page.md) - Create and associate a Classic user-task parameter page in a workspace
 <a id="add-user-task"></a>
-- [`add-user-task`](docs/commands/add-user-task.md) - Create a user task schema in a workspace package
+- [`add-user-task`](docs/commands/add-user-task.md) - Create a process user task with its C# code in a package
 <a id="create-sub-agent"></a>
 - [`create-sub-agent`](docs/commands/create-sub-agent.md) - Create a Workflows-mode Creatio.ai Sub-agent in a writable package
 <a id="modify-sub-agent"></a>
@@ -436,7 +436,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`get-process-signature`](docs/commands/get-process-signature.md) - Read the parameter signature (codes, types, direction) of a Creatio business process, `gps`
 <a id="get-schema"></a>
 <a id="schema-get"></a>
-- [`get-schema`](docs/commands/get-schema.md) - Read body and metadata of a C# source-code schema on a remote Creatio environment, `schema-get`
+- [`get-schema`](docs/commands/get-schema.md) - Read the C# body and metadata of a source-code schema or a process user task from a remote Creatio environment, `schema-get`
 <a id="get-sql-schema"></a>
 <a id="sql-schema-get"></a>
 - [`get-sql-schema`](docs/commands/get-sql-schema.md) - Read body and metadata of a SQL script schema on a remote Creatio environment, `sql-schema-get`
@@ -547,7 +547,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`update-entity-schema`](docs/commands/update-entity-schema.md) - Apply batch column operations to a remote Creatio entity schema
 <a id="update-schema"></a>
 <a id="schema-update"></a>
-- [`update-schema`](docs/commands/update-schema.md) - Update the body of a C# source-code schema on a remote Creatio environment, `schema-update`
+- [`update-schema`](docs/commands/update-schema.md) - Update the C# body of a source-code schema or a process user task on a remote Creatio environment, `schema-update`
 <a id="update-sql-schema"></a>
 <a id="sql-schema-update"></a>
 - [`update-sql-schema`](docs/commands/update-sql-schema.md) - Update the body of a SQL script schema on a remote Creatio environment, `sql-schema-update`

@@ -1,19 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Text.Json;
 using Clio.Common;
 using Clio.Package;
 using Clio.Workspaces;
 using CommandLine;
+using Newtonsoft.Json.Linq;
 
 namespace Clio.Command;
 
 /// <summary>
-/// Defines CLI options for modifying parameters on an existing workspace user task.
+/// Defines CLI options for modifying parameters on an existing user task.
 /// </summary>
 [Verb("modify-user-task-parameters",
-	HelpText = "Add or remove parameters on an existing user task that belongs to the current workspace")]
+	HelpText = "Add or remove parameters on an existing user task")]
 public class ModifyUserTaskParametersOptions : RemoteCommandOptions {
 
 	/// <summary>
@@ -63,106 +64,133 @@ public class ModifyUserTaskParametersOptions : RemoteCommandOptions {
 	[Option("workspace-path", Required = false, Hidden = true,
 		HelpText = "Workspace path override. Intended for MCP usage.")]
 	public string WorkspacePath { get; set; }
+
+	/// <summary>
+	/// Gets or sets whether the package is left uncompiled. The MCP tool always sets it.
+	/// </summary>
+	[Option("skip-build", Required = false, Hidden = true,
+		HelpText = "Save the task without compiling the package. Intended for MCP usage.")]
+	public bool SkipBuild { get; set; }
+
+	/// <summary>
+	/// Gets or sets typed parameter definitions; when set they are used instead of <see cref="AddParameters"/>.
+	/// </summary>
+	public IReadOnlyList<UserTaskParameterDefinition> ParameterDefinitions { get; set; }
+
+	/// <summary>
+	/// Gets or sets typed list item definitions; when set they are used instead of <see cref="AddParameterItems"/>.
+	/// </summary>
+	public IReadOnlyList<UserTaskParameterDefinition> ParameterItemDefinitions { get; set; }
 }
 
 /// <summary>
-/// Adds or removes parameters on an existing workspace-owned user task schema.
+/// Adds or removes parameters on an existing user task schema.
 /// </summary>
+[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
+	Justification = "Command composes its required collaborators via constructor injection, like CreateUserTaskCommand.")]
 public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParametersOptions> {
+	/// <summary><c>WorkspaceItemType.ProcessUserTaskSchema</c> of the platform.</summary>
+	private const int UserTaskItemType = 8;
+
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly IWorkspacePathBuilder _workspacePathBuilder;
 	private readonly IJsonConverter _jsonConverter;
-	private readonly IFileSystem _fileSystem;
-	private readonly IFileDesignModePackages _fileDesignModePackages;
-	private readonly IUserTaskMetadataDirectionApplier _userTaskMetadataDirectionApplier;
+	private readonly IUserTaskSchemaWriter _schemaWriter;
+	private readonly IUserTaskMetadataDirectionApplier _directionApplier;
 	private readonly IUserTaskLookupSchemaResolver _userTaskLookupSchemaResolver;
+	private readonly IPackageBuilder _packageBuilder;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="ModifyUserTaskParametersCommand"/> class.
 	/// </summary>
 	public ModifyUserTaskParametersCommand(IApplicationClient applicationClient, EnvironmentSettings settings,
 		IServiceUrlBuilder serviceUrlBuilder, IWorkspacePathBuilder workspacePathBuilder,
-		IJsonConverter jsonConverter, IFileSystem fileSystem, IFileDesignModePackages fileDesignModePackages,
-		IUserTaskMetadataDirectionApplier userTaskMetadataDirectionApplier,
-		IUserTaskLookupSchemaResolver userTaskLookupSchemaResolver)
+		IJsonConverter jsonConverter, IUserTaskSchemaWriter schemaWriter,
+		IUserTaskMetadataDirectionApplier directionApplier,
+		IUserTaskLookupSchemaResolver userTaskLookupSchemaResolver, IPackageBuilder packageBuilder)
 		: base(applicationClient, settings) {
 		_serviceUrlBuilder = serviceUrlBuilder;
 		_workspacePathBuilder = workspacePathBuilder;
 		_jsonConverter = jsonConverter;
-		_fileSystem = fileSystem;
-		_fileDesignModePackages = fileDesignModePackages;
-		_userTaskMetadataDirectionApplier = userTaskMetadataDirectionApplier;
+		_schemaWriter = schemaWriter;
+		_directionApplier = directionApplier;
 		_userTaskLookupSchemaResolver = userTaskLookupSchemaResolver;
+		_packageBuilder = packageBuilder;
 	}
 
 	/// <inheritdoc />
 	protected override void ExecuteRemoteCommand(ModifyUserTaskParametersOptions options) {
-		ConfigureWorkspace(options);
-		EnsureWorkspace();
+		bool hasWorkspace = UserTaskSchemaSupport.UseWorkspace(_workspacePathBuilder, options.WorkspacePath,
+			allowCurrentDirectory: !options.SkipBuild);
 		string userTaskName = options.UserTaskName?.Trim();
 		if (string.IsNullOrWhiteSpace(userTaskName)) {
 			throw new InvalidOperationException("User task name cannot be empty.");
 		}
 
 		List<string> parameterNamesToRemove = NormalizeRemoveParameterNames(options.RemoveParameters);
-		Dictionary<string, int> explicitAddedParameterDirections = UserTaskSchemaSupport
-			.ExtractExplicitDirections(options.AddParameters);
-		Dictionary<string, int> parameterDirectionsToUpdate = NormalizeDirectionUpdates(options.SetDirections);
-		if (parameterNamesToRemove.Count == 0
-			&& !(options.AddParameters?.Any() ?? false)
-			&& !(options.AddParameterItems?.Any() ?? false)
-			&& parameterDirectionsToUpdate.Count == 0) {
+		IReadOnlyList<UserTaskParameterDefinition> definitions = UserTaskSchemaSupport
+			.GetDefinitions(options.ParameterDefinitions, options.AddParameters);
+		IReadOnlyList<UserTaskParameterDefinition> itemDefinitions = UserTaskSchemaSupport
+			.GetDefinitions(options.ParameterItemDefinitions, options.AddParameterItems);
+		Dictionary<string, int> directionUpdates = NormalizeDirectionUpdates(options.SetDirections);
+		bool changesParameters = parameterNamesToRemove.Count > 0 || definitions.Count > 0 || itemDefinitions.Count > 0;
+		if (!changesParameters && directionUpdates.Count == 0) {
 			throw new InvalidOperationException(
 				"Specify at least one `--add-parameter`, `--add-parameter-item`, `--remove-parameter`, or `--set-direction` operation.");
 		}
 
-		HashSet<string> workspacePackages = GetWorkspacePackages();
-		WorkspaceExplorerItemDto schemaItem = FindWorkspaceUserTaskItem(userTaskName, workspacePackages);
-		ProcessUserTaskDesignSchemaDto schema = LoadSchema(schemaItem);
-		// The native parameter DTO omits Direction; preserve the workspace values before SaveSchema exports over them.
-		IReadOnlyDictionary<string, int> existingDirections = _userTaskMetadataDirectionApplier
-			.ReadDirections(schemaItem.PackageName, schema.Name);
-		Dictionary<string, int> preservedDirections = (existingDirections ?? new Dictionary<string, int>())
-			.Where(pair => !parameterNamesToRemove.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)
-				&& (schema.Parameters?.Any(parameter => string.Equals(parameter.Name, pair.Key, StringComparison.OrdinalIgnoreCase)) ?? false))
-			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-		List<UserTaskParameterDto> parametersToAdd = UserTaskSchemaSupport.BuildParameters(
-			options.Culture,
-			options.AddParameters,
-			lookupValue => _userTaskLookupSchemaResolver.Resolve(schemaItem.PackageUId, lookupValue));
-		List<UserTaskParameterItemDefinition> parameterItemsToAdd = UserTaskSchemaSupport.BuildParameterItems(
-			options.Culture,
-			options.AddParameterItems,
-			lookupValue => _userTaskLookupSchemaResolver.Resolve(schemaItem.PackageUId, lookupValue));
-
-		ApplyParameterChanges(schema, parametersToAdd, parameterNamesToRemove, parameterDirectionsToUpdate);
-		UserTaskSchemaSupport.AttachParameterItems(schema.Parameters, parameterItemsToAdd);
-
-		string saveSchemaUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveUserTaskSchema);
-		string saveRequestBody = JsonSerializer.Serialize(schema);
-		string saveResponseJson = ApplicationClient.ExecutePostRequest(saveSchemaUrl, saveRequestBody, RequestTimeout,
-			MaxAttempts, DelaySec);
-		SaveDesignItemDesignerResponse saveResponse = UserTaskSchemaSupport
-			.Deserialize<SaveDesignItemDesignerResponse>(saveResponseJson, "SaveSchema");
-		UserTaskSchemaSupport.EnsureSaveSucceeded(saveResponse);
-		Logger.WriteInfo($"Updated user task schema '{schema.Name}' ({saveResponse.SchemaUId}).");
-		BuildPackage(schemaItem.PackageName);
-		ApplyParameterDirectionMetadataIfNeeded(schemaItem.PackageName, schema.Name,
-			MergeDirectionUpdates(preservedDirections,
-				MergeDirectionUpdates(explicitAddedParameterDirections, parameterDirectionsToUpdate)));
-	}
-
-	private void ConfigureWorkspace(ModifyUserTaskParametersOptions options) {
-		if (!string.IsNullOrWhiteSpace(options.WorkspacePath)) {
-			_workspacePathBuilder.RootPath = options.WorkspacePath.Trim();
-		}
-	}
-
-	private void EnsureWorkspace() {
-		if (!_fileSystem.ExistsDirectory(_workspacePathBuilder.RootPath) || !_workspacePathBuilder.IsWorkspace) {
+		// The whole loaded schema goes back, so everything the call does not name - code, directions - is kept.
+		JObject schema = _schemaWriter.Load(FindUserTaskUId(userTaskName, hasWorkspace), userTaskName, RequestTimeout);
+		string taskName = schema["name"]?.ToString() ?? userTaskName;
+		(string packageName, Guid packageUId) = ReadPackage(schema, taskName);
+		JArray parameters = ApplyParameterChanges(schema, taskName, parameterNamesToRemove,
+			UserTaskSchemaSupport.BuildParameters(options.Culture, definitions, ResolveLookup), directionUpdates);
+		UserTaskSchemaSupport.AttachParameterItems(parameters,
+			UserTaskSchemaSupport.BuildParameterItems(options.Culture, itemDefinitions, ResolveLookup));
+		UserTaskDirectionPlan directions = UserTaskDirectionPlan.Create(_directionApplier, packageName, taskName,
+			hasWorkspace, MergeDirections(UserTaskSchemaSupport.ExtractStoredDirections(definitions), directionUpdates));
+		if (!changesParameters && directions.Obstacle is not null) {
 			throw new InvalidOperationException(
-				"Current directory is not a workspace. Please run this command from a workspace directory.");
+				$"Nothing was changed on user task '{taskName}': its parameter directions cannot be stored, because "
+				+ $"{directions.Obstacle}. Storing a direction needs a workspace that holds the package and file system "
+				+ "development mode on the environment.");
 		}
+
+		_schemaWriter.Save(schema, RequestTimeout);
+		Logger.WriteInfo($"Updated user task schema '{taskName}' ({schema["uId"]}).");
+		bool directionsStored = directions.Store(_directionApplier, Logger);
+		if (!changesParameters && !directionsStored) {
+			// The directions were the whole request, and the warning above says why they are not there.
+			CommandSuccess = false;
+			return;
+		}
+		UserTaskSchemaSupport.WarnItemDirections(Logger, itemDefinitions);
+		if (options.SkipBuild) {
+			Logger.WriteInfo(UserTaskCompilation.DescribeOwedCompile(packageName, EnvironmentSettings.IsNetCore));
+		} else {
+			CommandSuccess = UserTaskCompilation.TryBuild(_packageBuilder, Logger, packageName, taskName,
+				EnvironmentSettings.IsNetCore);
+		}
+
+		UserTaskLookupSchema ResolveLookup(string lookup) =>
+			_userTaskLookupSchemaResolver.Resolve(packageUId, lookup, RequestTimeout);
+	}
+
+	private static (string Name, Guid UId) ReadPackage(JObject schema, string taskName) {
+		JObject package = schema["package"] as JObject;
+		string name = package?["name"]?.ToString();
+		return !string.IsNullOrWhiteSpace(name) && Guid.TryParse(package["uId"]?.ToString(), out Guid uId)
+			? (name, uId)
+			: throw new InvalidOperationException($"The environment did not say which package owns user task '{taskName}'.");
+	}
+
+	private string FindUserTaskUId(string userTaskName, bool hasWorkspace) {
+		if (hasWorkspace) {
+			return FindWorkspaceUserTaskItem(userTaskName, GetWorkspacePackages()).UId.ToString();
+		}
+		(string schemaUId, string error) = SchemaDesignerHelper.ResolveSchemaUId(ApplicationClient, _serviceUrlBuilder,
+			userTaskName, SchemaDesignerKind.UserTask, RequestTimeout);
+		return error is null ? schemaUId : throw new InvalidOperationException(error);
 	}
 
 	private HashSet<string> GetWorkspacePackages() {
@@ -184,7 +212,7 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 			UserTaskSchemaSupport.Deserialize<WorkspaceItemsResponse>(responseJson, "GetWorkspaceItems");
 
 		List<WorkspaceExplorerItemDto> matches = (response.Items ?? [])
-			.Where(item => workspacePackages.Contains(item.PackageName)
+			.Where(item => item.Type == UserTaskItemType && workspacePackages.Contains(item.PackageName)
 				&& string.Equals(item.Name, userTaskName, StringComparison.OrdinalIgnoreCase))
 			.ToList();
 
@@ -200,22 +228,6 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 		}
 
 		return matches[0];
-	}
-
-	private ProcessUserTaskDesignSchemaDto LoadSchema(WorkspaceExplorerItemDto schemaItem) {
-		string getSchemaUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetUserTaskSchema);
-		string requestBody = JsonSerializer.Serialize(new GetSchemaRequestDto {
-			SchemaUId = schemaItem.UId,
-			UseFullHierarchy = false,
-			Cultures = []
-		});
-		string responseJson = ApplicationClient.ExecutePostRequest(getSchemaUrl, requestBody, RequestTimeout,
-			MaxAttempts, DelaySec);
-		DesignerResponse<ProcessUserTaskDesignSchemaDto> response = UserTaskSchemaSupport
-			.Deserialize<DesignerResponse<ProcessUserTaskDesignSchemaDto>>(responseJson, "GetSchema");
-		UserTaskSchemaSupport.EnsureResponseSucceeded(response, "GetSchema");
-		return response.Schema
-			?? throw new InvalidOperationException($"GetSchema did not return schema payload for '{schemaItem.Name}'.");
 	}
 
 	private static List<string> NormalizeRemoveParameterNames(IEnumerable<string> removeParameters) {
@@ -272,80 +284,44 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 		return directionUpdates;
 	}
 
-	private static void ApplyParameterChanges(ProcessUserTaskDesignSchemaDto schema, List<UserTaskParameterDto> parametersToAdd,
-		List<string> parameterNamesToRemove, Dictionary<string, int> parameterDirectionsToUpdate) {
-		schema.Parameters ??= [];
+	private static JArray ApplyParameterChanges(JObject schema, string taskName, List<string> parameterNamesToRemove,
+		List<UserTaskParameterDto> parametersToAdd, Dictionary<string, int> directionUpdates) {
+		if (schema["parameters"] is not JArray parameters) {
+			schema["parameters"] = parameters = [];
+		}
 
-		foreach (string parameterNameToRemove in parameterNamesToRemove) {
-			UserTaskParameterDto existingParameter = schema.Parameters.FirstOrDefault(parameter =>
-				string.Equals(parameter.Name, parameterNameToRemove, StringComparison.OrdinalIgnoreCase));
-			if (existingParameter is null) {
+		foreach (string parameterName in parameterNamesToRemove) {
+			GetExisting(parameters, parameterName, taskName).Remove();
+		}
+
+		foreach (JToken parameter in UserTaskSchemaSupport.ToJson(parametersToAdd)) {
+			string parameterName = parameter["name"]?.ToString();
+			if (UserTaskSchemaSupport.FindByName(parameters, parameterName) is not null) {
 				throw new InvalidOperationException(
-					$"Parameter '{parameterNameToRemove}' does not exist on user task '{schema.Name}'.");
+					$"Parameter '{parameterName}' already exists on user task '{taskName}'.");
 			}
 
-			schema.Parameters.Remove(existingParameter);
+			parameters.Add(parameter);
 		}
 
-		foreach (UserTaskParameterDto parameterToAdd in parametersToAdd) {
-			bool alreadyExists = schema.Parameters.Any(parameter =>
-				string.Equals(parameter.Name, parameterToAdd.Name, StringComparison.OrdinalIgnoreCase));
-			if (alreadyExists) {
-				throw new InvalidOperationException(
-					$"Parameter '{parameterToAdd.Name}' already exists on user task '{schema.Name}'.");
-			}
-
-			schema.Parameters.Add(parameterToAdd);
+		foreach (string parameterName in directionUpdates.Keys) {
+			GetExisting(parameters, parameterName, taskName);
 		}
 
-		foreach ((string parameterName, int direction) in parameterDirectionsToUpdate) {
-			UserTaskParameterDto existingParameter = schema.Parameters.FirstOrDefault(parameter =>
-				string.Equals(parameter.Name, parameterName, StringComparison.OrdinalIgnoreCase));
-			if (existingParameter is null) {
-				throw new InvalidOperationException(
-					$"Parameter '{parameterName}' does not exist on user task '{schema.Name}'.");
-			}
-
-			existingParameter.Direction = direction;
-		}
+		return parameters;
 	}
 
-	private void ApplyParameterDirectionMetadataIfNeeded(string packageName, string schemaName,
-		IReadOnlyDictionary<string, int> directionsByParameterName) {
-		if (directionsByParameterName is null || directionsByParameterName.Count == 0) {
-			return;
+	private static JObject GetExisting(JArray parameters, string parameterName, string taskName) =>
+		UserTaskSchemaSupport.FindByName(parameters, parameterName)
+		?? throw new InvalidOperationException(
+			$"Parameter '{parameterName}' does not exist on user task '{taskName}'.");
+
+	private static Dictionary<string, int> MergeDirections(Dictionary<string, int> added, Dictionary<string, int> updated) {
+		var merged = new Dictionary<string, int>(added, StringComparer.OrdinalIgnoreCase);
+		foreach ((string parameterName, int direction) in updated) {
+			merged[parameterName] = direction;
 		}
 
-		Logger.WriteInfo($"Applying direction metadata for {directionsByParameterName.Count} parameter(s) on '{schemaName}'...");
-		_userTaskMetadataDirectionApplier.ApplyDirections(packageName, schemaName, directionsByParameterName);
-		UserTaskSchemaSupport.LoadWorkspacePackagesToDatabase(_fileDesignModePackages, Logger, schemaName,
-			$"The other parameter changes to '{schemaName}' were already saved and built on the environment, so only " +
-			"the directions are missing: enable file system development mode (clio turn-fsm on) and run " +
-			$"'clio pkg-to-db' followed by 'clio compile-package {packageName}'.");
-		BuildPackage(packageName);
-	}
-
-	private static Dictionary<string, int> MergeDirectionUpdates(
-		IReadOnlyDictionary<string, int> explicitAddedParameterDirections,
-		IReadOnlyDictionary<string, int> parameterDirectionsToUpdate) {
-		var mergedDirections = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-		foreach ((string parameterName, int direction) in explicitAddedParameterDirections ?? new Dictionary<string, int>()) {
-			mergedDirections[parameterName] = direction;
-		}
-
-		foreach ((string parameterName, int direction) in parameterDirectionsToUpdate ?? new Dictionary<string, int>()) {
-			mergedDirections[parameterName] = direction;
-		}
-
-		return mergedDirections;
-	}
-
-	private void BuildPackage(string packageName) {
-		string buildPackageUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildPackage);
-		string buildRequestBody = JsonSerializer.Serialize(new BuildPackageRequestDto {
-			PackageName = packageName
-		});
-		Logger.WriteInfo($"Building package '{packageName}'...");
-		ApplicationClient.ExecutePostRequest(buildPackageUrl, buildRequestBody, RequestTimeout, MaxAttempts, DelaySec);
+		return merged;
 	}
 }

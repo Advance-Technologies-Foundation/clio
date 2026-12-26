@@ -3,6 +3,7 @@ namespace Clio.Command;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Common;
 using Clio.Package;
@@ -35,6 +36,18 @@ internal sealed record SchemaDesignerKind(
 		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema],
 		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema],
 		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.CreateNewClientUnitDesignerSchema]);
+
+	internal static readonly SchemaDesignerKind UserTask = new(
+		"ProcessUserTaskSchemaManager",
+		"ProcessUserTaskSchemaDesignerService",
+		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.GetUserTaskSchema],
+		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.SaveUserTaskSchema],
+		ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.CreateUserTaskSchema]);
+
+	/// <summary>
+	/// Whether a save of this kind is sent exactly once, a lost answer then being an unknown outcome.
+	/// </summary>
+	internal bool SavesOnce => this == SqlScript || this == UserTask;
 }
 
 /// <summary>
@@ -165,6 +178,17 @@ internal static class SchemaDesignerHelper {
 		"The save outcome is unknown - the request may have been applied and only the answer lost - so "
 		+ "verify the schema in the environment before retrying.";
 
+	/// <summary>
+	/// Builds the failure text of a save, saying once that the outcome is unknown when it is.
+	/// </summary>
+	/// <param name="saveError">Failure text returned by <see cref="SaveSchema"/>.</param>
+	/// <param name="outcomeUnknown">The flag <see cref="SaveSchema"/> reported with it.</param>
+	/// <returns>The text for the caller.</returns>
+	internal static string DescribeSaveFailure(string saveError, bool outcomeUnknown) =>
+		outcomeUnknown && !saveError.Contains(SaveOutcomeUnknownNote, StringComparison.Ordinal)
+			? $"{saveError} {SaveOutcomeUnknownNote}"
+			: saveError;
+
 	// One label per designer call, so the failure names the service and the operation
 	// (for example "ScriptSchemaDesignerService CreateNewSchema") instead of a bare parser message.
 	private static string DesignerOperation(SchemaDesignerKind kind, string operation) =>
@@ -178,9 +202,14 @@ internal static class SchemaDesignerHelper {
 			: (null, error);
 
 	/// <summary>Transport failures can occur after a non-replayable write has already committed.</summary>
-	internal static bool IsTransportFailure(Exception exception) => exception is
-		System.Net.Http.HttpRequestException or System.Net.WebException or System.IO.IOException
-		or TimeoutException or OperationCanceledException;
+	/// <remarks>
+	/// The Creatio client reads <c>Task.Result</c>, so a timeout or a dropped connection arrives inside an
+	/// <see cref="AggregateException"/>.
+	/// </remarks>
+	internal static bool IsTransportFailure(Exception exception) => exception is AggregateException aggregate
+		? aggregate.InnerExceptions.Count > 0 && aggregate.InnerExceptions.All(IsTransportFailure)
+		: exception is System.Net.Http.HttpRequestException or System.Net.WebException or System.Net.Sockets.SocketException
+			or System.IO.IOException or TimeoutException or OperationCanceledException;
 
 	internal static string ValidateCreateInput(string schemaName, string packageName) {
 		List<string> errors = [];
@@ -199,11 +228,12 @@ internal static class SchemaDesignerHelper {
 		IApplicationClient client,
 		IServiceUrlBuilder urlBuilder,
 		string schemaName,
-		SchemaDesignerKind kind) {
+		SchemaDesignerKind kind,
+		int requestTimeout = Timeout.Infinite) {
 		// Resolve client schemas to their most-derived layer. Package SQL names must be unique.
 		// Source code schemas retain their existing single-row resolution.
 		if (kind != SchemaDesignerKind.ClientUnit) {
-			return ResolveSchemaUIdSingle(client, urlBuilder, schemaName, kind);
+			return ResolveSchemaUIdSingle(client, urlBuilder, schemaName, kind, requestTimeout);
 		}
 		(IReadOnlyList<SchemaLayer> layers, string error) = EnumerateSchemaLayers(client, urlBuilder, schemaName, kind);
 		if (error != null)
@@ -221,21 +251,52 @@ internal static class SchemaDesignerHelper {
 		return SchemaResolveResult.Resolved(uId);
 	}
 
+	/// <summary>
+	/// Resolves a name that may belong to a C# source-code schema or to a process user task. A source-code
+	/// schema wins, and then no second lookup is sent.
+	/// </summary>
+	/// <remarks>
+	/// Only an answered "no such schema" leads to the second lookup. A first lookup that could not be answered
+	/// stays an error: falling through would act on a user task while a source-code schema of that name may exist.
+	/// </remarks>
+	/// <param name="client">Application client used for the lookups.</param>
+	/// <param name="urlBuilder">Builder for the DataService route.</param>
+	/// <param name="schemaName">Schema name to look up.</param>
+	/// <returns>The outcome, and the kind it belongs to.</returns>
+	internal static (SchemaResolveResult Result, SchemaDesignerKind Kind) ResolveSourceCodeOrUserTask(
+		IApplicationClient client,
+		IServiceUrlBuilder urlBuilder,
+		string schemaName) {
+		SchemaResolveResult sourceCode = ResolveSchemaUId(client, urlBuilder, schemaName, SchemaDesignerKind.SourceCode);
+		if (!sourceCode.IsNotFound) {
+			return (sourceCode, SchemaDesignerKind.SourceCode);
+		}
+		SchemaResolveResult userTask = ResolveSchemaUId(client, urlBuilder, schemaName, SchemaDesignerKind.UserTask);
+		return userTask.IsNotFound
+			? (SchemaResolveResult.NotFound(
+				$"Schema '{schemaName}' not found: neither a C# source-code schema nor a process user task has this name."),
+				SchemaDesignerKind.SourceCode)
+			: (userTask, SchemaDesignerKind.UserTask);
+	}
+
 	// SQL scripts live in their package view and require an unambiguous name.
 	private static SchemaResolveResult ResolveSchemaUIdSingle(
 		IApplicationClient client,
 		IServiceUrlBuilder urlBuilder,
 		string schemaName,
-		SchemaDesignerKind kind) {
+		SchemaDesignerKind kind,
+		int requestTimeout) {
 		var query = BuildSelectUIdByName(schemaName, kind.ManagerName);
 		if (kind == SchemaDesignerKind.SqlScript) {
 			query["rootSchemaName"] = "VwSysSqlScriptInPackage";
 			((JObject)query[FiltersKey]["items"]).Remove("byManager");
 			query["rowCount"] = 2;
 		}
+		if (kind == SchemaDesignerKind.UserTask)
+			query["rowCount"] = 2;
 		string url = kind == SchemaDesignerKind.SqlScript
 			? urlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select) : urlBuilder.Build(SelectQueryRoute);
-		string responseJson = client.ExecutePostRequest(url, query.ToString(Formatting.None));
+		string responseJson = client.ExecutePostRequest(url, query.ToString(Formatting.None), requestTimeout);
 		(JObject selectResponse, string parseError) = ParseServiceResponse("SelectQuery", url, responseJson);
 		if (parseError != null)
 			return SchemaResolveResult.Unanswerable(parseError);
@@ -250,6 +311,9 @@ internal static class SchemaDesignerHelper {
 			return SchemaResolveResult.NotFound(SchemaNotFoundError(schemaName, kind));
 		if (kind == SchemaDesignerKind.SqlScript && rows.Count > 1) {
 			return SchemaResolveResult.Unanswerable($"SQL script name '{schemaName}' is ambiguous across packages or database engines. Use a unique name.");
+		}
+		if (kind == SchemaDesignerKind.UserTask && rows.Count > 1) {
+			return SchemaResolveResult.Unanswerable($"User task name '{schemaName}' is ambiguous: more than one package has a user task with this name.");
 		}
 		string uId = rows[0]["UId"]?.ToString();
 		// See ResolveSchemaUId: a blank UId leaves the question unanswered rather than answering "absent".
@@ -387,13 +451,14 @@ internal static class SchemaDesignerHelper {
 		string schemaUId,
 		SchemaDesignerKind kind,
 		string schemaName = null,
-		bool useFullHierarchy = false) {
+		bool useFullHierarchy = false,
+		int requestTimeout = Timeout.Infinite) {
 		var request = new JObject {
 			["schemaUId"] = schemaUId,
 			["useFullHierarchy"] = useFullHierarchy
 		};
 		string designerUrl = BuildGetUrl(urlBuilder, kind);
-		string json = client.ExecutePostRequest(designerUrl, request.ToString(Formatting.None));
+		string json = client.ExecutePostRequest(designerUrl, request.ToString(Formatting.None), requestTimeout);
 		(JObject response, string parseError) = ParseServiceResponse(
 			DesignerOperation(kind, "GetSchema"), designerUrl, json, DesignerServiceHint);
 		if (parseError != null)
@@ -429,23 +494,25 @@ internal static class SchemaDesignerHelper {
 	/// <see langword="true"/> when the service answer was unusable, so the save was neither observed to
 	/// succeed nor observed to fail.
 	/// </param>
+	/// <param name="requestTimeout">Request timeout in milliseconds; no limit by default.</param>
 	/// <returns>The failure message, or <see langword="null"/> when the service reported success.</returns>
 	internal static string SaveSchema(
 		IApplicationClient client,
 		IServiceUrlBuilder urlBuilder,
 		JObject schema,
 		SchemaDesignerKind kind,
-		out bool outcomeUnknown) {
+		out bool outcomeUnknown,
+		int requestTimeout = Timeout.Infinite) {
 		outcomeUnknown = false;
 		string saveUrl = BuildSaveUrl(urlBuilder, kind);
 		string json;
 		try {
-			json = kind == SchemaDesignerKind.SqlScript
-				? client.ExecuteNonReplayablePostRequest(saveUrl, schema.ToString(Formatting.None))
-				: client.ExecutePostRequest(saveUrl, schema.ToString(Formatting.None));
-		} catch (Exception ex) when (kind == SchemaDesignerKind.SqlScript && IsTransportFailure(ex)) {
+			json = kind.SavesOnce
+				? client.ExecuteNonReplayablePostRequest(saveUrl, schema.ToString(Formatting.None), requestTimeout)
+				: client.ExecutePostRequest(saveUrl, schema.ToString(Formatting.None), requestTimeout);
+		} catch (Exception ex) when (kind.SavesOnce && IsTransportFailure(ex)) {
 			outcomeUnknown = true;
-			return $"SqlScriptSchemaDesignerService SaveSchema transport failed. URL: {saveUrl} {SaveOutcomeUnknownNote}";
+			return $"{DesignerOperation(kind, "SaveSchema")} transport failed. URL: {saveUrl} {SaveOutcomeUnknownNote}";
 		}
 		(JObject response, string parseError) = ParseServiceResponse(
 			DesignerOperation(kind, "SaveSchema"), saveUrl, json, DesignerServiceHint);
@@ -465,6 +532,8 @@ internal static class SchemaDesignerHelper {
 			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetSqlScriptSchema);
 		if (kind == SchemaDesignerKind.ClientUnit)
 			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema);
+		if (kind == SchemaDesignerKind.UserTask)
+			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetUserTaskSchema);
 		return urlBuilder.Build(kind.GetRoute);
 	}
 
@@ -473,28 +542,34 @@ internal static class SchemaDesignerHelper {
 			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveSqlScriptSchema);
 		if (kind == SchemaDesignerKind.ClientUnit)
 			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema);
+		if (kind == SchemaDesignerKind.UserTask)
+			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveUserTaskSchema);
 		return urlBuilder.Build(kind.SaveRoute);
 	}
 
-	private static string BuildCreateUrl(IServiceUrlBuilder urlBuilder, SchemaDesignerKind kind) =>
-		kind == SchemaDesignerKind.ClientUnit
-			? urlBuilder.Build(ServiceUrlBuilder.KnownRoute.CreateNewClientUnitDesignerSchema)
-			: urlBuilder.Build(kind.CreateRoute);
+	private static string BuildCreateUrl(IServiceUrlBuilder urlBuilder, SchemaDesignerKind kind) {
+		if (kind == SchemaDesignerKind.ClientUnit)
+			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.CreateNewClientUnitDesignerSchema);
+		if (kind == SchemaDesignerKind.UserTask)
+			return urlBuilder.Build(ServiceUrlBuilder.KnownRoute.CreateUserTaskSchema);
+		return urlBuilder.Build(kind.CreateRoute);
+	}
 
 	internal static (JObject schema, string error) CreateNewSchema(
 		IApplicationClient client,
 		IServiceUrlBuilder urlBuilder,
 		string packageUId,
-		SchemaDesignerKind kind) {
+		SchemaDesignerKind kind,
+		int requestTimeout = Timeout.Infinite) {
 		string createUrl = BuildCreateUrl(urlBuilder, kind);
 		var request = new JObject { ["packageUId"] = packageUId };
-		string json = client.ExecutePostRequest(createUrl, request.ToString(Formatting.None));
+		string json = client.ExecutePostRequest(createUrl, request.ToString(Formatting.None), requestTimeout);
 		(JObject response, string parseError) = ParseServiceResponse(
 			DesignerOperation(kind, "CreateNewSchema"), createUrl, json, DesignerServiceHint);
 		if (parseError != null)
 			return (null, parseError);
 		if (!(response["success"]?.Value<bool>() ?? false))
-			return (null, response["errorInfo"]?["message"]?.ToString() ?? "CreateNewSchema failed");
+			return (null, (response["errorInfo"] as JObject)?["message"]?.ToString() ?? "CreateNewSchema failed");
 		if (response["schema"] is not JObject created)
 			return (null, "CreateNewSchema did not return a schema payload.");
 		return (created, null);

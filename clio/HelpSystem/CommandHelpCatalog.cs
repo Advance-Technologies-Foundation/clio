@@ -58,7 +58,7 @@ internal sealed class CommandHelpCatalog {
 			["add-item"] = "Generate package item models from Creatio metadata",
 			["activate-pkg"] = "Activate a package in Creatio",
 			["add-schema"] = "Create a schema file in a workspace package",
-			["add-user-task"] = "Create a user task schema in a workspace package",
+			["add-user-task"] = "Create a process user task with its C# code in a package",
 			["create-user-task-page"] = "Create and associate a Classic user-task parameter page in a workspace",
 			["register-process-element"] = "Generate package-owned process element registration scripts",
 			["alm-deploy"] = "Deploy a package to Creatio",

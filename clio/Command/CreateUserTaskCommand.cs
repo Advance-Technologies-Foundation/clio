@@ -5,15 +5,15 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
-using Clio.Common.Responses;
 using Clio.Package;
 using Clio.Workspaces;
 using CommandLine;
+using Newtonsoft.Json.Linq;
 
 namespace Clio.Command;
 
 /// <summary>
-/// Defines CLI options for creating a workspace-scoped process user task schema.
+/// Defines CLI options for creating a process user task schema.
 /// </summary>
 [Verb("add-user-task", HelpText = "Create a new ProcessUserTask schema in a package")]
 public class CreateUserTaskOptions : RemoteCommandOptions {
@@ -26,10 +26,24 @@ public class CreateUserTaskOptions : RemoteCommandOptions {
 	public string Code { get; set; }
 
 	/// <summary>
-	/// Gets or sets the workspace package name.
+	/// Gets or sets the name of the package that will own the task.
 	/// </summary>
 	[Option("package", Required = true, HelpText = "Package name")]
 	public string Package { get; set; }
+
+	/// <summary>
+	/// Gets or sets the C# code of the task.
+	/// </summary>
+	[Option("body", Required = false,
+		HelpText = "C# code of the task: 'partial class <final task name>' in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute. Without it the task does nothing. Use --body-file for a large body")]
+	public string Body { get; set; }
+
+	/// <summary>
+	/// Gets or sets the path of a file with the C# code of the task.
+	/// </summary>
+	[Option("body-file", Required = false,
+		HelpText = "Absolute path to a file with the C# code of the task. Takes precedence over --body when both are provided")]
+	public string BodyFile { get; set; }
 
 	/// <summary>
 	/// Gets or sets the default localized title.
@@ -84,150 +98,183 @@ public class CreateUserTaskOptions : RemoteCommandOptions {
 	[Option("workspace-path", Required = false, Hidden = true,
 		HelpText = "Workspace path override. Intended for MCP usage.")]
 	public string WorkspacePath { get; set; }
+
+	/// <summary>
+	/// Gets or sets whether the package is left uncompiled. The MCP tool always sets it: a build outlives an MCP
+	/// call, and <c>compile-creatio</c> owns the user's consent and the polling.
+	/// </summary>
+	[Option("skip-build", Required = false, Hidden = true,
+		HelpText = "Save the task without compiling the package. Intended for MCP usage.")]
+	public bool SkipBuild { get; set; }
+
+	/// <summary>
+	/// Gets or sets typed parameter definitions; when set they are used instead of <see cref="Parameters"/>.
+	/// </summary>
+	public IReadOnlyList<UserTaskParameterDefinition> ParameterDefinitions { get; set; }
+
+	/// <summary>
+	/// Gets or sets typed list item definitions; when set they are used instead of <see cref="ParameterItems"/>.
+	/// </summary>
+	public IReadOnlyList<UserTaskParameterDefinition> ParameterItemDefinitions { get; set; }
 }
 
 /// <summary>
-/// Creates a new process user task schema in a workspace package and builds that package.
+/// Creates a new process user task schema, with its code and parameters, and builds its package unless told not to.
 /// </summary>
 [SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
-	Justification = "Command composes its required collaborators (application client, URL builder, workspace path builder, JSON converter, file system, file-design-mode packages, parameter-direction applier, lookup-schema resolver, sys-settings factory) via constructor injection; grouping them into a parameter object would hide which step of the create-save-build sequence each one serves and gain nothing behaviorally.")]
+	Justification = "Command composes its required collaborators (application client, URL builder, workspace path builder, JSON converter, file system, schema writer, parameter-direction applier, lookup-schema resolver, lint, package builder, sys-settings factory) via constructor injection; grouping them into a parameter object would hide which step of the create-save-build sequence each one serves and gain nothing behaviorally.")]
 public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 
-	private const string ProcessUserTaskSchemaManagerName = "ProcessUserTaskSchemaManager";
 	private const string DefaultColor = "#839DC3";
 
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly IWorkspacePathBuilder _workspacePathBuilder;
 	private readonly IJsonConverter _jsonConverter;
 	private readonly IFileSystem _fileSystem;
-	private readonly IFileDesignModePackages _fileDesignModePackages;
-	private readonly IUserTaskMetadataDirectionApplier _userTaskMetadataDirectionApplier;
+	private readonly IUserTaskSchemaWriter _schemaWriter;
+	private readonly IUserTaskMetadataDirectionApplier _directionApplier;
 	private readonly IUserTaskLookupSchemaResolver _userTaskLookupSchemaResolver;
+	private readonly ICSharpSchemaSaveLint _saveLint;
+	private readonly IPackageBuilder _packageBuilder;
 	private readonly Func<EnvironmentSettings, ISysSettingsManager> _sysSettingsManagerFactory;
 
+	/// <summary>
+	/// Initializes a new instance of the <see cref="CreateUserTaskCommand"/> class.
+	/// </summary>
 	public CreateUserTaskCommand(IApplicationClient applicationClient, EnvironmentSettings settings,
 		IServiceUrlBuilder serviceUrlBuilder, IWorkspacePathBuilder workspacePathBuilder,
-		IJsonConverter jsonConverter, IFileSystem fileSystem, IFileDesignModePackages fileDesignModePackages,
-		IUserTaskMetadataDirectionApplier userTaskMetadataDirectionApplier,
-		IUserTaskLookupSchemaResolver userTaskLookupSchemaResolver,
-		Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory)
+		IJsonConverter jsonConverter, IFileSystem fileSystem, IUserTaskSchemaWriter schemaWriter,
+		IUserTaskMetadataDirectionApplier directionApplier,
+		IUserTaskLookupSchemaResolver userTaskLookupSchemaResolver, ICSharpSchemaSaveLint saveLint,
+		IPackageBuilder packageBuilder, Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory)
 		: base(applicationClient, settings) {
 		_serviceUrlBuilder = serviceUrlBuilder;
 		_workspacePathBuilder = workspacePathBuilder;
 		_jsonConverter = jsonConverter;
 		_fileSystem = fileSystem;
-		_fileDesignModePackages = fileDesignModePackages;
-		_userTaskMetadataDirectionApplier = userTaskMetadataDirectionApplier;
+		_schemaWriter = schemaWriter;
+		_directionApplier = directionApplier;
 		_userTaskLookupSchemaResolver = userTaskLookupSchemaResolver;
+		_saveLint = saveLint;
+		_packageBuilder = packageBuilder;
 		_sysSettingsManagerFactory = sysSettingsManagerFactory;
 	}
 
+	/// <inheritdoc />
 	protected override void ExecuteRemoteCommand(CreateUserTaskOptions options) {
-		ConfigureWorkspace(options);
-		PackageDescriptor package = ResolveWorkspacePackage(options.Package);
-		string validatedUserTaskCode = ResolveUserTaskCode(options.Code);
-		Guid packageUId = package.UId;
-		Dictionary<string, int> explicitParameterDirections = UserTaskSchemaSupport
-			.ExtractExplicitDirections(options.Parameters);
+		// Everything that can refuse the call runs before the first write.
+		bool hasWorkspace = UserTaskSchemaSupport.UseWorkspace(_workspacePathBuilder, options.WorkspacePath,
+			allowCurrentDirectory: !options.SkipBuild);
+		DataBindingPathGuard.RequirePlainName(options.Package, "Package name");
+		string body = ReadBody(options);
+		string taskName = ResolveUserTaskCode(options.Code);
+		CheckBody(body, taskName);
+		PackageDescriptor package = ResolvePackage(options.Package, hasWorkspace);
+		IReadOnlyList<UserTaskParameterDefinition> definitions = UserTaskSchemaSupport
+			.GetDefinitions(options.ParameterDefinitions, options.Parameters);
+		IReadOnlyList<UserTaskParameterDefinition> itemDefinitions = UserTaskSchemaSupport
+			.GetDefinitions(options.ParameterItemDefinitions, options.ParameterItems);
+		JArray parameters = BuildParameters(options.Culture, definitions, itemDefinitions, package.UId);
+		UserTaskDirectionPlan directions = UserTaskDirectionPlan.Create(_directionApplier, package.Name, taskName,
+			hasWorkspace, UserTaskSchemaSupport.ExtractStoredDirections(definitions));
 
-		string createNewSchemaUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.CreateUserTaskSchema);
-		string createRequestBody = JsonSerializer.Serialize(new CreateSchemaRequestDto {
-			PackageUId = packageUId
-		});
-		string createResponseJson = ApplicationClient.ExecutePostRequest(createNewSchemaUrl, createRequestBody,
-			RequestTimeout, MaxAttempts, DelaySec);
-
-		DesignerResponse<ProcessUserTaskDesignSchemaDto> createResponse = UserTaskSchemaSupport
-			.Deserialize<DesignerResponse<ProcessUserTaskDesignSchemaDto>>(createResponseJson, "CreateNewSchema");
-		UserTaskSchemaSupport.EnsureResponseSucceeded(createResponse, "CreateNewSchema");
-
-		ProcessUserTaskDesignSchemaDto schema = createResponse.Schema
-			?? throw new InvalidOperationException("CreateNewSchema did not return a schema payload.");
-
-		ApplyRequestedValues(schema, options, package, _userTaskLookupSchemaResolver, validatedUserTaskCode);
-
-		string saveSchemaUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveUserTaskSchema);
-		string saveRequestBody = JsonSerializer.Serialize(schema);
-		string saveResponseJson = ApplicationClient.ExecutePostRequest(saveSchemaUrl, saveRequestBody, RequestTimeout,
-			MaxAttempts, DelaySec);
-
-		SaveDesignItemDesignerResponse saveResponse = UserTaskSchemaSupport
-			.Deserialize<SaveDesignItemDesignerResponse>(saveResponseJson, "SaveSchema");
-		UserTaskSchemaSupport.EnsureSaveSucceeded(saveResponse);
-		Logger.WriteInfo($"Created user task schema '{schema.Name}' ({saveResponse.SchemaUId}).");
-		BuildPackage(package.Name);
-		ApplyParameterDirectionMetadataIfNeeded(package.Name, schema.Name, explicitParameterDirections);
-	}
-
-	private void ConfigureWorkspace(CreateUserTaskOptions options) {
-		if (!string.IsNullOrWhiteSpace(options.WorkspacePath)) {
-			_workspacePathBuilder.RootPath = options.WorkspacePath.Trim();
+		JObject schema;
+		try {
+			schema = _schemaWriter.Create(package.UId,
+				created => ApplyRequestedValues(created, options, package, parameters, taskName), body, RequestTimeout);
+		} catch (UserTaskCodeNotConfirmedException exception) when (directions.Directions.Count > 0) {
+			// Without the inner exception: the console would print its long text a second time.
+			throw new UserTaskCodeNotConfirmedException($"{exception.Message} {directions.DescribeOwedDirections()}");
+		}
+		Logger.WriteInfo($"Created user task schema '{taskName}' ({schema["uId"]}).");
+		if (body is null) {
+			Logger.WriteInfo($"The user task '{taskName}' has no code yet, so it does nothing when it runs. Add the "
+				+ "code with update-schema.");
+		}
+		directions.Store(_directionApplier, Logger);
+		UserTaskSchemaSupport.WarnItemDirections(Logger, itemDefinitions);
+		string packageName = schema["package"]?["name"]?.ToString() ?? package.Name;
+		if (options.SkipBuild) {
+			Logger.WriteInfo(UserTaskCompilation.DescribeOwedCompile(packageName, EnvironmentSettings.IsNetCore));
+		} else {
+			CommandSuccess = UserTaskCompilation.TryBuild(_packageBuilder, Logger, packageName, taskName,
+				EnvironmentSettings.IsNetCore);
 		}
 	}
 
-	private void BuildPackage(string packageName) {
-		string buildPackageUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildPackage);
-		string buildRequestBody = JsonSerializer.Serialize(new BuildPackageRequestDto {
-			PackageName = packageName
-		});
-		Logger.WriteInfo($"Building package '{packageName}'...");
-		ApplicationClient.ExecutePostRequest(buildPackageUrl, buildRequestBody, RequestTimeout, MaxAttempts, DelaySec);
+	private static string ReadBody(CreateUserTaskOptions options) {
+		if (string.IsNullOrWhiteSpace(options.Body) && string.IsNullOrWhiteSpace(options.BodyFile)) {
+			return null;
+		}
+		(string body, string error) = SchemaDesignerHelper.ResolveBody(options.Body, options.BodyFile);
+		return error is null ? body : throw new InvalidOperationException(error);
 	}
 
-	private void ApplyParameterDirectionMetadataIfNeeded(string packageName, string schemaName,
-		IReadOnlyDictionary<string, int> directionsByParameterName) {
-		if (directionsByParameterName is null || directionsByParameterName.Count == 0) {
+	private void CheckBody(string body, string taskName) {
+		if (body is null) {
 			return;
 		}
-
-		Logger.WriteInfo($"Applying direction metadata for {directionsByParameterName.Count} parameter(s) on '{schemaName}'...");
-		_userTaskMetadataDirectionApplier.ApplyDirections(packageName, schemaName, directionsByParameterName);
-		UserTaskSchemaSupport.LoadWorkspacePackagesToDatabase(_fileDesignModePackages, Logger, schemaName,
-			$"The user task schema '{schemaName}' has already been created and built on the environment, so do not " +
-			"re-run add-user-task: enable file system development mode (clio turn-fsm on) and run " +
-			$"'clio pkg-to-db' followed by 'clio compile-package {packageName}' to finish applying " +
-			"the directions.");
-		BuildPackage(packageName);
+		if (UserTaskBodyRules.FindProblem(body, taskName) is { } problem) {
+			throw new InvalidOperationException(problem);
+		}
+		foreach (string warning in _saveLint.Lint(taskName, body)) {
+			Logger.WriteWarning(warning);
+		}
 	}
 
-	private static void ApplyRequestedValues(ProcessUserTaskDesignSchemaDto schema, CreateUserTaskOptions options,
-		PackageDescriptor package, IUserTaskLookupSchemaResolver userTaskLookupSchemaResolver, string validatedUserTaskCode) {
-		schema.Name = validatedUserTaskCode;
-		schema.Caption = UserTaskSchemaSupport.BuildLocalizableValues(options.Culture, options.Title, options.TitleLocalizations,
-			allowEmptyPrimaryValue: false);
-		schema.Description = UserTaskSchemaSupport.BuildLocalizableValues(options.Culture, options.Description,
-			options.DescriptionLocalizations, allowEmptyPrimaryValue: true);
-		schema.Parameters = UserTaskSchemaSupport.BuildParameters(
-			options.Culture,
-			options.Parameters,
-			lookupValue => userTaskLookupSchemaResolver.Resolve(package.UId, lookupValue));
-		UserTaskSchemaSupport.AttachParameterItems(
-			schema.Parameters,
-			UserTaskSchemaSupport.BuildParameterItems(
-				options.Culture,
-				options.ParameterItems,
-				lookupValue => userTaskLookupSchemaResolver.Resolve(package.UId, lookupValue)));
-		schema.LocalizableStrings ??= [];
-		schema.OptionalProperties ??= [];
-		schema.Body ??= string.Empty;
-		schema.Color = string.IsNullOrWhiteSpace(schema.Color) ? DefaultColor : schema.Color;
-		schema.IsPartial = false;
-		schema.IsUserTask = true;
-		schema.EnableCustomEventHandlers = false;
-		schema.SerializeToDB = true;
-		schema.UseFullHierarchy = false;
-		schema.IsUserLevelSchema = false;
-		schema.IsFullHierarchyDesignSchema = false;
-		schema.ForceSave = false;
-		schema.Package ??= new WorkspacePackageDto();
-		schema.Package.Name = package.Name;
-		schema.Package.UId = package.UId;
-		schema.Package.Type = (int)package.Type;
-		schema.SmallSvgImage ??= new ProcessSchemaImageItemDto();
-		schema.LargeSvgImage ??= new ProcessSchemaImageItemDto();
-		schema.TitleSvgImage ??= new ProcessSchemaImageItemDto();
-		schema.DcmSmallSvgImage ??= new ProcessSchemaImageItemDto();
-		schema.MetaData = BuildMetaData(schema.UId, schema.Name, package.UId, schema.Color);
+	private JArray BuildParameters(string culture, IReadOnlyList<UserTaskParameterDefinition> definitions,
+		IReadOnlyList<UserTaskParameterDefinition> itemDefinitions, Guid packageUId) {
+		UserTaskLookupSchema ResolveLookup(string lookup) =>
+			_userTaskLookupSchemaResolver.Resolve(packageUId, lookup, RequestTimeout);
+		JArray parameters = UserTaskSchemaSupport.ToJson(
+			UserTaskSchemaSupport.BuildParameters(culture, definitions, ResolveLookup));
+		UserTaskSchemaSupport.AttachParameterItems(parameters,
+			UserTaskSchemaSupport.BuildParameterItems(culture, itemDefinitions, ResolveLookup));
+		return parameters;
+	}
+
+	private static void ApplyRequestedValues(JObject schema, CreateUserTaskOptions options,
+		PackageDescriptor package, JArray parameters, string taskName) {
+		string color = schema["color"]?.ToString();
+		color = string.IsNullOrWhiteSpace(color) ? DefaultColor : color;
+		schema["name"] = taskName;
+		schema["caption"] = UserTaskSchemaSupport.ToJson(UserTaskSchemaSupport.BuildLocalizableValues(options.Culture,
+			options.Title, options.TitleLocalizations, allowEmptyPrimaryValue: false));
+		schema["description"] = UserTaskSchemaSupport.ToJson(UserTaskSchemaSupport.BuildLocalizableValues(options.Culture,
+			options.Description, options.DescriptionLocalizations, allowEmptyPrimaryValue: true));
+		schema["parameters"] = parameters;
+		schema["color"] = color;
+		schema["partial"] = false;
+		schema["userTask"] = true;
+		schema["customEventHandler"] = false;
+		schema["serializeToDB"] = true;
+		schema["useFullHierarchy"] = false;
+		schema["userLevelSchema"] = false;
+		schema["isFullHierarchyDesignSchema"] = false;
+		schema["forceSave"] = false;
+		SetWhenMissing(schema, "body", string.Empty);
+		foreach (string list in new[] { "localizableStrings", "optionalProperties" }) {
+			SetWhenMissing(schema, list, new JArray());
+		}
+		foreach (string image in new[] { "smallSvgImage", "largeSvgImage", "titleSvgImage", "dcmSmallSvgImage" }) {
+			SetWhenMissing(schema, image, new JObject { ["_isChanged"] = false, ["imageContent"] = null });
+		}
+		JObject packageJson = schema["package"] as JObject ?? [];
+		// The lookup by name can ignore letter case; the compile that follows needs the name as the environment has it.
+		string storedName = packageJson["name"]?.ToString();
+		packageJson["name"] = string.Equals(storedName, package.Name, StringComparison.OrdinalIgnoreCase)
+			? storedName
+			: package.Name;
+		packageJson["uId"] = package.UId.ToString();
+		SetWhenMissing(packageJson, "type", (int)package.Type);
+		schema["package"] = packageJson;
+		schema["metaData"] = BuildMetaData(schema["uId"], taskName, package.UId, color);
+	}
+
+	private static void SetWhenMissing(JObject target, string key, JToken value) {
+		if (target[key] is null or { Type: JTokenType.Null }) {
+			target[key] = value;
+		}
 	}
 
 	/// <summary>
@@ -378,186 +425,45 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 		return SysSettingCodes.ReadSchemaNamePrefix(_sysSettingsManagerFactory(EnvironmentSettings));
 	}
 
-	private PackageDescriptor ResolveWorkspacePackage(string packageName) {
-		if (!_workspacePathBuilder.IsWorkspace) {
-			throw new InvalidOperationException(
-				"Current directory is not a workspace. Please run this command from a workspace directory.");
-		}
-
-		//The name becomes a folder below the workspace's packages folder, so it has to be a plain name: a separator,
-		//'..' or a rooted value would read a descriptor outside the workspace and send its identity to Creatio.
-		DataBindingPathGuard.RequirePlainName(packageName, "Package name");
-		string packagePath = _workspacePathBuilder.BuildPackagePath(packageName);
-		string packageDescriptorPath = PackageUtilities.BuildPackageDescriptorPath(packagePath);
-		if (!_fileSystem.ExistsDirectory(packagePath) || !_fileSystem.ExistsFile(packageDescriptorPath)) {
-			throw new InvalidOperationException(
-				$"Package '{packageName}' is not part of the current workspace.");
-		}
-
-		PackageDescriptorDto packageDescriptorDto =
-			_jsonConverter.DeserializeObjectFromFile<PackageDescriptorDto>(packageDescriptorPath);
-		PackageDescriptor package = packageDescriptorDto?.Descriptor;
-		if (package is null) {
-			throw new InvalidOperationException(
-				$"Package '{packageName}' has an invalid descriptor at '{packageDescriptorPath}'.");
-		}
-
-		return package;
+	private PackageDescriptor ResolvePackage(string packageName, bool hasWorkspace) {
+		return (hasWorkspace ? FindWorkspacePackage(packageName) : null) ?? QueryPackage(packageName);
 	}
 
+	private PackageDescriptor FindWorkspacePackage(string packageName) {
+		string packageDescriptorPath =
+			PackageUtilities.BuildPackageDescriptorPath(_workspacePathBuilder.BuildPackagePath(packageName));
+		if (!_fileSystem.ExistsFile(packageDescriptorPath)) {
+			return null;
+		}
+		return _jsonConverter.DeserializeObjectFromFile<PackageDescriptorDto>(packageDescriptorPath)?.Descriptor
+			?? throw new InvalidOperationException(
+				$"Package '{packageName}' has an invalid descriptor at '{packageDescriptorPath}'.");
+	}
 
-	private static string BuildMetaData(Guid schemaUId, string schemaName, Guid packageUId, string color) {
-		var metadata = new MetaDataEnvelope {
-			MetaData = new MetaDataContainer {
-				Schema = new MetaDataSchema {
-					ManagerName = ProcessUserTaskSchemaManagerName,
-					UId = schemaUId,
-					Name = schemaName,
-					PackageUId = packageUId,
-					Color = color
+	private PackageDescriptor QueryPackage(string packageName) {
+		(string uId, string error) = PageSchemaMetadataHelper.QueryPackageUId(ApplicationClient, _serviceUrlBuilder,
+			packageName, RequestTimeout);
+		return error is null
+			? new PackageDescriptor { Name = packageName, UId = Guid.Parse(uId) }
+			: throw new InvalidOperationException(error);
+	}
+
+	private static string BuildMetaData(JToken schemaUId, string schemaName, Guid packageUId, string color) =>
+		new JObject {
+			["metaData"] = new JObject {
+				["schema"] = new JObject {
+					["managerName"] = SchemaDesignerKind.UserTask.ManagerName,
+					["uId"] = schemaUId?.DeepClone(),
+					["name"] = schemaName,
+					["methods"] = new JArray(),
+					["localizableStrings"] = new JArray(),
+					["usings"] = new JArray(),
+					["packageUId"] = packageUId.ToString(),
+					["parameters"] = new JArray(),
+					["color"] = color
 				}
 			}
-		};
-		return JsonSerializer.Serialize(metadata);
-	}
-
-}
-
-internal sealed class CreateSchemaRequestDto {
-	[JsonPropertyName("packageUId")]
-	public Guid PackageUId { get; set; }
-
-	[JsonPropertyName("cultures")]
-	public List<string> Cultures { get; set; }
-}
-
-internal sealed class BuildPackageRequestDto {
-	[JsonPropertyName("packageName")]
-	public string PackageName { get; set; }
-}
-
-internal sealed class GetSchemaRequestDto {
-	[JsonPropertyName("schemaUId")]
-	public Guid SchemaUId { get; set; }
-
-	[JsonPropertyName("useFullHierarchy")]
-	public bool UseFullHierarchy { get; set; }
-
-	[JsonPropertyName("cultures")]
-	public List<string> Cultures { get; set; }
-}
-
-internal sealed class DesignerResponse<T> : BaseResponse {
-	[JsonPropertyName("schema")]
-	public T Schema { get; set; }
-}
-
-internal sealed class SaveDesignItemDesignerResponse : BaseResponse {
-	[JsonPropertyName("schemaUid")]
-	public Guid SchemaUId { get; set; }
-
-	[JsonPropertyName("validationErrors")]
-	public List<ValidationErrorResponse> ValidationErrors { get; set; }
-}
-
-internal sealed class ValidationErrorResponse {
-	[JsonPropertyName("source")]
-	public string Source { get; set; }
-
-	[JsonPropertyName("reference")]
-	public string Reference { get; set; }
-
-	[JsonPropertyName("package")]
-	public string Package { get; set; }
-}
-
-internal sealed class ProcessUserTaskDesignSchemaDto {
-	[JsonPropertyName("uId")]
-	public Guid UId { get; set; }
-
-	[JsonPropertyName("id")]
-	public Guid Id { get; set; }
-
-	[JsonPropertyName("name")]
-	public string Name { get; set; }
-
-	[JsonPropertyName("body")]
-	public string Body { get; set; }
-
-	[JsonPropertyName("metaData")]
-	public string MetaData { get; set; }
-
-	[JsonPropertyName("caption")]
-	public List<LocalizableStringDto> Caption { get; set; }
-
-	[JsonPropertyName("description")]
-	public List<LocalizableStringDto> Description { get; set; }
-
-	[JsonPropertyName("parameters")]
-	public List<UserTaskParameterDto> Parameters { get; set; }
-
-	[JsonPropertyName("localizableStrings")]
-	public List<object> LocalizableStrings { get; set; }
-
-	[JsonPropertyName("addonTypes")]
-	public List<string> AddonTypes { get; set; }
-
-	[JsonPropertyName("optionalProperties")]
-	public List<KeyValueObjectPairDto> OptionalProperties { get; set; }
-
-	[JsonPropertyName("dependencies")]
-	public object Dependencies { get; set; }
-
-	[JsonPropertyName("isReadOnly")]
-	public bool IsReadOnly { get; set; }
-
-	[JsonPropertyName("useFullHierarchy")]
-	public bool UseFullHierarchy { get; set; }
-
-	[JsonPropertyName("forceSave")]
-	public bool ForceSave { get; set; }
-
-	[JsonPropertyName("userLevelSchema")]
-	public bool IsUserLevelSchema { get; set; }
-
-	[JsonPropertyName("isFullHierarchyDesignSchema")]
-	public bool IsFullHierarchyDesignSchema { get; set; }
-
-	[JsonPropertyName("partial")]
-	public bool IsPartial { get; set; }
-
-	[JsonPropertyName("userTask")]
-	public bool IsUserTask { get; set; }
-
-	[JsonPropertyName("customEventHandler")]
-	public bool EnableCustomEventHandlers { get; set; }
-
-	[JsonPropertyName("editPageSchemaUId")]
-	public Guid EditPageSchemaUId { get; set; }
-
-	[JsonPropertyName("dcmEditPageSchemaUId")]
-	public Guid DcmEditPageSchemaUId { get; set; }
-
-	[JsonPropertyName("smallSvgImage")]
-	public ProcessSchemaImageItemDto SmallSvgImage { get; set; }
-
-	[JsonPropertyName("largeSvgImage")]
-	public ProcessSchemaImageItemDto LargeSvgImage { get; set; }
-
-	[JsonPropertyName("titleSvgImage")]
-	public ProcessSchemaImageItemDto TitleSvgImage { get; set; }
-
-	[JsonPropertyName("dcmSmallSvgImage")]
-	public ProcessSchemaImageItemDto DcmSmallSvgImage { get; set; }
-
-	[JsonPropertyName("color")]
-	public string Color { get; set; }
-
-	[JsonPropertyName("serializeToDB")]
-	public bool SerializeToDB { get; set; }
-
-	[JsonPropertyName("package")]
-	public WorkspacePackageDto Package { get; set; }
+		}.ToString(Newtonsoft.Json.Formatting.None);
 }
 
 internal sealed class LocalizableStringDto {
@@ -626,72 +532,6 @@ internal sealed class UserTaskParameterDto {
 	public string Icon { get; set; }
 }
 
-internal sealed class KeyValueObjectPairDto {
-	[JsonPropertyName("key")]
-	public string Key { get; set; }
-
-	[JsonPropertyName("value")]
-	public object Value { get; set; }
-}
-
-internal sealed class WorkspacePackageDto {
-	[JsonPropertyName("name")]
-	public string Name { get; set; }
-
-	[JsonPropertyName("uId")]
-	public Guid UId { get; set; }
-
-	[JsonPropertyName("type")]
-	public int Type { get; set; }
-}
-
-internal sealed class ProcessSchemaImageItemDto {
-	[JsonPropertyName("_isChanged")]
-	public bool IsChanged { get; set; }
-
-	[JsonPropertyName("imageContent")]
-	public string ImageContent { get; set; }
-}
-
-internal sealed class MetaDataEnvelope {
-	[JsonPropertyName("metaData")]
-	public MetaDataContainer MetaData { get; set; }
-}
-
-internal sealed class MetaDataContainer {
-	[JsonPropertyName("schema")]
-	public MetaDataSchema Schema { get; set; }
-}
-
-internal sealed class MetaDataSchema {
-	[JsonPropertyName("managerName")]
-	public string ManagerName { get; set; }
-
-	[JsonPropertyName("uId")]
-	public Guid UId { get; set; }
-
-	[JsonPropertyName("name")]
-	public string Name { get; set; }
-
-	[JsonPropertyName("methods")]
-	public List<object> Methods { get; set; } = [];
-
-	[JsonPropertyName("localizableStrings")]
-	public List<object> LocalizableStrings { get; set; } = [];
-
-	[JsonPropertyName("usings")]
-	public List<object> Usings { get; set; } = [];
-
-	[JsonPropertyName("packageUId")]
-	public Guid PackageUId { get; set; }
-
-	[JsonPropertyName("parameters")]
-	public List<object> Parameters { get; set; } = [];
-
-	[JsonPropertyName("color")]
-	public string Color { get; set; }
-}
-
 internal sealed record UserTaskParameterTypeDefinition(int TypeId, string Icon);
 
 internal sealed record UserTaskParameterItemDefinition(string ParentParameterName, UserTaskParameterDto Parameter);
@@ -699,52 +539,64 @@ internal sealed record UserTaskParameterItemDefinition(string ParentParameterNam
 internal static class UserTaskSchemaSupport {
 	private const string TextIcon = "data-type-text-icon.svg";
 
-	/// <summary>
-	/// Loads the workspace packages into the configuration database so that direction metadata written
-	/// to the workspace metadata file reaches the environment, and throws when that load did not happen.
-	/// </summary>
-	/// <remarks>
-	/// Fail instead of warn: the direction values were written to the workspace metadata file only.
-	/// Without a successful load into the configuration database the following build compiles the
-	/// unchanged database copy, so a warning would leave the caller believing the directions were
-	/// applied when nothing on the environment changed.
-	/// </remarks>
-	/// <param name="fileDesignModePackages">Loader used to import the workspace packages.</param>
-	/// <param name="logger">Command output logger.</param>
-	/// <param name="schemaName">Name of the user task schema whose directions were written.</param>
-	/// <param name="recoveryHint">
-	/// Sentence naming what already exists on the environment and how to finish the operation, so the
-	/// caller does not retry a command whose earlier steps already succeeded.
+	/// <summary>Tells whether a workspace takes part in the call, and points the path builder at a named one.</summary>
+	/// <param name="workspacePathBuilder">Workspace path builder.</param>
+	/// <param name="workspacePath">Workspace the caller named, if any.</param>
+	/// <param name="allowCurrentDirectory">
+	/// Whether the current directory may be the workspace. Not for an MCP call: the directory of a server process
+	/// says nothing about the caller.
 	/// </param>
-	/// <exception cref="InvalidOperationException">Thrown when the load did not complete.</exception>
-	internal static void LoadWorkspacePackagesToDatabase(IFileDesignModePackages fileDesignModePackages,
-		ILogger logger, string schemaName, string recoveryHint) {
-		logger.WriteInfo("Loading workspace packages to database to apply direction metadata changes...");
-		FileDesignModeLoadResult loadResult = fileDesignModePackages.LoadPackagesToDb();
-		if (loadResult == FileDesignModeLoadResult.Completed) {
-			return;
+	/// <exception cref="InvalidOperationException">The named folder is not a workspace.</exception>
+	internal static bool UseWorkspace(IWorkspacePathBuilder workspacePathBuilder, string workspacePath,
+		bool allowCurrentDirectory) {
+		if (string.IsNullOrWhiteSpace(workspacePath)) {
+			return allowCurrentDirectory && workspacePathBuilder.IsWorkspace;
 		}
 
-		string reason = loadResult switch {
-			FileDesignModeLoadResult.FileDesignModeDisabled =>
-				"file system development mode is disabled on the environment",
-			FileDesignModeLoadResult.FileDesignModeUnknown =>
-				"the file system development mode state of the environment could not be read",
-			_ => "the platform refused to load the workspace packages"
+		workspacePathBuilder.RootPath = workspacePath.Trim();
+		return workspacePathBuilder.IsWorkspace
+			? true
+			: throw new InvalidOperationException(
+				$"'{workspacePath.Trim()}' is not a clio workspace. Pass the workspace root, or leave the path out: it is "
+				+ "needed only to store parameter directions.");
+	}
+
+	/// <summary>Picks the typed definitions when the caller gave them, else parses the text ones.</summary>
+	internal static IReadOnlyList<UserTaskParameterDefinition> GetDefinitions(
+		IReadOnlyList<UserTaskParameterDefinition> typed, IEnumerable<string> texts) =>
+		typed ?? [.. (texts ?? []).Select(UserTaskParameterDefinition.Parse)];
+
+	/// <summary>Warns that the platform has no place for the direction of a list item.</summary>
+	internal static void WarnItemDirections(ILogger logger, IEnumerable<UserTaskParameterDefinition> itemDefinitions) {
+		string names = string.Join(", ", itemDefinitions
+			.Where(item => ReadDirection(item) is { } direction && direction != VariableDirection)
+			.Select(item => item.Values.GetValueOrDefault("code")));
+		if (names.Length > 0) {
+			logger.WriteWarning($"The direction of list items is not stored ({names}): they are saved as Variable, which "
+				+ "maps both ways.");
+		}
+	}
+
+	/// <summary>Converts requested values to the JSON of the designer service.</summary>
+	/// <remarks>The text of a value is kept: a title that looks like a date must not become one.</remarks>
+	internal static JArray ToJson<T>(IEnumerable<T> values) {
+		using Newtonsoft.Json.JsonTextReader reader = new(new System.IO.StringReader(JsonSerializer.Serialize(values))) {
+			DateParseHandling = Newtonsoft.Json.DateParseHandling.None
 		};
-		throw new InvalidOperationException(
-			$"Parameter direction metadata for user task '{schemaName}' was written to the workspace but not " +
-			$"applied on the environment: {reason}. " + recoveryHint);
+		return JArray.Load(reader);
 	}
 
 	private const int CompositeSerializableListTypeId = 39;
-	private const int CompositeListUniqueIdentifierTypeId = 0;
-	private const int GuidTypeId = 11;
+	private const int FileTypeId = 41;
+	private const int InDirection = 0;
+	private const int VariableDirection = 2;
+	private const string OtherIcon = "data-type-other-icon.svg";
 
 	private static readonly string[] SupportedParameterTypeNames = [
 		"Boolean",
 		"Date",
 		"DateTime",
+		"File (list items only)",
 		"Float",
 		"Guid",
 		"Integer",
@@ -765,18 +617,19 @@ internal static class UserTaskSchemaSupport {
 			["DateTime"] = new(7, "data-type-datetime-icon.svg"),
 			["Float"] = new(5, "data-type-float1-icon.svg"),
 			["Double"] = new(5, "data-type-float1-icon.svg"),
-			["Guid"] = new(11, "data-type-guid-icon.svg"),
-			["Unique identifier"] = new(11, "data-type-guid-icon.svg"),
-			["UniqueIdentifier"] = new(11, "data-type-guid-icon.svg"),
+			["Guid"] = new(0, "data-type-guid-icon.svg"),
+			["Unique identifier"] = new(0, "data-type-guid-icon.svg"),
+			["UniqueIdentifier"] = new(0, "data-type-guid-icon.svg"),
+			["File"] = new(FileTypeId, OtherIcon),
 			["Integer"] = new(4, "data-type-integer-icon.svg"),
 			["Int"] = new(4, "data-type-integer-icon.svg"),
 			["Lookup"] = new(10, "data-type-lookup-icon.svg"),
 			["Money"] = new(6, "data-type-currency-icon.svg"),
 			["Decimal"] = new(6, "data-type-currency-icon.svg"),
-			["Serializable list of composite values"] = new(CompositeSerializableListTypeId, "data-type-other-icon.svg"),
-			["SerializableListOfCompositeValues"] = new(CompositeSerializableListTypeId, "data-type-other-icon.svg"),
-			["SerializableCompositeValueList"] = new(CompositeSerializableListTypeId, "data-type-other-icon.svg"),
-			["CompositeValueList"] = new(CompositeSerializableListTypeId, "data-type-other-icon.svg"),
+			["Serializable list of composite values"] = new(CompositeSerializableListTypeId, OtherIcon),
+			["SerializableListOfCompositeValues"] = new(CompositeSerializableListTypeId, OtherIcon),
+			["SerializableCompositeValueList"] = new(CompositeSerializableListTypeId, OtherIcon),
+			["CompositeValueList"] = new(CompositeSerializableListTypeId, OtherIcon),
 			["Text"] = new(1, TextIcon),
 			["String"] = new(1, TextIcon),
 			["Unlimited text"] = new(29, TextIcon),
@@ -804,12 +657,14 @@ internal static class UserTaskSchemaSupport {
 		PropertyNameCaseInsensitive = true
 	};
 
-	internal static List<UserTaskParameterDto> BuildParameters(string culture, IEnumerable<string> parameterDefinitions,
+	internal static List<UserTaskParameterDto> BuildParameters(string culture,
+		IEnumerable<UserTaskParameterDefinition> parameterDefinitions,
 		Func<string, UserTaskLookupSchema> lookupSchemaResolver = null) {
 		var parameters = new List<UserTaskParameterDto>();
 		var parameterNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		foreach (string parameterDefinition in parameterDefinitions ?? []) {
-			UserTaskParameterDto parameter = ParseParameter(culture, parameterDefinition, lookupSchemaResolver);
+		foreach (UserTaskParameterDefinition parameterDefinition in parameterDefinitions) {
+			UserTaskParameterDto parameter = ParseParameter(culture, parameterDefinition, lookupSchemaResolver,
+				isCompositeListItem: false);
 			if (!parameterNames.Add(parameter.Name)) {
 				throw new InvalidOperationException(
 					$"Parameter '{parameter.Name}' is defined more than once. Parameter names must be unique.");
@@ -821,19 +676,16 @@ internal static class UserTaskSchemaSupport {
 		return parameters;
 	}
 
-	internal static Dictionary<string, int> ExtractExplicitDirections(IEnumerable<string> parameterDefinitions) {
+	/// <summary>
+	/// Collects the directions that have to be stored separately, keyed by parameter name. Variable is left out: it is
+	/// what the platform stores anyway.
+	/// </summary>
+	internal static Dictionary<string, int> ExtractStoredDirections(
+		IEnumerable<UserTaskParameterDefinition> parameterDefinitions) {
 		var directions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-		foreach (string parameterDefinition in parameterDefinitions ?? []) {
-			Dictionary<string, string> values = ParseParameterDefinitionValues(parameterDefinition);
-			if (!values.TryGetValue("direction", out string directionValue) || string.IsNullOrWhiteSpace(directionValue)) {
-				continue;
-			}
-
-			string parameterName = GetRequiredValue(values, "code", parameterDefinition).Trim();
-			int direction = ParseDirection(directionValue, parameterDefinition);
-			if (!directions.TryAdd(parameterName, direction)) {
-				throw new InvalidOperationException(
-					$"Parameter '{parameterName}' is defined more than once with an explicit direction.");
+		foreach (UserTaskParameterDefinition parameterDefinition in parameterDefinitions) {
+			if (ReadDirection(parameterDefinition) is { } direction && direction != VariableDirection) {
+				directions[GetRequiredValue(parameterDefinition, "code").Trim()] = direction;
 			}
 		}
 
@@ -841,25 +693,16 @@ internal static class UserTaskSchemaSupport {
 	}
 
 	internal static List<UserTaskParameterItemDefinition> BuildParameterItems(string culture,
-		IEnumerable<string> parameterItemDefinitions, Func<string, UserTaskLookupSchema> lookupSchemaResolver = null) {
-		var parameterItems = new List<UserTaskParameterItemDefinition>();
-		foreach (string parameterItemDefinition in parameterItemDefinitions ?? []) {
-			Dictionary<string, string> values = ParseParameterDefinitionValues(parameterItemDefinition);
-			string parentParameterName = GetRequiredValue(values, "parent", parameterItemDefinition).Trim();
-			values.Remove("parent");
-			UserTaskParameterDto parameter = ParseParameter(culture, values, parameterItemDefinition, lookupSchemaResolver,
-				isCompositeListItem: true);
-			parameterItems.Add(new UserTaskParameterItemDefinition(parentParameterName, parameter));
-		}
+		IEnumerable<UserTaskParameterDefinition> itemDefinitions,
+		Func<string, UserTaskLookupSchema> lookupSchemaResolver = null) =>
+		[.. itemDefinitions.Select(definition => new UserTaskParameterItemDefinition(
+			GetRequiredValue(definition, "parent").Trim(),
+			ParseParameter(culture, definition, lookupSchemaResolver, isCompositeListItem: true)))];
 
-		return parameterItems;
-	}
-
-	internal static void AttachParameterItems(List<UserTaskParameterDto> parameters,
+	internal static void AttachParameterItems(JArray parameters,
 		IEnumerable<UserTaskParameterItemDefinition> parameterItems) {
-		foreach (UserTaskParameterItemDefinition parameterItem in parameterItems ?? []) {
-			List<UserTaskParameterDto> matchingParents = FindParametersByName(parameters, parameterItem.ParentParameterName)
-				.ToList();
+		foreach (UserTaskParameterItemDefinition parameterItem in parameterItems) {
+			List<JObject> matchingParents = [.. FindParametersByName(parameters, parameterItem.ParentParameterName)];
 			if (matchingParents.Count == 0) {
 				throw new InvalidOperationException(
 					$"Composite list parameter '{parameterItem.ParentParameterName}' was not found.");
@@ -870,23 +713,29 @@ internal static class UserTaskSchemaSupport {
 					$"Composite list parameter '{parameterItem.ParentParameterName}' is ambiguous because it appears more than once.");
 			}
 
-			UserTaskParameterDto parentParameter = matchingParents[0];
-			if (parentParameter.Type != CompositeSerializableListTypeId) {
+			JObject parentParameter = matchingParents[0];
+			if (parentParameter["type"]?.Value<int>() != CompositeSerializableListTypeId) {
 				throw new InvalidOperationException(
 					$"Parameter '{parameterItem.ParentParameterName}' is not type=Serializable list of composite values.");
 			}
 
-			parentParameter.ItemProperties ??= [];
-			bool itemExists = parentParameter.ItemProperties.Any(item =>
-				string.Equals(item.Name, parameterItem.Parameter.Name, StringComparison.OrdinalIgnoreCase));
-			if (itemExists) {
+			if (parentParameter["itemProperties"] is not JArray items) {
+				parentParameter["itemProperties"] = items = [];
+			}
+
+			if (FindByName(items, parameterItem.Parameter.Name) is not null) {
 				throw new InvalidOperationException(
 					$"Composite list parameter '{parameterItem.ParentParameterName}' already contains item '{parameterItem.Parameter.Name}'.");
 			}
 
-			parentParameter.ItemProperties.Add(parameterItem.Parameter);
+			items.Add(ToJson([parameterItem.Parameter])[0]);
 		}
 	}
+
+	/// <summary>Finds a direct child of a parameter list by name, without case.</summary>
+	internal static JObject FindByName(JArray parameters, string parameterName) =>
+		parameters.OfType<JObject>().FirstOrDefault(parameter =>
+			string.Equals(parameter["name"]?.ToString(), parameterName, StringComparison.OrdinalIgnoreCase));
 
 	internal static List<LocalizableStringDto> BuildLocalizableValues(string culture, string primaryValue,
 		IEnumerable<string> additionalValues, bool allowEmptyPrimaryValue) {
@@ -941,48 +790,24 @@ internal static class UserTaskSchemaSupport {
 		return result ?? throw new InvalidOperationException($"{operation} returned an empty response.");
 	}
 
-	internal static void EnsureResponseSucceeded(BaseResponse response, string operation) {
-		if (response.Success) {
-			return;
-		}
-
-		string message = string.IsNullOrWhiteSpace(response.ErrorInfo?.Message)
-			? $"{operation} failed."
-			: response.ErrorInfo.Message;
-		throw new InvalidOperationException(message);
-	}
-
-	internal static void EnsureSaveSucceeded(SaveDesignItemDesignerResponse response) {
-		if (response.Success) {
-			return;
-		}
-
-		if (response.ValidationErrors?.Count > 0) {
-			string validationErrors = string.Join("; ", response.ValidationErrors.Select(error =>
-				$"{error.Source} -> {error.Reference} ({error.Package})"));
-			throw new InvalidOperationException($"SaveSchema failed validation: {validationErrors}");
-		}
-
-		EnsureResponseSucceeded(response, "SaveSchema");
-	}
-
-	private static UserTaskParameterDto ParseParameter(string culture, string parameterDefinition,
-		Func<string, UserTaskLookupSchema> lookupSchemaResolver) {
-		Dictionary<string, string> values = ParseParameterDefinitionValues(parameterDefinition);
-		return ParseParameter(culture, values, parameterDefinition, lookupSchemaResolver, isCompositeListItem: false);
-	}
-
-	private static UserTaskParameterDto ParseParameter(string culture, Dictionary<string, string> values,
-		string parameterDefinition, Func<string, UserTaskLookupSchema> lookupSchemaResolver, bool isCompositeListItem) {
-		string name = GetRequiredValue(values, "code", parameterDefinition);
-		string title = GetRequiredValue(values, "title", parameterDefinition);
-		string typeName = GetRequiredValue(values, "type", parameterDefinition);
+	private static UserTaskParameterDto ParseParameter(string culture, UserTaskParameterDefinition definition,
+		Func<string, UserTaskLookupSchema> lookupSchemaResolver, bool isCompositeListItem) {
+		string name = GetRequiredValue(definition, "code");
+		string title = GetRequiredValue(definition, "title");
+		string typeName = GetRequiredValue(definition, "type");
 		UserTaskParameterTypeDefinition parameterType = ResolveParameterType(typeName);
-		parameterType = NormalizeParameterType(parameterType, isCompositeListItem);
+		if (parameterType.TypeId == FileTypeId && !isCompositeListItem) {
+			// The platform saves a top-level file parameter, and the generated class then breaks the build.
+			throw new InvalidOperationException(
+				$"Parameter '{name.Trim()}' cannot have type File: a file parameter breaks the build of the configuration. "
+				+ "Use a parameter of type 'Serializable list of composite values' with a File item, also for one file.");
+		}
+
+		int direction = ReadDirection(definition) ?? VariableDirection;
 		bool isLookup = string.Equals(typeName.Trim(), "Lookup", StringComparison.OrdinalIgnoreCase);
 		bool isCompositeSerializableList = parameterType.TypeId == CompositeSerializableListTypeId;
-		UserTaskLookupSchema lookupSchema = ResolveLookupSchema(values, parameterDefinition, isLookup, lookupSchemaResolver);
-		bool defaultResulting = !(isCompositeListItem || isCompositeSerializableList);
+		UserTaskLookupSchema lookupSchema = ResolveLookupSchema(definition, isLookup, lookupSchemaResolver);
+		bool defaultResulting = !(isCompositeListItem || isCompositeSerializableList) && direction != InDirection;
 		bool defaultSerializable = !(isCompositeListItem || isCompositeSerializableList);
 
 		return new UserTaskParameterDto {
@@ -998,47 +823,37 @@ internal static class UserTaskSchemaSupport {
 			Type = parameterType.TypeId,
 			ReferenceSchemaUId = lookupSchema?.UId,
 			ReferenceSchemaName = null,
-			Required = ParseOptionalBoolean(values, "required", parameterDefinition),
-			Resulting = ParseOptionalBoolean(values, "resulting", parameterDefinition) ?? defaultResulting,
-			ContainsPerformerId = ParseOptionalBoolean(values, "containsPerformerId", parameterDefinition),
-			LazyLoad = ParseOptionalBoolean(values, "lazyLoad", parameterDefinition),
-			Serializable = ParseOptionalBoolean(values, "serializable", parameterDefinition) ?? defaultSerializable,
-			CopyValue = ParseOptionalBoolean(values, "copyValue", parameterDefinition),
-			Direction = ParseOptionalDirection(values, parameterDefinition) ?? 2,
+			Required = ReadBoolean(definition, "required"),
+			Resulting = ReadBoolean(definition, "resulting") ?? defaultResulting,
+			ContainsPerformerId = ReadBoolean(definition, "containsPerformerId"),
+			LazyLoad = ReadBoolean(definition, "lazyLoad"),
+			Serializable = ReadBoolean(definition, "serializable") ?? defaultSerializable,
+			CopyValue = ReadBoolean(definition, "copyValue"),
+			Direction = direction,
 			Icon = parameterType.Icon
 		};
 	}
 
-	private static UserTaskParameterTypeDefinition NormalizeParameterType(UserTaskParameterTypeDefinition parameterType,
-		bool isCompositeListItem) {
-		if (isCompositeListItem && parameterType.TypeId == GuidTypeId) {
-			// The user task designer posts composite-list child "Unique identifier" items with type=0.
-			return new UserTaskParameterTypeDefinition(CompositeListUniqueIdentifierTypeId, parameterType.Icon);
-		}
-
-		return parameterType;
-	}
-
-	private static IEnumerable<UserTaskParameterDto> FindParametersByName(IEnumerable<UserTaskParameterDto> parameters,
-		string parameterName) {
-		foreach (UserTaskParameterDto parameter in parameters ?? []) {
-			if (string.Equals(parameter.Name, parameterName, StringComparison.OrdinalIgnoreCase)) {
+	private static IEnumerable<JObject> FindParametersByName(JArray parameters, string parameterName) {
+		foreach (JObject parameter in parameters.OfType<JObject>()) {
+			if (string.Equals(parameter["name"]?.ToString(), parameterName, StringComparison.OrdinalIgnoreCase)) {
 				yield return parameter;
 			}
 
-			foreach (UserTaskParameterDto nestedParameter in FindParametersByName(parameter.ItemProperties, parameterName)) {
-				yield return nestedParameter;
+			foreach (JObject nested in FindParametersByName(parameter["itemProperties"] as JArray ?? [], parameterName)) {
+				yield return nested;
 			}
 		}
 	}
 
-	private static UserTaskLookupSchema ResolveLookupSchema(Dictionary<string, string> values, string parameterDefinition,
-		bool isLookup, Func<string, UserTaskLookupSchema> lookupSchemaResolver) {
-		bool hasLookup = values.TryGetValue("lookup", out string lookupValue) && !string.IsNullOrWhiteSpace(lookupValue);
+	private static UserTaskLookupSchema ResolveLookupSchema(UserTaskParameterDefinition definition, bool isLookup,
+		Func<string, UserTaskLookupSchema> lookupSchemaResolver) {
+		bool hasLookup = definition.Values.TryGetValue("lookup", out string lookupValue)
+			&& !string.IsNullOrWhiteSpace(lookupValue);
 		if (!isLookup) {
 			if (hasLookup) {
 				throw new InvalidOperationException(
-					$"Parameter definition '{parameterDefinition}' can only use 'lookup' when type=Lookup.");
+					$"Parameter definition '{definition.Label}' can only use 'lookup' when type=Lookup.");
 			}
 
 			return null;
@@ -1046,76 +861,41 @@ internal static class UserTaskSchemaSupport {
 
 		if (!hasLookup) {
 			throw new InvalidOperationException(
-				$"Lookup parameter definition '{parameterDefinition}' must include a non-empty 'lookup' value.");
+				$"Lookup parameter definition '{definition.Label}' must include a non-empty 'lookup' value.");
 		}
 
 		if (lookupSchemaResolver is null) {
 			throw new InvalidOperationException(
-				$"Lookup parameter definition '{parameterDefinition}' requires a lookup schema resolver.");
+				$"Lookup parameter definition '{definition.Label}' requires a lookup schema resolver.");
 		}
 
 		return lookupSchemaResolver(lookupValue.Trim());
 	}
 
-	private static Dictionary<string, string> ParseParameterDefinitionValues(string parameterDefinition) {
-		if (string.IsNullOrWhiteSpace(parameterDefinition)) {
-			throw new InvalidOperationException("Parameter definition cannot be empty.");
-		}
-
-		var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-		foreach (string part in parameterDefinition.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) {
-			int separatorIndex = part.IndexOf('=');
-			if (separatorIndex < 0) {
-				separatorIndex = part.IndexOf(':');
-			}
-
-			if (separatorIndex <= 0) {
-				throw new InvalidOperationException(
-					$"Parameter definition '{parameterDefinition}' must use '<key>=<value>' pairs separated by ';'.");
-			}
-
-			string key = part[..separatorIndex].Trim();
-			string value = part[(separatorIndex + 1)..].Trim();
-			if (string.IsNullOrWhiteSpace(key)) {
-				throw new InvalidOperationException(
-					$"Parameter definition '{parameterDefinition}' contains an empty key.");
-			}
-
-			values[key] = value;
-		}
-
-		return values;
-	}
-
-	private static string GetRequiredValue(Dictionary<string, string> values, string key, string parameterDefinition) {
-		if (!values.TryGetValue(key, out string value) || string.IsNullOrWhiteSpace(value)) {
+	private static string GetRequiredValue(UserTaskParameterDefinition definition, string key) {
+		if (!definition.Values.TryGetValue(key, out string value) || string.IsNullOrWhiteSpace(value)) {
 			throw new InvalidOperationException(
-				$"Parameter definition '{parameterDefinition}' must include a non-empty '{key}' value.");
+				$"Parameter definition '{definition.Label}' must include a non-empty '{key}' value.");
 		}
 
 		return value;
 	}
 
-	private static bool? ParseOptionalBoolean(Dictionary<string, string> values, string key, string parameterDefinition) {
-		if (!values.TryGetValue(key, out string value)) {
+	private static bool? ReadBoolean(UserTaskParameterDefinition definition, string key) {
+		if (!definition.Values.TryGetValue(key, out string value)) {
 			return null;
 		}
 
-		if (bool.TryParse(value, out bool parsedValue)) {
-			return parsedValue;
-		}
-
-		throw new InvalidOperationException(
-			$"Parameter definition '{parameterDefinition}' has invalid boolean value '{value}' for '{key}'.");
+		return bool.TryParse(value, out bool parsedValue)
+			? parsedValue
+			: throw new InvalidOperationException(
+				$"Parameter definition '{definition.Label}' has invalid boolean value '{value}' for '{key}'.");
 	}
 
-	private static int? ParseOptionalDirection(Dictionary<string, string> values, string parameterDefinition) {
-		if (!values.TryGetValue("direction", out string value) || string.IsNullOrWhiteSpace(value)) {
-			return null;
-		}
-
-		return ParseDirection(value, parameterDefinition);
-	}
+	private static int? ReadDirection(UserTaskParameterDefinition definition) =>
+		definition.Values.TryGetValue("direction", out string value) && !string.IsNullOrWhiteSpace(value)
+			? ParseDirection(value, definition.Label)
+			: null;
 
 	internal static int ParseDirection(string value, string context) {
 		string normalizedValue = value?.Trim();

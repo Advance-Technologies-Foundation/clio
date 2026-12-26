@@ -12,7 +12,7 @@ Commands:
   add-package                                 Add a package; --as-app also creates a localization schema and injectable resolver, ap
   add-package-dependency                      Add one or more package dependencies to a package, add-pkg-dep, add-pkg-dependency
   add-schema                                  Create a schema file in a workspace package
-  add-user-task                               Create a user task schema in a workspace package
+  add-user-task                               Create a process user task with its C# code in a package
   alm-deploy                                  Deploy a package to Creatio, deploy
   apply-manifest                              Apply an environment manifest, apply-environment-manifest, applym
   assert                                      Validates infrastructure and filesystem resources
@@ -104,7 +104,7 @@ Commands:
   get-process-signature                       Read the parameter signature (codes, types, direction) of a Creatio business process, gps
   get-record-rights                           Read the record-level access rights of a single Creatio record
   get-related-page-addon                      Read an object's current RelatedPage configuration (bound default/add pages per role and type), get-related-pages, related-page-addon-get
-  get-schema                                  Read the body and metadata of a C# source-code schema from a remote Creatio environment, schema-get
+  get-schema                                  Read the C# body and metadata of a source-code schema or a process user task from a remote Creatio environment, schema-get
   get-sql-schema                              Read the body and metadata of a SQL script schema from a remote Creatio environment, sql-schema-get
   get-theme                                   Read the content (theme.css) and metadata of a custom Creatio theme from the target environment
   get-user-culture                            Print the logged-in Creatio user's profile culture (e.g. en-US, uk-UA) for an environment, profile-language
@@ -227,7 +227,7 @@ Commands:
   update-entity-schema                        Apply batch column operations to a remote Creatio entity schema
   update-knowledge                            Update verified knowledge from one source or all enabled sources
   update-page                                 Update the raw schema body of a Freedom UI page, page-update
-  update-schema                               Update the body of a C# source-code schema on a remote Creatio environment, schema-update
+  update-schema                               Update the C# body of a source-code schema or a process user task on a remote Creatio environment, schema-update
   update-sql-schema                           Update the body of a SQL script schema on a remote Creatio environment, sql-schema-update
   update-theme                                Overwrite an existing custom Creatio theme on the target environment via the native ThemeService
   update-toolkit                              Update the Creatio AI App Development Toolkit for all detected coding agents, update-skill

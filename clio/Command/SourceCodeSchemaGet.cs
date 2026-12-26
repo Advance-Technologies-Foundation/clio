@@ -9,10 +9,10 @@ using Newtonsoft.Json.Linq;
 using IoFileSystem = System.IO.Abstractions.IFileSystem;
 
 [Verb("get-schema", Aliases = ["schema-get"],
-	HelpText = "Read the body and metadata of a C# source-code schema from a remote Creatio environment")]
+	HelpText = "Read the C# body and metadata of a source-code schema or a process user task from a remote Creatio environment")]
 public class GetSourceCodeSchemaOptions : EnvironmentOptions {
 
-	[Option("schema-name", Required = true, HelpText = "C# source-code schema name")]
+	[Option("schema-name", Required = true, HelpText = "Name of the C# source-code schema or process user task")]
 	public string SchemaName { get; set; }
 
 	[Option("output-file", Required = false,
@@ -57,8 +57,6 @@ public sealed class GetSourceCodeSchemaResponse {
 
 public class GetSourceCodeSchemaCommand : Command<GetSourceCodeSchemaOptions> {
 
-	private static readonly SchemaDesignerKind Kind = SchemaDesignerKind.SourceCode;
-
 	private readonly IApplicationClient _applicationClient;
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly IoFileSystem _ioFileSystem;
@@ -99,14 +97,14 @@ public class GetSourceCodeSchemaCommand : Command<GetSourceCodeSchemaOptions> {
 					return false;
 				}
 			}
-			(string schemaUId, string resolveError) = SchemaDesignerHelper.ResolveSchemaUId(
-				_applicationClient, _serviceUrlBuilder, options.SchemaName, Kind);
+			((string schemaUId, string resolveError), SchemaDesignerKind kind) =
+				SchemaDesignerHelper.ResolveSourceCodeOrUserTask(_applicationClient, _serviceUrlBuilder, options.SchemaName);
 			if (resolveError != null) {
 				response = new GetSourceCodeSchemaResponse { Success = false, Error = resolveError };
 				return false;
 			}
 			(JObject schema, string loadError) = SchemaDesignerHelper.LoadSchema(
-				_applicationClient, _serviceUrlBuilder, schemaUId, Kind, options.SchemaName);
+				_applicationClient, _serviceUrlBuilder, schemaUId, kind, options.SchemaName);
 			if (loadError != null) {
 				response = new GetSourceCodeSchemaResponse { Success = false, Error = loadError };
 				return false;

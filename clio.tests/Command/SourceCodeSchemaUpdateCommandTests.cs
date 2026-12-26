@@ -4,6 +4,7 @@ using System.IO;
 using Clio.Command;
 using Clio.Common;
 using FluentAssertions;
+using Newtonsoft.Json.Linq;
 using NSubstitute;
 using NUnit.Framework;
 
@@ -15,7 +16,40 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 	private const string SelectQueryUrl = TestBase + "/DataService/json/SyncReply/SelectQuery";
 	private const string GetSchemaUrl = TestBase + "/ServiceModel/SourceCodeSchemaDesignerService.svc/GetSchema";
 	private const string SaveSchemaUrl = TestBase + "/ServiceModel/SourceCodeSchemaDesignerService.svc/SaveSchema";
+	private const string UserTaskGetSchemaUrl = TestBase + "/ServiceModel/ProcessUserTaskSchemaDesignerService.svc/GetSchema";
+	private const string UserTaskSaveSchemaUrl = TestBase + "/ServiceModel/ProcessUserTaskSchemaDesignerService.svc/SaveSchema";
 	private const string SchemaUId = "aa000000-0000-0000-0000-000000000001";
+
+	private const string UserTaskBody = """
+		namespace Terrasoft.Core.Process.Configuration
+		{
+			using Terrasoft.Core.Process;
+
+			public partial class UsrCheckTask
+			{
+				protected override bool InternalExecute(ProcessExecutingContext context) {
+					return true;
+				}
+			}
+		}
+		""";
+
+	// Everything the designer service may send next to the body, with values a careless round trip would change.
+	private const string UserTaskSchemaJson = """
+		{
+			"uId": "aa000000-0000-0000-0000-000000000001",
+			"name": "UsrCheckTask",
+			"parentSchemaUId": "cc000000-0000-0000-0000-000000000003",
+			"body": "// old",
+			"caption": [{"cultureName": "en-US", "value": "Check"}, {"cultureName": "uk-UA", "value": "Перевірка"}],
+			"package": {"uId": "dd000000-0000-0000-0000-000000000004", "name": "UsrPkg"},
+			"parameters": [
+				{"name": "Since", "type": 7, "direction": 0, "resulting": false, "defValue": "2026-01-02T03:04:05.000Z", "futureField": {"a": [1, null]}},
+				{"name": "Items", "type": 40, "itemProperties": [{"name": "Total", "type": 6, "direction": 1}]}
+			],
+			"unknownSchemaField": "kept"
+		}
+		""";
 
 	private static string SchemaFoundJson =>
 		$$$"""{"success": true, "rows": [{"UId": "{{{SchemaUId}}}"}]}""";
@@ -26,6 +60,7 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 	private IApplicationClient _applicationClient;
 	private IServiceUrlBuilder _serviceUrlBuilder;
 	private ILogger _logger;
+	private EnvironmentSettings _environmentSettings;
 	private SourceCodeSchemaUpdateCommand _command;
 
 	[SetUp]
@@ -36,7 +71,11 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/GetSchema").Returns(GetSchemaUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/SaveSchema").Returns(SaveSchemaUrl);
-		_command = new SourceCodeSchemaUpdateCommand(_applicationClient, _serviceUrlBuilder, _logger, TestCSharpSchemaSaveLint.WithPrefix(TestBase));
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetUserTaskSchema).Returns(UserTaskGetSchemaUrl);
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveUserTaskSchema).Returns(UserTaskSaveSchemaUrl);
+		_environmentSettings = new EnvironmentSettings();
+		_command = new SourceCodeSchemaUpdateCommand(_applicationClient, _serviceUrlBuilder, _logger, TestCSharpSchemaSaveLint.WithPrefix(TestBase),
+			_environmentSettings);
 	}
 
 	[Test]
@@ -239,5 +278,186 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		Newtonsoft.Json.JsonConvert.SerializeObject(cleanResponse).Should().NotContain("warnings",
 			because: "the field is omitted when empty, so existing callers see the response they saw before");
 		_applicationClient.DidNotReceive().ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("Updating a user task sends the loaded schema back once with only the body changed: parameters, parent schema and fields clio does not know return as they came.")]
+	public void TryUpdateSchema_ShouldChangeOnlyTheBody_WhenSchemaIsUserTask() {
+		// Arrange
+		ArrangeUserTask();
+		string sent = null;
+		_applicationClient.ExecuteNonReplayablePostRequest(UserTaskSaveSchemaUrl, Arg.Do<string>(json => sent = json))
+			.Returns("""{"success": true}""");
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrCheckTask", Body = UserTaskBody };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out _);
+
+		// Assert
+		result.Should().BeTrue(because: "the body has the shape of a user task and the service saved it");
+		JObject expected = ParseKeepingText(UserTaskSchemaJson);
+		expected["body"] = UserTaskBody;
+		JToken.DeepEquals(ParseKeepingText(sent), expected).Should().BeTrue(
+			because: $"a field that is lost or rewritten changes the task's parameters without a word; sent: {sent}");
+		_applicationClient.ReceivedWithAnyArgs(1).ExecuteNonReplayablePostRequest(default, default);
+		_applicationClient.DidNotReceive().ExecutePostRequest(UserTaskSaveSchemaUrl, Arg.Any<string>());
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("The answer for a user task names the compile call with the task's package and the full compile for older cores; it asks for a restart only on .NET.")]
+	public void TryUpdateSchema_ShouldNameTheOwedCompile_WhenSchemaIsUserTask(bool isNetCore) {
+		// Arrange
+		_environmentSettings.IsNetCore = isNetCore;
+		ArrangeUserTask();
+		_applicationClient.ExecuteNonReplayablePostRequest(UserTaskSaveSchemaUrl, Arg.Any<string>())
+			.Returns("""{"success": true}""");
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrCheckTask", Body = UserTaskBody };
+
+		// Act
+		_command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		response.Note.Should().Contain("until the configuration is compiled", because: "the saved code does not run yet")
+			.And.Contain("`compile-creatio package-name=UsrPkg`", because: "the caller has to compile the task's own package")
+			.And.Contain("on a core older than 10.2.261 call `compile-creatio` without `package-name`",
+				because: "clio does not read the core version, so the exception is always named");
+		response.Note.Contains("restart-by-environment-name").Should().Be(isNetCore,
+			because: "only a .NET application keeps the old code until it restarts");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("The code of a user task is linted like any other schema code, in a dry run too.")]
+	public void TryUpdateSchema_ShouldReportLintFindings_WhenSchemaIsUserTask(bool dryRun) {
+		// Arrange
+		ArrangeUserTask();
+		_applicationClient.ExecuteNonReplayablePostRequest(UserTaskSaveSchemaUrl, Arg.Any<string>())
+			.Returns("""{"success": true}""");
+		SourceCodeSchemaUpdateOptions options = new() {
+			SchemaName = "UsrCheckTask", Body = "using System.Web;\n" + UserTaskBody, DryRun = dryRun
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"a finding never blocks the save; error: {response.Error}");
+		response.Warnings.Should().Contain(warning => warning.Contains("csharp-netframework-api"),
+			because: "code that cannot run on .NET has to be named before the compile");
+	}
+
+	[Test]
+	[Description("The answer for a source-code schema has no note, neither in the CLI JSON nor in the MCP JSON.")]
+	public void TryUpdateSchema_ShouldHaveNoNote_WhenSchemaIsSourceCode() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrHelper", Body = "// new code" };
+
+		// Act
+		_command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		response.Success.Should().BeTrue(because: "a source-code body needs no user task class");
+		Newtonsoft.Json.JsonConvert.SerializeObject(response).Should().NotContain("note",
+			because: "the CLI answer for a source-code schema stays as it was");
+		System.Text.Json.JsonSerializer.Serialize(response).Should().NotContain("note",
+			because: "the MCP answer for a source-code schema stays as it was");
+	}
+
+	[Test]
+	[Description("A name that both a source-code schema and a user task have updates the source-code schema after one lookup.")]
+	public void TryUpdateSchema_ShouldPreferSourceCode_WhenBothManagersHaveTheName() {
+		// Arrange
+		ArrangeUserTask();
+		ArrangeLookup("SourceCodeSchemaManager", SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrCheckTask", Body = "// new code" };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out _);
+
+		// Assert
+		result.Should().BeTrue(because: "the source-code schema wins, and its body has no required shape");
+		_applicationClient.Received(1).ExecutePostRequest(SelectQueryUrl, Arg.Any<string>());
+		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>());
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A user task body without the class is refused with the expected shape, in a dry run too, and nothing is saved.")]
+	public void TryUpdateSchema_ShouldRefuseBodyWithoutClass_WhenSchemaIsUserTask(bool dryRun) {
+		// Arrange
+		ArrangeUserTask();
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrCheckTask", Body = "return true;", DryRun = dryRun };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "statements without a class break the build of the whole configuration");
+		response.Error.Should().Contain("partial class UsrCheckTask", because: "the caller needs the shape that is accepted")
+			.And.Contain("InternalExecute", because: "the entry point of a task is part of that shape");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecuteNonReplayablePostRequest(default, default);
+	}
+
+	[Test]
+	[Description("A dry run with a valid user task body succeeds without a save. The class is compared with the stored name, not with the case the caller typed.")]
+	public void TryUpdateSchema_ShouldAcceptStoredClassName_WhenNameIsTypedInAnotherCase() {
+		// Arrange
+		ArrangeUserTask();
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "usrchecktask", Body = UserTaskBody, DryRun = true };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the generated half of the class has the stored name; error: {response.Error}");
+		response.DryRun.Should().BeTrue(because: "the answer says that nothing was written");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecuteNonReplayablePostRequest(default, default);
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A lost or unusable answer to a user task save is reported as an unknown outcome, once, and the save is not repeated.")]
+	public void TryUpdateSchema_ShouldReportUnknownOutcome_WhenUserTaskSaveAnswerIsLost(bool connectionDropped) {
+		// Arrange
+		ArrangeUserTask();
+		_applicationClient.ExecuteNonReplayablePostRequest(UserTaskSaveSchemaUrl, Arg.Any<string>())
+			.Returns(_ => connectionDropped
+				? throw new System.AggregateException(new System.Net.Http.HttpRequestException("reset")) : string.Empty);
+		SourceCodeSchemaUpdateOptions options = new() { SchemaName = "UsrCheckTask", Body = UserTaskBody };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a save nobody confirmed is not a success");
+		response.Error.Split("The save outcome is unknown").Should().HaveCount(2,
+			because: $"the caller is told once to read the task before a repeat; error: {response.Error}");
+		response.Note.Should().BeNull(because: "a compile is owed only for a save that happened");
+		_applicationClient.ReceivedWithAnyArgs(1).ExecuteNonReplayablePostRequest(default, default);
+	}
+
+	private void ArrangeUserTask() {
+		ArrangeLookup("SourceCodeSchemaManager", """{"success": true, "rows": []}""");
+		ArrangeLookup("ProcessUserTaskSchemaManager", SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(UserTaskGetSchemaUrl, Arg.Any<string>())
+			.Returns($$"""{"success": true, "schema": {{UserTaskSchemaJson}}}""");
+	}
+
+	private void ArrangeLookup(string managerName, string response) =>
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(query => query.Contains($"\"{managerName}\"")))
+			.Returns(response);
+
+	// Without date parsing, so that a date-like text rewritten on the way is a difference.
+	private static JObject ParseKeepingText(string json) {
+		using Newtonsoft.Json.JsonTextReader reader = new(new StringReader(json)) {
+			DateParseHandling = Newtonsoft.Json.DateParseHandling.None
+		};
+		return JObject.Load(reader);
 	}
 }

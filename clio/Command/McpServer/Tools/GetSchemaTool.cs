@@ -32,7 +32,8 @@ public sealed class GetSchemaTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Read the C# body and metadata of a source-code schema from a remote Creatio environment. " +
+		"Read the C# body and metadata of a source-code schema or of a process user task from a remote Creatio environment. " +
+		"A name that no source-code schema has is looked up among user tasks. " +
 		"Use before update-schema to inspect current content. " +
 		"`caption` is in the connected user's profile culture, else en-US, else the first culture returned. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
@@ -64,7 +65,7 @@ public sealed class GetSchemaTool(
 
 public sealed record GetSchemaArgs(
 	[property: JsonPropertyName("schema-name")]
-	[property: Description("C# source-code schema name, e.g. 'UsrMyHelper'")]
+	[property: Description("Name of the C# source-code schema or process user task, e.g. 'UsrMyHelper'")]
 	[property: Required]
 	string SchemaName
 ) : SchemaGetBaseArgs;

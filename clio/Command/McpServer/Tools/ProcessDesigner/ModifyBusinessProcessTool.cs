@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using Clio.Command.ProcessModel;
 using Clio.Common;
 using ModelContextProtocol.Server;
 using System.Collections.Generic;
@@ -435,7 +436,8 @@ public class ModifyBusinessProcessTool(
 		// and the describe read after it runs only when it succeeded.
 		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options, soleWriteCall: true);
 		return ProcessToolArgumentAliases.WithWarnings(
-			result.ExitCode != 0 ? result : result.WithCompileNotRequiredNote(), identity.Warnings);
+			result.ExitCode != 0 ? result : result.WithCompileNotRequiredNote(
+				BlockExpectationJson.BringsElementOfType(operationsJson, "userTask")), identity.Warnings);
 	}
 }
 

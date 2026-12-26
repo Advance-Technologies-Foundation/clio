@@ -30,6 +30,9 @@ public sealed class PackageBuilderVerdictTests {
 	private const string SucceededResponse =
 		"{\"errorInfo\":null,\"success\":true,\"buildResult\":0,\"errors\":[],\"message\":null}";
 
+	private const string NoChangesResponse =
+		"{\"errorInfo\":null,\"success\":true,\"buildResult\":2,\"errors\":[],\"message\":null}";
+
 	private EnvironmentSettings _settings;
 	private IOwnedApplicationClient _client;
 	private IApplicationClientFactory _factory;
@@ -655,6 +658,101 @@ public sealed class PackageBuilderVerdictTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "a login page is not a build verdict");
+	}
+
+	[TestCase(true, true)]
+	[TestCase(true, false)]
+	[TestCase(false, false)]
+	[Description("An environment that answers 'no changes' ends a rebuild (waited or not) and an incremental build without wait options at once, with a warning and without a failure: the package may simply be compiled already.")]
+	public void Compile_ShouldWarnAndSucceedAtOnce_WhenThereIsNothingToBuild(bool rebuild, bool wait) {
+		// Arrange
+		_stand.AnswersAt(TimeSpan.Zero, NoChangesResponse);
+		PackageBuilder sut = CreateSut();
+
+		// Act
+		Action act = () => {
+			if (!rebuild) {
+				sut.Build(["UsrPackage"]);
+			} else if (wait) {
+				sut.Rebuild(["UsrPackage"], Wait(seconds: 600));
+			} else {
+				sut.Rebuild(["UsrPackage"]);
+			}
+		};
+
+		// Assert
+		act.Should().NotThrow(because: "an unchanged package is not a failed build");
+		_stand.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5),
+			because: "nothing is being built, so no history row will ever arrive to wait for");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("Nothing was compiled for 'UsrPackage'", StringComparison.Ordinal)
+			&& message.Contains("older than 10.2.261", StringComparison.Ordinal)));
+		_logger.Received(1).WriteLine(Arg.Is<string>(message => message.StartsWith("End ", StringComparison.Ordinal)));
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("The incremental build with wait options follows a save, so an environment that answers 'no changes' fails it at once, with and without a compilation history.")]
+	public void Build_ShouldThrowAtOnce_WhenChangesWereSavedButNothingWasBuilt(bool withHistory) {
+		// Arrange
+		_stand.AnswersAt(TimeSpan.Zero, NoChangesResponse);
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NoChangesResponse);
+		PackageBuilder sut = withHistory
+			? CreateSut()
+			: new PackageBuilder(_settings, _factory, _urlBuilder, _logger, _stand, _stand);
+
+		// Act
+		Action act = () => sut.Build(["UsrPackage"], Wait(seconds: 600));
+
+		// Assert
+		act.Should().Throw<PackageCompilationException>(because: "the change that was just saved is not in the running code")
+			.WithMessage("Nothing was compiled for 'UsrPackage'*older than 10.2.261*");
+		if (withHistory) {
+			_stand.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), because: "the answer is final, so there is nothing to wait for");
+		}
+	}
+
+	[Test]
+	[Description("The incremental build with wait options sends one incremental build request and succeeds without a warning when the environment built the package.")]
+	public void Build_ShouldSucceedWithoutWarning_WhenWaitedBuildCompiles() {
+		// Arrange
+		_urlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildPackage).Returns("https://dev.creatio.com/build");
+		_stand.AnswersAt(TimeSpan.Zero, SucceededResponse).WritesRow(TimeSpan.FromSeconds(10), SucceededRow());
+		PackageBuilder sut = CreateSut();
+
+		// Act
+		sut.Build(["UsrPackage"], Wait(seconds: 600));
+
+		// Assert
+		_stand.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(10),
+			because: "a success answer alone does not prove that the build has finished");
+		_client.Received(1).ExecutePostRequestAsync("https://dev.creatio.com/build", Arg.Any<string>(), Timeout.Infinite, 1, 1,
+			Arg.Any<CancellationToken>());
+		_logger.DidNotReceive().WriteWarning(Arg.Any<string>());
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("'No changes' next to success:false is a refusal: Creatio reports success:false only when the compiler found errors, so every caller fails and the error is printed.")]
+	public void Compile_ShouldFail_WhenNoChangesComesWithSuccessFalse(bool changesExpected) {
+		// Arrange
+		_stand.AnswersAt(TimeSpan.Zero, FailedResponse.Replace("\"buildResult\":1", "\"buildResult\":2", StringComparison.Ordinal));
+		PackageBuilder sut = CreateSut();
+
+		// Act
+		Action act = () => {
+			if (changesExpected) {
+				sut.Build(["UsrPackage"], Wait(seconds: 600));
+			} else {
+				sut.Rebuild(["UsrPackage"], Wait(seconds: 600));
+			}
+		};
+
+		// Assert
+		act.Should().Throw<PackageCompilationException>(because: "a compiler error must not be hidden behind 'nothing changed'")
+			.WithMessage("Package compilation failed for 'UsrPackage'*");
+		_logger.Received(1).WriteError(Arg.Is<string>(message => message.Contains("CS0246", StringComparison.Ordinal)));
 	}
 
 	private const string SecondProjectError =

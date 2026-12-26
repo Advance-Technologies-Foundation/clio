@@ -8,10 +8,10 @@ using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 [Verb("update-schema", Aliases = ["schema-update"],
-	HelpText = "Update the body of a C# source-code schema on a remote Creatio environment")]
+	HelpText = "Update the C# body of a source-code schema or a process user task on a remote Creatio environment")]
 public class SourceCodeSchemaUpdateOptions : EnvironmentOptions {
 
-	[Option("schema-name", Required = true, HelpText = "C# source-code schema name")]
+	[Option("schema-name", Required = true, HelpText = "Name of the C# source-code schema or process user task")]
 	public string SchemaName { get; set; }
 
 	[Option("body", Required = false, HelpText = "New C# body to save. Use body-file for large bodies.")]
@@ -26,22 +26,23 @@ public class SourceCodeSchemaUpdateOptions : EnvironmentOptions {
 
 public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptions> {
 
-	private static readonly SchemaDesignerKind Kind = SchemaDesignerKind.SourceCode;
-
 	private readonly IApplicationClient _applicationClient;
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly ILogger _logger;
 	private readonly ICSharpSchemaSaveLint _saveLint;
+	private readonly EnvironmentSettings _environmentSettings;
 
 	public SourceCodeSchemaUpdateCommand(
 		IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder,
 		ILogger logger,
-		ICSharpSchemaSaveLint saveLint) {
+		ICSharpSchemaSaveLint saveLint,
+		EnvironmentSettings environmentSettings) {
 		_applicationClient = applicationClient;
 		_serviceUrlBuilder = serviceUrlBuilder;
 		_logger = logger;
 		_saveLint = saveLint;
+		_environmentSettings = environmentSettings;
 	}
 
 	public bool TryUpdateSchema(
@@ -58,46 +59,84 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 				return false;
 			}
 			options.Body = body;
-			(string schemaUId, string resolveError) = SchemaDesignerHelper.ResolveSchemaUId(
-				_applicationClient, _serviceUrlBuilder, options.SchemaName, Kind);
+			((string schemaUId, string resolveError), SchemaDesignerKind kind) =
+				SchemaDesignerHelper.ResolveSourceCodeOrUserTask(_applicationClient, _serviceUrlBuilder, options.SchemaName);
 			if (resolveError != null) {
 				response = new SourceCodeSchemaUpdateResponse { Success = false, Error = resolveError };
 				return false;
 			}
-			// Linted before the dry-run answer, so a dry run shows what the save would warn about.
-			IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, options.Body);
-			if (options.DryRun) {
-				response = CreateSuccessResponse(options, dryRun: true, warnings);
-				return true;
-			}
-			(JObject schemaToSave, string loadError) = SchemaDesignerHelper.LoadSchema(
-				_applicationClient, _serviceUrlBuilder, schemaUId, Kind, options.SchemaName);
-			if (loadError != null) {
-				response = new SourceCodeSchemaUpdateResponse { Success = false, Error = loadError };
-				return false;
-			}
-			schemaToSave["body"] = options.Body;
-			string saveError = SchemaDesignerHelper.SaveSchema(
-				_applicationClient, _serviceUrlBuilder, schemaToSave, Kind, out bool outcomeUnknown);
-			if (saveError != null) {
-				// An unusable save answer says nothing about whether the body was written, so the failure
-				// carries that instead of reading as an observed rejection.
-				response = new SourceCodeSchemaUpdateResponse {
-					Success = false,
-					Error = outcomeUnknown
-						? $"{saveError} {SchemaDesignerHelper.SaveOutcomeUnknownNote}"
-						: saveError,
-					Warnings = warnings
-				};
-				return false;
-			}
-			response = CreateSuccessResponse(options, dryRun: false, warnings);
-			return true;
+			return kind == SchemaDesignerKind.UserTask
+				? TryUpdateUserTask(options, schemaUId, out response)
+				: TryUpdateSourceCode(options, schemaUId, out response);
 		}
 		catch (Exception ex) {
 			response = new SourceCodeSchemaUpdateResponse { Success = false, Error = ex.Message };
 			return false;
 		}
+	}
+
+	private bool TryUpdateSourceCode(SourceCodeSchemaUpdateOptions options, string schemaUId,
+		out SourceCodeSchemaUpdateResponse response) {
+		// Linted before the dry-run answer, so a dry run shows what the save would warn about.
+		IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, options.Body);
+		if (options.DryRun) {
+			response = CreateSuccessResponse(options, dryRun: true, warnings);
+			return true;
+		}
+		return TryLoad(options, schemaUId, SchemaDesignerKind.SourceCode, out JObject schema, out response)
+			&& TrySave(options, schema, SchemaDesignerKind.SourceCode, warnings, out response);
+	}
+
+	// Loaded before the checks, dry run included: the class has to carry the stored name of the task, and the
+	// caller may have typed it in another case.
+	private bool TryUpdateUserTask(SourceCodeSchemaUpdateOptions options, string schemaUId,
+		out SourceCodeSchemaUpdateResponse response) {
+		if (!TryLoad(options, schemaUId, SchemaDesignerKind.UserTask, out JObject schema, out response)) {
+			return false;
+		}
+		string taskName = schema["name"]?.ToString() ?? options.SchemaName;
+		if (UserTaskBodyRules.FindProblem(options.Body, taskName) is { } problem) {
+			response = new SourceCodeSchemaUpdateResponse { Success = false, Error = problem };
+			return false;
+		}
+		IReadOnlyList<string> warnings = _saveLint.Lint(taskName, options.Body);
+		if (options.DryRun) {
+			response = CreateSuccessResponse(options, dryRun: true, warnings);
+			return true;
+		}
+		if (!TrySave(options, schema, SchemaDesignerKind.UserTask, warnings, out response)) {
+			return false;
+		}
+		response.Note = UserTaskCompilation.DescribeOwedCompile(
+			(schema["package"] as JObject)?["name"]?.ToString(), _environmentSettings.IsNetCore);
+		return true;
+	}
+
+	private bool TryLoad(SourceCodeSchemaUpdateOptions options, string schemaUId, SchemaDesignerKind kind,
+		out JObject schema, out SourceCodeSchemaUpdateResponse response) {
+		(schema, string loadError) = SchemaDesignerHelper.LoadSchema(
+			_applicationClient, _serviceUrlBuilder, schemaUId, kind, options.SchemaName);
+		response = loadError is null ? null : new SourceCodeSchemaUpdateResponse { Success = false, Error = loadError };
+		return loadError is null;
+	}
+
+	private bool TrySave(SourceCodeSchemaUpdateOptions options, JObject schema, SchemaDesignerKind kind,
+		IReadOnlyList<string> warnings, out SourceCodeSchemaUpdateResponse response) {
+		schema["body"] = options.Body;
+		string saveError = SchemaDesignerHelper.SaveSchema(
+			_applicationClient, _serviceUrlBuilder, schema, kind, out bool outcomeUnknown);
+		if (saveError != null) {
+			// An unusable save answer says nothing about whether the body was written, so the failure
+			// carries that instead of reading as an observed rejection.
+			response = new SourceCodeSchemaUpdateResponse {
+				Success = false,
+				Error = SchemaDesignerHelper.DescribeSaveFailure(saveError, outcomeUnknown),
+				Warnings = warnings
+			};
+			return false;
+		}
+		response = CreateSuccessResponse(options, dryRun: false, warnings);
+		return true;
 	}
 
 	public override int Execute(SourceCodeSchemaUpdateOptions options) {
@@ -141,6 +180,15 @@ public sealed class SourceCodeSchemaUpdateResponse {
 	[JsonProperty("error")]
 	[System.Text.Json.Serialization.JsonPropertyName("error")]
 	public string Error { get; set; }
+
+	/// <summary>
+	/// Gets or sets what the saved schema still needs before it runs. Set for a process user task, whose code runs only
+	/// after a compile; null for a source-code schema, and then omitted from the JSON.
+	/// </summary>
+	[JsonProperty("note", NullValueHandling = NullValueHandling.Ignore)]
+	[System.Text.Json.Serialization.JsonPropertyName("note")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string Note { get; set; }
 
 	/// <summary>
 	/// Gets or sets the lint findings of the body (the rules of <c>lint-page --schema</c>), one formatted line each; null

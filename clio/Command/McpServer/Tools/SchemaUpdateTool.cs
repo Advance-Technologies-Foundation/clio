@@ -26,7 +26,11 @@ public sealed class SchemaUpdateTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Update the body of a C# source-code schema. It saves through SourceCodeSchemaDesignerService. " +
+		"Updates the C# body of a server schema: a source-code schema, or a process user task (a name that no " +
+		"source-code schema has is looked up among user tasks). It saves through the schema designer service and does not compile. " +
+		"For a user task: it is server code, so ask the user before changing it; the body must be `partial class " +
+		"<task name>` in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute, else the call is refused, dry-run included; " +
+		"`note` then names the compile call the task needs before it runs. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
 		"The body is linted before the save, dry-run included (csharp-netframework-api, csharp-schema-prefix against the " +
 		"environment's SchemaNamePrefix, csharp-in-process-counter); findings come back in `warnings` and never fail the save. " +
@@ -61,7 +65,7 @@ public sealed class SchemaUpdateTool(
 
 public sealed record SchemaUpdateArgs(
 	[property: JsonPropertyName("schema-name")]
-	[property: Description("C# source-code schema name, e.g. 'UsrMyHelper'")]
+	[property: Description("Name of the C# source-code schema or process user task, e.g. 'UsrMyHelper'")]
 	[property: Required]
 	string SchemaName,
 

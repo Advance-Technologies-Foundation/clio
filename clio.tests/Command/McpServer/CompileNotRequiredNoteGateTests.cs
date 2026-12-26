@@ -143,4 +143,36 @@ public class CompileNotRequiredNoteGateTests {
 			because: "the marker inside the result document must still withhold the note once the separate "
 				+ "warning line is gone");
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("For a request that adds a user task the note says that the process needs no compile, but a custom task changed since its last compile does, and that nothing is owed when it was compiled.")]
+	public void WithCompileNotRequiredNote_ShouldNameTheTaskCompile_WhenTheRequestAddsAUserTask() {
+		// Arrange
+		CommandExecutionResult result = ResultWith(new InfoMessage("Process 'UsrProc' created."));
+
+		// Act
+		CommandExecutionResult noted = result.WithCompileNotRequiredNote(addsUserTask: true);
+
+		// Assert
+		noted.Note.Should().Contain("the process itself needs no compile").And.Contain("`compile-creatio package-name=")
+			.And.EndWith("if you have, nothing is owed", because: "without it an agent compiles a second time in the normal order")
+			.And.NotContain(CommandExecutionResult.CompileNotRequiredNote,
+				because: "'not required' would hide the compile that a changed task still needs");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The note for a user task is withheld too when the response already says that a compile is required.")]
+	public void WithCompileNotRequiredNote_ShouldSuppressTheUserTaskNote_WhenTheResponseWarnsACompileIsRequired() {
+		// Arrange
+		CommandExecutionResult result = ResultWith(new WarningMessage(ServerWarning));
+
+		// Act
+		CommandExecutionResult noted = result.WithCompileNotRequiredNote(addsUserTask: true);
+
+		// Assert
+		noted.Note.Should().BeNull(
+			because: "'the process itself needs no compile' contradicts the server's own warning in the same response");
+	}
 }

@@ -1,0 +1,99 @@
+# Test plan: ENG-91847 User task element (generic + custom): usability + end-to-end scenario - delivery 1, user task code (clio side)
+
+**Jira**: ENG-91847 User task element (generic + custom): usability + end-to-end scenario
+**Spec**: [spec-eng-91847-user-task-code.md](../prd/spec-eng-91847-user-task-code.md)
+**ADR**: [adr-eng-91847-user-task-code.md](../adr/adr-eng-91847-user-task-code.md)
+**Plan**: https://creatio.ghe.com/engineering/bpms-tools-research/pull/25
+
+The ids are those of the plan and are not renumbered. CU-19, CU-20, CU-24, ES-02, ES-04, G-5 and all PU tests belong to
+delivery 2. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
+
+## Risks
+
+| Risk | Covered by |
+|---|---|
+| The body is dropped and everybody reports success | CU-01, G-1 |
+| A parameter change resets directions or loses unknown fields | CU-04, CU-06 |
+| A compiler error is reported as success | CU-11, CU-22, G-4 |
+| A repeated write after a lost answer | CU-23 |
+| "Not required" is said while a compile is owed, or a second compile is asked for | CU-21 |
+| "No changes" breaks `compile-package` or `push-workspace` | CU-22 |
+| Source-code schemas change behavior in `get-schema` / `update-schema` | CU-17, CU-18, existing tests |
+
+## Unit (clio.tests)
+
+Per commit: `dotnet test clio.tests/clio.tests.csproj --filter "TestCategory=Unit&(Module=Command|Module=McpServer|Module=Package)"`.
+Before the PR opens and before it is marked ready: `--filter "TestCategory=Unit"` (`BindingsModule.cs` changes).
+
+Test classes marked (new) are proposed names.
+
+| ID | Story | What | Test |
+|---|---|---|---|
+| CU-01 | 1 | Create with a body: create, save, get, save with body, get, in this order; the body of the second save is the sent one. The read-back returns another body: an error that says "the task exists without its code" | `UserTaskSchemaWriterTests` (new), `CreateUserTaskCommandTests` |
+| CU-02 | 1 | A body without the namespace, without `partial class <final name>` or without `InternalExecute` is refused and NO request was sent. The final name includes the prefix | `UserTaskBodyRulesTests` (new), `CreateUserTaskCommandTests` |
+| CU-03 | 1 | Create without a body: requests as today; the answer says that the task does nothing yet | `CreateUserTaskCommandTests` |
+| CU-04 | 2 | Modify returns `parentSchemaUId` and an unknown field of every parameter and of the schema unchanged, and the existing body | `ModifyUserTaskParametersCommandTests`, `UserTaskDirectionPreservationTests` |
+| CU-05 | 2 | `File` at the top level is refused and the text names the list form; as an item it is sent as 41 | `CreateUserTaskCommandTests` |
+| CU-06 | 2 | A direction with FSM off, with FSM on but no workspace, with FSM on and a workspace that is not linked: exit code 0 and a warning with the names. With FSM on and a linked workspace: files are patched and the load request names ONE package. Modify without a direction makes no FSM request; modify with only a direction that cannot be stored is refused before any write | `CreateUserTaskCommandTests`, `ModifyUserTaskParametersCommandTests`, `FileDesignModePackagesTests` |
+| CU-07 | 2 | Without `workspace-path` the package UId is read from the environment; an unknown package fails before any write | `CreateUserTaskCommandTests` |
+| CU-08 | 1, 4 | Contract, short form, prompt and docs name `body`; its text asks for the user's consent and names the guide; budgets hold | `UserTaskToolTests`, `ToolContractPayloadBudgetTests` |
+| CU-09 | 2 | Top-level `Guid` and `Unique identifier` are sent as 0. The existing test that pins 11 is corrected | `CreateUserTaskCommandTests` |
+| CU-10 | 2 | `resulting` omitted: false for a declared `In`, true otherwise; an explicit value wins | `CreateUserTaskCommandTests` |
+| CU-11 | 2, 4 | MCP tools: no build request; the answer has the marker "until the configuration is compiled", the compile call with the package, and always the sentence about the full compile on a core older than 10.2.261, with no version request; the published fact "rebuilds the environment" is false for both tools. CLI verbs: compiler errors give a non-zero exit code with file, line and text; no delete request; a build that does not report in time is "unknown" with a non-zero exit code | `CreateUserTaskCommandTests`, `ModifyUserTaskParametersCommandTests`, `UserTaskToolTests` |
+| CU-12 | 2 | CLI: a call with body AND direction builds once | `CreateUserTaskCommandTests` |
+| CU-13 | 2 | A title with `;` and `=` from the MCP tool arrives unchanged | `UserTaskToolTests` |
+| CU-14 | 2 | A .NET environment: the answer asks for the restart; .NET Framework: it does not | `CreateUserTaskCommandTests` |
+| CU-15 | 3 | `get-schema` returns the body of a user task; both tool texts name user tasks | `GetSourceCodeSchemaCommandTests`, `GetSchemaToolTests` |
+| CU-16 | 3 | `update-schema` changes only `body`; every other field of the loaded JSON goes back equal | `SourceCodeSchemaUpdateCommandTests` |
+| CU-17 | 3 | Same name in both managers: source code wins, with ONE lookup request. A first lookup without an answer is an error, not a fall-through | `GetSourceCodeSchemaCommandTests`, `SourceCodeSchemaUpdateCommandTests` |
+| CU-18 | 3 | The answer of `update-schema` for a user task names the compile call and has the sentence about older cores; for source code it is unchanged | `SourceCodeSchemaUpdateCommandTests` |
+| CU-21 | 4 | create, modify and modify as new version: a request that carries an element with `type` = `userTask` gets the changed note ("… if you have, nothing is owed"); any other request keeps the note of today; a warning with the marker still removes it | `CreateBusinessProcessToolTests`, `ModifyBusinessProcessToolTests`, `ModifyProcessAsNewVersionToolTests` |
+| CU-22 | 2 | The platform answers "no changes" (build result 2): always at once. The two task verbs: "nothing was compiled", non-zero exit code. `compile-package`, with and without `--wait`, and `compile-creatio package-name`: a warning, exit code 0. `push-workspace` with an unchanged standalone package still succeeds | `PackageBuilderVerdictTests`, the `compile-package` and workspace installer tests |
+| CU-23 | 1, 3 | `update-schema` with a body without the class: refused, no save; dry-run gives the same error. A lost answer to a user task save: "unknown, read the task before you repeat", and no second save; the same for both saves of create | `SourceCodeSchemaUpdateCommandTests`, `UserTaskSchemaWriterTests` (new) |
+
+For CU-22 cover both values of `success` next to build result 2: the plan does not record which one the platform sends.
+`push-workspace` builds standalone packages only for a .NET Framework environment from a non-Windows host, so that test has to
+set both conditions.
+
+## e2e (clio.mcp.e2e)
+
+| ID | Story | Lane | What |
+|---|---|---|---|
+| EN-01 | 4 | no stand | the contract of `body` |
+| EN-02 | 4 | no stand | a bad body and an unknown argument are refused by the tool |
+| ES-01 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | a stock generic task with input and output: saved, described, run |
+| ES-03 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | an unknown task name is refused |
+
+## Stand gate, by hand (story 4)
+
+Fixture `CustomUserTaskGoldenE2ETests`: `LocalOnly` + `[Explicit]` + `McpE2E.Sandbox` + `McpE2E.Manual`, `NonParallelizable`, 25
+minutes per test. It compiles and restarts a stand, so it never runs in CI: it is a gate before the merge, not a regression gate.
+
+| ID | What |
+|---|---|
+| G-1 | The bank account check. Scratch package; `create-user-task` with body; `compile-creatio package-name`, wait by `compile-status`; restart on .NET only; read the code back; create the process, also in another package; describe; run with a valid number: valid; with one wrong digit: not valid and a reason; with an empty text: not valid and another reason; change the code and run again; clean up. Once for an ordinary and once for an assembly package, on both hosts |
+| G-2 | The same task behind a record signal. Proof: the element log of the run |
+| G-3 | G-1 with FSM off. The environment is prepared by hand; the test only checks the state and is ignored otherwise |
+| G-4 | A body with an error: the answer names the file and line; `update-schema` + compile repair it; the run works |
+| G-6 | Lookup (a real contact id; the task returns the contact's name), Guid, Money and a composite list in, a list and a total out, the returned list read by a second element of the same task; items mapped one by one; values, not only the number of rows, are checked |
+
+Rules:
+
+- Name the core version, host, package type and FSM state of each run below.
+- When the compile result is unknown the artifacts stay and the test names them.
+- Break one expected value and see the test fail before trusting it.
+- A write is not repeated after a timeout: the application reloads after a compile and the first requests can time out.
+
+| Date | ID | Host, core, FSM, package type | Result |
+|---|---|---|---|
+| 2026-12-26 | G-1 with G-4 | .NET Framework 4.8, core 10.3.0.0, FSM on, ordinary package | passed, 11 min |
+| 2026-12-26 | G-6 | the same stand | passed, 5 min |
+| 2026-12-26 | direction through the CLI | the same stand, linked workspace: `modify-user-task-parameters --set-direction "P1=In\|P2=Out"` | passed: In and Out are in `metadata.json` and in the database, the code is unchanged |
+
+## Not verified and not covered
+
+- Not run on the final code: a .NET host, FSM off (G-3), the task behind a record signal (G-2), a real file inside a list, a second code
+  change in an assembly package.
+- A stored direction has no automated stand test: it was checked by hand, see the table.
+- A core before 10.2.261 is not covered: the sentence about the full compile rests on the platform source.
+- No CI gate exists for the golden chain.

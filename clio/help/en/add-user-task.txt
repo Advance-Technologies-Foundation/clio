@@ -2,46 +2,125 @@ COMMAND TYPE
     Development commands
 
 NAME
-    add-user-task - create a process user task schema from the current workspace
+    add-user-task - create a process user task with its C# code in a package
 
 DESCRIPTION
-    add-user-task creates a new ProcessUserTask schema in a workspace package,
-    saves it through the User Task designer service, and then builds that
-    package in the target environment.
+    add-user-task creates a new process user task (ProcessUserTask schema) in a
+    package, stores its C# code and parameters, and then builds the package once in
+    the target environment.
 
-    The command must be executed from a workspace directory and the package
-    passed in --package must exist in the current workspace.
+    No workspace is needed. The package must exist in the environment. A workspace
+    matters only for the parameter directions In and Out, see "Parameter directions".
 
-    Parameters can be added during schema creation with --parameter. Separate
-    multiple parameter definitions with |.
-    Supported parameter types are Boolean, Date, DateTime, Float, Guid,
-    Unique identifier, Integer, Lookup, Money, Serializable list of composite
-    values, Text, Unlimited text (alias MaxSizeText), and Time.
+CODE OF THE TASK
+    Pass the C# code with --body, or with --body-file for a larger body. The body is
+    one half of a partial class, not a list of statements. It must have:
 
-    Child items can be added to parameters of type Serializable list of
-    composite values with --parameter-item. Separate multiple item definitions
-    with |.
+    - the namespace Terrasoft.Core.Process.Configuration
+    - a partial class with the final name of the task, SchemaNamePrefix included
+    - an override of InternalExecute
 
-    When a parameter definition includes direction, clio persists it through
-    the workspace file design mode flow because the current Creatio SaveSchema
-    route does not persist parameter direction:
-    1. Save the schema through the designer service
-    2. Build the package so schema files appear in the workspace
-    3. Patch Schemas/<SchemaName>/metadata.json and set parameter L12
-    4. Load workspace packages to the database
-    5. Build the package again
+    The parameters of the task are properties of this class. A body with another
+    shape is refused before anything is created, and the message shows the expected
+    skeleton. The body is also checked with the same C# rules as in update-schema.
+    Their findings are warnings and do not stop the command.
 
-    Step 4 requires file system development mode (FSM) to be enabled on the
-    environment. When it fails, the command stops with exit code 1 and skips
-    step 5, because building from an unchanged database copy would report
-    directions as applied while nothing on the environment changed. Steps 1-2
-    have already run at that point: the user task schema EXISTS on the
-    environment and only the directions are missing, so do not re-run
-    add-user-task. Enable FSM (clio turn-fsm on) and finish with
-    'clio pkg-to-db' followed by 'clio compile-package <PACKAGE>'.
+    A task with the Money parameters Amount and Discount:
+
+        namespace Terrasoft.Core.Process.Configuration
+        {
+            using Terrasoft.Core.Process;
+
+            public partial class UsrCalcDiscount
+            {
+                protected override bool InternalExecute(ProcessExecutingContext context) {
+                    Discount = Amount * 0.1m;
+                    return true;
+                }
+            }
+        }
+
+    Without a body the task is created, but it does nothing when it runs. Add the code
+    later with update-schema.
+
+    If the command says that the code is not confirmed, the task exists. Do not create
+    it again: read it with get-schema and store the code with update-schema.
+
+BUILD AND EXIT CODE
+    The command builds the package once, after everything is saved, and waits up to
+    10 minutes for the result. The exit code is 0 only when the build succeeded.
+
+    When the code does not compile, the command prints the compiler errors with
+    file, line and column and exits with code 1. The task stays saved. Until its
+    code compiles or the task is deleted, nobody can build the configuration of this
+    environment. Do not run the command again: the task exists.
+    Fix the code and compile again:
+
+        clio update-schema --schema-name <TASK> --body-file <FILE> -e <ENVIRONMENT>
+        clio compile-package <PACKAGE> --wait -e <ENVIRONMENT>
+
+    When the environment does not report a result in time, the exit code is also 1
+    and the message says that the result is unknown. Check it with
+    clio last-compilation-log.
+
+    On a Creatio core older than 10.2.261 the environment does not see a saved user
+    task as a change, so the package build compiles nothing. Run the full compile
+    there: clio compile-configuration --all.
+
+    A .NET environment runs the new code only after an application restart
+    (clio restart-web-app). The command does not restart it. A .NET Framework
+    environment reloads itself after the build.
+
+MCP TOOLS
+    The MCP tools create-user-task and modify-user-task-parameters do not compile
+    anything. Their answer names the next call, which is compile-creatio with
+    package-name (without package-name on a core older than 10.2.261).
+
+PARAMETERS
+    Add parameters with --parameter. Separate multiple definitions with |. Add items
+    to a parameter of type Serializable list of composite values with
+    --parameter-item.
+
+    Supported parameter types are Boolean, Date, DateTime, File, Float, Guid
+    (or Unique identifier), Integer, Lookup, Money, Serializable list of composite
+    values, Text, Unlimited text (or MaxSizeText), and Time.
+
+    File is accepted only for an item of a Serializable list of composite values,
+    also when the task needs one file. A File parameter outside a list is refused,
+    because it breaks the build of the configuration.
+
+    Use Unlimited text for a string of unlimited length, such as an ErrorMessage
+    output. Text and String are the plain text type.
+
+    resulting says whether the parameter is offered as a result of the element. The
+    default is true. It is false for a parameter with direction=In, for a list
+    parameter and for list items.
+
+PARAMETER DIRECTIONS
+    The default direction is Variable, which maps both ways. In and Out are stored
+    only when both conditions are true:
+
+    - the command runs in a workspace directory that has the package and is linked
+      to the environment
+    - file system development mode (FSM) is on in the environment
+
+    Otherwise the task is created with Variable and a warning names the parameters.
+    This alone does not change the exit code: it stays 0.
+
+    clio writes the direction to the metadata.json of the task in the workspace and
+    then loads this package, and no other, from the files into the database. The load
+    overwrites changes of this package that exist only in the database. When the file
+    is written but the environment does not load the package, the command stops with
+    exit code 1 before the build. The task is saved, so do not repeat the call: enable
+    FSM (clio turn-fsm on), set the same directions again from this workspace with
+    clio modify-user-task-parameters --set-direction, and compile the package.
+
+    The direction of a list item is never stored. Items are always Variable, and a
+    warning says so.
 
 SYNOPSIS
-    clio add-user-task <CODE> --package <WORKSPACE_PACKAGE_NAME> --title <TITLE>
+    clio add-user-task <CODE> --package <PACKAGE_NAME> --title <TITLE>
+        [--body <CODE_TEXT> | --body-file <PATH>]
         [--description <DESCRIPTION>] [--culture <CULTURE>]
         [--title-localization <culture=value>[;<culture=value>...]]
         [--description-localization <culture=value>[;<culture=value>...]]
@@ -62,7 +141,12 @@ OPTIONS
                                code can satisfy both Creatio and C#, so correct the
                                environment's system setting
 
-    --package                   Workspace package name
+    --package                   Name of the package that will own the task
+
+    --body                     C# code of the task, see "Code of the task"
+
+    --body-file                Absolute path to a file with the C# code. Takes
+                               precedence over --body
 
     --title                -t  Default localized title
 
@@ -90,8 +174,8 @@ OPTIONS
                                parent=<listParameterName>;code=<name>;
                                title=<caption>;type=<type> format with
                                optional lookup and boolean flags: lookup,
-                               direction, required, resulting, serializable,
-                               copyValue, lazyLoad, containsPerformerId.
+                               required, resulting, serializable, copyValue,
+                               lazyLoad, containsPerformerId.
                                The parent parameter must be type=Serializable
                                list of composite values. Use Unique identifier
                                for designer-aligned Guid items. Separate
@@ -105,16 +189,23 @@ OPTIONS
 
     --Login               -l   User login
 
-    --timeout                  Request timeout in milliseconds
+    --timeout                  Timeout of each request in milliseconds. The
+                               build has its own limit of 10 minutes
 
 EXAMPLE
+    clio add-user-task UsrCalcDiscount --package MyPackage --title "Calculate discount"
+        --parameter
+        "code=Amount;title=Amount;type=Money;resulting=false|code=Discount;title=Discount;type=Money"
+        --body-file C:\Work\UsrCalcDiscount.cs -e docker_fix2
+        create a user task with its code and two parameters, and build MyPackage
+
     clio add-user-task UsrSendInvoice --package MyPackage --title "Send invoice"
         --description "Creates and sends invoice" -e docker_fix2
-        create a user task without parameters in workspace package MyPackage
+        create a user task without code and parameters in package MyPackage
 
     clio add-user-task UsrSendInvoice --package MyPackage --title "Send invoice"
         --parameter
-        "code=IsError;title=Is error;type=Boolean;direction=Out|code=ResultMessage;title=Result message;type=Text;required=true;resulting=false;serializable=false"
+        "code=IsError;title=Is error;type=Boolean|code=ResultMessage;title=Result message;type=Text;required=true;resulting=false;serializable=false"
         -e docker_fix2
         create a user task with two parameters and build MyPackage
 
@@ -125,7 +216,7 @@ EXAMPLE
 
     clio add-user-task UsrSendInvoice --package MyPackage --title "Send invoice"
         --parameter "code=MyList;title=My list;type=Serializable list of composite values"
-        --parameter-item "parent=MyList;code=Bool1;title=Bool1;type=Boolean|parent=MyList;code=Text1;title=Text1;type=Text"
+        --parameter-item "parent=MyList;code=Name;title=Name;type=Text|parent=MyList;code=Attachment;title=Attachment;type=File"
         -e docker_fix2
         create a user task with a composite serializable list parameter and
         two child items
@@ -133,13 +224,13 @@ EXAMPLE
     clio add-user-task UsrSendInvoice --package MyPackage --title "Send invoice"
         --parameter "code=IsError;title=Is error;type=Boolean;direction=Out"
         -e docker_fix2
-        create a user task, patch parameter direction in metadata.json, load
-        the workspace package to the database, and rebuild MyPackage
-
-PARAMETER TYPES
-    Use type=Unlimited text (or MaxSizeText) for an unlimited-length string, such as an
-    ErrorMessage output. Text and String keep their existing plain-text type.
-    Example parameter: code=ErrorMessage;title=Error message;type=Unlimited text;direction=Out;resulting=true;serializable=true
+        run it in a linked workspace with FSM on: create a user task, store the
+        direction Out, and build MyPackage
 
 REPORTING BUGS
     https://github.com/Advance-Technologies-Foundation/clio
+
+SEE ALSO
+    modify-user-task-parameters - Add or remove parameters on an existing user task
+    get-schema - Read the code of a user task
+    update-schema - Update the code of a user task
