@@ -360,7 +360,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 		if (parsedColumn.IsLookup) {
 			if (!referenceSchemas.TryGetValue(parsedColumn.ReferenceSchemaName!, out ManagerItemDto referenceSchema)) {
 				throw new InvalidOperationException(_missingReferenceExplainer.Explain(
-					new MissingReferenceSchema(parsedColumn.ReferenceSchemaName!, package.Descriptor.UId,
+					new MissingReferenceSchema(parsedColumn.ReferenceSchemaName, package.Descriptor.UId,
 						package.Descriptor.Name, $"for lookup column '{parsedColumn.Name}'",
 						$"lookup column '{parsedColumn.Name}' can reference only a non-virtual schema"),
 					options));
