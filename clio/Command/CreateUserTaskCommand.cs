@@ -178,6 +178,8 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 		UserTaskDirectionPlan directions = UserTaskDirectionPlan.Create(_directionApplier, package.Name, taskName,
 			hasWorkspace, UserTaskSchemaSupport.ExtractStoredDirections(definitions));
 
+		// Before the write: a later step can fail with the task already saved, and the warning is about that task.
+		UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
 		JObject schema;
 		try {
 			schema = _schemaWriter.Create(package.UId,
@@ -193,7 +195,6 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 		}
 		directions.Store(_directionApplier, Logger);
 		UserTaskSchemaSupport.WarnItemDirections(Logger, itemDefinitions);
-		UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
 		string packageName = schema["package"]?["name"]?.ToString() ?? package.Name;
 		if (options.SkipBuild) {
 			Logger.WriteInfo(UserTaskCompilation.DescribeOwedCompile(packageName, EnvironmentSettings.IsNetCore));
@@ -588,7 +589,10 @@ internal static class UserTaskSchemaSupport {
 	}
 
 	/// <summary>Warns when more than one parameter of the task is marked as its result.</summary>
-	/// <remarks>The platform reads the ONE result of an element and throws when it finds two.</remarks>
+	/// <remarks>
+	/// The platform reads the ONE result of an element and throws when it finds two. clio cannot clear the flag of an
+	/// existing parameter, so the text names the way that works.
+	/// </remarks>
 	internal static void WarnSeveralResults(ILogger logger, string taskName, JArray parameters) {
 		string[] names = parameters.OfType<JObject>()
 			.Where(parameter => parameter["resulting"]?.Value<bool?>() == true)
@@ -596,8 +600,9 @@ internal static class UserTaskSchemaSupport {
 			.ToArray();
 		if (names.Length > 1) {
 			logger.WriteWarning($"User task '{taskName}' has more than one resulting parameter ({string.Join(", ", names)}). "
-				+ "Creatio accepts one: a process with a condition or a gateway after this task cannot be saved. Keep "
-				+ "resulting on one parameter at most; every output can be mapped without it.");
+				+ "Creatio accepts one: a process that has a condition after this task is refused. Keep resulting on one "
+				+ "parameter at most; every output can be mapped without it. To clear it on an existing parameter, remove and "
+				+ "add that parameter in one call, then map it again in the processes that use the task.");
 		}
 	}
 

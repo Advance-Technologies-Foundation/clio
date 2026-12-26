@@ -33,7 +33,8 @@ internal static partial class UserTaskCompilation {
 		return isNetCore
 			? text + " This environment runs on .NET: after the compile the application must also be restarted "
 				+ "(ask the user, then `restart-by-environment-name`); until then it runs the code it loaded at startup."
-			: text;
+			: text + " After the build the site rebuilds its client content and then reloads by itself: this can take 15 "
+				+ "minutes or more, and a run before it fails with \"Could not load type\": wait and run again.";
 	}
 
 	/// <summary>Builds the package of a saved user task and reports a failure without hiding that the task exists.</summary>

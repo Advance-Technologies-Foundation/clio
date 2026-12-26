@@ -155,6 +155,10 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 				+ $"{directions.Obstacle}. Storing a direction needs a workspace that holds the package and file system "
 				+ "development mode on the environment.");
 		}
+		if (changesParameters) {
+			// Before the write: a later step can fail with the task already saved, and the warning is about that task.
+			UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
+		}
 
 		_schemaWriter.Save(schema, RequestTimeout);
 		Logger.WriteInfo($"Updated user task schema '{taskName}' ({schema["uId"]}).");
@@ -165,9 +169,6 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 			return;
 		}
 		UserTaskSchemaSupport.WarnItemDirections(Logger, itemDefinitions);
-		if (changesParameters) {
-			UserTaskSchemaSupport.WarnSeveralResults(Logger, taskName, parameters);
-		}
 		if (options.SkipBuild) {
 			Logger.WriteInfo(UserTaskCompilation.DescribeOwedCompile(packageName, EnvironmentSettings.IsNetCore));
 		} else {

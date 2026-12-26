@@ -978,6 +978,30 @@ public sealed class RunProcessToolTests {
 		reader.DidNotReceive().ReadErrorSummary(Arg.Any<Guid>(), Arg.Any<int>());
 	}
 
+	[TestCase("TypeLoadException", "Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask' from assembly 'Terrasoft.Configuration'.", false, "wait and run again, do not compile or restart")]
+	[TestCase("ArgumentException", "Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask'.", false, "wait and run again, do not compile or restart")]
+	[TestCase("TypeLoadException", "Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask' from assembly 'Terrasoft.Configuration'.", true, "then run restart-by-environment-name")]
+	[TestCase("TypeLoadException", "Could not load type 'Acme.Billing.Client' from assembly 'Acme.Billing'.", false, null)]
+	[TestCase("NullReferenceException", "UsrCheckUserTask in Terrasoft.Core.Process.Configuration. failed.", false, null)]
+	[Category("Unit")]
+	[Description("A run that cannot load the class of a custom user task says to wait for the reload on .NET Framework and to restart on .NET, because the reload comes long after the compile has answered; another failure gets no such hint.")]
+	public void TryRun_Should_Explain_A_User_Task_Class_That_Is_Not_Loaded(string errorCode, string message,
+		bool isNetCore, string expected) {
+		// Arrange
+		Harness harness = BuildHarness(MigratorSignature(), $$$"""{"processId":"0f5e3a2a-2c8f-4f1e-9d0b-6d4b2f1a7c31","processStatus":3,"success":false,"errorInfo":{"errorCode":"{{{errorCode}}}","message":"{{{message}}}"}}""", isNetCore: isNetCore);
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode }, out RunProcessResponse response);
+
+		// Assert
+		if (expected is null) {
+			response.Error.Should().NotContain("custom user task", because: "the failure is not a missing task class");
+		} else {
+			response.Error.Should().Contain(expected, because: "the next step depends on how the host loads new code")
+				.And.Contain("compile-creatio with package-name", because: "a task that was never compiled needs that first");
+		}
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("On an environment registered as .NET (Core) the missing-compiled-method hint sends the agent to a restart when a compile already succeeded with no restart since, and to a compile followed by a restart otherwise - never to the two-minute wait, which only a host that reloads on a compile can use.")]

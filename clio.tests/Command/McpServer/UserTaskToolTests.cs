@@ -321,8 +321,8 @@ public class UserTaskToolTests {
 		string body = contract.InputSchema.Properties.Should().ContainSingle(property => property.Name == "body",
 			because: "the code of the task is an argument of the tool").Which.Description;
 		body.Should().Contain("ask the user before adding it", because: "it is server code, the user has to agree to it");
-		body.Should().Contain("overrides only InternalExecute",
-			because: "a body of another shape is refused, and a guessed second override breaks the build");
+		body.Should().Contain("overrides InternalExecute", because: "a body of another shape is refused")
+			.And.Contain("a guessed one breaks the build", because: "an agent guessed an override that does not exist");
 		contract.InputSchema.Properties.Should().Contain(property => property.Name == "body-file",
 			because: "a large body is sent as a file");
 		contract.InputSchema.Required.Should().BeEquivalentTo(["code", "package-name", "title", "environment-name"],

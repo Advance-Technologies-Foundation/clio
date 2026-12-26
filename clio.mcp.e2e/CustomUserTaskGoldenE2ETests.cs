@@ -44,18 +44,20 @@ public sealed class CustomUserTaskGoldenE2ETests {
 	private const string ValidIban = "DE89 3704 0044 0532 0130 00";
 	private const string WrongDigitIban = "DE89 3704 0044 0532 0130 01";
 
+	private static readonly TimeSpan NewCodeTimeout = TimeSpan.FromMinutes(30);
+
 	/// <summary>The built-in Supervisor contact, the same on every environment.</summary>
 	private const string SupervisorContactId = "410006e1-ca4e-4502-a9ec-e54d922d2c00";
 
 	[Test]
-	[Description("A bank account check written as a user task: a body with a compile error is reported with its file and line, update-schema repairs it, a process gives the right verdict and reason for a valid, a wrong and an empty number, and after the code is changed and compiled the same process runs the new code.")]
+	[Description("A bank account check written as a user task: a body with a compile error is reported with its file and line, update-schema repairs it, a process gives the right verdict and reason and takes the right branch for a valid, a wrong and an empty number, and after the code is changed and compiled the same process runs the new code.")]
 	[AllureTag(CreateUserTaskTool.CreateUserTaskToolName)]
 	[AllureName("A custom user task is created, repaired, used by a process and changed")]
 	public async Task CustomUserTask_Should_BeRepairedCompiledRunAndChanged() {
 		// Arrange
 		string package = RequireOwnedStand();
 		await using ProcessDesignerArrangeContext context = await ProcessDesignerE2EArrange.StartAsync(
-			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(25));
+			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(90));
 		string suffix = Guid.NewGuid().ToString("N")[..12];
 		string taskName = $"UsrClioCheckIbanE2e{suffix}";
 		string processName = $"UsrClioBpCheckIbanE2e{suffix}";
@@ -114,6 +116,9 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				because: "the description names the custom task of the element and its mapped input");
 			ValueOf(Values(valid), "IsValid").Should().BeEquivalentTo("true", because: "the number is a published valid example");
 			ValueOf(Values(valid), "Reason").Should().BeEmpty(because: "a valid number has no reason");
+			ValueOf(Values(valid), "BranchMark").Should().Be("An IBAN has 15 to 34 characters.",
+				because: "a condition on an output of the task sends a valid number to the valid branch");
+			ValueOf(Values(wrong), "BranchMark").Should().BeNullOrEmpty(because: "a wrong number does not take the valid branch");
 			ValueOf(Values(wrong), "IsValid").Should().BeEquivalentTo("false", because: "one digit is wrong");
 			ValueOf(Values(wrong), "Reason").Should().Be("The control digits do not match.", because: "the task explains the verdict");
 			ValueOf(Values(empty), "IsValid").Should().BeEquivalentTo("false", because: "an empty text is not an account number");
@@ -135,7 +140,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		// Arrange
 		string package = RequireOwnedStand();
 		await using ProcessDesignerArrangeContext context = await ProcessDesignerE2EArrange.StartAsync(
-			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(20));
+			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(50));
 		string suffix = Guid.NewGuid().ToString("N")[..12];
 		string taskName = $"UsrClioTypedTaskE2e{suffix}";
 		string processName = $"UsrClioBpTypedTaskE2e{suffix}";
@@ -220,20 +225,22 @@ public sealed class CustomUserTaskGoldenE2ETests {
 
 	private static Task<JsonElement> RunIbanAsync(ProcessDesignerArrangeContext context, string processName, string iban,
 			Func<JsonElement, bool>? answered = null) =>
-		RunAsync(context, processName, new Dictionary<string, object?> { ["Iban"] = iban }, ["IsValid", "Reason"], answered);
+		RunAsync(context, processName, new Dictionary<string, object?> { ["Iban"] = iban }, ["IsValid", "Reason", "BranchMark"], answered);
 
-	// Right after a compile the runtime can still be reloading, so a run may answer from the old code or fail to
-	// start: a caller that waits for the new code says how to recognise it, and gets up to about three minutes.
+	// After a package compile a .NET Framework site first rebuilds its client content and only then reloads, so for 15
+	// minutes or more a run answers from the old code or does not start: a caller that waits for the new code says how
+	// to recognise it.
 	private static async Task<JsonElement> RunAsync(ProcessDesignerArrangeContext context, string processName,
 			Dictionary<string, object?> parameters, string[] results, Func<JsonElement, bool>? answered = null) {
-		for (int attempt = 0; ; attempt++) {
+		DateTime giveUpAt = DateTime.UtcNow + NewCodeTimeout;
+		while (true) {
 			string text = await CallAsync(context, RunProcessTool.ToolName, new() {
 				["process-name"] = processName, ["parameters"] = parameters, ["result-parameters"] = results
 			});
 			using JsonDocument document = JsonDocument.Parse(text);
 			JsonElement run = document.RootElement.Clone();
 			bool completed = run.GetProperty("status").GetString() == "completed";
-			if ((completed && answered?.Invoke(Values(run)) != false) || answered is null || attempt == 6) {
+			if ((completed && answered?.Invoke(Values(run)) != false) || answered is null || DateTime.UtcNow > giveUpAt) {
 				completed.Should().BeTrue(because: "the task is compiled, so the run must finish: {0}", text);
 				return run;
 			}
@@ -328,6 +335,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		}
 		""";
 
+	// ValidBranch gets no number on purpose: its reason, "An IBAN has 15 to 34 characters.", shows that this branch ran.
 	private static string BuildIbanDescriptor(string processName, string taskName, string package) =>
 		$$"""
 		{
@@ -335,23 +343,27 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		  "parameters": [
 		    { "name": "Iban", "type": "Text", "direction": "In" },
 		    { "name": "IsValid", "type": "Boolean", "direction": "Out" },
-		    { "name": "Reason", "type": "Text", "direction": "Out" }
+		    { "name": "Reason", "type": "Text", "direction": "Out" },
+		    { "name": "BranchMark", "type": "Text", "direction": "Out" }
 		  ],
 		  "elements": [
 		    { "name": "Start1", "type": "startEvent" },
 		    { "name": "Check", "type": "userTask", "userTaskName": "{{taskName}}" },
+		    { "name": "ValidBranch", "type": "userTask", "userTaskName": "{{taskName}}" },
 		    { "name": "ValidEnd", "type": "endEvent" },
 		    { "name": "End1", "type": "endEvent" }
 		  ],
 		  "flows": [
 		    { "source": "Start1", "target": "Check" },
-		    { "source": "Check", "target": "ValidEnd", "kind": "conditional", "condition": "[#Check.IsValid#]", "label": "Valid" },
+		    { "source": "Check", "target": "ValidBranch", "kind": "conditional", "condition": "[#Check.IsValid#]", "label": "Valid" },
+		    { "source": "ValidBranch", "target": "ValidEnd" },
 		    { "source": "Check", "target": "End1", "kind": "default", "label": "Not valid" }
 		  ],
 		  "mappings": [
 		    { "elementName": "Check", "elementParameter": "Iban", "processParameter": "Iban" },
 		    { "targetProcessParameter": "IsValid", "sourceElement": "Check", "sourceElementParameter": "IsValid" },
-		    { "targetProcessParameter": "Reason", "sourceElement": "Check", "sourceElementParameter": "Reason" }
+		    { "targetProcessParameter": "Reason", "sourceElement": "Check", "sourceElementParameter": "Reason" },
+		    { "targetProcessParameter": "BranchMark", "sourceElement": "ValidBranch", "sourceElementParameter": "Reason" }
 		  ]
 		}
 		""";

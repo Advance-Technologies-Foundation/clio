@@ -272,7 +272,7 @@ public record UserTaskParameterArgs(
 	string Direction = null,
 
 	[property:JsonPropertyName("resulting")]
-	[Description("Marks THE ONE result of the element. Defaults to false; leave it out: every output can be mapped and used in a condition without it. With two, a process that branches after the task cannot be saved.")]
+	[Description("Marks THE ONE result of the element. Defaults to false; leave it out: every output can be mapped and used in a condition without it. With two, a process that has a condition after the task is refused.")]
 	bool? Resulting = null,
 
 	[property:JsonPropertyName("serializable")]
@@ -301,7 +301,8 @@ public record UserTaskParameterArgs(
 	/// list as a plain array, so its description is the only place where a caller sees them.
 	/// </summary>
 	internal const string Shape = "{code, title, type, direction, required, lookup (object name, for type Lookup), items (same objects, for a list)}. "
-		+ "type: Text, Unlimited text, Integer, Float, Money, Boolean, Date, DateTime, Time, Guid, Lookup, Serializable list of composite values, File (only in items).";
+		+ "type: Text, Unlimited text, Integer, Float, Money, Boolean, Date, DateTime, Time, Guid, Lookup, Serializable list of composite values, File (only in items). "
+		+ "An output needs no mark to be mapped; for an e-mail body map it to a process parameter and use [[param:...]].";
 
 	internal override string DisplayName => Code;
 
@@ -437,7 +438,7 @@ public record CreateUserTaskArgs(
 	IEnumerable<UserTaskParameterArgs> Parameters = null,
 
 	[property:JsonPropertyName("body")]
-	[Description("C# code of the task. Server code: ask the user before adding it. A `partial class <final task name>` in namespace Terrasoft.Core.Process.Configuration that overrides only InternalExecute; parameters are properties of the class. Another shape is refused with the expected skeleton, before anything is created.")]
+	[Description("C# code of the task. Server code: ask the user before adding it. A `partial class <final task name>` in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute; parameters are properties of the class. It needs no other override, and a guessed one breaks the build. Another shape is refused with the expected skeleton, before anything is created.")]
 	string Body = null,
 
 	[property:JsonPropertyName("body-file")]

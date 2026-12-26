@@ -90,8 +90,8 @@ files behind. The way out is `update-schema` and another compile.
 
 **D11 - Parameter fixes.** `Guid` is type 0 everywhere, so the separate rule for list items goes away. `File` (type 41) is
 allowed only as an item of a composite list: at the top level it breaks the configuration build (measured). `resulting`
-defaults to false: Creatio accepts ONE result of an element, so with the old default (true) a task with two outputs could not be
-followed by a condition or a gateway (measured). An output needs no flag to be mapped. Several results get a warning. The MCP tool passes typed definitions; the text form stays for the CLI.
+defaults to false: Creatio accepts ONE result of an element, so with the old default (true) a process that has
+a condition after a task with two outputs was refused (measured). An output needs no flag to be mapped. Several results get a warning. The MCP tool passes typed definitions; the text form stays for the CLI.
 Without a workspace the package comes from `PageSchemaMetadataHelper.QueryPackageUId` and the task from
 `SchemaDesignerHelper.ResolveSchemaUId`.
 

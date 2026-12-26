@@ -75,8 +75,13 @@ output. Text and String are the plain text type.
 
 resulting marks the one result of the element. The default is false, and an output
 does not need it: every parameter can be mapped and used in a condition. Creatio
-accepts one resulting parameter: with two, a process that has a condition or a
-gateway after the task cannot be saved, and the command warns about it.
+accepts one resulting parameter: with two, a process that has a condition after the
+task is refused, and the command warns about it. To clear the mark, remove and add
+the parameter in one call, then map it again in the processes that use the task.
+
+An [[element:...]] macro in an e-mail body accepts only an output that has this mark
+or is stored with the direction Out. For any other output, map it to a process
+parameter and use [[param:...]].
 
 ## Parameter directions
 

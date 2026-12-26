@@ -253,6 +253,32 @@ public class RunProcessCommand(
 		string.Equals(errorCode, MissingCompiledMethodCode, StringComparison.Ordinal)
 		|| (errorCode?.EndsWith("." + MissingCompiledMethodCode, StringComparison.Ordinal) ?? false);
 
+	// The class of a custom user task lives in this namespace, and the runtime names the class it cannot find. The type
+	// name of the exception is not enough: any code of a process can fail to load another type.
+	private const string UserTaskNamespace = "Terrasoft.Core.Process.Configuration.";
+
+	private static bool IsMissingUserTaskType(string errorCode, string message) =>
+		(message?.Contains(UserTaskNamespace, StringComparison.Ordinal) ?? false)
+		&& ((errorCode?.EndsWith("TypeLoadException", StringComparison.Ordinal) ?? false)
+			|| message.Contains("Could not load type", StringComparison.Ordinal));
+
+	// A package compile ends with the rebuild of the client content, and only then does a .NET Framework site reload
+	// (measured: 12 minutes after the build). The compile has already answered by then, so an agent restarts the site
+	// for nothing unless the failed run itself says to wait.
+	internal static string BuildMissingUserTaskTypeHint(bool isNetCore) {
+		const string cause = " The running code does not have this class: it is most often a custom user task whose "
+			+ "package is not compiled yet, or whose new code is not loaded yet.";
+		const string neverCompiled = " If it was never compiled, ask the user, then run compile-creatio with package-name "
+			+ "set to the package of the task.";
+		return isNetCore
+			? cause + " If the package compiled successfully and no restart followed, do not compile again: ask the user, "
+				+ "then run restart-by-environment-name. If a restart followed too, stop and tell the user."
+				+ neverCompiled
+			: cause + " If the package compiled successfully less than 30 minutes ago, wait and run again, do not compile "
+				+ "or restart: the site first rebuilds its client content and then reloads by itself. If it is longer "
+				+ "ago, ask the user before a restart." + neverCompiled;
+	}
+
 	// The read of a failed run's log gets what is left of the MCP response deadline, less this margin for building
 	// and sending the answer, and is skipped when less than the minimum would be left.
 	private const int LogReadMarginMs = 3_000;
@@ -1504,7 +1530,9 @@ public class RunProcessCommand(
 			+ DescribeErrorCode(errorCode)
 			+ (IsMissingCompiledMethod(errorCode)
 				? BuildMissingCompiledMethodHint(processCode, isNetCore)
-				: string.Empty);
+				: IsMissingUserTaskType(errorCode, message)
+					? BuildMissingUserTaskTypeHint(isNetCore)
+					: string.Empty);
 	}
 
 	// The platform fills errorCode with the exception's type name (ResponseUtils.CreateErrorInfo), so an identifier

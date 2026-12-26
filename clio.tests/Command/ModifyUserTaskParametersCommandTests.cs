@@ -168,6 +168,18 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 	}
 
 	[Test]
+	[Description("Does not warn when the call replaces the only result of the task: one parameter goes and another one is marked.")]
+	public void Execute_Should_Not_Warn_When_The_Result_Is_Replaced() {
+		// Act
+		int result = _command.Execute(Options(add: "code=Reason;title=Reason;type=Text;resulting=true", remove: "ExistingText"));
+
+		// Assert
+		result.Should().Be(0, because: "a parameter can be removed and another one added in one call");
+		_warnings.Should().NotContain(warning => warning.Contains("more than one resulting parameter"),
+			because: "the removed parameter no longer counts, so the task has one result");
+	}
+
+	[Test]
 	[Description("Loads a workspace user task, removes a parameter, adds another one with a direction, saves once, stores the direction and then builds the owning package once.")]
 	public void Execute_Should_Add_And_Remove_Parameters_On_Existing_UserTask() {
 		// Arrange
@@ -190,7 +202,7 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 		JToken added = parameters[2];
 		added["caption"]![0]!["value"]!.ToString().Should().Be("Is error", because: "the title was given");
 		added["type"]!.Value<int>().Should().Be(12, because: "12 is the platform's Boolean type");
-		added["resulting"]!.Value<bool>().Should().BeFalse(because: "an input parameter is not a result of the element");
+		added["resulting"]!.Value<bool>().Should().BeFalse(because: "the caller did not ask for a result");
 		_directionApplier.Received(1).Store("MyPackage", "UsrSendInvoice",
 			Arg.Is<IReadOnlyDictionary<string, int>>(directions =>
 				directions.Count == 1 && directions["IsError"] == 0), Arg.Any<DateTime?>());
