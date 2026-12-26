@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Clio.Command.RelatedPages;
 
 /// <summary>
@@ -34,6 +36,24 @@ internal static class RelatedPageAddonMessages {
 		+ "requested one was not bound.";
 	internal const string PreviewPageNotCleared =
 		"The page set WAS saved, but the environment still reports a preview page for the object: the binding was not removed.";
+
+	internal static string UnsupportedAudience(string reason) =>
+		$"A page entry targets an unsupported audience: {reason}. Without that support related-page bindings accept only "
+		+ "the general audience (no role, or the 'All employees' role) and the portal audience (the 'All external users' "
+		+ "role). Nothing was written.";
+	internal static string RoleConflict(string role, string roleName) =>
+		$"A page entry sets both role ('{role}') and role-name ('{roleName}') and they point at different audiences; "
+		+ "provide only one, or make role-name resolve to the same audience as role.";
+	internal static string RoleNameNotFound(string roleName) =>
+		$"There is no organizational or functional role with the name '{roleName}'. Nothing was written.";
+	internal static string RoleNameAmbiguous(string roleName, IEnumerable<string> roleIds) =>
+		$"Several roles have the name '{roleName}': {string.Join(", ", roleIds)}. Pass the UId of the right one in role. "
+		+ "Nothing was written.";
+	internal static string RoleIdNotFound(string roleId) =>
+		$"There is no role with the UId '{roleId}'. Nothing was written.";
+	internal static string NotARole(string roleId) =>
+		$"'{roleId}' is a user, not a role; a page can be bound only to an organizational or functional role. "
+		+ "Nothing was written.";
 
 	// CLI scalar-option pairing (RelatedPageSpecBuilder): an add page needs its matching default page, and a
 	// no-option invocation is rejected rather than silently wiping the configuration.

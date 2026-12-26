@@ -538,6 +538,8 @@ public class BindingsModule {
 		services.AddTransient<IPageSchemaResolver, PageSchemaResolver>();
 		services.AddTransient<IEntityAddonTargetResolver, EntityAddonTargetResolver>();
 		services.AddTransient<IRelatedPageSchemaResolver, RelatedPageSchemaResolver>();
+		services.AddTransient<IRelatedPageRoleSupportProbe, RelatedPageRoleSupportProbe>();
+		services.AddTransient<IRelatedPageRoleResolver, RelatedPageRoleResolver>();
 		services.AddTransient<IRelatedPageAddonService, RelatedPageAddonService>();
 		services.AddTransient<IPageModalSizeService, PageModalSizeService>();
 		services.AddTransient<IAppearanceSettingsLayerLocator, AppearanceSettingsLayerLocator>();

@@ -66,6 +66,8 @@ public sealed class RelatedPageAddonPreviewPageTests {
 			addonSchemaDesignerClient: _addonClient,
 			targetResolver: new EntityAddonTargetResolver(_applicationClient, urlBuilder, entityClient),
 			pageSchemaResolver: new RelatedPageSchemaResolver(_applicationClient, urlBuilder),
+			roleResolver: new RelatedPageRoleResolver(_applicationClient, urlBuilder,
+				new RelatedPageRoleSupportProbe(_applicationClient, urlBuilder)),
 			logger: Substitute.For<ILogger>());
 	}
 
