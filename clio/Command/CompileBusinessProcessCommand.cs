@@ -53,10 +53,15 @@ public sealed class CompileBusinessProcessService(
 	ILogger logger)
 	: ICompileBusinessProcessService {
 	/// <summary>
-	/// Bounds the single process compile POST. A general package rebuilds the shared configuration assembly
-	/// (3 min 21 s measured on a local stand). Allow time for that build, without waiting an hour for an
-	/// answer that may have been lost during reload.
+	/// Bounds the single process compile POST. A general package rebuilds the shared configuration assembly.
+	/// Allow time for that build, without waiting an hour for an answer that may have been lost during reload.
 	/// </summary>
+	/// <remarks>
+	/// Measured end to end on .NET Framework 4.8: 52-74 s on a full 10.2.825 configuration (494 packages, 12,070
+	/// schemas) on a fast 32-thread host, and 3 min 21 s, the longest seen, on a slower local 10.1.37 stand. A
+	/// slow or heavily loaded server with a full configuration was not measured. See
+	/// <c>docs/knowledge/platform/a-server-side-process-save-is-invisible-to-the-optimized-compile.md</c>.
+	/// </remarks>
 	internal static readonly int CompileTimeoutMs = (int)TimeSpan.FromMinutes(10).TotalMilliseconds;
 
 	private static readonly JsonSerializerOptions JsonOptions = new() {
