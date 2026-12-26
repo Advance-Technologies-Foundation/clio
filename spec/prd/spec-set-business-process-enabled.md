@@ -31,7 +31,7 @@ change it. People who review or maintain an environment have to open the Process
 - **C4**: No `[RequiresPackage]`: the endpoint and `VwProcessLib` are part of the product.
 - **C5**: The service answers HTTP 200 with `success: false` and `errorInfo` when it refuses (for example, a user
   without `CanManageProcessDesign`). The message is relayed, the stack trace is not.
-- **C6**: Both directions are ask-first in MCP. Disabling stops new runs for every user. Enabling lets signals start
+- **C6**: Both directions are ask-first in MCP. Disabling stops manual, signal and timer starts for every user. Enabling lets signals start
   the process and puts its timers back on schedule, so it can run unattended.
 
 ## Decision: a separate command, not an operation of `modify-business-process`
@@ -50,7 +50,8 @@ The issue allows both. A separate `set-business-process-enabled` command and too
 
 | Subject | Disable | Enable |
 |---|---|---|
-| New runs | Refused for every version | Allowed for the actual version |
+| Manual starts | Refused for every version | Allowed for the actual version |
+| Calls as a sub-process | Still run when the calling process is enabled | Run |
 | Signal starts | Skipped | Start the process again |
 | Start timers | The jobs of the family are removed | The jobs of the actual version are registered |
 | Running instances | Not touched: they continue | Not touched |
@@ -58,8 +59,9 @@ The issue allows both. A separate `set-business-process-enabled` command and too
 The Process Library counts the running instances before it disables a process and offers to cancel them. That is a
 separate request, so clio does not do it.
 
-Proven on 2026-12-25 on a .NET stand (10.3.1447, PostgreSQL) from the CLI and MCP: all four rows, including a running
-instance that was completed while its process was disabled. The .NET Framework route is covered by unit tests only.
+Proven on 2026-12-25 on a .NET stand (10.3.1447, PostgreSQL) from the CLI and MCP: every row, including a running
+instance that was completed while its process was disabled. The sub-process row was measured on 2026-12-26 on the same
+build. The .NET Framework route is covered by unit tests only.
 
 ## Non-goals
 

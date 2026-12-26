@@ -65,7 +65,8 @@ public class SetBusinessProcessEnabledCommand(IProcessEnabledService service, IL
 		logger.WriteInfo($"Process {ProcessEnabledService.Label(result.Name)} ({result.UId}) is now {state}, with all its versions. "
 			+ (enabled
 				? "Signals can start it again, and the start timers of its active version are scheduled again."
-				: "No new instance starts, and its start timers are not scheduled. Running instances continue."));
+				: "It does not start by hand, by a signal or by a timer. An enabled process that calls it as a sub-process "
+					+ "still runs it, and running instances continue."));
 		return 0;
 	}
 }

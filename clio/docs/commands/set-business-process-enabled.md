@@ -16,7 +16,8 @@ version is switched.
 
 | | `--enabled false` | `--enabled true` |
 |---|---|---|
-| New instances | None starts, by hand, by a signal or by a timer, for any user | Can start again |
+| Starts by hand, by a signal or by a timer | None, for any user | Can start again |
+| Calls as a sub-process | An enabled process that calls it still runs it | Run it |
 | Start timers | Removed from the schedule | Those of the active version are scheduled again |
 | Running instances | Not cancelled: they continue | Not affected |
 
@@ -73,7 +74,8 @@ clio set-business-process-enabled --process-name UsrOrderApproval --enabled true
 
 A failed or lost answer does not prove that nothing changed, so the state is read back in that case too, and the
 message names it or says that it is unknown. After a lost answer the request may still complete, so check the
-state again before a retry. One read of the state takes at most 30 seconds.
+state again before a retry. A read of the state takes at most 10 seconds and the request
+at most 30, so the command answers within 50 seconds.
 
 When the message says that the start timers may not have been updated, the same call again changes nothing: set
 the opposite value and then the needed one. To repeat a disable this way, the process is enabled for a moment,

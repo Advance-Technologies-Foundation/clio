@@ -13,9 +13,10 @@ DESCRIPTION
     to the whole version family: name any version, and every version is switched.
 
     --enabled false
-        No new instance starts, by hand, by a signal or by a timer, for any
-        user. The start timers are removed from the schedule. Running instances
-        are not cancelled and continue.
+        Nobody can start the process by hand, and no signal or timer starts it.
+        The start timers are removed from the schedule. An enabled process that
+        calls it as a sub-process still runs it. Running instances are not
+        cancelled and continue.
 
     --enabled true
         The process can start again. Signals start it, and the start timers of

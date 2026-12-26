@@ -42,10 +42,19 @@ public sealed class ProcessEnabledService(
 	IApplicationClient applicationClient,
 	IServiceUrlBuilder serviceUrlBuilder) : IProcessEnabledService {
 
-	internal const int RequestTimeoutMs = 60_000;
+	/// <summary>
+	/// The longest wait for the write. With a read before it and a read after it the call stays under 60 seconds:
+	/// Claude Code desktop gives up then, and the caller would never hear that the state is unknown.
+	/// </summary>
+	internal static readonly TimeSpan DefaultWriteBudget = TimeSpan.FromSeconds(30);
 
 	/// <summary>How long one read of the process library may take; the data provider has no timeout to set.</summary>
-	internal TimeSpan ReadBudget { get; init; } = TimeSpan.FromSeconds(30);
+	internal TimeSpan ReadBudget { get; init; } = ProcessVersionLibReader.DefaultReadBudget;
+
+	/// <summary>
+	/// How long the write may take on the clock. The request timeout alone does not cover a sign-in before the request.
+	/// </summary>
+	internal TimeSpan WriteBudget { get; init; } = DefaultWriteBudget;
 
 	/// <inheritdoc />
 	public ProcessEnabledResult SetEnabled(ProcessIdentity process, bool enabled) {
@@ -128,13 +137,22 @@ public sealed class ProcessEnabledService(
 			? ServiceUrlBuilder.KnownRoute.EnableProcess
 			: ServiceUrlBuilder.KnownRoute.DisableProcess) + $"?sysSchemaId={sysSchemaId:D}";
 		string response;
+		bool expired = false;
 		try {
-			response = applicationClient.ExecuteNonReplayablePostRequest(url, string.Empty, RequestTimeoutMs);
+			response = ProcessLibRead.WithinBudget(WriteBudget,
+				() => applicationClient.ExecuteNonReplayablePostRequest(url, string.Empty,
+					(int)WriteBudget.TotalMilliseconds),
+				() => {
+					expired = true;
+					return null;
+				});
 		} catch (Exception exception) when (exception is not OutOfMemoryException) {
 			// The request may have reached the platform, so the caller still reads the state back.
 			return "The request failed: " + Detail(exception.Message);
 		}
-		return ReadFailure(response, out answered);
+		return expired
+			? $"The request got no answer within {WriteBudget.TotalSeconds:0} seconds."
+			: ReadFailure(response, out answered);
 	}
 
 	private static string ReadFailure(string response, out bool answered) {
@@ -183,7 +201,7 @@ public sealed class ProcessEnabledService(
 				+ WhereToCheck + ". To repeat the operation, set the opposite value and then this one, each only "
 				+ "after the user's yes: "
 				+ (requested
-					? "every new start is refused in between."
+					? "manual starts, signals and timers do not start it in between."
 					: "while it is enabled in between, signals and timers can start it."));
 		}
 		return string.Join(" ", parts);

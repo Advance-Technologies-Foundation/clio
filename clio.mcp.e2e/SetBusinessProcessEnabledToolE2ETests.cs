@@ -54,15 +54,54 @@ public sealed class SetBusinessProcessEnabledToolE2ETests {
 			// Assert
 			disabled.Should().Contain("is now disabled", because: "the environment confirmed the switch");
 			EnabledFlags(disabledGraph).Should().NotBeEmpty().And.OnlyContain(flag => !flag,
-				because: "the switch covers every version of the process");
+				because: "the process was disabled");
 			TimerState(disabledGraph).Should().BeOneOf(["processDisabled", Timers.SchedulerUnavailableState],
 				because: "disabling removes the timer from the schedule");
 			repeated.Should().Contain("is already disabled", because: "the second call has nothing to change");
 			enabled.Should().Contain("is now enabled", because: "the environment confirmed the switch back");
 			EnabledFlags(enabledGraph).Should().NotBeEmpty().And.OnlyContain(flag => flag,
-				because: "every version is enabled again");
+				because: "the process was enabled again");
 			Timers.ShouldBeScheduledInTheFarFuture(Timers.TimerBlock(Timers.Element(enabledGraph, "Nightly")),
 				"the timer after the process was enabled again");
+		} finally {
+			await Timers.DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("A switch that names a version other than the root changes the whole family: describe-business-process shows the state for both members.")]
+	[AllureTag(SetBusinessProcessEnabledTool.ToolName)]
+	[AllureName("set-business-process-enabled switches every version of the process")]
+	public async Task SetBusinessProcessEnabled_ShouldSwitchTheWholeFamily_WhenAVersionIsNamed() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await Timers.StartAsync();
+		List<string> created = [];
+		try {
+			string rootName = Timers.NewProcessName("EnabledFamily");
+			await Timers.ArrangeProcessAsync(context, created, rootName,
+				Timers.Descriptor(rootName, [], withSimpleStart: true), "the process with two versions");
+			CallToolResult versioned = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName, new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["process-name"] = rootName,
+					["operations"] = """[ { "op": "addParameter", "parameter": { "name": "Note", "type": "Text", "direction": "In" } } ]"""
+				});
+			string versionName = ProcessDesignerE2EArrange.CreatedVersionName(versioned);
+			created.Add(versionName);
+
+			// Act
+			string disabled = await SetEnabledAsync(context, versionName, enabled: false);
+			JsonObject disabledGraph = await Timers.DescribeGraphAsync(context, rootName);
+			string enabled = await SetEnabledAsync(context, versionName, enabled: true);
+			JsonObject enabledGraph = await Timers.DescribeGraphAsync(context, rootName);
+
+			// Assert
+			disabled.Should().Contain($"'{versionName}'", because: "the call named this version, not the root");
+			EnabledFlags(disabledGraph).Should().Equal([false, false],
+				because: "disabling one version disables the root and the version");
+			enabled.Should().Contain("is now enabled", because: "the environment confirmed the switch back");
+			EnabledFlags(enabledGraph).Should().Equal([true, true],
+				because: "enabling one version enables the root and the version");
 		} finally {
 			await Timers.DeleteProcessesAsync(context, created);
 		}

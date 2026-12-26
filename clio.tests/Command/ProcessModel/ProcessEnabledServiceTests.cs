@@ -64,7 +64,7 @@ public sealed class ProcessEnabledServiceTests {
 			because: "the environment reports the requested state after the write");
 		_client.ReceivedCalls().Should().ContainSingle(because: "the operation is sent exactly once");
 		_client.Received(1).ExecuteNonReplayablePostRequest($"{expectedUrl}?sysSchemaId={SchemaId}", string.Empty,
-			ProcessEnabledService.RequestTimeoutMs);
+			(int)ProcessEnabledService.DefaultWriteBudget.TotalMilliseconds);
 	}
 
 	[TestCase(true)]
@@ -178,7 +178,7 @@ public sealed class ProcessEnabledServiceTests {
 			.WithMessage("*reports it as enabled*start timers may not have been updated*");
 	}
 
-	[TestCase(true, "every new start is refused in between")]
+	[TestCase(true, "manual starts, signals and timers do not start it in between")]
 	[TestCase(false, "signals and timers can start it")]
 	[Description("The advice to repeat the operation asks for the user's yes and says what the state in between does.")]
 	public void SetEnabled_ShouldAskFirstForARepeat_WhenOnlyTheTimersAreInDoubt(bool requested, string inBetween) {
@@ -262,6 +262,37 @@ public sealed class ProcessEnabledServiceTests {
 		_client.ReceivedCalls().Should().HaveCount(afterTheWrite ? 1 : 0,
 			because: "a process that was not read is not switched");
 		release.Set();
+	}
+
+	[Test]
+	[Description("A write that hangs ends the wait: the state is read back and the caller hears that the request may still complete.")]
+	public void SetEnabled_ShouldStopWaiting_WhenTheWriteHangs() {
+		// Arrange
+		using ManualResetEventSlim release = new();
+		_client.ExecuteNonReplayablePostRequest(default, default).ReturnsForAnyArgs(_ => {
+			release.Wait(TimeSpan.FromSeconds(30));
+			return Success;
+		});
+		ProcessEnabledService sut = new(_provider, _client, _urls) { WriteBudget = TimeSpan.FromSeconds(1) };
+
+		// Act
+		Action act = () => sut.SetEnabled(new ProcessIdentity(Code, null, null), false);
+
+		// Assert
+		act.Should().Throw<ProcessEnabledException>(because: "a sign-in before the request has no timeout of its own")
+			.WithMessage("*no answer within 1 seconds*reports it as enabled*may still complete*");
+		release.Set();
+	}
+
+	[Test]
+	[Description("The longest call ends before the 60 seconds after which Claude Code desktop drops the answer.")]
+	public void Budgets_ShouldLeaveTimeForTheAnswer_WhenEveryStepRunsOut() {
+		// Act
+		TimeSpan longest = _sut.ReadBudget + _sut.WriteBudget + _sut.ReadBudget;
+
+		// Assert
+		longest.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(50),
+			because: "the worker's start and the transport need the rest of the 60 seconds");
 	}
 
 	[TestCase(null, true, "The request failed")]

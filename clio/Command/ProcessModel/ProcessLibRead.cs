@@ -91,7 +91,8 @@ internal static class ProcessLibRead {
 	/// <para>
 	/// The abandoned read is NOT cancelled, and cannot be — neither the ATF synchronous path nor
 	/// <c>Creatio.Client</c> accepts a token — so it runs to completion on a pool thread with nobody waiting.
-	/// Acceptable only because every caller here is read-only and has already been answered. Its exception is
+	/// Acceptable only because the caller has already been answered, and the work is a read or the one write of
+	/// <see cref="ProcessEnabledService"/>, which tells its caller that the request may still complete. Its exception is
 	/// observed rather than left to <c>TaskScheduler.UnobservedTaskException</c>, and a read that DID finish
 	/// is unwrapped through the awaiter so an ATF expression failure still surfaces as itself rather than
 	/// inside an <see cref="AggregateException"/> the ladder above was never written against.

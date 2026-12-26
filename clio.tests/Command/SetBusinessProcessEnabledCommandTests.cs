@@ -38,7 +38,7 @@ public sealed class SetBusinessProcessEnabledCommandTests : BaseCommandTests<Set
 		base.TearDown();
 	}
 
-	[TestCase(false, true, "is now disabled, with all its versions*Running instances continue")]
+	[TestCase(false, true, "is now disabled, with all its versions*as a sub-process still runs it, and running instances continue")]
 	[TestCase(true, true, "is now enabled, with all its versions*start timers of its active version are scheduled")]
 	[TestCase(false, false, "is already disabled. Nothing was changed")]
 	[Description("The output names the state and what it means, or says that nothing was changed.")]
