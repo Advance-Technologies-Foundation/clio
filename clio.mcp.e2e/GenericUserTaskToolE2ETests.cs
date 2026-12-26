@@ -47,12 +47,19 @@ public sealed class GenericUserTaskToolE2ETests {
 					["environment-name"] = context.EnvironmentName,
 					["descriptor"] = BuildDescriptor(processName, "CheckCanExecuteOperationUserTask")
 				}));
+			string described = Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
+				DescribeProcessTool.ToolName, new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["process-name"] = processName
+				}));
 			JsonElement allowed = await RunAsync(context, processName, SupervisorUserId);
 			JsonElement unknown = await RunAsync(context, processName, Guid.NewGuid().ToString());
 
 			// Assert
 			created.Should().Contain(CommandExecutionResult.UserTaskCompileNote.Split('.')[0],
 				because: "the request carries a userTask element, so the note must not claim that nothing can owe a compile");
+			described.Should().ContainAll(["CheckCanExecuteOperationUserTask", "UserId", "OperationCode"],
+				because: "the description names the task of the element and the inputs that are mapped");
 			AssertResult(allowed, expected: true, "Supervisor may manage the solution, and the task says so");
 			AssertResult(unknown, expected: false,
 				"the second run differs only in the mapped user, so the input really reaches the task");
@@ -95,6 +102,92 @@ public sealed class GenericUserTaskToolE2ETests {
 			}
 		}
 	}
+
+	[Test]
+	[Description("A custom user task keeps its code when its parameters change, gives the new code back after update-schema, and a body without the class of the task is refused by both tools and changes nothing. Nothing is compiled.")]
+	[AllureTag(CreateUserTaskTool.CreateUserTaskToolName, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName)]
+	[AllureName("A custom user task keeps its code through a parameter change")]
+	public async Task CustomUserTask_Should_KeepItsCode_WhenItsParametersChange() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context =
+			await ProcessDesignerE2EArrange.StartAsync("custom user task code", MinimumPackageVersion);
+		string taskName = $"UsrClioTaskCodeE2e{Guid.NewGuid().ToString("N")[..12]}";
+		try {
+			// Act
+			string refusedCreate = await CreateTaskAsync(context, taskName, "Result = Source;");
+			string created = await CreateTaskAsync(context, taskName, TaskBody(taskName, "first"));
+			created.Should().Contain("\"exit-code\":0", because: "the task is the subject of the calls below: {0}", created);
+			string modified = await CallTaskToolAsync(context, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, new() {
+				["user-task-name"] = taskName, ["remove-parameter-names"] = new[] { "Unused" },
+				["add-parameters"] = new object[] {
+					new Dictionary<string, object?> { ["code"] = "Extra", ["title"] = "Extra", ["type"] = "Integer" }
+				}
+			});
+			string afterModify = await CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName });
+			string refusedUpdate = await CallTaskToolAsync(context, SchemaUpdateTool.ToolName, new() {
+				["schema-name"] = taskName, ["body"] = "Result = Source;"
+			});
+			string afterRefusal = await CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName });
+			string removedAgain = await RemoveParameterAsync(context, taskName, "Unused");
+			string removedNew = await RemoveParameterAsync(context, taskName, "Extra");
+			string updated = await CallTaskToolAsync(context, SchemaUpdateTool.ToolName, new() {
+				["schema-name"] = taskName, ["body"] = TaskBody(taskName, "second")
+			});
+			string afterUpdate = await CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName });
+
+			// Assert
+			refusedCreate.Should().Contain("InternalExecute", because: "the refusal shows the shape the code needs")
+				.And.NotContain("\"exit-code\":0", because: "the same name could be created afterwards, so nothing was written");
+			modified.Should().Contain("\"exit-code\":0", because: "both parameter changes are valid: {0}", modified);
+			afterModify.Should().Contain("first",
+				because: "a server side save of a user task drops the code that is not sent back: {0}", afterModify);
+			refusedUpdate.Should().Contain("\"success\":false", because: "code without the class would never run: {0}", refusedUpdate);
+			afterRefusal.Should().Contain("first", because: "a refused update leaves the stored code alone: {0}", afterRefusal);
+			removedAgain.Should().NotContain("\"exit-code\":0", because: "the first change really removed it: {0}", removedAgain);
+			removedNew.Should().Contain("\"exit-code\":0", because: "the first change really added it: {0}", removedNew);
+			updated.Should().Contain("\"success\":true", because: "the body has the right shape: {0}", updated);
+			afterUpdate.Should().Contain("second", because: "the new code is stored: {0}", afterUpdate)
+				.And.NotContain("first", because: "the code is replaced, not added");
+		} finally {
+			// Also after a failed create: the task can be saved although the answer is a failure.
+			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
+		}
+	}
+
+	private static Task<string> CreateTaskAsync(ProcessDesignerArrangeContext context, string taskName, string body) =>
+		CallTaskToolAsync(context, CreateUserTaskTool.CreateUserTaskToolName, new() {
+			["code"] = taskName, ["package-name"] = PackageName, ["title"] = "Task code E2E", ["body"] = body,
+			["parameters"] = new[] { "Source", "Result", "Unused" }.Select(name => (object)new Dictionary<string, object?> {
+				["code"] = name, ["title"] = name, ["type"] = "Text"
+			}).ToArray()
+		});
+
+	private static Task<string> RemoveParameterAsync(ProcessDesignerArrangeContext context, string taskName, string name) =>
+		CallTaskToolAsync(context, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, new() {
+			["user-task-name"] = taskName, ["remove-parameter-names"] = new[] { name }
+		});
+
+	private static async Task<string> CallTaskToolAsync(ProcessDesignerArrangeContext context, string toolName,
+			Dictionary<string, object?> args) {
+		args["environment-name"] = context.EnvironmentName;
+		return Text(await ProcessDesignerE2EArrange.CallToolAsync(context, toolName, args));
+	}
+
+	private static string TaskBody(string taskName, string marker) =>
+		$$"""
+		namespace Terrasoft.Core.Process.Configuration
+		{
+			using Terrasoft.Core.Process;
+
+			public partial class {{taskName}}
+			{
+				protected override bool InternalExecute(ProcessExecutingContext context) {
+					Result = Source + "{{marker}}";
+					return true;
+				}
+			}
+		}
+		""";
 
 	private static string PackageName {
 		get {

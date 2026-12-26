@@ -496,7 +496,7 @@ public sealed class PackageBuilderVerdictTests {
 		act.Should().Throw<TimeoutException>(
 				because: "at 300 s the history has been quiet for only 240 s of the 300 s the fallback needs")
 			.WithMessage("*did not finish within 300 s. No compile error was reported*(UsrPackage.csproj) arrived 60 s after*"
-				+ "only after 300 s without a new row*most likely succeeded*`--wait-timeout 360`*");
+				+ "only after 300 s without a new row*most likely succeeded*same package and environment with `--wait --wait-timeout 360`*");
 	}
 
 	[Test]
@@ -514,7 +514,7 @@ public sealed class PackageBuilderVerdictTests {
 		act.Should().Throw<TimeoutException>(
 				because: "a 400 s project needs 600 s of quiet, which ends at 660 s, past the 600 s budget")
 			.WithMessage("*(Terrasoft.Configuration.Dev.csproj) arrived 60 s after*only after 600 s without a new row*"
-				+ "`--wait-timeout 660`*");
+				+ "same package and environment with `--wait --wait-timeout 660`*");
 	}
 
 	[Test]
@@ -548,7 +548,7 @@ public sealed class PackageBuilderVerdictTests {
 		// Assert
 		act.Should().Throw<TimeoutException>(because: "a 3000 s project needs 4500 s of quiet")
 			.WithMessage("*Even the largest `--wait-timeout` (3600) would not cover it*")
-			.Which.Message.Should().NotContain("Re-run with", because: "no accepted value would help");
+			.Which.Message.Should().NotContain("same package and environment", because: "no accepted value would help");
 	}
 
 	[Test]
@@ -638,7 +638,7 @@ public sealed class PackageBuilderVerdictTests {
 		Action act = () => sut.Rebuild(["UsrPackage"]);
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "a login page is not a build verdict")
+		act.Should().Throw<PackageBuildNotConfirmedException>(because: "a login page is not a build verdict")
 			.WithMessage("*'UsrPackage'*not a build result*")
 			.Which.Message.Should().NotContain("<html>", because: "the raw body is not echoed");
 		_logger.DidNotReceive().WriteWarning(Arg.Is<string>(message =>
@@ -657,7 +657,7 @@ public sealed class PackageBuilderVerdictTests {
 		Action act = () => sut.Build(["UsrPackage"]);
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "a login page is not a build verdict");
+		act.Should().Throw<PackageBuildNotConfirmedException>(because: "a login page is not a build verdict");
 	}
 
 	[TestCase(true, true)]

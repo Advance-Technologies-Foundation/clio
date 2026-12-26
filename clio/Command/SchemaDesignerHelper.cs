@@ -475,7 +475,20 @@ internal static class SchemaDesignerHelper {
 				? $"Failed to load schema '{label}' via {kind.ServiceName}"
 				: $"Failed to load schema '{label}' via {kind.ServiceName}: {failure}");
 		}
-		return (loaded, null);
+		return kind == SchemaDesignerKind.UserTask && !IsRequestedSchema(loaded, schemaUId, schemaName)
+			? (null, $"The environment answered the load of user task '{schemaName ?? schemaUId}' with another schema.")
+			: (loaded, null);
+	}
+
+	// The name and the UId of a loaded user task go into messages an agent reads and into a ready command, so text of
+	// the environment must not pass for them.
+	private static bool IsRequestedSchema(JObject loaded, string schemaUId, string schemaName) {
+		string name = loaded["name"]?.ToString();
+		string uId = loaded["uId"]?.ToString();
+		// Both UIds come from the environment, so equal is not enough: the value has to be a UId.
+		return Guid.TryParse(schemaUId, out _)
+			&& (name is null || schemaName is null || string.Equals(name, schemaName, StringComparison.OrdinalIgnoreCase))
+			&& (uId is null || string.Equals(uId, schemaUId, StringComparison.OrdinalIgnoreCase));
 	}
 
 	/// <summary>

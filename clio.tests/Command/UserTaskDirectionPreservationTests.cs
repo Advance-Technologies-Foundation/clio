@@ -256,7 +256,7 @@ public sealed class UserTaskDirectionPreservationTests : BaseCommandTests<Modify
 
 		// Assert
 		result.Should().Be(1, because: "the one thing the call asked for did not happen");
-		_warnings.Should().ContainSingle(because: "the caller gets one reason")
+		_errors.Should().ContainSingle(because: "a failed call has to carry an error, not only an exit code")
 			.Which.Should().ContainAll(["'Keep'", "not linked"], because: "the caller has to know what to change");
 		if (obstacle == Obstacle.MetadataFileNotWritten) {
 			FileSystem.File.ReadAllText(_metadataPath).Should().Be(ExportedMetadata,

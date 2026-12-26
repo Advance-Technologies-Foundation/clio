@@ -147,15 +147,9 @@ namespace Clio.Command {
 		/// <param name="exception">Exception raised by the application client.</param>
 		/// <returns><see langword="true"/> when the failure is a timeout.</returns>
 		private static bool IsTimeout(Exception exception) =>
-			Unwrap(exception) is TaskCanceledException
+			exception is TaskCanceledException
 				or TimeoutException
-				or WebException { Status: WebExceptionStatus.Timeout };
-
-		// The Creatio client reads Task.Result, so its failures arrive inside an AggregateException.
-		private static Exception Unwrap(Exception exception) =>
-			exception is AggregateException { InnerExceptions.Count: 1 } aggregate
-				? Unwrap(aggregate.InnerExceptions[0])
-				: exception;
+				|| (exception is WebException webException && webException.Status == WebExceptionStatus.Timeout);
 
 		/// <summary>
 		/// Returns whether the exception is one of the transport families that mean "this environment did not
@@ -166,7 +160,7 @@ namespace Clio.Command {
 		/// <param name="exception">Exception raised by the application client.</param>
 		/// <returns><see langword="true"/> when the failure is a transport failure.</returns>
 		private static bool IsTransportFailure(Exception exception) =>
-			Unwrap(exception) is HttpRequestException
+			exception is HttpRequestException
 				or WebException
 				or SocketException
 				or IOException;

@@ -614,7 +614,7 @@
 				return;
 			}
 			endMonitoring();
-			throw new InvalidOperationException("Package compilation could not be monitored", pollFault);
+			throw new PackageBuildNotConfirmedException("Package compilation could not be monitored", pollFault);
 		}
 
 		/// <summary>
@@ -686,7 +686,7 @@
 			double neededSeconds = (lastEvidence - context.StartedAt + window).TotalSeconds;
 			int suggested = (int)Math.Ceiling(neededSeconds / 60) * 60;
 			string retry = suggested <= PackageCompilationWaitOptions.MaxTimeoutSeconds
-				? $"Re-run with `--wait-timeout {suggested}` or more"
+				? $"Run `compile-package` for the same package and environment with `--wait --wait-timeout {suggested}` or more"
 				: $"Even the largest `--wait-timeout` ({PackageCompilationWaitOptions.MaxTimeoutSeconds}) would not cover it; check "
 					+ "`clio last-compilation-log`";
 			return $" No compile error was reported: the last compilation-history row ({observed.LastProjectName}) "
@@ -700,11 +700,11 @@
 		/// </summary>
 		/// <param name="packageName">The package being built.</param>
 		/// <param name="responseBody">The raw response body.</param>
-		/// <exception cref="InvalidOperationException">The body is present but is not a JSON object.</exception>
+		/// <exception cref="PackageBuildNotConfirmedException">The body is present but is not a JSON object.</exception>
 		/// <remarks>The body itself is not echoed: a login page can carry tokens or internal URLs.</remarks>
 		private static void ThrowIfUnrecognizedBody(string packageName, string responseBody) {
 			if (PackageBuildResultParser.IsUnrecognizedBody(responseBody)) {
-				throw new InvalidOperationException(
+				throw new PackageBuildNotConfirmedException(
 					$"The environment answered the build request for '{packageName}' with a response that is not a "
 					+ "build result (not JSON; possibly a login or proxy error page), so the build was not "
 					+ "confirmed. Check the environment's URL and credentials.");

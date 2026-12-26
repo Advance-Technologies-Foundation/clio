@@ -111,7 +111,7 @@ public class ModifyUserTaskParametersTool(
 
 				 This tool can add parameters, remove parameters, set directions, or do all of it in one call. The code of the task is kept.
 				 The tool does not compile: the answer names the `compile-creatio` call the task needs before it can run.
-				 Setting a direction In or Out needs `workspace-path` and file system development mode on the environment; other changes need neither.
+				 Changing the direction of an existing parameter (also to Variable) or adding a parameter with direction In or Out needs `workspace-path` and file system development mode on the environment; other changes need neither.
 				 Because it can remove parameters from an existing schema, treat it as destructive.
 				 """)]
 	public CommandExecutionResult ModifyUserTaskParameters(
@@ -272,7 +272,7 @@ public record UserTaskParameterArgs(
 	string Direction = null,
 
 	[property:JsonPropertyName("resulting")]
-	[Description("Whether the parameter is offered as a result of the element. Defaults to true, and to false when direction is In.")]
+	[Description("Whether the parameter is offered as a result of the element. Defaults to true; to false when direction is In and for a Serializable list of composite values.")]
 	bool? Resulting = null,
 
 	[property:JsonPropertyName("serializable")]
@@ -458,7 +458,7 @@ public record ModifyUserTaskParametersArgs(
 	string EnvironmentName,
 
 	[property:JsonPropertyName("workspace-path")]
-	[Description("Absolute path to a local workspace that has the task's package and is linked to the environment. Optional: needed only to set a direction.")]
+	[Description("Absolute path to a local workspace that has the task's package and is linked to the environment. Optional: needed only to add a parameter with direction In or Out or to change a direction.")]
 	string WorkspacePath = null,
 
 	[property:JsonPropertyName("culture")]

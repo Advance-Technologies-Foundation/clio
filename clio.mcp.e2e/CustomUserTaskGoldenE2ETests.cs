@@ -84,6 +84,8 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
 			});
 			built.Should().Contain("created (UId:", because: "the process is the subject of the runs below: {0}", built);
+			compiles.ProcessExists = true;
+			string described = await CallAsync(context, DescribeProcessTool.ToolName, new() { ["process-name"] = processName });
 			JsonElement valid = await RunIbanAsync(context, processName, ValidIban, values => IsTrue(values, "IsValid"));
 			JsonElement wrong = await RunIbanAsync(context, processName, WrongDigitIban);
 			JsonElement empty = await RunIbanAsync(context, processName, string.Empty);
@@ -108,6 +110,8 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			readBack.Should().Contain("rest == 1", because: "get-schema returns the code that is stored");
 			built.Should().Contain("nothing is owed",
 				because: "the process itself needs no compile, and the note is about the task it uses");
+			described.Should().ContainAll([taskName, "Iban"],
+				because: "the description names the custom task of the element and its mapped input");
 			ValueOf(Values(valid), "IsValid").Should().BeEquivalentTo("true", because: "the number is a published valid example");
 			ValueOf(Values(valid), "Reason").Should().BeEmpty(because: "a valid number has no reason");
 			ValueOf(Values(wrong), "IsValid").Should().BeEquivalentTo("false", because: "one digit is wrong");
@@ -157,6 +161,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				["descriptor"] = BuildTypedDescriptor(processName, taskName, package)
 			});
 			built.Should().Contain("created (UId:", because: "the process is the subject of the run below: {0}", built);
+			compiles.ProcessExists = true;
 			JsonElement run = await RunAsync(context, processName,
 				new Dictionary<string, object?> {
 					["Person"] = SupervisorContactId, ["PersonId"] = SupervisorContactId, ["Limit"] = 12.5
@@ -395,6 +400,9 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		/// <summary>Whether the task was saved.</summary>
 		public bool TaskExists { get; set; }
 
+		/// <summary>Whether the process that uses the task was created.</summary>
+		public bool ProcessExists { get; set; }
+
 		private bool OutcomeUnknown { get; set; }
 
 		private bool LastSucceeded { get; set; }
@@ -408,12 +416,15 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			return outcome;
 		}
 
-		/// <summary>Deletes a task that does not compile; keeps and names everything else.</summary>
+		/// <summary>Deletes a task that does not compile and the process that uses it; keeps and names everything else.</summary>
 		public async Task CleanUpAsync(ProcessDesignerArrangeContext context, string taskName, string processName) {
 			if (!TaskExists) {
 				return;
 			}
 			if (!OutcomeUnknown && !LastSucceeded) {
+				if (ProcessExists) {
+					await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName);
+				}
 				await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
 				return;
 			}

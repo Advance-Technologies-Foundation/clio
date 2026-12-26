@@ -80,7 +80,7 @@ image, encrypted text, a direction without FSM and a linked workspace.
 - The code of a task is read and repaired with the existing schema tools (CU-15..18, CU-23).
 - The compile note is honest for a process on a user task (CU-21).
 - The contract, the short form, the prompt and the docs name `body`; the budgets hold (CU-08).
-- e2e: EN-01, EN-02, ES-01 and ES-03 are green; the manual stand gate G-1, G-2, G-3, G-4 and G-6 is green before the merge.
+- e2e: EN-01, EN-02, ES-01, ES-03 and ES-05 are green; the manual stand gate G-1, G-2, G-3, G-4 and G-6 is green before the merge.
 
 ## Not verified
 

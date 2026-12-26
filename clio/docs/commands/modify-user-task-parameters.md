@@ -163,7 +163,8 @@ Default: en-US
 --Login               -l   User login
 
 --timeout                  Timeout of each request in milliseconds. The
-build has its own limit of 10 minutes
+build has its own limit of 10 minutes, and the
+package load that stores a direction has none
 ```
 
 ## Example

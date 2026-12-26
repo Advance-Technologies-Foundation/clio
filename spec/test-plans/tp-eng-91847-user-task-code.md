@@ -6,7 +6,7 @@
 **Plan**: https://creatio.ghe.com/engineering/bpms-tools-research/pull/25
 
 The ids are those of the plan and are not renumbered. CU-19, CU-20, CU-24, ES-02, ES-04, G-5 and all PU tests belong to
-delivery 2. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
+delivery 2. ES-05 is added here and is not in the plan. The agent scenarios (AS) and the manual cases (TC) of the plan are run from the plan, not from this file.
 
 ## Risks
 
@@ -60,9 +60,10 @@ set both conditions.
 | ID | Story | Lane | What |
 |---|---|---|---|
 | EN-01 | 4 | no stand | the contract of `body` |
-| EN-02 | 4 | no stand | a bad body and an unknown argument are refused by the tool |
+| EN-02 | 4 | no stand | an unknown argument is refused by the tool before the environment is looked up. A bad body needs the name prefix of the environment: ES-05, and CU-02 and CU-23 without a stand |
 | ES-01 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | a stock generic task with input and output: saved, described, run |
 | ES-03 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | an unknown task name is refused |
+| ES-05 | 4 | sandbox, `McpE2E.ProcessDesigner`, no compile, runs in CI | a custom task keeps its code when its parameters change, gives the new code back after `update-schema`, and code of the wrong shape is refused by create and update |
 
 ## Stand gate, by hand (story 4)
 
@@ -94,6 +95,7 @@ Rules:
 
 - Not run on the final code: a .NET host, FSM off (G-3), the task behind a record signal (G-2), a real file inside a list, a second code
   change in an assembly package.
+- In G-1 the process was built in the package of the task; a process in another package is not covered.
 - A stored direction has no automated stand test: it was checked by hand, see the table.
 - A core before 10.2.261 is not covered: the sentence about the full compile rests on the platform source.
 - No CI gate exists for the golden chain.

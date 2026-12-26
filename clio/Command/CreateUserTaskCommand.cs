@@ -441,8 +441,17 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 	}
 
 	private PackageDescriptor QueryPackage(string packageName) {
-		(string uId, string error) = PageSchemaMetadataHelper.QueryPackageUId(ApplicationClient, _serviceUrlBuilder,
-			packageName, RequestTimeout);
+		string uId;
+		string error;
+		try {
+			(uId, error) = PageSchemaMetadataHelper.QueryPackageUId(ApplicationClient, _serviceUrlBuilder, packageName,
+				RequestTimeout);
+		} catch (AggregateException exception) when (SchemaDesignerHelper.IsTransportFailure(exception)) {
+			// The Creatio client reads Task.Result, so a lost connection arrives wrapped, and the query does not unwrap it.
+			throw new InvalidOperationException($"Package '{packageName}' could not be looked up, because the environment "
+				+ $"did not answer ({exception.GetBaseException().GetType().Name}). Nothing was created: check the "
+				+ "connection and repeat the call.");
+		}
 		return error is null
 			? new PackageDescriptor { Name = packageName, UId = Guid.Parse(uId) }
 			: throw new InvalidOperationException(error);

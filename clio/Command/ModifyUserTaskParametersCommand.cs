@@ -158,9 +158,9 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 
 		_schemaWriter.Save(schema, RequestTimeout);
 		Logger.WriteInfo($"Updated user task schema '{taskName}' ({schema["uId"]}).");
-		bool directionsStored = directions.Store(_directionApplier, Logger);
+		bool directionsStored = directions.Store(_directionApplier, Logger, isWholeRequest: !changesParameters);
 		if (!changesParameters && !directionsStored) {
-			// The directions were the whole request, and the warning above says why they are not there.
+			// The directions were the whole request, and the error above says why they are not there.
 			CommandSuccess = false;
 			return;
 		}

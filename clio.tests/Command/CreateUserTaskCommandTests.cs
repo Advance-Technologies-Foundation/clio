@@ -822,7 +822,13 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 		yield return new TestCaseData(new TimeoutException("no answer in 600 s"),
 				new[] { "unknown", "no answer in 600 s", "last-compilation-log" }, true)
 			.SetName("Execute_Should_Fail_When_Build_Does_Not_Report_In_Time");
-		yield return new TestCaseData(new InvalidOperationException("Package compilation could not be monitored"),
+		yield return new TestCaseData(new TimeoutException("no answer in 600 s.", new HttpRequestException("raw text")),
+				new[] { "unknown", "no answer in 600 s (HttpRequestException).", "last-compilation-log" }, true)
+			.SetName("Execute_Should_Name_The_Request_Failure_When_Build_Does_Not_Report_In_Time");
+		yield return new TestCaseData(new PackageBuildNotConfirmedException("Check the environment's URL and credentials."),
+				new[] { "unknown", "Check the environment's URL and credentials.", "last-compilation-log" }, true)
+			.SetName("Execute_Should_Show_The_Text_Of_Clio_When_Build_Is_Not_Confirmed");
+		yield return new TestCaseData(new InvalidOperationException("text of the environment"),
 				new[] { "unknown", "could not be followed (InvalidOperationException)", "last-compilation-log" }, true)
 			.SetName("Execute_Should_Fail_When_Build_Cannot_Be_Watched");
 	}
@@ -1076,5 +1082,26 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 			""");
 		JToken.DeepEquals(actual, expected).Should().BeTrue(
 			because: $"the designer service must receive the requested task; expected {expected} but it was {actual}");
+	}
+
+	[Test]
+	[Description("Creates nothing and says so when the connection is lost while the package is looked up.")]
+	public void Execute_Should_Create_Nothing_When_Package_Lookup_Gets_No_Answer() {
+		// Arrange
+		_workspace.IsWorkspace.Returns(false);
+		_service.Answer("SelectQuery", 1, () => throw new AggregateException(new HttpRequestException("reset")));
+		string error = null;
+		_logger.When(logger => logger.WriteError(Arg.Any<string>())).Do(call => error = call.Arg<string>());
+		CreateUserTaskOptions options = Options();
+		options.Body = Body;
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a package that could not be looked up is not a package that exists");
+		error.Should().ContainAll(["did not answer (HttpRequestException)", "Nothing was created"],
+			because: "the caller may repeat the call only when nothing was written");
+		_service.Operations.Should().NotContain("CreateNewSchema", because: "the lookup comes before the first write");
 	}
 }

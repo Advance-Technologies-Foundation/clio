@@ -32,7 +32,7 @@ I do not skip the compile, do not compile twice, and do not promise a result tha
   tools and the set-active-version tools use the same method and keep today's note.
 - `mcp-tool-facts.json`, `UserTaskPrompt.cs`, the capability map, help and docs of the four commands, `Commands.md`,
   `WikiAnchors.txt`.
-- `clio.mcp.e2e`: EN-01, EN-02, ES-01, ES-03 and the manual fixture `CustomUserTaskGoldenE2ETests`.
+- `clio.mcp.e2e`: EN-01, EN-02, ES-01, ES-03, ES-05 and the manual fixture `CustomUserTaskGoldenE2ETests`.
 
 ## Acceptance Criteria
 
@@ -42,7 +42,7 @@ I do not skip the compile, do not compile twice, and do not promise a result tha
   (CU-11, facts part).
 - AC3: help and docs name `body`, the new types and the FSM rule; no text still promises a build inside the MCP tools; budgets
   hold (CU-08, docs part).
-- AC4: the contract of `body` is served, and a bad body and an unknown argument are refused by the tool (EN-01, EN-02).
+- AC4: the contract of `body` is served, and a bad body and an unknown argument are refused by the tool (EN-01, EN-02, ES-05).
 - AC5: a stock generic task with input and output is saved, described and run; an unknown task name is refused (ES-01, ES-03).
 - AC6: the stand gate is green on .NET Framework and .NET: the golden scenario in an ordinary and in an assembly package (G-1), behind a
   record signal (G-2), with FSM off (G-3), with a C# error that is repaired (G-4), and with Lookup, Guid, Money, a composite list
@@ -51,7 +51,7 @@ I do not skip the compile, do not compile twice, and do not promise a result tha
 ## Definition of Done
 
 - [x] CU-21, the facts part of CU-11 and the docs part of CU-08 implemented and green; `McpToolFactsCoverageTests` green.
-- [x] EN-01, EN-02, ES-01 and ES-03 implemented and green.
+- [x] EN-01, EN-02, ES-01, ES-03 and ES-05 implemented and green.
 - [x] `CustomUserTaskGoldenE2ETests` implemented: `LocalOnly`, `[Explicit]`, `McpE2E.Sandbox`, `McpE2E.Manual`, `NonParallelizable`.
 - [ ] G-1, G-2, G-3, G-4 and G-6 run green; the core version of each stand is recorded in the test plan; one broken expected value
       was seen to fail.

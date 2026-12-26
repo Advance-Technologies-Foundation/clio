@@ -58,6 +58,9 @@ public sealed class UserTaskSchemaWriter(IApplicationClient applicationClient, I
 		if (error is not null) {
 			throw new InvalidOperationException(error);
 		}
+		if (!Guid.TryParse(schema["uId"]?.ToString(), out _)) {
+			throw new InvalidOperationException("The environment returned a new user task without a valid UId. Nothing was saved.");
+		}
 		applyValues(schema);
 		Save(schema, requestTimeout);
 		if (body is not null) {

@@ -43,16 +43,19 @@ internal sealed record UserTaskDirectionPlan(string PackageName, string TaskName
 
 	private string QuotedNames => string.Join(", ", Directions.Keys.Select(name => $"'{name}'"));
 
-	/// <summary>Stores the directions of the saved task, or warns which ones were not stored.</summary>
+	/// <summary>Stores the directions of the saved task, or says which ones were not stored.</summary>
 	/// <param name="applier">Stores the directions.</param>
 	/// <param name="logger">Command output.</param>
+	/// <param name="isWholeRequest">Whether the call asked for nothing else, which makes a missing direction an error.</param>
 	/// <returns><see langword="true"/> when every requested direction is stored.</returns>
-	internal bool Store(IUserTaskMetadataDirectionApplier applier, ILogger logger) {
+	internal bool Store(IUserTaskMetadataDirectionApplier applier, ILogger logger, bool isWholeRequest = false) {
 		if (Directions.Count == 0) {
 			return true;
 		}
 		string obstacle = Obstacle ?? applier.Store(PackageName, TaskName, Directions, MetadataWrittenAt);
-		if (obstacle is not null) {
+		if (obstacle is not null && isWholeRequest) {
+			logger.WriteError($"The direction of {QuotedNames} was not stored: {obstacle}. It is what it was before the call.");
+		} else if (obstacle is not null) {
 			logger.WriteWarning(
 				$"The direction of {QuotedNames} was not stored: "
 				+ $"{obstacle}. The task is saved and works without it: a direction that is not stored is Variable, "

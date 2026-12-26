@@ -767,8 +767,9 @@ Important constraints:
   also be restarted after the compile
 - the code is server code: agree it with the user before the call. A body that does not compile blocks the build of the
   configuration for everybody until it is fixed with `update-schema` and compiled again
-- `workspace-path` is optional. It is needed only to store the directions In and Out, together with file system development
-  mode on the environment. Without them the parameters are saved as Variable, with a warning, and a
+- `workspace-path` is optional. It is needed only to add a parameter with direction In or Out or to change a direction (also to
+  Variable), together with file system development mode on the environment. Without them a new parameter is saved as Variable,
+  an existing one keeps its direction, both with a warning, and a
   `modify-user-task-parameters` call that only sets directions is refused. Storing a direction loads the package of the task,
   and only it, from the workspace files into the database
 - the direction of a list item is never stored
