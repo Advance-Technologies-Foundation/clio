@@ -71,6 +71,9 @@ public class ProcessExecutorTests {
 		result.ProcessId.Should().NotBeNull("because a started process should have an identifier");
 	}
 
+	// On Windows a DiscardOutput launch clears the inherit flag process-wide, which could cost a child started by a
+	// parallel fixture its streams.
+	[NonParallelizable]
 	[Test]
 	[Description("Verifies that a detached child whose output is discarded still starts, and that the launch reports the process's own start time so a later kill can check the id still names it.")]
 	public async Task FireAndForgetAsync_ShouldDiscardOutputAndReportTheProcessStartTime() {

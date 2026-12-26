@@ -3,7 +3,6 @@ description: the toolkit auto-update child (FireAndForgetAsync, DiscardOutput) i
 applies-to:
   - clio/Common/Skills/ToolkitAutoUpdateLauncher.cs
   - clio/Common/ProcessExecutor.cs
-  - clio/Common/WindowsStandardHandleInheritance.cs
 ticket: "#1950"
 date: 2026-11-15
 ---
@@ -19,11 +18,8 @@ terminal hang-up on Unix, or a caller that kills its whole process tree or job, 
 check driven from Claude Code's Bash tool did not complete; whether that tool reaps children was not
 isolated.
 
-On Windows redirecting the child's streams is not enough to let the caller go: `Process.Start` still hands
-the child every inheritable handle, our stdout included. A caller capturing clio's output through a pipe
-(CI, Node `exec`, an agent) got no end of file until the child exited: 8087 ms against an 8 s child on
-Windows 11 (2026-12-25), 47 ms with the inherit flag cleared around the start. A terminal has no such pipe,
-so the terminal measurement above cannot show it.
+How the child is kept from holding the caller's output pipe on Windows is a separate record:
+`docs/knowledge/Common/a-detached-child-on-windows-inherits-every-handle-not-only-the-standard-ones.md`.
 
 **Why it is this way** — real detachment is per-platform native work (`setsid`/`posix_spawn` attributes,
 `CREATE_BREAKAWAY_FROM_JOB`, which a job may forbid). It was not needed to remove the 15 s stall, and a

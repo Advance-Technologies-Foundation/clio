@@ -133,8 +133,8 @@ public sealed record ProcessExecutionOptions {
 	/// process's stdout and stderr, and under the MCP server stdout is the JSON-RPC pipe: a chatty child (a
 	/// browser logging "DevTools listening on ...") would write into the protocol stream. The pipes are read to
 	/// the end in the background so the child can never block on a full one. On Windows the child also does not
-	/// inherit this process's own standard handles, so a caller capturing our output is not held until the child
-	/// exits.
+	/// inherit any handle this process already holds, so a caller capturing our output is not held until the child
+	/// exits. Set it only where no other child is launched concurrently: see <c>WindowsHandleInheritance</c>.
 	/// </remarks>
 	public bool DiscardOutput { get; init; }
 
@@ -374,9 +374,9 @@ public class ProcessExecutor(ILogger logger) : IProcessExecutor{
 			process.StartInfo = CreateStartInfo(options, redirectOutput: options.DiscardOutput);
 
 			// A child whose output is discarded must not keep OUR output open either: see
-			// WindowsStandardHandleInheritance. A child that shares our output needs those handles.
+			// WindowsHandleInheritance. A child that shares our output needs those handles.
 			bool started = options.DiscardOutput
-				? WindowsStandardHandleInheritance.RunSuspended(process.Start)
+				? WindowsHandleInheritance.RunSuspended(process.Start)
 				: process.Start();
 			DateTimeOffset? processStartedAt = null;
 			if (started) {
