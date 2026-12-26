@@ -456,6 +456,8 @@ public sealed class PageCreateCommandTests
 		response.EntitySchemaUId.Should().Be("cccccccc-cccc-cccc-cccc-cccccccccccc");
 		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl,
 			Arg.Is<string>(s => s.Contains("dependsOn") && s.Contains("cccccccc-cccc-cccc-cccc-cccccccccccc")));
+		_applicationClient.Received(1).ExecutePostRequest(SelectQueryUrl,
+			Arg.Is<string>(s => s.Contains("UsrDemoEntity") && s.Contains("ExtendParent")));
 	}
 
 	[Test]

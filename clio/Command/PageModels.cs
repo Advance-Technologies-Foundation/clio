@@ -1189,6 +1189,26 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	public List<string> RemovedResourceKeys { get; set; }
 
 	/// <summary>
+	/// Gets or sets the names of the page parameters the <c>page-parameters</c> argument added (or, on a dry run, would
+	/// add); <c>null</c> when none were.
+	/// </summary>
+	[DataMember(Name = "addedPageParameters")]
+	[JsonProperty("addedPageParameters", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("addedPageParameters")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public List<string> AddedPageParameters { get; set; }
+
+	/// <summary>
+	/// Gets or sets the names of the page parameters whose caption or required flag the <c>page-parameters</c> argument
+	/// changed (or, on a dry run, would change); <c>null</c> when none were.
+	/// </summary>
+	[DataMember(Name = "updatedPageParameters")]
+	[JsonProperty("updatedPageParameters", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("updatedPageParameters")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public List<string> UpdatedPageParameters { get; set; }
+
+	/// <summary>
 	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken ("Column
 	/// not found") or on the columns it replaced, until they restore the list's default settings (APD-21135).
 	/// Absent when nobody is affected.

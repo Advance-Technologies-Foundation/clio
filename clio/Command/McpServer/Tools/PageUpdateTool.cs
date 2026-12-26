@@ -97,10 +97,11 @@ public sealed class PageUpdateTool(
 		"`package-choice-required`: ask the user which package to change; pass its packageUId as target-package-uid. " +
 		"On a successful non-dry-run save it also best-effort notifies active Creatio designers (Designer Presence); the save still succeeds if that notification is skipped (carried as a warning). " +
 		"REMOVE RESOURCES: `remove-resources` removes named resource registrations of the page in the same checksum-guarded save (compensation of keys you added). " +
+		"PAGE PARAMETERS: `page-parameters` adds parameters a business process passes to the page or reads from it; bind them as `PageParameters.<name>`. " +
 		"CONFLICT DETECTION: if get-page stored a checksum baseline for the same environment and the schema changed outside this session, the save is blocked with `conflict: true` + `conflictDetails` — do NOT retry the same body; re-run get-page, re-apply your change, retry, and set force=true only after the user confirms overwriting. `conflictCheck: not-applied` on a successful save means it had no conflict protection — tell the user. Pass require-checksum=true to refuse an unchecked save instead (`checksum-missing` / `checksum-unavailable` conflicts; do not retry those unchanged). " +
 		"BEFORE editing the body call get-guidance `page-modification` and follow its pre-edit checklist — it routes visibility/required/value-set and lookup-filter work to business rules (not handlers/validators), display-only transforms to converters, run-process buttons (`crt.RunBusinessProcessRequest`, resolve parameter CODEs with get-process-signature first; a `processRunType=ForTheSelectedPage` button also REQUIRES `recordIdProcessParameterName` — the parameter that receives the current record — or update-page rejects it), and localizable strings to `page-schema-resources`. " +
 		SchemaValidationService.CustomCssPolicySummary + " " +
-		"WEB AND MOBILE: a binding (`modelConfig.path`, `dataSourceName`, `primaryDataSourceName`) to a data source that neither the body nor the page's inherited modelConfig declares is rejected — templates never declare `PDS`, so a replace write must keep the page's own model config (`dataSources`, `primaryDataSourceName`) from get-page `raw.body`; mode `append` works only on a page in diff form (get-guidance `page-modification`). " +
+		"WEB AND MOBILE: a binding (`modelConfig.path`, `dataSourceName`, `primaryDataSourceName`) to a data source that neither the body nor the page's inherited modelConfig declares is rejected (`PageParameters` on a web page needs no declaration) — templates never declare `PDS`, so a replace write must keep the page's own model config (`dataSources`, `primaryDataSourceName`) from get-page `raw.body`; mode `append` works only on a page in diff form (get-guidance `page-modification`). " +
 		"MOBILE: a viewConfigDiff insert/set must carry its component `type` INSIDE `values` — the differ builds the element from `values` alone, so a type on the operation object is discarded and the save persists an element that never renders; this is rejected. A `merge` whose `values` authors child elements on `Scaffold`'s `actions`/`leading`/`items` is also rejected — every shipped form template populates those slots, so the differ strips the property out of the merge and nothing is created even though the write succeeds; author each child with its own `insert` into a page container. clio cannot see the target (it validates against an empty base), so a bare Scaffold whose slots really are empty is refused too. The same authoring in any other slot only warns, because there the target may legitimately lack the slot and the merge then creates it. A `crt.Button` inserted into `Scaffold`/`actions` is warned about: it saves but does not appear on the mobile designer canvas — place buttons in a page container's `items` with a `layoutConfig`. See get-guidance `mobile-page-modification`. " +
 		"INSERTED-FIELD CONTRACT: " + SchemaValidationService.InsertedFieldContractSummary)]
 	public async Task<PageUpdateResponse> UpdatePage(
@@ -350,7 +351,8 @@ public sealed class PageUpdateTool(
 			return syntaxFailure;
 		}
 		// 1. Argument-payload validation — pure offline, independent of body parsing or markers.
-		string argumentError = PageUpdateCommand.ValidateArgumentPayloads(options.Resources, options.OptionalProperties);
+		string argumentError = PageUpdateCommand.ValidateArgumentPayloads(options.Resources, options.OptionalProperties,
+			options.PageParameters);
 		if (argumentError != null) {
 			return new PageUpdateResponse { Success = false, Error = argumentError };
 		}
@@ -618,6 +620,7 @@ public sealed class PageUpdateTool(
 			ParentPackageName = args.ParentPackageName,
 			ParentChecksum = args.ParentChecksum,
 			RemoveResources = args.RemoveResources,
+			PageParameters = args.PageParameters,
 			NotifyDesignerPresence = true,
 			EnforcePackageChoice = true
 		};
@@ -898,5 +901,8 @@ public sealed record PageUpdateArgs(
 	string? ParentChecksum = null,
 	[property: JsonPropertyName("remove-resources")]
 	[property: Description("Optional. JSON array of resource keys to remove from the page's own localizableStrings (every culture of each entry), e.g. [\"UsrMyButton_caption\"] - to undo resource registrations you added; a body-only restore keeps them. Always requires an explicit `checksum` (the `editable.checksum` of the get-page this change is based on; the .clio-pages baseline does not replace it) and refuses force=true; refused when the checksum could not be compared, when the saved body still references a key, or when `resources` also passes it. Removed keys are listed in `removedResourceKeys`; a key not registered on the page itself (already removed, or inherited) is a warning, not an error. Send the body you want stored (for a rollback, the restored body).")]
-	string? RemoveResources = null
+	string? RemoveResources = null,
+	[property: JsonPropertyName("page-parameters")]
+	[property: Description("Optional, web pages only. JSON array of page parameters to add in the same save, e.g. [{\"name\":\"UsrOwner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\",\"caption\":\"Owner\",\"required\":false}]. `type` is a data value type name (Text, Integer, Float2, Boolean, Date, DateTime, Guid, Lookup, ...); entitySchemaName is required for Lookup only. Bind a control's attribute with modelConfig.path `PageParameters.<name>`; that data source needs no declaration. Use it for values a business process passes to the page or reads from it. For an own parameter that exists only caption and required change; another type or object, and a change of an inherited parameter, are refused; parameters not named stay, none is removed. Send the page body too, unchanged if only parameters change. Response: `addedPageParameters`, `updatedPageParameters`. get-page lists them in bundle.parameters.")]
+	string? PageParameters = null
 ) : ConnectionArgsBase;

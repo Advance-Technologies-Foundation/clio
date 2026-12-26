@@ -77,6 +77,19 @@
 		internal IReadOnlyList<string> RemoveResourceKeys { get; set; } = [];
 
 		/// <summary>
+		/// Gets or sets the page parameters to add, or to change the caption or required flag of, as a JSON array of
+		/// <c>{name, type, entitySchemaName?, caption?, required?}</c> objects. Parameters it does not name stay as
+		/// they are.
+		/// </summary>
+		[Option("page-parameters", Required = false, HelpText = "JSON array of {name, type, entitySchemaName?, caption?, required?} page parameters to add or update; bind them as PageParameters.<name>")]
+		public string? PageParameters { get; set; }
+
+		/// <summary>
+		/// Gets or sets the parsed <see cref="PageParameters"/>. Set by the input validation of the command.
+		/// </summary>
+		internal IReadOnlyList<PageParameterSpec> RequestedPageParameters { get; set; } = [];
+
+		/// <summary>
 		/// Gets or sets the write mode. <c>replace</c> (default) saves the provided body verbatim.
 		/// <c>append</c> merges the provided body fragment with the current schema body on the server,
 		/// including converters and validators by type key with incoming entries winning, and module imports by name.
@@ -498,7 +511,9 @@
 			PageConfigMergeReport ConfigMergeReport,
 			PageUpdateResponse CaptionGateFailure,
 			PageWidgetFilterReport WidgetFilterReport,
-			PageResourceRemovalResult ResourceRemoval);
+			PageResourceRemovalResult ResourceRemoval,
+			PageParameterMergeResult PageParameters,
+			string UndeclaredPageParameterWarning);
 
 		/// <summary>
 		/// Resolves the write both paths would perform, WITHOUT saving anything. Read-only against the
@@ -531,13 +546,63 @@
 				schemaToSave, bodyToWrite, context.SchemaType, explicitResources, parsedOptionalProperties);
 			if (!TryRemoveResources(options, schemaToSave, bodyToWrite, explicitResources,
 				out PageResourceRemovalResult resourceRemoval, out response)) return false;
+			if (!TryMergePageParameters(options, schemaToSave, context,
+				out PageParameterMergeResult pageParameters, out response)) return false;
 			PageUpdateResponse captionGateFailure =
 				ValidateInsertedWidgetCaptionsResolve(options, schemaToSave, bodyToWrite, context);
 			prepared = new PreparedWrite(schemaToSave, bodyToWrite, projection, registeredKeys, updatedKeys,
 				downgradeWarnings, inertWarnings, configMergeReport, captionGateFailure, widgetFilterReport,
-				resourceRemoval);
+				resourceRemoval, pageParameters, DescribeUndeclaredPageParameters(bodyToWrite, context, schemaToSave["parameters"] as JArray));
 			return true;
 		}
+
+		/// <summary>
+		/// Merges <see cref="PageUpdateOptions.RequestedPageParameters"/> into the schema about to be saved.
+		/// </summary>
+		/// <returns><c>true</c> when the write may proceed; <c>false</c> with a failure response otherwise.</returns>
+		private bool TryMergePageParameters(PageUpdateOptions options, JObject schemaToSave,
+				EditableSchemaContext context, out PageParameterMergeResult merge, out PageUpdateResponse response) {
+			merge = PageParameterMergeResult.Empty;
+			response = null;
+			if (options.RequestedPageParameters.Count == 0) return true;
+			merge = context.SchemaType == PageSchemaType.Mobile
+				? new PageParameterMergeResult([], [], "page-parameters is supported for web pages only. Nothing was saved.")
+				: PageParameterMerger.Apply(schemaToSave, options.RequestedPageParameters,
+					ReadInheritedPageParameters(context),
+					name => PageSchemaMetadataHelper.QueryEntitySchemaUId(_applicationClient, _serviceUrlBuilder, name));
+			if (merge.Error is null) return true;
+			response = new PageUpdateResponse { Success = false, SchemaName = options.SchemaName, Error = merge.Error };
+			return false;
+		}
+
+		private List<JObject> ReadInheritedPageParameters(EditableSchemaContext context) =>
+			GetInheritedHierarchy(context).SelectMany(schema => schema.Parameters.OfType<JObject>()).ToList();
+
+		// Advisory. A save has the page's own parameters in hand and reads the parents only when those do not settle
+		// every binding; a replace dry run (null) has neither and reads the whole hierarchy. A read that fails says so
+		// instead of looking like a clean check.
+		private string DescribeUndeclaredPageParameters(string body, EditableSchemaContext context, JArray ownParameters) {
+			if (context.SchemaType == PageSchemaType.Mobile) return null;
+			try {
+				IReadOnlyList<string> bound = PageParameterMerger.FindBoundNames(body);
+				List<JObject> own = ownParameters?.OfType<JObject>().ToList() ?? [];
+				if (PageParameterMerger.DescribeUndeclared(bound, own) is null) return null;
+				IEnumerable<JObject> others = ownParameters is null
+					? ReadHierarchy(context).SelectMany(schema => schema.Parameters.OfType<JObject>())
+					: ReadInheritedPageParameters(context);
+				return PageParameterMerger.DescribeUndeclared(bound, own.Concat(others));
+			} catch (Exception ex) {
+				return "The bindings to page parameters were not checked: "
+					+ (SensitiveErrorTextRedactor.RedactUntrustedOrNull(ex.Message) ?? ex.GetType().Name);
+			}
+		}
+
+		private static void ApplyPageParameterOutcome(PageUpdateResponse response, PageParameterMergeResult merge) {
+			response.AddedPageParameters = merge.Added.Count > 0 ? merge.Added.ToList() : null;
+			response.UpdatedPageParameters = merge.Updated.Count > 0 ? merge.Updated.ToList() : null;
+		}
+
+		private static List<string> UndeclaredPageParameterWarnings(string warning) => warning is null ? [] : [warning];
 
 		/// <summary>
 		/// Applies <see cref="PageUpdateOptions.RemoveResources"/> to the merged <c>localizableStrings</c> of the
@@ -669,19 +734,25 @@
 			if (context.InheritedHierarchy is not null) {
 				return context.InheritedHierarchy;
 			}
-			string uid = context.IsCreateReplacing ? context.TemplateSchemaUId : context.EditableSchemaUId;
-			string package = context.DesignPackageUId ?? _hierarchyClient.GetDesignPackageUId(uid);
-			IReadOnlyList<PageDesignerHierarchySchema> hierarchy = context.ResolvedHierarchy ?? _hierarchyClient.GetParentSchemas(uid, package);
-			if (hierarchy is null || hierarchy.Count == 0)
-				throw new InvalidOperationException("Cannot read the page's parent schemas: page hierarchy is unavailable.");
+			IReadOnlyList<PageDesignerHierarchySchema> hierarchy = ReadHierarchy(context);
 			IEnumerable<PageDesignerHierarchySchema> inherited = hierarchy;
 			if (!context.IsCreateReplacing) {
-				int own = hierarchy.ToList().FindIndex(x => SchemaUIdsMatch(x.UId, uid));
+				int own = hierarchy.ToList().FindIndex(x => SchemaUIdsMatch(x.UId, context.EditableSchemaUId));
 				if (own < 0) throw new InvalidOperationException("Cannot read the page's parent schemas: target schema is missing from the hierarchy.");
 				inherited = hierarchy.Skip(own + 1);
 			}
 			context.InheritedHierarchy = inherited.ToList();
 			return context.InheritedHierarchy;
+		}
+
+		// The page's chain, its own schema included unless this write creates that schema.
+		private IReadOnlyList<PageDesignerHierarchySchema> ReadHierarchy(EditableSchemaContext context) {
+			string uid = context.IsCreateReplacing ? context.TemplateSchemaUId : context.EditableSchemaUId;
+			string package = context.DesignPackageUId ?? _hierarchyClient.GetDesignPackageUId(uid);
+			IReadOnlyList<PageDesignerHierarchySchema> hierarchy = context.ResolvedHierarchy ?? _hierarchyClient.GetParentSchemas(uid, package);
+			if (hierarchy is null || hierarchy.Count == 0)
+				throw new InvalidOperationException("Cannot read the page's parent schemas: page hierarchy is unavailable.");
+			return hierarchy;
 		}
 
 		private bool TryCompleteDryRun(
@@ -690,8 +761,10 @@
 			Dictionary<string, string> explicitResources,
 			JArray parsedOptionalProperties,
 			out PageUpdateResponse response) {
-			// A removal needs the stored localizableStrings, so its dry run resolves the write like an append does.
-			if (!IsAppendMode(options) && options.RemoveResourceKeys.Count == 0) {
+			// A removal needs the stored localizableStrings and page parameters need the stored parameters, so their dry
+			// run resolves the write like an append does.
+			if (!IsAppendMode(options) && options.RemoveResourceKeys.Count == 0
+				&& options.RequestedPageParameters.Count == 0) {
 				if (!TryValidatePlacementSlots(options.Body, isAppend: false, out response)) return false;
 				if (!TryValidateParents(options.Body, context, out response)) return false;
 				// Parent references require the target hierarchy even during a dry run. No schema is saved.
@@ -703,6 +776,8 @@
 						() => _persistedResourceKeyReader.Read(options, () => ReadPersistedResourceKeys(context))?.Keys),
 					PageInertOperationDetector.Detect(options.Body),
 					ConfigMergeWarningsForDryRun(DetectUnresolvedConfigMerges(options.Body, context)),
+					UndeclaredPageParameterWarnings(
+						DescribeUndeclaredPageParameters(options.Body, context, ownParameters: null)),
 					WidgetFilterWarningsForDryRun(ValidateWidgetFiltersForReplaceDryRun(options, context)));
 				return true;
 			}
@@ -720,6 +795,7 @@
 			response = CreateSuccessResponse(options, dryRun: true, prepared.RegisteredKeys, prepared.UpdatedKeys);
 			response.AppendProjection = prepared.Projection;
 			ApplyResourceRemovalOutcome(response, prepared.ResourceRemoval);
+			ApplyPageParameterOutcome(response, prepared.PageParameters);
 			// The same four sources the save reports, against the same body. The caption gate is the one that
 			// changes SEVERITY rather than content: blocking on a save, advisory here, because a dry run's job
 			// is to tell you what would happen rather than to refuse.
@@ -731,6 +807,7 @@
 				WithAppendModeHint(ConfigMergeWarningsForDryRun(prepared.ConfigMergeReport), options,
 					prepared.ConfigMergeReport.Errors.Count > 0),
 				WidgetFilterWarningsForDryRun(prepared.WidgetFilterReport),
+				UndeclaredPageParameterWarnings(prepared.UndeclaredPageParameterWarning),
 				RemovalWarnings(prepared.ResourceRemoval));
 			return true;
 		}
@@ -783,13 +860,16 @@
 			// learn what the merge did.
 			response.AppendProjection = prepared.Projection;
 			ApplyResourceRemovalOutcome(response, prepared.ResourceRemoval);
+			ApplyPageParameterOutcome(response, prepared.PageParameters);
 			response.Warnings = CombineWarnings(
 				BuildProjectedLossWarnings(prepared.Projection), prepared.DowngradeWarnings, prepared.InertWarnings,
 				prepared.ConfigMergeReport.Warnings,
 				prepared.WidgetFilterReport.Warnings,
 				explicitResources?.Count > 0 || prepared.RegisteredKeys?.Count > 0
 					|| prepared.ResourceRemoval is { Removed.Count: > 0 }
+					|| prepared.PageParameters.Added.Count + prepared.PageParameters.Updated.Count > 0
 					? new List<string> { ResourceWorkspaceCaptureWarning } : null,
+				UndeclaredPageParameterWarnings(prepared.UndeclaredPageParameterWarning),
 				RemovalWarnings(prepared.ResourceRemoval));
 			PopulatePostSaveChecksum(options, context, response);
 			AppendDesignerPresenceWarning(options, response);
@@ -798,7 +878,7 @@
 		}
 
 		internal const string ResourceWorkspaceCaptureWarning =
-			"Page resources were saved on the server; update-page does not capture your workspace source. " +
+			"Page resources or parameters were saved on the server; update-page does not capture your workspace source. " +
 			"A push-workspace from stale metadata/resource XML can revert these changes. Preserve local edits, " +
 			"capture the affected package with restore-workspace (pull-workspace), and review its schema metadata " +
 			"and culture resource XML before pushing. For linked FSM workspaces, follow the workspace's capture instructions.";
@@ -2414,6 +2494,11 @@
 				return new PageUpdateResponse { Success = false, Error = PageResourceRemoval.InvalidPayloadError };
 			}
 			options.RemoveResourceKeys = removeKeys;
+			if (!PageParameterMerger.TryParse(options.PageParameters, out IReadOnlyList<PageParameterSpec> pageParameters,
+				out string pageParametersError)) {
+				return new PageUpdateResponse { Success = false, Error = pageParametersError };
+			}
+			options.RequestedPageParameters = pageParameters;
 			if (removeKeys.Count > 0 && (options.Force || string.IsNullOrWhiteSpace(options.ExpectedChecksum))) {
 				return new PageUpdateResponse { Success = false, Error = PageResourceRemoval.ChecksumRequiredError };
 			}
@@ -2456,9 +2541,9 @@
 		};
 
 		/// <summary>
-		/// Validates the <c>resources</c> and <c>optional-properties</c> argument payloads WITHOUT
-		/// parsing the page body or touching the network. Returns the canonical, user-facing error
-		/// string for the first malformed payload, or <c>null</c> when both are well-formed (or absent).
+		/// Validates the <c>resources</c>, <c>optional-properties</c> and <c>page-parameters</c> argument payloads
+		/// WITHOUT parsing the page body or touching the network. Returns the canonical, user-facing error
+		/// string for the first malformed payload, or <c>null</c> when all are well-formed (or absent).
 		/// Used by the MCP <c>update-page</c> tool to surface a specific, actionable argument error over
 		/// the generic whole-body JavaScript syntax error when a body fails to parse but a payload
 		/// argument is also malformed (ENG-90640 shadowing fix). The wording is shared with
@@ -2466,13 +2551,18 @@
 		/// </summary>
 		/// <param name="resources">The <c>resources</c> JSON object string argument, or <c>null</c>.</param>
 		/// <param name="optionalProperties">The <c>optional-properties</c> JSON array string argument, or <c>null</c>.</param>
+		/// <param name="pageParameters">The <c>page-parameters</c> JSON array string argument, or <c>null</c>.</param>
 		/// <returns>The canonical error message for the first malformed payload, or <c>null</c> when valid.</returns>
-		public static string ValidateArgumentPayloads(string resources, string optionalProperties) {
+		public static string ValidateArgumentPayloads(string resources, string optionalProperties,
+				string pageParameters = null) {
 			if (!SchemaValidationService.TryParseResources(resources, out _, out _)) {
 				return InvalidResourcesError;
 			}
 			if (!PageOptionalPropertiesHelper.TryParse(optionalProperties, out _, out string optionalPropertiesError)) {
 				return optionalPropertiesError;
+			}
+			if (!PageParameterMerger.TryParse(pageParameters, out _, out string pageParametersError)) {
+				return pageParametersError;
 			}
 			return null;
 		}

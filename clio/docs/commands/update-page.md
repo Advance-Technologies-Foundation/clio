@@ -136,6 +136,39 @@ If the control is inherited from a parent schema and there is no local
 entry for it in `viewConfigDiff`, add a local `merge` for that control
 name instead of trying to edit a non-existent local `insert`.
 
+### Page parameters
+
+Use `--page-parameters` (MCP `page-parameters`) to add parameters to a web page in
+the same save. A business process passes values to a page through them and reads
+back what the user entered.
+
+```json
+[
+  { "name": "UsrOwner", "type": "Lookup", "entitySchemaName": "Contact", "caption": "Owner" },
+  { "name": "UsrRemind", "type": "Boolean", "required": true }
+]
+```
+
+- `type` is a data value type name: `Text`, `ShortText`, `MediumText`, `LongText`,
+  `MaxSizeText`, `RichText`, `PhoneText`, `EmailText`, `WebText`, `Integer`, `Float0`,
+  `Float1`, `Float2`, `Float3`, `Float4`, `Float8`, `Money`, `Date`, `Time`, `DateTime`,
+  `Boolean`, `Guid` or `Lookup`.
+- `entitySchemaName` is required for `Lookup` and not allowed for other types.
+- Bind a control through an attribute with `modelConfig.path`
+  `PageParameters.<name>`. The `PageParameters` data source exists on every web page
+  and needs no declaration.
+- For a parameter the page already has, only `caption` (en-US) and `required` can
+  change. Another type or object is refused, because a process step that shows the
+  page would lose the value mapped to it. An inherited parameter is changed on the
+  page that declares it.
+- A name that differs from an existing parameter only in case is refused: bindings
+  are case-sensitive, so use the existing spelling.
+- Parameters the argument does not name stay as they are, and none is removed.
+- Send the page body in the same call, unchanged if only the parameters change.
+
+The response lists `addedPageParameters` and `updatedPageParameters`; a dry run lists
+what the save would do. A binding to a parameter the page does not have is a warning.
+
 ## Validation Rules
 
 **Before editing the body**, understand the validation rules:
@@ -161,7 +194,8 @@ name instead of trying to edit a non-existent local `insert`.
   segment of an attribute's `modelConfig.path`, a `dataSourceName`, and the `primaryDataSourceName` must name a data
   source that the body or the page's inherited `modelConfig` declares, after the body is applied the way the page
   bundle is built (a non-empty model config diff is applied over the base; otherwise the full `modelConfig` is merged
-  into it; `remove` operations and merges below a missing data source declare nothing). Templates never declare
+  into it; `remove` operations and merges below a missing data source declare nothing). On a web page
+  `PageParameters` needs no declaration. Templates never declare
   `PDS`: a generated page holds it in its own body, so a replace write that drops it is rejected (ENG-102161). Keep
   the web `SCHEMA_MODEL_CONFIG` section (or the `dataSources` / `primaryDataSourceName` operations of
   `SCHEMA_MODEL_CONFIG_DIFF`, or the mobile `modelConfigDiff`) from `get-page` `raw.body`. A non-empty
@@ -775,6 +809,11 @@ validation
 --optional-properties              JSON array of {key, value} objects to
 merge into schema optionalProperties,
 e.g. '[{"key":"entitySchemaName","value":"UsrMyEntity"}]'
+
+--page-parameters                  JSON array of {name, type, entitySchemaName?,
+caption?, required?} page parameters to add or
+update, e.g. '[{"name":"UsrOwner","type":"Lookup",
+"entitySchemaName":"Contact"}]'
 
 --expected-checksum                Baseline SysSchema checksum of the editable
 schema (from get-page). Blocks the save with
