@@ -14,7 +14,7 @@ so `AnswerStoredResult` runs the one action the recovery depends on: a single-ro
 more `RunODataBuild`, of the entities the stored `odata-model` lists in `not-confirmed` or `unreachable`.
 When that read cannot answer (a fault in the check, the tenant lock held past `StoredResultLockWait`, the
 response deadline), the stored result is answered unchanged: on this path `RunODataModelCheck` turns a fault
-into null, not into the `unreachable` freshness the batch's own check uses.
+into null, not into the `not-confirmed` freshness with a `Fault` that the batch's own check uses.
 
 **Why it is this way** — a journal answer must stay free of side effects on the schema (seed rows without a
 key would be inserted twice), yet the OData model only catches up through a read and a rebuild request.
@@ -22,8 +22,8 @@ The OData unit tests build `SchemaSyncTool` without a journal, where a re-submit
 so they cannot tell whether a journal answer reads OData.
 
 **What breaks if you ignore it** — an agent on a site whose OData stays stale follows the warning, gets the
-same warning back with `earlier-run` for 24 h, and loops or reaches for `run-again`. A fault reported as
-`unreachable` on this path would replace the stored "not confirmed… To rebuild" warning with the connection
-one, and the agent would go after URL and credentials instead of sending the batch again. Test any change to the
+same warning back with `earlier-run` for 24 h, and loops or reaches for `run-again`. A fault reported on
+this path would replace what the first run really found (for example "clio waited 90 s") with clio's own error, and
+reported as `unreachable` it would send the agent after URL and credentials instead of sending the batch again. Test any change to the
 stored-result path or to the recovery wording with a journal (`SchemaSyncBatchJournalTests`, or a
 substitute `ISchemaSyncBatchJournal` in `SchemaSyncODataModelTests`).

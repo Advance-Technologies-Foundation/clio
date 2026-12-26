@@ -38,10 +38,9 @@ public sealed class FindEntitySchemaNonJsonResponseE2ETests {
 		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-find-entity-schema-nonjson-e2e-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
 		try {
-			string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 			McpE2ESettings settings = TestConfiguration.Load();
 			settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-			settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+			IsolatedClioHome.Redirect(settings, tempHome);
 			using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 				"""
 				{

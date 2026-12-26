@@ -38,10 +38,9 @@ public sealed class ExecuteEsqResponseSizeToolE2ETests {
 		// Arrange
 		await using SelectQueryStubServer creatioStub = SelectQueryStubServer.StartChunked(WriteOversizedBodyAsync);
 		string tempHome = ScratchDirectory.CreateUnderPhysicalTemp("clio-execute-esq-size-e2e");
-		string envVarName = OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME";
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[envVarName] = tempHome;
+		IsolatedClioHome.Redirect(settings, tempHome);
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			$$"""
 			{
@@ -59,11 +58,12 @@ public sealed class ExecuteEsqResponseSizeToolE2ETests {
 			settings.ClioProcessPath,
 			settings.ProcessEnvironmentVariables);
 		using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromMinutes(3));
-		await using McpServerSession session = await AllureApi.Step(
-			"Arrange the real MCP process and oversized DataService stub",
-			async () => await McpServerSession.StartAsync(settings, cancellationTokenSource.Token));
 
 		try {
+			await using McpServerSession session = await AllureApi.Step(
+				"Arrange the real MCP process and oversized DataService stub",
+				async () => await McpServerSession.StartAsync(settings, cancellationTokenSource.Token));
+
 			// Act
 			CallToolResult callResult = await AllureApi.Step(
 				"Act by invoking execute-esq through clio-run",

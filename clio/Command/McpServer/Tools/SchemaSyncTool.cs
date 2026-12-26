@@ -174,7 +174,7 @@ public sealed class SchemaSyncTool(
 		if (turn is null) {
 			try {
 				return await RunWithDeadline(args, server, requestContext,
-					reportStage => ExecuteBatch(args, reportStage, cancellationToken, journaled: false), cancellationToken)
+					(reportStage, workToken) => ExecuteBatch(args, reportStage, workToken, journaled: false), cancellationToken)
 					.ConfigureAwait(false);
 			} catch (McpResponseDeadlineExceededException) {
 				return InProgressResponse(args, journaled: false);
@@ -206,8 +206,8 @@ public sealed class SchemaSyncTool(
 		}
 		try {
 			return await RunWithDeadline(args, server, requestContext,
-				reportStage => RecheckStoredODataModel(args.EnvironmentName, turn, storedResult.ODataModel, recheck,
-					reportStage, cancellationToken) ?? stored, cancellationToken).ConfigureAwait(false);
+				(reportStage, workToken) => RecheckStoredODataModel(args.EnvironmentName, turn, storedResult.ODataModel,
+					recheck, reportStage, workToken) ?? stored, cancellationToken).ConfigureAwait(false);
 		}
 		catch (McpResponseDeadlineExceededException) {
 			// The site answered slowly: the stored answer still says truthfully that the model is not confirmed, and the
@@ -249,7 +249,7 @@ public sealed class SchemaSyncTool(
 				return null;
 			}
 			freshness = RunODataModelCheck(environmentName, recheck, ODataModelCheckMode.SingleRound, reportStage,
-				cancellationToken, faultIsUnreachable: false);
+				cancellationToken, reportFault: false);
 		}
 		finally {
 			if (entered) {
@@ -272,16 +272,25 @@ public sealed class SchemaSyncTool(
 
 	private TimeSpan ResponseDeadline => ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline;
 
+	// The work goes on after the call answered IN PROGRESS, and the MCP SDK disposes the source of the request's token
+	// as soon as the call answers: a wait on that token then throws ObjectDisposedException (APD-20112). So the work
+	// gets a token of its own source, still cancelled with the request, that lives until the work ends.
 	private Task<SchemaSyncResponse> RunWithDeadline(SchemaSyncArgs args,
 		global::ModelContextProtocol.Server.McpServer server, RequestContext<CallToolRequestParams> requestContext,
-		Func<Action<string>, SchemaSyncResponse> work, CancellationToken cancellationToken) =>
-		McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+		Func<Action<string>, CancellationToken, SchemaSyncResponse> work, CancellationToken cancellationToken) {
+		CancellationTokenSource workSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		return McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
 			server,
 			requestContext?.Params?.ProgressToken,
 			ToolName,
-			work,
+			(Action<string> reportStage) => {
+				using (workSource) {
+					return work(reportStage, workSource.Token);
+				}
+			},
 			deadline: ResponseDeadlineOverride,
 			cancellationToken: cancellationToken);
+	}
 
 	private SchemaSyncResponse InProgressResponse(SchemaSyncArgs args, bool journaled = true) =>
 		new() { Success = false, InProgress = BuildInProgressNote(args, ResponseDeadline, journaled) };
@@ -293,9 +302,9 @@ public sealed class SchemaSyncTool(
 		RequestContext<CallToolRequestParams> requestContext, CancellationToken cancellationToken) {
 		SchemaSyncResponse response;
 		try {
-			response = await RunWithDeadline(args, server, requestContext, reportStage => {
+			response = await RunWithDeadline(args, server, requestContext, (reportStage, workToken) => {
 				try {
-					SchemaSyncResponse result = ExecuteBatch(args, reportStage, cancellationToken, journaled: true);
+					SchemaSyncResponse result = ExecuteBatch(args, reportStage, workToken, journaled: true);
 					ended.TrySetResult(new SchemaSyncBatchOutcome(result, null));
 					return result;
 				}
@@ -575,18 +584,19 @@ public sealed class SchemaSyncTool(
 		}
 		ODataModelCheckMode mode = batch.ChangedModel ? ODataModelCheckMode.Poll : ODataModelCheckMode.SingleRound;
 		ODataModelFreshness? freshness = RunODataModelCheck(environmentName, expectations, mode, reportStage,
-			cancellationToken, faultIsUnreachable: true);
+			cancellationToken, reportFault: true);
 		return freshness is null
 			? (null, null)
 			: DescribeODataCheck(expectations, freshness, unverified, checkedEntities: null, journaled);
 	}
 
 	// Runs the OData model check; null when no check is registered. A fault never fails the schema operations, which
-	// are already saved and published: after a batch it counts as unreachable (faultIsUnreachable), and on a stored
-	// result's re-read it gives null, so the stored answer and its recovery are kept instead of a connection warning.
+	// are already saved and published: after a batch the entities count as not confirmed and the warning names the
+	// fault (reportFault), because the site's own refusals are absorbed inside the check and a fault that gets here is
+	// on clio's side, not an answer from the site; on a stored result's re-read it gives null, so the stored answer is kept.
 	private ODataModelFreshness? RunODataModelCheck(string environmentName,
 		IReadOnlyList<ODataModelExpectation> expectations, ODataModelCheckMode mode, Action<string> reportStage,
-		CancellationToken cancellationToken, bool faultIsUnreachable) {
+		CancellationToken cancellationToken, bool reportFault) {
 		try {
 			IODataModelFreshnessCheck check = commandResolver.Resolve<IODataModelFreshnessCheck>(
 				new EnvironmentOptions { Environment = environmentName });
@@ -594,9 +604,10 @@ public sealed class SchemaSyncTool(
 		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
 			throw;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
-			logger.WriteWarning($"The OData model check could not run: {SensitiveErrorTextRedactor.Redact(ex.Message)}");
-			return faultIsUnreachable
-				? new ODataModelFreshness(false, [], expectations, null, false, TimeSpan.Zero, false, mode)
+			string fault = $"{ex.GetType().Name}: {SensitiveErrorTextRedactor.Redact(ex.Message)}";
+			logger.WriteWarning($"The OData model check could not run: {fault}");
+			return reportFault
+				? new ODataModelFreshness(false, expectations, [], null, false, TimeSpan.Zero, false, mode, fault)
 				: null;
 		}
 	}

@@ -21,7 +21,8 @@ public sealed class SchemaSyncODataModel {
 	[JsonPropertyName("checked")]
 	public IReadOnlyList<string> Checked { get; init; } = [];
 
-	/// <summary>The entities, with their columns, that OData did not serve yet when the check gave up.</summary>
+	/// <summary>The entities, with their columns, that OData did not serve yet when the check gave up, or that
+	/// an error on clio's side left unchecked (the warning then names it).</summary>
 	[JsonPropertyName("not-confirmed")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public IReadOnlyList<SchemaSyncODataEntity>? NotConfirmed { get; init; }
@@ -40,7 +41,7 @@ public sealed class SchemaSyncODataModel {
 
 	/// <summary><c>read</c> when the site reported its OData build status, <c>unavailable</c> when it has no
 	/// usable status method (8.3.4 answers 404), <c>not-read</c> when the check did not ask (one probe round, or
-	/// nothing to probe); the OData read decides either way.</summary>
+	/// nothing to probe) or an error on clio's side stopped it; the OData read decides either way.</summary>
 	[JsonPropertyName("build-status")]
 	public string BuildStatus { get; init; } = string.Empty;
 
@@ -274,7 +275,10 @@ internal static class SchemaSyncODataExpectations {
 		string waited = Math.Round(freshness.Waited.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
 		string reRequested = freshness.RebuildReRequested ? " and requested one more OData rebuild" : string.Empty;
 		string what;
-		if (freshness.Mode == ODataModelCheckMode.SingleRound) {
+		if (freshness.Fault is not null) {
+			what = $"The check stopped on an error on clio's side ({freshness.Fault.TrimEnd('.')}), not on an answer from "
+				+ "the site, so clio does not know whether OData serves those columns.";
+		} else if (freshness.Mode == ODataModelCheckMode.SingleRound) {
 			what = $"This call changed nothing OData sees, so clio read OData once, without waiting{reRequested}; the "
 				+ "read selecting those columns still failed.";
 		} else if (freshness.Probed) {

@@ -12,9 +12,9 @@ The environment's `SchemaNamePrefix` system setting is prepended when the name d
 
 With `--application-code` the package is created inside that installed application (`ApplicationPackagesService.svc`); without it the package is standalone and is not registered as an installed application.
 
-The platform ignores dependencies on creation, so clio saves them with a second request. When that request or the readback fails, the package already exists: the command reports it and exits with 1; add missing dependencies with `clio add-package-dependency`. When the create request itself fails in transport and the environment cannot be asked afterwards, the outcome is unknown: check `clio list-packages` before retrying.
+The platform ignores dependencies on creation, so clio saves them with a second request. When that request or the readback fails, the package already exists: the command reports it and exits with 1; add missing dependencies with `clio add-package-dependency`. When the create request itself fails or gets no usable answer, clio looks the package up. If the package is not found, the outcome is unknown: the environment may still be creating it, so check `clio list-packages` before retrying.
 
-Nothing is created when a package with that name already exists, a dependency or the application is not found, or the environment rejects the name.
+Nothing is created when a package with that name already exists, a dependency or the application is not found, the environment rejects the name, or the request never reaches the environment (connection refused, host name not resolved).
 
 ## Synopsis
 
@@ -65,7 +65,7 @@ Create a package inside an installed application
 
 ## MCP
 
-The `create-package` MCP tool takes `environment-name`, `package-name`, and optional `description`, `dependencies` (array of package names) and `application-code`. It returns `success`, `package-created`, `error`, `package-uid`, `package-name`, `maintainer`, `description`, `dependencies`, `install-type`, `type` (the stored package type; `0`, an ordinary package), `editable` and `application-code`. `package-created=false` means nothing changed. `package-created=true` with `success=false` means the package exists but a later step failed, and `error` says which: dependencies not applied (add them with `add-package-dependency`) or the readback failed (check with `list-packages`). `package-created=null` means the create request failed in transport and the environment could not be asked afterwards; check `list-packages` before creating the package again. Use the returned `package-name`, which includes the prefix, for later calls.
+The `create-package` MCP tool takes `environment-name`, `package-name`, and optional `description`, `dependencies` (array of package names) and `application-code`. It returns `success`, `package-created`, `error`, `package-uid`, `package-name`, `maintainer`, `description`, `dependencies`, `install-type`, `type` (the stored package type; `0`, an ordinary package), `editable` and `application-code`. `package-created=false` means nothing changed. `package-created=true` with `success=false` means the package exists but a later step failed, and `error` says which: dependencies not applied (add them with `add-package-dependency`) or the readback failed (check with `list-packages`). `description` and `dependencies` are omitted when the readback failed. `package-created=null` means the create request failed or timed out and the outcome is unknown: the package may exist or appear later; check `list-packages` before creating the package again. Use the returned `package-name`, which includes the prefix, for later calls.
 
 ## Notes
 
