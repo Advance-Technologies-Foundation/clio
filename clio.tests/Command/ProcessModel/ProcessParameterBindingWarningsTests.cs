@@ -87,8 +87,8 @@ public class ProcessParameterBindingWarningsTests {
 		int merge = warning.IndexOf("give a NEW Guid parameter mergeFrom [", System.StringComparison.Ordinal);
 		int readInstead = warning.IndexOf("filter ONE shared chain by it (for example one Read data), and bind "
 			+ $"'{parameter}' once to that chain's output", System.StringComparison.Ordinal);
-		int fallback = warning.IndexOf("Otherwise (signal starts on different objects, a named signal start, a timer or "
-			+ "message start, gateway branches)", System.StringComparison.Ordinal);
+		int fallback = warning.IndexOf("Otherwise (signal starts on different objects, a named signal start, a timer "
+			+ "start, gateway branches)", System.StringComparison.Ordinal);
 		int formula = warning.IndexOf($"formula.resultProcessParameter is '{parameter}'", System.StringComparison.Ordinal);
 		return merge >= 0 && readInstead > merge
 			&& warning.Contains("process-multi-start", System.StringComparison.Ordinal)

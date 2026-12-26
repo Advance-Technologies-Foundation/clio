@@ -60,11 +60,11 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 	/// <summary>
 	/// The CrtProcessBuilder the fixture runs against. The creatioAi block was first released in 1.6.6.268; the pin is the
-	/// create/modify floor this clio enforces (1.6.6.296, the intermediate events, the in-place caption rename, their review fixes, the write confirmations, their texts, their rewording, the retest fixes, the custom-signal narrowing, the start-count lower bound, the full review round, the message start): below it clio refuses create and modify, so a lower pin would fail the
+	/// create/modify floor this clio enforces (1.6.6.297, the intermediate events, the in-place caption rename, their review fixes, the write confirmations, their texts, their rewording, the retest fixes, the custom-signal narrowing, the start-count lower bound, the full review round, the message start): below it clio refuses create and modify, so a lower pin would fail the
 	/// cases instead of Ignoring them. Raise it with that floor or when a case starts asserting newer package
 	/// behaviour, not on every rebundle.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.296";
+	private const string MinimumPackageVersion = "1.6.6.297";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	private const string Subject = "Call Creatio.ai element";

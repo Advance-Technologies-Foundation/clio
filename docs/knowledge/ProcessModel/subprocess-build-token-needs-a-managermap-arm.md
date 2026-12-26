@@ -32,8 +32,9 @@ its own entry too), so a start token the table does not list resolves to `Unknow
 ENG-92720 added `"messagestart"`, the Message start's build token, to the `starteventmessage` arm, ahead of the package
 that first reports it. A start has a second trap: `ManagerMap.ResolveRuntimeType` recognises a message start by its
 runtime class, but `ProcessParameterBindingWarnings` asks it only when describe gives NO `buildType`. The first package
-that reports `buildType: messagestart` therefore switches that fallback off, and without the arm the element silently
-stops counting as a start.
+that reports `buildType: messagestart` therefore switches that fallback off. Without the arm `validate-process-graph`
+refuses a graph the server builds, and the binding warnings silently lose the link from a throw to the start. They never
+count a message start as one that begins a run.
 
 ENG-108506 added `"callcreatioai"`, the Call Creatio.ai element's build token (CrtProcessBuilder 1.6.6.268), to the
 user-task arm beside `"sendchatmessage"`; its data-id `ExecuteIntentUserTask` ends in the suffix and needs no entry.

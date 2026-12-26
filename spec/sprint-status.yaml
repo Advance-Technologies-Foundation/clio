@@ -5727,7 +5727,7 @@ stories:
     feature: "eng-92720-message-start-element"
     repo: "crt-process-builder + clio"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-92720
     file: spec/stories/story-eng-92720-message-start-element-1.md
     prd: spec/prd/spec-eng-92720-message-start-element.md
@@ -5746,7 +5746,7 @@ stories:
     feature: "eng-92720-message-start-element"
     repo: "crt-process-builder + clio"
     size: S
-    status: in-progress
+    status: review
     jira: ENG-92720
     file: spec/stories/story-eng-92720-message-start-element-2.md
     prd: spec/prd/spec-eng-92720-message-start-element.md
@@ -5760,7 +5760,7 @@ stories:
     feature: "eng-92720-message-start-element"
     repo: "clio + clio-knowledge"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-92720
     file: spec/stories/story-eng-92720-message-start-element-3.md
     prd: spec/prd/spec-eng-92720-message-start-element.md

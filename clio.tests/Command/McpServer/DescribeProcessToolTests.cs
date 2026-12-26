@@ -592,7 +592,7 @@ public sealed class DescribeProcessToolTests {
 		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
 
 		// Assert
-		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait, messageThrow and messageStart blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events owns them)",
+		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait, messageThrow and messageStart blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events first)",
 			because: "the contract names the event blocks, the members a write does not take back and the guide that owns them");
 		prompt.Should().Contain("plus the describe-only `entitySchemaUId` and `recordId.display`",
 			because: "the prompt says which read-back members to drop before a replay");

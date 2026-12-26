@@ -51,7 +51,7 @@ public static class CreateBusinessProcessPrompt {
 		 that share one chain: declare a Guid parameter with `mergeFrom` [`"<Start>.RecordId"`, ...] (omit its
 		 `direction`: a merged parameter is always Internal) and let the shared chain read the record by it
 		 (`get-guidance name=process-multi-start`). Branches `mergeFrom` cannot merge - signal starts on different
-		 objects, a timer or message start, gateway branches after one start - each set the shared parameter with a
+		 objects, a timer start, gateway branches after one start - each set the shared parameter with a
 		 `formulaTask` whose `formula.resultProcessParameter` names it (`get-guidance name=process-parameters`).
 		 To run the process on a schedule (once, or every so many minutes, hours, days or months, on weekdays, yearly,
 		 or by a Quartz cron), use a `timerStart` element with its `timer` block; the server builds the cron the

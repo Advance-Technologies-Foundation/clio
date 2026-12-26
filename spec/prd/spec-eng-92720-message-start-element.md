@@ -6,7 +6,7 @@
 [2](../stories/story-eng-92720-message-start-element-2.md) (rename, replace a start, notices),
 [3](../stories/story-eng-92720-message-start-element-3.md) (guidance, e2e and run-time proof)
 **Test plan**: [tp-eng-92720-message-start-element.md](../test-plans/tp-eng-92720-message-start-element.md)
-**Status**: decided on 2026-12-25; built on CrtProcessBuilder 1.6.6.296. The
+**Status**: decided on 2026-12-25; built on CrtProcessBuilder 1.6.6.297. The
 analysis, the designer captures and the stand probes are kept with the team's research notes outside this repository;
 this file and the ADR carry every decision the clio side depends on.
 

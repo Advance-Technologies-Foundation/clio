@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-92720-message-start-element.md](../prd/spec-eng-92720-message-start-element.md) - R9, R11
 **ADR**: [adr-eng-92720-message-start-element.md](../adr/adr-eng-92720-message-start-element.md) - D2, D6
 **Test plan**: [tp-eng-92720-message-start-element.md](../test-plans/tp-eng-92720-message-start-element.md)
-**Status**: in-progress
+**Status**: review
 **Depends on**: [story 1](story-eng-92720-message-start-element-1.md)
 
 ---
@@ -35,6 +35,6 @@ the user does not get a process that never starts
 
 ## Definition of Done
 
-- [ ] TC-U-12 implemented and green.
-- [ ] e2e TC-I-09, TC-I-10, TC-I-11 implemented.
+- [x] TC-U-12 implemented and green.
+- [x] e2e TC-I-09, TC-I-10, TC-I-11 implemented.
 - [ ] e2e TC-I-09, TC-I-10, TC-I-11 run green on a .NET Framework and a .NET stand with the package cut installed.

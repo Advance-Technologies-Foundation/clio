@@ -22,7 +22,7 @@ namespace Clio.Command.ProcessModel;
 /// Id of whichever start fired, so ONE shared chain reads the record and no branch needs its own binding or Formula.
 /// It must be a new parameter, because the server refuses <c>mergeFrom</c> on one that already takes a value and
 /// modify has no removeMapping. Everything <c>mergeFrom</c> cannot merge - signal starts on different objects, a named
-/// signal start, a timer or message start, gateway branches after a single start - is answered by a Formula per
+/// signal start, a timer start, gateway branches after a single start - is answered by a Formula per
 /// branch, which assigns per run and wins over the stored binding; a graph without two such signal starts gets that
 /// remedy alone. The shared chain is not assumed to be a Read data: the bound source may be any element's output.
 /// A process that already holds a merged parameter is told so, because binding the warned parameter to the shared
@@ -215,7 +215,7 @@ public static class ProcessParameterBindingWarnings {
 				+ "mergeFrom [\"<Start>.RecordId\", ...] (omit direction: a merged parameter is Internal), filter ONE "
 				+ $"shared chain by it (for example one Read data), and bind {Quote(parameter)} once to that chain's "
 				+ "output instead of one source per start (get-guidance name=process-multi-start). " + alreadyMerged
-				+ "Otherwise (signal starts on different objects, a named signal start, a timer or message start, "
+				+ "Otherwise (signal starts on different objects, a named signal start, a timer start, "
 				+ $"gateway branches) set it with {perBranch}."
 			: $"To give each branch its own value, set it with {perBranch}.";
 	}

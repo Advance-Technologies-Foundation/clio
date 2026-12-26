@@ -536,7 +536,7 @@ public class CreateBusinessProcessToolTests {
 		// Assert
 		toolDescription.Should().Contain("isTracing:true (process tracing: a traced run logs every parameter value) by name=process-tracing",
 			because: "the always-loaded description must name the field and the guide that explains its costs");
-		toolDescription.Should().Contain("this clio requires 1.6.6.296 (for messageStart, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
+		toolDescription.Should().Contain("this clio requires 1.6.6.297 (for messageStart, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by isTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom, then by filter-condition values, then by the chatMessage block; the tokens this description names elsewhere are left out of the clause)");
 		prompt.Should().Contain("Add `isTracing: true` only when the user wants runs traced",
 			because: "the prompt must keep tracing a diagnostic, never a default");
@@ -721,7 +721,7 @@ public class CreateBusinessProcessToolTests {
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("creatioAi? (callCreatioAi elements only - get-guidance name=process-call-creatio-ai owns the block)",
 			because: "the block clause names the element type and the guide that owns the block");
-		toolDescription.Should().Contain("this clio requires 1.6.6.296 (for messageStart, creatioAi,",
+		toolDescription.Should().Contain("this clio requires 1.6.6.297 (for messageStart, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("and except `ExecuteIntentUserTask` (Call Creatio.ai), which is built as a `callCreatioAi` element;",
 			because: "the list-user-tasks step must not hand the agent the Sub-agent task for a generic userTask");
@@ -748,7 +748,7 @@ public class CreateBusinessProcessToolTests {
 		// Assert
 		toolDescription.Should().Contain("|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
-		toolDescription.Should().Contain("timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (each on its own type only - get-guidance name=process-intermediate-events owns them)",
+		toolDescription.Should().Contain("timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (each on its own type only - get-guidance name=process-intermediate-events first)",
 			because: "the block clause names the event blocks and the guide that owns them");
 		toolDescription.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");

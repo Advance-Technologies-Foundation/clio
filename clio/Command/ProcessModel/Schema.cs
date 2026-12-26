@@ -1185,8 +1185,9 @@ public static class ManagerMap{
 			// token is an exact match here (no prefix arm covers starts), so it needs its own entry, as "signalstart" does.
 			"starteventtimer" or "timerstart" => EventType.StartTimer,
 			// "messagestart" is the Message start's build/describe token (ENG-92720). It has to be known before a package
-			// reports it: ResolveRuntimeType is asked only when describe gives no buildType, so an unknown token here would
-			// also stop the element counting as a start.
+			// reports it: ResolveRuntimeType is asked only when describe gives no buildType, so with an unknown token here
+			// validate-process-graph refuses a graph the server builds, and the binding warnings lose the link from the
+			// throw to the start.
 			"starteventmessage" or "messagestart" => EventType.StartMessageEvent,
 			"endevent" => EventType.EndEvent,
 			"exclusivegateway" => EventType.ExclusiveGateway,
@@ -1253,8 +1254,8 @@ public static class ManagerMap{
 	/// <remarks>
 	/// Only the start-event classes are mapped; anything else is <see cref="EventType.Unknown"/>. From CrtProcessBuilder
 	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a package that does not build the message
-	/// start describes one with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback a caller that
-	/// decides "is a start" from the build token would stop counting a message start as one. A package that builds it
+	/// start describes one with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback the binding warnings
+	/// would lose the link from a throw to such a start. A package that builds it
 	/// reports <c>messagestart</c>, which <see cref="ResolveDataId"/> resolves (ENG-92720).
 	/// </remarks>
 	/// <param name="runtimeType">The element's runtime class name. <see langword="null"/>/empty is allowed.</param>

@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-92720-message-start-element.md](../prd/spec-eng-92720-message-start-element.md) - R1, R3, R5-R8, R10
 **ADR**: [adr-eng-92720-message-start-element.md](../adr/adr-eng-92720-message-start-element.md) - D1-D4, D8-D10, D12, D13
 **Test plan**: [tp-eng-92720-message-start-element.md](../test-plans/tp-eng-92720-message-start-element.md)
-**Status**: in-progress
+**Status**: review
 
 ---
 
@@ -39,7 +39,7 @@ a process can hold a branch that begins when the same run throws a message, with
 
 ## Definition of Done
 
-- [ ] TC-U-01..05, TC-U-07..11 implemented and green.
-- [ ] e2e TC-I-01, TC-I-02, TC-I-06, TC-I-07, TC-I-08, TC-I-12 implemented.
+- [x] TC-U-01..05, TC-U-07..11 implemented and green.
+- [x] e2e TC-I-01, TC-I-02, TC-I-06, TC-I-07, TC-I-08, TC-I-12 implemented.
 - [ ] e2e TC-I-01, TC-I-02, TC-I-06, TC-I-07, TC-I-08, TC-I-12 run green on a stand with the package cut installed; an
   Ignored case is not green.

@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-92720-message-start-element.md](../prd/spec-eng-92720-message-start-element.md) - R2, R4, R8
 **ADR**: [adr-eng-92720-message-start-element.md](../adr/adr-eng-92720-message-start-element.md) - D2, D5-D8, D11
 **Test plan**: [tp-eng-92720-message-start-element.md](../test-plans/tp-eng-92720-message-start-element.md)
-**Status**: in-progress
+**Status**: review
 **Depends on**: [story 1](story-eng-92720-message-start-element-1.md)
 
 ---
@@ -35,6 +35,6 @@ an existing process is changed in place, and the user hears when the change leav
 
 ## Definition of Done
 
-- [ ] TC-U-06 and TC-U-08 (modify) implemented and green.
-- [ ] e2e TC-I-03, TC-I-04, TC-I-05 implemented.
+- [x] TC-U-06 and TC-U-08 (modify) implemented and green.
+- [x] e2e TC-I-03, TC-I-04, TC-I-05 implemented.
 - [ ] e2e TC-I-03, TC-I-04, TC-I-05 run green on a stand with the package cut installed.

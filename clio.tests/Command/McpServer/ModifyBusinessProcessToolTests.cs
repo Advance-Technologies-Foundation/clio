@@ -85,7 +85,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "addElement takes the event blocks on the element it adds");
 		description.Should().Contain("creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?, messageStart? (get-guidance",
 			because: "setElement changes the event blocks in place");
-		description.Should().Contain("name=process-intermediate-events the wait, throw and messageStart blocks",
+		description.Should().Contain("name=process-intermediate-events(-details) waits, throws, messageStart",
 			because: "the setElement clause names the guide that owns the blocks");
 		description.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
@@ -929,7 +929,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the operation, its argument and its family-wide scope are what a caller decides at call time");
 		description.Should().Contain("get-guidance name=process-tracing",
 			because: "the data and volume costs live in the guide, and the contract must route there");
-		description.Should().Contain("this clio requires 1.6.6.296, for caption, messageStart, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
+		description.Should().Contain("this clio requires 1.6.6.297, for caption, messageStart, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 		prompt.Should().Contain("`clearConnections`, or `setTracing`",
 			because: "the prompt's operation list must match its tool's contract");
@@ -958,7 +958,7 @@ public class ModifyBusinessProcessToolTests {
 		prompt.Should().Contain("`removeElement` also deletes the start's flow, so the `addFlow` is required",
 			because: "a replacement without addFlow leaves a start that leads nowhere");
 		prompt.Should().Contain("first point whatever reads a record signal start's `RecordId` at another source",
-			because: "removeElement keeps the readers of the removed start, and the save says nothing about them");
+			because: "removeElement keeps the readers of the removed start: a parameter value that reads it makes the save refuse the edit, a record filter that reads it saves without a word and fails at run time");
 		prompt.Should().Contain("Before you replace the `startEvent` by ANY other start, tell the user what is lost",
 			because: "a signal or timer start loses the manual launch and the callers just as a message start does");
 		prompt.Should().Contain("Never leave message starts as the only starts",
@@ -1055,7 +1055,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the contract must route the block to the guide that owns it");
 		description.Should().Contain("by caption, record id or (Approval, callCreatioAi) outcome code",
 			because: "a branch from the element selects its status codes, not captions only");
-		description.Should().Contain("this clio requires 1.6.6.296, for caption, messageStart, creatioAi,",
+		description.Should().Contain("this clio requires 1.6.6.297, for caption, messageStart, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("a Call Creatio.ai element is `type:\"callCreatioAi\"` with its",
 			because: "the prompt must match its tool's generic-route refusal");

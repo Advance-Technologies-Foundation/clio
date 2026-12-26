@@ -31,7 +31,7 @@ The core class is `ProcessSchemaStartMessageEvent`. Facts the design relies on, 
 
 **D1 - Scope: the top-level message start.** The acceptance criteria name exactly this. Building an event sub-process
 and a custom-signal start are separate work. The task owner put the event sub-process into a ticket of its own on
-2026-12-25; the custom-signal start is treated the same way. The package was cut as 1.6.6.296 with this scope.
+2026-12-25; the custom-signal start is treated the same way. The package was cut as 1.6.6.297 with this scope.
 
 **D2 - A process whose only start is a message start gets a notice, not a refusal.** The designer saves it, and a
 refusal would block "replace the existing start". Silence would hide that nothing can launch the process.
@@ -76,6 +76,7 @@ wire-name probes are compared with the bundled archive by drift tests, so they l
 - clio: one token on an existing `ManagerMap` arm, one describe member, one key set, contract and prompt clauses, the
   floor, the rebundle and the e2e class.
 - The `ManagerMap` arm must precede the archive. `ManagerMap.ResolveRuntimeType` is asked only when describe reports no
-  `buildType`, so a `messagestart` token that `ResolveDataId` does not know would silently stop counting as a start.
+  `buildType`, so with a `messagestart` token that `ResolveDataId` does not know, `validate-process-graph` would refuse
+  a graph the server builds, and the binding warnings would lose the link from a throw to the start.
 - The run-time e2e cases need a stand with the package cut installed; a green process-designer lane does not prove that
   they ran.
