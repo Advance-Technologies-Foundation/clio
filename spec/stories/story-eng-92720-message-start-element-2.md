@@ -37,4 +37,4 @@ an existing process is changed in place, and the user hears when the change leav
 
 - [x] TC-U-06 and TC-U-08 (modify) implemented and green.
 - [x] e2e TC-I-03, TC-I-04, TC-I-05 implemented.
-- [ ] e2e TC-I-03, TC-I-04, TC-I-05 run green on a stand with the package cut installed.
+- [x] e2e TC-I-03, TC-I-04, TC-I-05 run green on a stand with the package cut installed.

@@ -41,5 +41,5 @@ a process can hold a branch that begins when the same run throws a message, with
 
 - [x] TC-U-01..05, TC-U-07..11 implemented and green.
 - [x] e2e TC-I-01, TC-I-02, TC-I-06, TC-I-07, TC-I-08, TC-I-12 implemented.
-- [ ] e2e TC-I-01, TC-I-02, TC-I-06, TC-I-07, TC-I-08, TC-I-12 run green on a stand with the package cut installed; an
+- [x] e2e TC-I-01, TC-I-02, TC-I-06, TC-I-07, TC-I-08, TC-I-12 run green on a stand with the package cut installed; an
   Ignored case is not green.

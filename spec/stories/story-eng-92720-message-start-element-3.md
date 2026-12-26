@@ -37,4 +37,5 @@ the user does not get a process that never starts
 
 - [x] TC-U-12 implemented and green.
 - [x] e2e TC-I-09, TC-I-10, TC-I-11 implemented.
-- [ ] e2e TC-I-09, TC-I-10, TC-I-11 run green on a .NET Framework and a .NET stand with the package cut installed.
+- [x] e2e TC-I-09, TC-I-10, TC-I-11 run green on a .NET Framework stand with the package cut installed.
+- [ ] The same three run green on a .NET stand.
