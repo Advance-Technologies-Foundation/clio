@@ -34,7 +34,7 @@ public sealed class TriggerSmokeTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Verify a record-triggered (signal-start) process in ONE call - the check run-process cannot do, because a " +
+		"Tests a record-triggered process. Verifies a signal-start process in ONE call - the check run-process cannot do, because a " +
 		"signal start cannot be launched directly. Creates the triggering record from `values`, waits up to `timeout` " +
 		"seconds for the process runs it starts (from SysProcessLog) to finish or park, and returns `processes` " +
 		"[{processId, name, status, error, waitingOn, stateBeforeCancel}] - only runs attributable to this call: the " +

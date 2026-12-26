@@ -81,6 +81,7 @@ Commands:
   find-app                                    Find installed applications and their sections in a Creatio environment by name, code, or pattern
   find-entity-schema                          Find entity schemas in a Creatio environment by name, pattern, or UId
   find-process-page-usages                    Find the business processes and cases whose steps open a page or work with an object
+  set-business-process-enabled                Enable or disable a business process, with all its versions
   generate-pkg-zip                            Prepare an archive of creatio package, comp-pkg, compress
   generate-process-model                      Generate process model for ATF.Repository, gpm
   generate-source-code                        Generate source code for schemas in Creatio, gsc
