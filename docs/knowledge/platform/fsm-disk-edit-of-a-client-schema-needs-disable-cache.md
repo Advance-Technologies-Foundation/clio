@@ -21,6 +21,10 @@ page plus one module it requires:
 `Resources/<name>.ClientUnit/` on disk. Leaving the page and opening it again inside the application kept the old body in
 both modes, although the `ChangedSchema` message reached the browser.
 
+A disk edit does not change `SysSchema.Checksum` either, while the designer service returns the body from disk. A save
+whose body comes from a read made before the disk edit therefore passes the checksum check and overwrites the edit. This
+was read from the platform and clio code, not measured.
+
 **Why it is this way** — in FSM the schema is served from `/configuration/<hash>/<name>.js` with
 `max-age=31536000`. A disk edit raises no event, so the hash stays the same. A hard reload bypasses the
 cache only for the requests of the initial load; the page scripts are requested later by RequireJS.
