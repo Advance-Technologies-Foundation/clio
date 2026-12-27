@@ -125,9 +125,9 @@ checked". `success` still describes the schema operations: they are saved and pu
 replaying them cannot rebuild OData faster. Do not edit the schema again. To rebuild, submit the same
 batch again in a minute, unchanged and without `run-again` (its schema operations are not applied
 again; since its stored result left the model not confirmed, it reads OData once and requests one more
-rebuild while the model is stale), or, with the user's OK, run `compile-creatio`. When clio could not
-record the batch, the warning says instead to leave out seed-data rows that have neither a `Name` nor
-an `Id`, because a re-submit then runs the batch again.
+rebuild while the model is stale). When clio could not record the batch, the warning says instead to
+leave out seed-data rows that have neither a `Name` nor an `Id`, because a re-submit then runs the
+batch again.
 
 ## When to Use
 

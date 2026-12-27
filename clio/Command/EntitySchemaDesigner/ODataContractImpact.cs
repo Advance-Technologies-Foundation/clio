@@ -10,8 +10,8 @@ namespace Clio.Command.EntitySchemaDesigner;
 /// required flag, or primary-display column therefore leaves the published contract byte-for-byte
 /// identical, and a rebuild after one of those spends 90-120s of server-side compilation producing the
 /// document it already had. Adding or removing a column, changing its type, changing its reference
-/// schema, or creating a schema does change the contract, and nothing else in the platform rebuilds it -
-/// <c>WorkspaceBuilder.BuildOData</c> has exactly one caller, the background task this request starts.
+/// schema, or creating a schema does change the contract, and clio has to request the rebuild itself: the save
+/// and the publish do not, and a full compile did not restore a stale model on .NET (APD-21902).
 /// </remarks>
 internal enum ODataContractImpact
 {
