@@ -292,12 +292,11 @@ internal static class SchemaSyncODataExpectations {
 			+ (journaled
 				? "To rebuild: submit this sync-schemas batch again in a minute, unchanged and without run-again (its "
 					+ "schema operations are not applied again; it reads OData once and requests one more OData rebuild "
-					+ "while the model is stale), "
+					+ "while the model is stale)."
 				: "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "
 					+ "already-satisfied; it reads OData once and requests one more OData rebuild while the model is "
 					+ "stale; leave out seed-data rows that have neither a Name nor an Id, which would be inserted "
-					+ "again), ")
-			+ "or, with the user's OK, run compile-creatio (a full configuration build).";
+					+ "again).");
 	}
 
 	/// <summary>The top-level warning for one entity whose OData read could not run.</summary>
