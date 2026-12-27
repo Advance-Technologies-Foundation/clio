@@ -12,8 +12,7 @@ date: 2026-09-09
 NOT produced by `compile-configuration`. Measured on a live stand (core 10.0.0.934): two complete
 `Rebuild` runs produced no such row in the 400 history rows that followed them, while rows from
 those very builds are present. The rows that do appear come from a separate trigger —
-`WorkspaceExplorerService.RunODataBuild`, which `EntitySchemaPublisher` queues and which is
-`WorkspaceBuilder.BuildOData`'s only caller (see
+`WorkspaceExplorerService.RunODataBuild`, which `EntitySchemaPublisher` queues (see
 `odata-rebuild-scoped-to-contract-change.md`). During the measurement session they arrived on an
 independent 3–5 minute cadence from another client publishing schemas against the same stand.
 
@@ -24,8 +23,10 @@ runtime reload that ends a build, and falls back to a quiet window of its own on
 ever observed.
 
 **Why it is this way** — the OData entities assembly is rebuilt only when the published OData
-contract changes, which a recompilation of existing sources does not do. It is a separate 90–120
-second background build with its own request, not a stage of the configuration build.
+contract changes, which a recompilation of existing sources does not do. On the measured core it is a
+separate 90–120 second background build with its own request, not a stage of the configuration build.
+A full compile can restore a stale OData model on some versions, so do not read the missing row as
+"a compile never builds OData".
 
 **What breaks if you ignore it** — a completion rule gated on that marker never fires for
 `compile-configuration`: the caller waits out its entire timeout on every successful compile. The
