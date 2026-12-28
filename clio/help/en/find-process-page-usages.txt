@@ -36,6 +36,10 @@ DESCRIPTION
     selects a result of the step or reads its parameter). match is "possible"
     when the page or object comes from a parameter or a formula.
 
+    step-totals counts the steps of the reply by page-ui-type and active-version.
+    steps is the number of steps, versions the number of process and case versions
+    with such a step. When the search takes several replies, add the numbers up.
+
     Nothing uses the page only when complete is true and unreadable-count is 0.
     A schema that could not be read is named in unreadable-schemas. When complete
     is false, run the command again with the same options and --continue-from. A

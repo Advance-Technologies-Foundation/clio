@@ -39,6 +39,7 @@ public sealed record ProcessPageUsageRequest(
 /// <param name="ContinueFrom">Send it back as <c>continue-from</c> to search the rest; absent when complete.</param>
 /// <param name="SchemasSearched">Processes and cases this call covered, the unreadable ones included.</param>
 /// <param name="SchemasTotal">Processes and cases the user can see, every version counted.</param>
+/// <param name="StepTotals">How many steps <paramref name="Usages"/> has, by page type and by active version.</param>
 /// <param name="Usages">The process and case versions with a matching step.</param>
 /// <param name="UnreadableCount">How many schemas of this call could not be read, so may have such a step too.</param>
 /// <param name="UnreadableSchemas">The schemas that could not be read.</param>
@@ -55,6 +56,8 @@ public sealed record ProcessPageUsageResult(
 	string ContinueFrom = null,
 	[property: JsonPropertyName("schemas-searched")] int SchemasSearched = 0,
 	[property: JsonPropertyName("schemas-total")] int SchemasTotal = 0,
+	[property: JsonPropertyName("step-totals")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<ProcessPageStepTotal> StepTotals = null,
 	[property: JsonPropertyName("usages")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<ProcessPageUsage> Usages = null,
 	[property: JsonPropertyName("unreadable-count")] int UnreadableCount = 0,
@@ -63,6 +66,19 @@ public sealed record ProcessPageUsageResult(
 	IReadOnlyList<UnreadableProcessSchema> UnreadableSchemas = null,
 	[property: JsonPropertyName("notices")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<string> Notices = null);
+
+/// <summary>The steps of one reply that have the same page type and stand in versions of the same state.</summary>
+/// <param name="PageUiType"><c>classic</c>, <c>freedom</c> or <c>unknown</c>.</param>
+/// <param name="ActiveVersion"><c>active</c>, <c>inactive</c> or <c>unknown</c>.</param>
+/// <param name="Steps">The number of steps.</param>
+/// <param name="Versions">
+/// The number of process and case versions with such a step. A version with steps of two page types counts in both.
+/// </param>
+public sealed record ProcessPageStepTotal(
+	[property: JsonPropertyName("page-ui-type")] string PageUiType,
+	[property: JsonPropertyName("active-version")] string ActiveVersion,
+	[property: JsonPropertyName("steps")] int Steps,
+	[property: JsonPropertyName("versions")] int Versions);
 
 /// <summary>One version of a process or a case with at least one matching step.</summary>
 /// <remarks>

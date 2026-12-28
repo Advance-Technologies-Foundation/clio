@@ -83,7 +83,8 @@ public sealed class ModifyProcessAsNewVersionCommandTests {
 		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
 			message.Contains("Version 1") && message.Contains(VersionName) && message.Contains(RootUid)));
 		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
-			message.Contains("still the actual one")));
+			message.Contains("still the actual one")
+			&& message.Contains($"set-active-business-process-version with version-uid {Created().VersionSchemaUId}")));
 		WarningCount().Should().Be(0, because: "nothing about this create is a caveat");
 	}
 
