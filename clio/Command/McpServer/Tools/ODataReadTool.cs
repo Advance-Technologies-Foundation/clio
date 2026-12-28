@@ -31,6 +31,9 @@ public sealed class ODataReadTool(
 	/// <summary>Number of records returned when <c>top</c> is omitted.</summary>
 	internal const int DefaultTop = 25;
 
+	/// <summary>Timeout of the read, in milliseconds.</summary>
+	private const int RequestTimeoutMs = 30_000;
+
 	/// <summary>The lookup-column suffix the navigation-path hint keys on.</summary>
 	private const string IdSuffix = "Id";
 
@@ -84,10 +87,10 @@ public sealed class ODataReadTool(
 		"skip must be zero or greater; use order-by with skip for stable paging. " +
 		"Unknown arguments and malformed filter conditions fail before any Creatio request; raw filter strings are not supported. " +
 		McpToolDescriptions.CorrelationIdOnEveryResponse +
-		"A failure also carries a machine-readable error-code: argument, entity-not-found, invalid-query, server-reported-error, non-json-response, incomplete-response, or transport. " +
+		"A failure also carries a machine-readable error-code: argument, entity-not-found, access-denied, invalid-query, server-reported-error, non-json-response, incomplete-response, or transport. " +
 		"When Creatio rejects the query as invalid-query, its select, filter-field, expand and order-by names are checked against the entity's OData metadata: each unknown name is listed in unknown-members with the closest valid names (at most 3 each), and the entity's column count in valid-column-count; the explanation is appended to error, which keeps the rejection's own text. In filters and order-by a lookup is suggested as its navigation path (ActivityCategory/Id), and its scalar column (ActivityCategoryId) is itself reported there, because Creatio rejects it in those places; select keeps the scalar column. If the metadata cannot be fetched the rejection is returned without them. " +
 		"error-code invalid-query usually means the request shape is at fault, and the message lists the field, select, expand and order-by names YOU sent; when a filter field looks like a raw lookup column (a name ending in Id) it names the navigation path to use instead, for example AccountId -> Account/Id. " +
-		"The one exception is a member added moments ago: the same rejection is how a column or entity that exists but is not published to OData yet reports itself, so wait for the rebuild and retry once before changing the query - and never re-run a schema write in response. " +
+		"The one exception is a member added moments ago: the same rejection is how a column that exists but is not published to OData yet reports itself, so wait for the rebuild and retry once before changing the query - and never re-run a schema write in response. " +
 		"Creatio's own error wording is never reproduced in error - only an enum-like error.code and the identifiers a recognized rejection names (an unknown property and its entity, the operand types of a mistyped filter comparison, a binary column in select) are restated in clio's own sentence; the full wording is written to clio's debug log, which requires clio to be running in-process with --debug and a log sink, so in an MCP worker there is no such line and the correlation-id serves to match this response to clio's own logs. " +
 		"Call get-tool-contract for odata-read to see usage examples and discovery workflow hints.")]
 	public ODataReadResponse Read(
@@ -123,20 +126,46 @@ public sealed class ODataReadTool(
 
 			string url = urlBuilder.Build(BuildRequestPath(args, selectColumns, expandEntries));
 
-			string responseJson = client.ExecuteGetRequest(url, 30_000);
-			ODataReadResponse response = ParseODataResponse(responseJson, args, correlationId,
+			if (!TryGet(client, url, args.Entity.Trim(), correlationId, out SiteHttpResponse answer, out ODataReadResponse fault)) {
+				return fault;
+			}
+			ODataReadResponse response = ParseODataResponse(answer, args, correlationId,
 				() => SelectNamesBinaryColumn(client, urlBuilder, args.Entity.Trim(), selectColumns));
 			//Only a rejected query pays for the multi-megabyte $metadata document: this tool runs in a
 			//per-call worker, so a pre-flight check would fetch it on every read. The explanation is appended
 			//to the rejection, never substituted for it; unavailable metadata leaves the rejection as it was.
 			return ODataReadColumnValidation.Explain(response, client, urlBuilder, args, selectColumns, expandEntries);
 		} catch (Exception ex) {
-			//The transport swallows connection failures into an empty body, so what reaches here is
-			//mostly environment resolution and client construction - still a transport-class failure
-			//from the caller's point of view, and never a query-shape one.
+			//TryGet classifies a refused sign-in and a missing answer, so what reaches here is mostly
+			//environment resolution and client construction - still a transport-class failure from the
+			//caller's point of view, and never a query-shape one.
 			return ODataReadResponse.Failure(
-				SensitiveErrorTextRedactor.Redact(ex.Message), ODataReadErrorCodes.Transport,
+				SensitiveErrorTextRedactor.Redact(ODataReadStatus.Unwrap(ex).Message), ODataReadErrorCodes.Transport,
 				entity: string.IsNullOrWhiteSpace(args.Entity) ? null : args.Entity.Trim());
+		}
+	}
+
+	/// <summary>
+	/// Sends the read and keeps the HTTP status of the answer, which is what tells a missing entity set from a
+	/// refused read.
+	/// </summary>
+	/// <remarks>
+	/// Same re-login, single attempt and timeout as the string GET. A request that got no answer throws here, where
+	/// the string GET returns an empty body, so the fault is classified. A fault it does not recognize goes on to the
+	/// caller.
+	/// </remarks>
+	private bool TryGet(IApplicationClient client, string url, string entityName, string correlationId,
+		out SiteHttpResponse answer, out ODataReadResponse fault) {
+		answer = null;
+		fault = null;
+		try {
+			answer = SiteCall.Get(client, url, RequestTimeoutMs);
+			return true;
+		} catch (Exception exception) when (ODataReadStatus.ClassifyFault(entityName, exception) is { } classified) {
+			WriteServerDetailToDebugChannel(correlationId,
+				SensitiveErrorTextRedactor.Redact(ODataReadStatus.Unwrap(exception).Message));
+			fault = classified;
+			return false;
 		}
 	}
 
@@ -152,6 +181,25 @@ public sealed class ODataReadTool(
 			return;
 		}
 		logger.WriteDebug($"(correlation-id: {correlationId}) odata-read server detail: {safeDetail}");
+	}
+
+	/// <summary>
+	/// Sends the server's text of a recognized error body to the debug channel when the status already decided the
+	/// answer. A body that is not JSON, or not a recognized error, leaves no line.
+	/// </summary>
+	private void WriteRecognizedErrorToDebugChannel(string correlationId, string body) {
+		if (string.IsNullOrWhiteSpace(body) || CreatioResponseError.IsMarkup(body)) {
+			return;
+		}
+		try {
+			using JsonDocument document = JsonDocument.Parse(body);
+			if (CreatioResponseError.TryClassify(document.RootElement, CreatioResponseContext.ODataPayload,
+					out ODataErrorKind _, out string serverDetail)) {
+				WriteServerDetailToDebugChannel(correlationId, serverDetail);
+			}
+		} catch (Exception exception) when (exception is JsonException or InvalidOperationException) {
+			// Not JSON, or a string that is not valid Unicode: the status is the whole diagnosis.
+		}
 	}
 
 	/// <summary>
@@ -606,7 +654,7 @@ public sealed class ODataReadTool(
 
 	/// <summary>
 	/// The read path's wording for an HTML error page, composed from the two facts the classifier
-	/// returns: whether the body is such a page, and the HTTP status its title states.
+	/// returns: whether the body is such a page, and the HTTP status the transport or its title gives.
 	/// </summary>
 	/// <remarks>
 	/// The text is built here rather than in <see cref="CreatioResponseError"/> because it is this
@@ -615,11 +663,7 @@ public sealed class ODataReadTool(
 	/// </remarks>
 	internal static string DescribeMarkupError(string entityName, int? statusCode) {
 		string entity = string.IsNullOrWhiteSpace(entityName) ? "<unnamed>" : entityName;
-		return statusCode switch {
-			(int)HttpStatusCode.NotFound =>
-				$"Entity '{entity}' is not exposed over OData on this environment (HTTP "
-				+ $"{(int)HttpStatusCode.NotFound}). {CreatioResponseError.UnregisteredEntityHint} Use "
-				+ "execute-esq to read schemas that never get an OData entity set.",
+		return ODataReadStatus.Diagnose(entity, statusCode)?.Text ?? statusCode switch {
 			{ } knownStatus =>
 				$"The OData request for entity '{entity}' was answered with an "
 				+ $"{CreatioResponseError.MarkupStatusPhrase(knownStatus)} instead of an OData response. Verify the "
@@ -633,30 +677,41 @@ public sealed class ODataReadTool(
 		};
 	}
 
-	private ODataReadResponse ParseODataResponse(string json, ODataReadArgs args, string correlationId,
+	private ODataReadResponse ParseODataResponse(SiteHttpResponse answer, ODataReadArgs args, string correlationId,
 		Func<bool?>? selectNamesBinaryColumn = null) {
+		string json = answer.Body;
 		string entityName = args.Entity.Trim();
 		bool countRequested = args.Count;
+		int? failureStatus = answer.IsKnownFailureStatus ? answer.StatusCode : null;
 		//Every failure from here on refers to a specific entity set, and a caller correlating several
 		//reads needs to know which one - so entity is stamped once, at the single exit point, instead of
 		//being remembered at each of the seven of them.
 		ODataReadResponse Fail(string message, string errorCode) =>
-			ODataReadResponse.Failure(message, errorCode, entity: entityName);
-		// ExecuteGetRequest may return null (the interface permits it; reauth and proxy failures do produce
-		// it). The absence of a body has to be classified HERE: the IIS-404 probe below dereferences the
-		// string, so a null would raise an NRE that escapes the body-suppression invariant and reaches
-		// Read()'s outer catch as an opaque message. An empty body already resolved to this same failure.
+			ODataReadResponse.Failure(message, errorCode, failureStatus, entityName);
+		//A 404, 401 or 403 is decided by the status: the body is the same for a missing entity set and a
+		//refused read, or absent (APD-21747).
+		if (ODataReadStatus.Diagnose(entityName, answer.StatusCode) is { } diagnosis) {
+			WriteRecognizedErrorToDebugChannel(correlationId, json);
+			return Fail(diagnosis.Text, diagnosis.ErrorCode);
+		}
+		// The body may be null (the interface permits it; reauth and proxy failures do produce it). Its
+		// absence has to be classified HERE: the error-page probe below dereferences the string, so a null
+		// would raise an NRE that escapes the body-suppression invariant and reaches Read()'s outer catch as
+		// an opaque message.
 		if (string.IsNullOrWhiteSpace(json)) {
-			return Fail(CreatioResponseError.DescribeEmptyReadResponse(), ODataReadErrorCodes.Transport);
+			return Fail(answer.StatusCode is { } bodilessStatus
+				? $"The OData request for entity '{entityName}' was answered with HTTP {bodilessStatus} and no body. "
+					+ "Verify the environment URL, the authentication and any proxy."
+				: CreatioResponseError.DescribeEmptyReadResponse(), ODataReadErrorCodes.Transport);
 		}
 		if (CreatioResponseError.TryClassifyMarkupError(json, out int? markupStatusCode)) {
+			//A failure status the transport saw is the fact; a title counts where it saw none, or a success.
+			markupStatusCode = failureStatus ?? markupStatusCode;
 			//The status travels as its own member, not only inside the prose: the documented async-gap
 			//retry after create-entity-schema/create-lookup has to key off "404" programmatically, and a
 			//caller cannot reliably do that by matching on a message it does not own.
 			return ODataReadResponse.Failure(DescribeMarkupError(entityName, markupStatusCode),
-				markupStatusCode == (int)HttpStatusCode.NotFound
-					? ODataReadErrorCodes.EntityNotFound
-					: ODataReadErrorCodes.Transport,
+				ODataReadStatus.Diagnose(entityName, markupStatusCode)?.ErrorCode ?? ODataReadErrorCodes.Transport,
 				markupStatusCode, entityName);
 		}
 
@@ -677,9 +732,6 @@ public sealed class ODataReadTool(
 			if (!hasMatchingIdentity && CreatioResponseError.TryClassify(root,
 					CreatioResponseContext.ODataPayload, out ODataErrorKind kind, out string serverDetail)) {
 				WriteServerDetailToDebugChannel(correlationId, serverDetail);
-				//entity travels even though status-code cannot: Creatio serves the JSON routing 404 with
-				//HTTP 200, so there is no status to report, but the failure still refers to a specific
-				//entity set and a caller correlating several reads needs to know which one.
 				return Fail(
 					CreatioResponseError.DescribeServerReportedReadError(kind, DescribeCallerQuery(args, kind),
 						CreatioResponseError.DescribeStructuredODataError(root, entityName, selectNamesBinaryColumn)),
@@ -1093,7 +1145,7 @@ public sealed record ODataReadResponse(
 
 	[property: JsonPropertyName("status-code")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[property: Description("HTTP status behind the failure, present only when the response was an HTML error page that names its status in the title, for example 404 when the entity is not exposed over OData. A JSON routing 404 is served with HTTP 200 and therefore sets no status-code - it carries the wait-and-retry hint in error instead, so handle both.")]
+	[property: Description("HTTP status behind the failure: 404 when the entity is not in the OData model yet or not exposed over OData, 401 or 403 when the read was refused, or another failure status such as 500. When the site hides the status behind HTTP 200, the one its HTML error page states in the title. Absent when the site did not answer or no failure status is known, so branch on error-code first.")]
 	int? StatusCode = null,
 
 	[property: JsonPropertyName("entity")]
@@ -1103,7 +1155,7 @@ public sealed record ODataReadResponse(
 
 	[property: JsonPropertyName("error-code")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[property: Description("Machine-readable failure classification when success is false: argument, entity-not-found, invalid-query, server-reported-error, non-json-response, incomplete-response, or transport. Null on success.")]
+	[property: Description("Machine-readable failure classification when success is false: argument, entity-not-found, access-denied, invalid-query, server-reported-error, non-json-response, incomplete-response, or transport. Null on success.")]
 	string? ErrorCode = null,
 
 	[property: JsonPropertyName("correlation-id")]
@@ -1162,10 +1214,15 @@ internal static class ODataReadErrorCodes {
 	internal const string Argument = "argument";
 
 	/// <summary>
-	/// The entity set could not be reached: an IIS 404 page, or the ASP.NET routing miss that follows an
-	/// entity whose OData controller is not registered or is still rebuilding.
+	/// The entity set is not in the OData model: a 404, or the ASP.NET routing miss, for an entity whose model
+	/// is still being rebuilt or that is not exposed over OData.
 	/// </summary>
 	internal const string EntityNotFound = "entity-not-found";
+
+	/// <summary>
+	/// The site refused the read (HTTP 401 or 403) or the sign-in before it. Waiting does not help.
+	/// </summary>
+	internal const string AccessDenied = "access-denied";
 
 	/// <summary>
 	/// Creatio rejected the query shape - an unknown property, a column absent from the schema, or an
@@ -1186,9 +1243,8 @@ internal static class ODataReadErrorCodes {
 	internal const string IncompleteResponse = "incomplete-response";
 
 	/// <summary>
-	/// The request did not produce a usable response body at all, or failed before it was sent. The
-	/// shared GET transport reports a connection failure, a DNS failure and a timeout all as an empty
-	/// body, so they arrive here rather than as an exception.
+	/// The site did not answer (a connection failure, a DNS failure, a timeout), answered without a usable
+	/// response, or the call failed before it was sent.
 	/// </summary>
 	internal const string Transport = "transport";
 }

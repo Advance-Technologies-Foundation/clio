@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using Clio.Common;
@@ -47,11 +46,10 @@ public interface IODataFileContract {
 	/// <param name="summary">Row/column summary when the method returns <see langword="true"/>.</param>
 	/// <param name="failure">
 	/// The classified failure when the method returns <see langword="false"/>. File mode classifies a
-	/// rejected body the way the inline read does - same locally authored sentence, same
-	/// <c>ODataReadErrorCodes</c> value, same HTTP status when one could be established - so a caller can
-	/// branch on the code rather than on the wording, whichever read path produced it. The one part that
-	/// stays inline-only is the echo of the caller's own filter/select/expand names on an
-	/// <c>invalid-query</c>: that needs the bound arguments, which this contract deliberately does not take.
+	/// rejected body the way the inline read classifies the same body when it knows no HTTP status. Two parts
+	/// are inline-only: a 404, 401 or 403 decided by the status of the answer, which the bounded GET does not
+	/// return, and the echo of the caller's own filter/select/expand names on an <c>invalid-query</c>, which
+	/// needs the bound arguments this contract deliberately does not take.
 	/// </param>
 	bool TryWriteReadResponse(
 		string resolvedPath,
@@ -283,6 +281,13 @@ public sealed class ODataFileContract(IFileSystem fileSystem, IConfinedFileAcces
 		}
 	}
 
+	//The bounded GET throws when the site does not answer, so an empty body means it did answer, with a status that
+	//GET does not return: on .NET a 404 for an entity missing from the OData model looks exactly like this.
+	private const string BodilessAnswer =
+		"Creatio answered this OData read without a body, and file mode does not see the HTTP status. The entity may "
+		+ "not be in the OData model yet (retry in 1-2 minutes if it was just created) or the read may be refused: run "
+		+ "odata-read with the same entity, its error-code tells the two apart.";
+
 	/// <summary>
 	/// Classifies the response and, when it is a genuine OData body for the entity that was requested,
 	/// builds its compact summary. Nothing is written for a body this rejects.
@@ -298,12 +303,12 @@ public sealed class ODataFileContract(IFileSystem fileSystem, IConfinedFileAcces
 	private static (ODataReadFileSummary summary, ODataFileReadFailure failure) BuildSummary(byte[] json,
 		string entityName, bool countRequested) {
 		string entity = entityName?.Trim() ?? string.Empty;
-		// An ABSENT body is not a parse failure, and must not be reported as one: the inline read gives it
-		// its own transport-class diagnostic, and a 204 or an empty 200 reaches here as a zero-length array
+		// An ABSENT body is not a parse failure, and must not be reported as one: it gets its own
+		// transport-class diagnostic, and a 204 or an empty 200 reaches here as a zero-length array
 		// that JsonDocument would reject with the "this was not JSON" sentence instead.
 		if (json.Length == 0) {
 			return (null, new ODataFileReadFailure(
-				CreatioResponseError.DescribeEmptyReadResponse(), ODataReadErrorCodes.Transport));
+				BodilessAnswer, ODataReadErrorCodes.Transport));
 		}
 		JsonDocument document;
 		try {
@@ -323,9 +328,7 @@ public sealed class ODataFileContract(IFileSystem fileSystem, IConfinedFileAcces
 				// caller cannot do that by matching on a message it does not own.
 				return (null, new ODataFileReadFailure(
 					ODataReadTool.DescribeMarkupError(entity, markupStatusCode),
-					markupStatusCode == (int)HttpStatusCode.NotFound
-						? ODataReadErrorCodes.EntityNotFound
-						: ODataReadErrorCodes.Transport,
+					ODataReadStatus.Diagnose(entity, markupStatusCode)?.ErrorCode ?? ODataReadErrorCodes.Transport,
 					markupStatusCode));
 			}
 			return (null, new ODataFileReadFailure(
