@@ -1619,8 +1619,7 @@ public sealed class ODataReadToolTests {
 			because: "the JSON routing failure echoes the entity set back, which is the only correlation key a caller "
 				+ "gets on this path");
 		response.StatusCode.Should().BeNull(
-			because: "Creatio serves the JSON routing 404 with HTTP 200, so no status is lifted on this path - the "
-				+ "documented contract is that a caller branches on error too, never on status-code alone");
+			because: "this client does not keep the HTTP status and the JSON body names none, so none is invented");
 	}
 
 	[Test]
