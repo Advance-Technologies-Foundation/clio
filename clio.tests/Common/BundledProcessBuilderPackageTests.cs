@@ -182,6 +182,16 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.298 carries over 1.6.6.295 is three merged changes. Refusals that name the repair: a conditional
+	/// flow out of a step that is completed with a result lists the results and says to pass them, and an Open edit page
+	/// change to a page no section registers is refused with that reason first. A new version of a process is copied from
+	/// its stored metadata instead of the generated class, so the elements of a compiled process keep their settings and
+	/// the answers of a User dialog keep their texts; and an in-place edit of a process the runtime does not interpret
+	/// demands a compile, with the marker clio drops its note on. Describe lists the parameters of a page that have no
+	/// value yet and reads record filters stored in the 7.x format. It is a script cut at <c>7ba7f060</c> (the
+	/// compile-marker restamp), whose child <c>07290302</c> stamps the descriptor. 1.6.6.296 and 1.6.6.297 were taken by
+	/// a branch that is not in this archive. No request or response member is added and no operation or guard moves, so
+	/// the two security counts stay. The create, modify and modify-as-new-version floor stays at 1.6.6.290.</para>
 	/// <para>What 1.6.6.295 carries over 1.6.6.293 is three merged changes. A page change of a Pre-configured page step:
 	/// modify names the branch, the step and the old button when the request removes a button that still chooses a
 	/// branch, and a saved edit gets notices about a lost button signal, a reader of a removed page parameter, a connected
@@ -363,7 +373,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"29CFB7749067E912FB3CDD1C773A930E463D42B4D0CBA152BB4DD4C8E2C982CE";
+		"8EA96C5EAD4C6F7CFB948A490A8861E3BA508B9D4FFFA9D0A353B58CCEDA4804";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -391,7 +401,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.295";
+	private const string ExpectedArchiveVersion = "1.6.6.298";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -415,7 +425,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "aa647c25f66d18671f49b55f67753cb2a4407759";
+	private const string ExpectedProducingCommit = "7ba7f0601fe0f918779d4564b6e9d4f8ef842299";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -441,7 +451,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798105390000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798455750000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -456,7 +466,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798105285000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798455672000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -1561,7 +1571,7 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("clio decides that a save needs a compile by matching CommandExecutionResult.CompileRequiredWarningMarker inside the server's warning text, and only the manual E2E ever exercised that match. If the server wording drifts, clio appends 'compile-creatio not required' to the result of a process that carries a script task, and the agent never compiles it. The same probe pins that both server warnings route the compile to process-name rather than to a package or a full compile.")]
+	[Description("clio decides that a save needs a compile by matching CommandExecutionResult.CompileRequiredWarningMarker inside the server's warning text, and only the manual E2E ever exercised that match. If the server wording drifts, clio appends 'compile-creatio not required' to the result of a process that carries a script task, and the agent never compiles it. The same probe pins the demand for an edit of a process the runtime does not interpret, and that the server warnings route the compile to process-name rather than to a package or a full compile.")]
 	public void BundledArchive_ShouldCarryTheCompileRequiredMarkerAndTheProcessNameRoute() {
 		// Arrange
 		string archive = ReadBundledArchiveAsText();
@@ -1578,6 +1588,11 @@ public class BundledProcessBuilderPackageTests {
 		archive.Should().Contain("then run compile-creatio with process-name set to this process",
 			because: "the compile demand must route to the process-name mode: on Creatio 10.x a package-name compile "
 				+ "misses a server-side save and the process keeps running its previous code");
+		archive.Should().Contain("The runtime does not interpret this process: it runs the process's generated class",
+			because: "an in-place edit of a compiled process keeps running the previous code, and without this demand clio "
+				+ "answers that no compile is required");
+		archive.Should().Contain("was saved but does not run {CompileRequiredMarker}",
+			because: "that demand is recognised by the same marker, so it has to be built around the constant");
 		archive.Should().Contain("compile-creatio with process-name set to the new version",
 			because: "the new-version warning must route the compile of the version to process-name as well");
 	}
