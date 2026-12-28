@@ -129,7 +129,7 @@ public sealed class RunProcessTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[Description(
-		"Run (launch) a Creatio business process; resolve its CODE and parameter codes with get-process-signature "
+		"Runs a business process. Resolve its CODE and parameter codes with get-process-signature "
 		+ "first, and read the outcome from `status`. The call answers by the MCP response deadline (45 s by default): "
 		+ "a run that has not ended by then answers `still-running` with no verdict and no result-parameter values - "
 		+ "do not re-run it - and a launch whose request was not sent yet answers `not-started` (nothing ran). VERSIONS: a code names ONE version, because every saved "
