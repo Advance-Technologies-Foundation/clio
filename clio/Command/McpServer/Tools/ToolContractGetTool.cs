@@ -981,17 +981,19 @@ internal static class ToolContractCatalog {
 		new ToolErrorCodeContract(ODataReadErrorCodes.Argument,
 			"The request failed local validation and nothing was sent to Creatio."),
 		new ToolErrorCodeContract(ODataReadErrorCodes.EntityNotFound,
-			"The entity set could not be reached: an IIS 404 page, or the routing miss for an OData controller that is not registered or is still rebuilding. Distinguish the two by the message, which carries the wait-and-retry hint only for the rebuild case."),
+			$"The entity set is not in the OData model (HTTP 404). {CreatioResponseError.UnregisteredEntityHint}"),
+		new ToolErrorCodeContract(ODataReadErrorCodes.AccessDenied,
+			"The site refused the read (HTTP 401 or 403) or the sign-in before it. Waiting does not help: check the credentials registered for the environment and the user's permissions."),
 		new ToolErrorCodeContract(ODataReadErrorCodes.InvalidQuery,
 			"Creatio rejected the query shape - an unknown property, or a column absent from the schema. The message lists the names THIS request sent and flags a filter field that looks like a raw lookup column. One exception before you change anything: a member added moments ago reports itself exactly this way while the OData model rebuilds, so wait and retry ONCE first - re-running a schema write in response makes it worse. Otherwise an unchanged retry cannot succeed."),
 		new ToolErrorCodeContract(ODataReadErrorCodes.ServerReportedError,
 			"Creatio reported an error that could not be narrowed further. The server's wording is not reproduced; the correlation-id ties this response to the debug line that carries it."),
 		new ToolErrorCodeContract(ODataReadErrorCodes.NonJsonResponse,
-			"The body was not a JSON OData response for the requested entity set - a proxy or IIS page, a session redirect, or a payload for a different set."),
+			"The body was not a JSON OData response for the requested entity set - plain text, or a payload for a different set. An HTML page is reported as transport unless its status names another cause."),
 		new ToolErrorCodeContract(ODataReadErrorCodes.IncompleteResponse,
 			"The response was the requested payload but omitted something the request asked for, such as @odata.count for count=true."),
 		new ToolErrorCodeContract(ODataReadErrorCodes.Transport,
-			"No usable response body came back, or the call failed before it was sent. The shared GET transport reports a connection failure, a DNS failure and a timeout all as an empty body.")
+			"The site did not answer (a connection failure, a DNS failure, a timeout), answered without a usable OData response, or the call failed before it was sent.")
 	]);
 
 	private static readonly IReadOnlyDictionary<string, ToolContractDefinition> Contracts =
@@ -2905,7 +2907,7 @@ internal static class ToolContractCatalog {
 				Field("total-count", NumberType, "Total records matching the filter before top/skip paging; present when count=true."),
 				Field(ValueFieldName, ArrayType, "OData value array or single entity response."),
 				Field("next-link", StringType, "OData next-link URL when more records are available; use skip with a stable order-by to request subsequent pages through this tool."),
-				Field("status-code", NumberType, "HTTP status behind a failure, present ONLY when the response was an HTML error page that states its status in its title (404 when the entity has no OData controller, 401/502/503 for an auth/proxy/outage hop). Absent otherwise: Creatio serves the JSON routing 404 with HTTP 200, and that case instead carries the wait-and-retry hint in error. Branch on both, never on status-code alone."),
+				Field("status-code", NumberType, "HTTP status behind a failure: 404 when the entity is not in the OData model yet or is not exposed over OData, 401 or 403 when the read was refused, or another failure status such as 400 or 500. When the site hides the status behind HTTP 200, it is the one the HTML error page states in its title. Absent when the site did not answer or no failure status is known, so branch on error-code first."),
 				Field(EntityFieldName, StringType, "The OData entity set the failure refers to, echoed back so several concurrent reads can be told apart. Present on every failure raised once the requested entity name is known; an argument-level rejection (a missing or malformed entity, an unsupported argument) is refused before that point and carries no entity."),
 				Field(ODataReadErrorCodeFieldName, StringType,
 					"Machine-readable failure classification when success is false; absent on success. Branch on this rather than on the wording of 'error'."),
@@ -2998,7 +3000,7 @@ internal static class ToolContractCatalog {
 					"OData does not expose a lookup's key column as a property - the reference is reachable only through the navigation path, so filter on Account/Id or SysSettings/Id instead. When clio can classify the rejection it answers error-code invalid-query and its message names the offending field and the navigation path to use; when it cannot, the code is server-reported-error and NO field is named, so check the filter yourself rather than reading the silence as 'the field is fine'."),
 				new ToolAntiPattern(
 					"Pattern-matching the wording of 'error' to decide what to do next, or re-sending an unchanged query after a failure.",
-					"Branch on error-code instead: invalid-query means the request shape is wrong and an unchanged retry cannot succeed, entity-not-found may be a rebuild worth one retry, transport is worth a retry once the environment is reachable. The server's own wording is deliberately never in 'error'; quote the correlation-id to whoever can read the environment's logs.")
+					"Branch on error-code instead: invalid-query means the request shape is wrong and an unchanged retry cannot succeed, entity-not-found may be a rebuild worth a retry in 1-2 minutes, access-denied needs other credentials or permissions, transport is worth a retry once the environment is reachable. The server's own wording is deliberately never in 'error'; quote the correlation-id to whoever can read the environment's logs.")
 			]);
 	}
 
@@ -3041,8 +3043,8 @@ internal static class ToolContractCatalog {
 				Field(OutputFileFieldName, StringType, "Absolute path to the raw OData response written to disk."),
 				Field("row-count", NumberType, "Number of object rows written to output-file."),
 				Field("column-sizes", ObjectType, "UTF-8 byte totals by column for rows written to output-file."),
-				Field("error-code", StringType, "Machine-readable failure classification when success is false: argument, entity-not-found, invalid-query, server-reported-error, non-json-response, incomplete-response, or transport. The same body is classified the same way by odata-read, so branch on the code rather than on the wording of error. The one difference: on invalid-query this tool does not list the filter, select, expand and order-by names the request sent - that echo is inline-only; the metadata check that adds unknown-members runs on both paths. Null on success."),
-				Field("status-code", NumberType, "HTTP status behind a failure, present ONLY when the response was an HTML error page that states its status in its title (404 when the entity has no OData controller). Absent otherwise: Creatio serves the JSON routing 404 with HTTP 200, and that case carries the wait-and-retry hint in error instead. Branch on both, never on status-code alone."),
+				Field("error-code", StringType, "Machine-readable failure classification when success is false: argument, entity-not-found, access-denied, invalid-query, server-reported-error, non-json-response, incomplete-response, or transport. Branch on the code rather than on the wording of error. This tool decides by the body, because it does not see the HTTP status of the answer: a 404, 401 or 403 that odata-read reports as entity-not-found or access-denied can be transport, non-json-response or server-reported-error here, so run odata-read with the same entity for the exact cause. On invalid-query it does not list the filter, select, expand and order-by names the request sent; the metadata check that adds unknown-members runs in both tools. Null on success."),
+				Field("status-code", NumberType, "HTTP status that an HTML error page states in its title (404 when the entity is not in the OData model yet or is not exposed over OData). This tool does not see the status of the answer itself, so a 404 without a body or with a page that names no status carries no status-code: run odata-read with the same entity to tell a missing entity (entity-not-found) from a refused read (access-denied)."),
 				Field(EntityFieldName, StringType, "The OData entity set the failure refers to, echoed back so several concurrent reads can be told apart. Present on every failure raised once the requested entity name is known; an argument-level rejection (a missing or malformed entity, an unsupported argument) is refused before that point and carries no entity."),
 				Field(CorrelationIdFieldName, StringType, "Identifier for this call, present on success and on failure. Quote it to whoever can read the environment's logs."),
 				Field("unknown-members", ArrayType, "Present on an invalid-query rejection whose select, filter-field, expand or order-by names are not on the entity, exactly as for odata-read."),
@@ -3167,13 +3169,13 @@ internal static class ToolContractCatalog {
 			[]);
 	}
 
-	// Shared by odata-read and odata-create: both funnel through CreatioResponseError.TryDetect and
-	// surface the identical routing-error hint, so the anti-pattern text is derived from the single
-	// UnregisteredEntityHint constant to keep the two contracts from drifting apart.
+	// Shared by odata-read, odata-read-to-file and odata-create: all surface the same hint for an entity missing
+	// from the OData model, so the anti-pattern text is derived from the single UnregisteredEntityHint constant to
+	// keep the contracts from drifting apart.
 	private static ToolAntiPattern[] OdataUnregisteredEntityAntiPatterns(bool includeEsqEscapeRoute) => [
 		new ToolAntiPattern(
 			"Reading or writing a freshly-created custom object or lookup by entity name immediately after creating it and treating the routing error as a data gap.",
-			$"{CreatioResponseError.UnregisteredEntityHint} Until it is queryable the odata-* tool returns success:false with a routing error (No type was found that matches the controller) or an IIS 404 HTML page."
+			$"{CreatioResponseError.UnregisteredEntityHint} Until the model is rebuilt the odata-* tools return success:false; odata-read names this case with error-code entity-not-found."
 			+ (includeEsqEscapeRoute ? " For schemas that are not exposed over OData, use execute-esq instead." : string.Empty))
 	];
 
