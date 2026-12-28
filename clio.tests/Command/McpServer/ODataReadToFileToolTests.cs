@@ -164,6 +164,31 @@ public sealed class ODataReadToFileToolTests {
 		response.Error.Should().Be("Access to the path is denied.", because: "the caller has to fix the local path");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21747: an environment that cannot be resolved keeps its own message, although its name holds a standalone 401.")]
+	public void ReadToFile_ShouldNotReportAccessDenied_WhenTheEnvironmentIsUnknown() {
+		// Arrange
+		const string notFound = "Environment with key 'test-401' not found.";
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<IApplicationClient>(Arg.Any<EnvironmentOptions>())
+			.Returns(_ => throw new InvalidOperationException(notFound));
+		MockFileSystem fileSystem = new();
+		ODataReadToFileTool tool = new(resolver, new OperationCorrelationIdProvider(),
+			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)));
+
+		// Act
+		ODataReadResponse response = tool.ReadToFile(new ODataReadToFileArgs {
+			EnvironmentName = "test-401", Entity = "UsrGenre",
+			OutputFile = fileSystem.Path.Combine(fileSystem.Path.GetTempPath(), "unknown-environment.json")
+		});
+
+		// Assert
+		response.ErrorCode.Should().Be("transport", because: "no request was sent, so Creatio refused nothing");
+		response.Error.Should().Be(notFound, because: "the caller has to fix the environment name, not the credentials");
+		response.Entity.Should().Be("UsrGenre", because: "every failure after validation names the entity");
+	}
+
 	private static ODataReadToFileTool BuildToolAnswering(Task<byte[]> answer, out string outputFile,
 		out MockFileSystem fileSystem, IODataFileContract fileContract = null) {
 		fileSystem = new MockFileSystem();

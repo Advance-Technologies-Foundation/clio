@@ -125,9 +125,9 @@ public sealed class ODataReadToFileTool(
 			}
 
 			string url = urlBuilder.Build(ODataReadTool.BuildRequestPath(args, selectColumns, expandEntries));
-			if (!TryFetch(client, url, cancellationToken, out byte[] responseUtf8, out string fetchError)) {
-				return ODataReadResponse.Failure(fetchError, ODataReadErrorCodes.Transport,
-					entity: args.Entity.Trim());
+			if (!TryFetch(client, url, args.Entity.Trim(), cancellationToken, out byte[] responseUtf8,
+				out ODataReadResponse fetchFailure)) {
+				return fetchFailure;
 			}
 			// Checked AFTER the fetch and BEFORE anything is published: the transport may well finish an
 			// abandoned request, and a file appearing for a call the caller was told nothing about is worse
@@ -171,10 +171,11 @@ public sealed class ODataReadToFileTool(
 				"The call was cancelled before the response was received; no output file was written.",
 				ODataReadErrorCodes.Transport);
 		} catch (Exception ex) {
-			string entity = string.IsNullOrWhiteSpace(args.Entity) ? null : args.Entity.Trim();
-			return ODataReadStatus.ClassifyFault(entity, ex)
-				?? ODataReadResponse.Failure(
-					SensitiveErrorTextRedactor.Redact(ex.Message), ODataReadErrorCodes.Transport, entity: entity);
+			// TryFetch classifies the faults of the request. What reaches here is environment resolution or the
+			// local file, whose text can hold "401" or "unauthorized" without Creatio having refused anything.
+			return ODataReadResponse.Failure(
+				SensitiveErrorTextRedactor.Redact(ex.Message), ODataReadErrorCodes.Transport,
+				entity: string.IsNullOrWhiteSpace(args.Entity) ? null : args.Entity.Trim());
 		}
 	}
 
@@ -184,9 +185,10 @@ public sealed class ODataReadToFileTool(
 	/// </summary>
 	/// <param name="client">Environment-scoped client.</param>
 	/// <param name="url">Absolute request URL.</param>
+	/// <param name="entityName">The requested entity set, named by every failure.</param>
 	/// <param name="cancellationToken">Caller token; the MCP host cancels it when it disconnects.</param>
 	/// <param name="responseUtf8">Response body when the method returns <see langword="true"/>.</param>
-	/// <param name="error">Caller-facing error when the method returns <see langword="false"/>.</param>
+	/// <param name="failure">Caller-facing failure when the method returns <see langword="false"/>.</param>
 	/// <remarks>
 	/// The ceiling is only a ceiling while the body is still arriving, so file mode REQUIRES the transport
 	/// level client that pulls the body incrementally and abandons the transfer once the limit is passed.
@@ -197,15 +199,16 @@ public sealed class ODataReadToFileTool(
 	private static bool TryFetch(
 		IApplicationClient client,
 		string url,
+		string entityName,
 		CancellationToken cancellationToken,
 		out byte[] responseUtf8,
-		out string error) {
+		out ODataReadResponse failure) {
 		responseUtf8 = null;
-		error = null;
+		failure = null;
 		if (client is not ICreatioApplicationClient streamingClient) {
-			error = "This environment's client cannot stream a bounded response, and file mode will not read "
-				+ "an unbounded one into memory. Use odata-read without output-file, narrowed with select and "
-				+ "top.";
+			failure = FailedFetch(entityName, "This environment's client cannot stream a bounded response, and file "
+				+ "mode will not read an unbounded one into memory. Use odata-read without output-file, narrowed with "
+				+ "select and top.");
 			return false;
 		}
 		try {
@@ -216,7 +219,7 @@ public sealed class ODataReadToFileTool(
 				.GetResult();
 			return true;
 		} catch (ResponseTooLargeException tooLarge) {
-			error = DescribeTooLarge(tooLarge.ObservedBytes);
+			failure = FailedFetch(entityName, DescribeTooLarge(tooLarge.ObservedBytes));
 			return false;
 		} catch (TimeoutException timeout) {
 			// The transport's deadline elapsed - a distinct outcome from caller cancellation, which stays an
@@ -225,7 +228,7 @@ public sealed class ODataReadToFileTool(
 			// Redacted like every other message this tool surfaces: the adapter puts the absolute environment
 			// URL and the encoded filter into the timeout text, and an MCP result is copied verbatim into the
 			// transcript, so a stalled read would otherwise publish the host, port and query.
-			error = SensitiveErrorTextRedactor.Redact(timeout.Message);
+			failure = FailedFetch(entityName, SensitiveErrorTextRedactor.Redact(timeout.Message));
 			return false;
 		} catch (NotSupportedException notSupported) {
 			// The streamed GET declining is now a hard failure rather than a hand-off: the buffered path it
@@ -234,10 +237,17 @@ public sealed class ODataReadToFileTool(
 			// Redacted like the timeout branch above, and for the same reason: the adapter puts the absolute
 			// environment URL and the encoded filter into the decline text, and an MCP result is copied
 			// verbatim into the transcript, so an unbounded read would otherwise publish host, port and query.
-			error = SensitiveErrorTextRedactor.Redact(notSupported.Message);
+			failure = FailedFetch(entityName, SensitiveErrorTextRedactor.Redact(notSupported.Message));
+			return false;
+		} catch (Exception exception) when (exception is not OperationCanceledException
+			&& ODataReadStatus.ClassifyFault(entityName, exception) is { } classified) {
+			failure = classified;
 			return false;
 		}
 	}
+
+	private static ODataReadResponse FailedFetch(string entityName, string error) =>
+		ODataReadResponse.Failure(error, ODataReadErrorCodes.Transport, entity: entityName);
 
 	private static string DescribeTooLarge(long observedBytes) =>
 		$"OData response is at least {observedBytes} bytes, which exceeds the "

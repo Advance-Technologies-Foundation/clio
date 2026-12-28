@@ -238,7 +238,11 @@ public sealed class ODataReadStatusTests {
 		new TestCaseData(new UnauthorizedAccessException("Unauthorized private-user for https://ssl.private-host"))
 			.SetName("Read_ShouldReportAccessDenied_WhenTheSignInIsRejected(wrong credentials, ssl in the host name)"),
 		new TestCaseData(new HttpRequestException("The authentication endpoint returned HTTP 403 private-reason."))
-			.SetName("Read_ShouldReportAccessDenied_WhenTheSignInIsRejected(sign-in answered 403)")
+			.SetName("Read_ShouldReportAccessDenied_WhenTheSignInIsRejected(sign-in answered 403)"),
+		new TestCaseData(new HttpRequestException("private-reason", null, HttpStatusCode.Unauthorized))
+			.SetName("Read_ShouldReportAccessDenied_WhenTheSignInIsRejected(typed status 401)"),
+		new TestCaseData(new InvalidOperationException("Authentication failed for private-user"))
+			.SetName("Read_ShouldReportAccessDenied_WhenTheSignInIsRejected(not an HTTP fault)")
 	];
 
 	[TestCaseSource(nameof(RejectedSignIns))]
