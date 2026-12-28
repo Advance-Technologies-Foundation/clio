@@ -79,6 +79,9 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
   "complete": true,
   "schemas-searched": 192,
   "schemas-total": 192,
+  "step-totals": [
+    { "page-ui-type": "freedom", "active-version": "active", "steps": 1, "versions": 1 }
+  ],
   "usages": [
     {
       "kind": "process",
@@ -113,6 +116,7 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
 | Field | Meaning |
 |---|---|
 | `complete` | Whether the search reached the last schema. When `false`, call again with the same options and `--continue-from`. |
+| `step-totals` | The steps of this reply by `page-ui-type` and `active-version`. `steps` is the number of steps, `versions` the number of process and case versions with such a step; a version with steps of two page types counts in both. When the search takes several replies, add the numbers up. |
 | `unreadable-count`, `unreadable-schemas` | Schemas that could not be read. Each may have a matching step. |
 | `active-version` | `active`, `inactive`, or `unknown` when the version list of the site has no row for the schema. Do not treat `unknown` as inactive. |
 | `writable` | Whether the package accepts changes; `null` when that could not be checked. |
