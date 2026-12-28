@@ -37,7 +37,7 @@ When `validate` is `true` (the default), the body is checked client-side before 
   of an attribute's `modelConfig.path`, a `dataSourceName`, and the `primaryDataSourceName` must name a data source
   that the body or the page's inherited `modelConfig` declares, after the body is applied the way the page bundle is
   built (a non-empty model config diff is applied over the base; otherwise the full `modelConfig` is merged into it).
-  Templates never declare `PDS`: a generated page holds it in its own body, so a replace write that drops it is
+  On a web page `PageParameters` needs no declaration. Templates never declare `PDS`: a generated page holds it in its own body, so a replace write that drops it is
   rejected (ENG-102161). On web, keep the `SCHEMA_MODEL_CONFIG` section, or the `dataSources` and
   `primaryDataSourceName` operations of `SCHEMA_MODEL_CONFIG_DIFF`; on mobile, the `modelConfigDiff` operations. The
   inherited `modelConfig` is read before the per-tenant lock; when it cannot be read the check passes and the page

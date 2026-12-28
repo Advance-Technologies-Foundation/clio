@@ -69,6 +69,31 @@ public sealed class ProcessPageUsageFinderTests {
 		result.Complete.Should().BeTrue(because: "every schema was read");
 	}
 
+	[Test]
+	[Description("step-totals counts the steps of the reply by page type and active version, and each version once per page type.")]
+	public void Find_ShouldCountTheStepsOfTheReply_WhenStepsMatch() {
+		// Arrange
+		Guid freedom = _site.Add(FakeSchemaSite.Pages, "UsrFreedom", pageType: "AngularSchema");
+		_site.Add(FakeSchemaSite.Processes, "UsrBoth", Process(PreconfiguredStep("A", _page), PreconfiguredStep("B", _page),
+			PreconfiguredStep("C", freedom)), active: true);
+		_site.Add(FakeSchemaSite.Processes, "UsrOld", Process(PreconfiguredStep("A", _page)), active: false);
+
+		// Act
+		ProcessPageUsageResult whole = _sut.Find(new ProcessPageUsageRequest(["UsrPage", "UsrFreedom"]));
+		ProcessPageUsageResult cut = _sut.Find(new ProcessPageUsageRequest(["UsrPage", "UsrFreedom"]) {
+			Fits = reply => reply.Usages.Count <= 1
+		});
+
+		// Assert
+		whole.StepTotals.Should().Equal([
+			new ProcessPageStepTotal("classic", "active", 2, 1),
+			new ProcessPageStepTotal("classic", "inactive", 1, 1),
+			new ProcessPageStepTotal("freedom", "active", 1, 1)
+		], because: "a caller that counts the steps of a long reply by hand gets the numbers wrong");
+		cut.StepTotals.Sum(total => total.Steps).Should().Be(3,
+			because: "the totals of a cut reply cover only its own usages, so the replies can be added up");
+	}
+
 	[TestCase("AngularSchema", "freedom")]
 	[TestCase("Module", "classic")]
 	[TestCase("EditViewModelSchema", "classic")]
