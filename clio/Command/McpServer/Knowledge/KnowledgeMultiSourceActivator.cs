@@ -77,6 +77,7 @@ internal sealed class KnowledgeRuntimeConfigurationProvider : IKnowledgeRuntimeC
 }
 
 internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator {
+	private const int LockPollMilliseconds = 50;
 	private readonly IKnowledgeBundleRuntime _runtime;
 	private readonly IKnowledgeSourceInstallationStore _store;
 	private readonly IKnowledgeRuntimeConfigurationProvider _configurationProvider;
@@ -88,6 +89,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 	private readonly Dictionary<string, string> _observed = new(StringComparer.OrdinalIgnoreCase);
 	private readonly Dictionary<string, string> _observedGitConfiguration = new(StringComparer.OrdinalIgnoreCase);
 	private readonly Dictionary<string, FailedActivation> _failed = new(StringComparer.OrdinalIgnoreCase);
+	private readonly Dictionary<string, long> _coldStartWaitEnds = new(StringComparer.OrdinalIgnoreCase);
 	private IReadOnlyDictionary<string, string> _observedTopicPins = new Dictionary<string, string>(
 		StringComparer.Ordinal);
 	private int _completedActivation;
@@ -112,6 +114,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 			?? throw new ArgumentNullException(nameof(trustFingerprintService));
 		_options = options ?? throw new ArgumentNullException(nameof(options));
 		ArgumentOutOfRangeException.ThrowIfNegative(options.FailureRetryMilliseconds);
+		ArgumentOutOfRangeException.ThrowIfNegative(options.ColdStartLockWaitMilliseconds);
 	}
 
 	public string? LastDiagnostic { get; private set; }
@@ -313,7 +316,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 				diagnostics.Add(backoffDiagnostic);
 				return;
 			}
-			bool lockAcquired = _store.TryExecuteWithSourceMutationLock(
+			bool lockAcquired = TryExecuteWithSourceLock(
 				alias,
 				() => ActivateRepositoryUnderLock(alias, source, transport, repositoryPath, identity, diagnostics));
 			if (!lockAcquired && !_observed.ContainsKey(alias)) {
@@ -331,6 +334,38 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 			HandleGitFailure(alias, source, $"git:{source.LibraryId}:error", diagnostics,
 				$"Git knowledge source '{alias}' could not be refreshed: {exception.Message}");
 		}
+	}
+
+	/// <summary>
+	/// Runs the activation under the source lock, waiting for the lock only while nothing is served from the source.
+	/// </summary>
+	/// <remarks>
+	/// Reading a checkout takes the same lock as synchronizing it, so clio processes that start together exclude each
+	/// other for a moment. A process that serves an older snapshot answers from it. One that serves nothing would answer
+	/// that no guidance exists, and an agent then goes on without the mandatory guides.
+	/// <para>The wait is one budget for the source, not for a request: a lookup that fails asks more than once, and a
+	/// long synchronization would delay every one of them. After it, each request tries the lock once.</para>
+	/// <para>Only an MCP host waits, because only there an agent reads the answer. An ordinary command tries once.</para>
+	/// </remarks>
+	private bool TryExecuteWithSourceLock(string alias, Action activation) {
+		while (!_store.TryExecuteWithSourceMutationLock(alias, activation)) {
+			if (_observed.ContainsKey(alias) || !IsMcpHost() || Environment.TickCount64 >= ColdStartWaitEnd(alias)) {
+				return false;
+			}
+			Thread.Sleep(LockPollMilliseconds);
+		}
+		return true;
+	}
+
+	private bool IsMcpHost() =>
+		_options.HostTransportReader?.Invoke() is McpHostTransportKind.Stdio or McpHostTransportKind.Http;
+
+	private long ColdStartWaitEnd(string alias) {
+		if (!_coldStartWaitEnds.TryGetValue(alias, out long waitEnd)) {
+			waitEnd = Environment.TickCount64 + _options.ColdStartLockWaitMilliseconds;
+			_coldStartWaitEnds[alias] = waitEnd;
+		}
+		return waitEnd;
 	}
 
 	private void ActivateRepositoryUnderLock(
@@ -376,6 +411,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 		_observed[alias] = lockedIdentity;
 		_observedGitConfiguration[alias] = GitConfigurationIdentity(source);
 		_failed.Remove(alias);
+		_coldStartWaitEnds.Remove(alias);
 	}
 
 	private static string GitIdentity(KnowledgeSourceConfiguration source, string revision) =>
