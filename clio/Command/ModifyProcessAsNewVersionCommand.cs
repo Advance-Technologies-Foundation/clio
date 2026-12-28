@@ -108,9 +108,9 @@ namespace Clio.Command;
 // intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait
 // read-back, to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts, to 1.6.6.281 for the reworded
 // refusals, to 1.6.6.282 for the narrowed near matches, to 1.6.6.283 for the required confirmation gates and
-// their texts, to 1.6.6.284 for the uncounted-runs wording, to 1.6.6.287 for the retest fixes, to 1.6.6.288 for the custom-signal narrowing, to 1.6.6.289 for the start-count lower bound, to 1.6.6.290 for the full review round and to 1.6.6.297 for the message start; the rationale is
+// their texts, to 1.6.6.284 for the uncounted-runs wording, to 1.6.6.287 for the retest fixes, to 1.6.6.288 for the custom-signal narrowing, to 1.6.6.289 for the start-count lower bound, to 1.6.6.290 for the full review round and to 1.6.6.299 for the message start; the rationale is
 // on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.297",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.299",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
@@ -475,9 +475,10 @@ public class ModifyProcessAsNewVersionCommand(
 			logger.WriteInfo(result.IsActiveVersion switch {
 				true => "This version is reported ACTIVE — unexpected for a create; verify with "
 					+ "describe-business-process.",
-				false => "The source version is still the actual one and keeps running. ASK THE USER to open "
+				false => "The version that ran before is still the actual one and keeps running. ASK THE USER to open "
 					+ "this version and say whether to make it actual; call "
-					+ "set-active-business-process-version only once they have. Do not chain the two - a "
+					+ $"set-active-business-process-version with version-uid {result.VersionSchemaUId} only once "
+					+ "they have. Do not chain the two - a "
 					+ "version is created inactive precisely so they get to look first.",
 				null => "The environment did not report which version is actual — verify with "
 					+ "describe-business-process before reporting what runs."

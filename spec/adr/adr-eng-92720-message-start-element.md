@@ -31,7 +31,7 @@ The core class is `ProcessSchemaStartMessageEvent`. Facts the design relies on, 
 
 **D1 - Scope: the top-level message start.** The acceptance criteria name exactly this. Building an event sub-process
 and a custom-signal start are separate work. The task owner put the event sub-process into a ticket of its own on
-2026-12-25; the custom-signal start is treated the same way. The package was cut as 1.6.6.297 with this scope.
+2026-12-25; the custom-signal start is treated the same way. The package was cut as 1.6.6.297 with this scope, and re-cut as 1.6.6.299 on top of 1.6.6.298.
 
 **D2 - A process whose only start is a message start gets a notice, not a refusal.** The designer saves it, and a
 refusal would block "replace the existing start". Silence would hide that nothing can launch the process.

@@ -621,6 +621,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 26, 25 and 5 bytes of headroom. Merged with describe's page-parameter clause (2026-12-28): 10 bytes over, paid
 	// by SWAP - "and never 'off by default' either" became "nor 'off by default'". That leaves create 35042, modify
 	// 35045, describe 35069 - 30, 27 and 3 bytes of headroom.
+	//
+	// The 1.6.6.298 cut made modify's compile clause name an edit of a process the runtime does not interpret: modify
+	// 35101 as first worded, 29 over. Paid by SWAP inside the same clause: "do NOT run compile-creatio or infer a need
+	// from a raw VwSysProcess read" says the two prohibitions once and drops the quotes, and "instead" went. Measured:
+	// modify 35064 - 8 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result

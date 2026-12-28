@@ -667,11 +667,15 @@ public class ModifyBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("modify-business-process drops the compile-not-required note when the server warns that the process cannot run until the configuration is compiled - the warning a Script task produces (ENG-92711). The two cannot both be acted on, and the note used to be appended unconditionally.")]
-	public void ModifyBusinessProcess_Should_Not_Emit_CompileNotRequiredNote_When_The_Server_Requires_A_Compile() {
+	[Description("modify-business-process drops the compile-not-required note when the server warns that the process cannot run until the configuration is compiled - the warning a Script task produces (ENG-92711), and any edit of a process the runtime does not interpret (ENG-94586). The two cannot both be acted on, and the note used to be appended unconditionally.")]
+	[TestCase("Process 'UsrSampleProcess' carries C# in script task 'CalcTotal', so it cannot run until the configuration is compiled. Run compile-creatio on this environment after the save.",
+		TestName = "ModifyBusinessProcess_Should_Not_Emit_CompileNotRequiredNote_When_A_ScriptTask_Requires_A_Compile")]
+	[TestCase("The runtime does not interpret this process: it runs the process's generated class, so this edit was saved but does not run until the configuration is compiled. Until then a process compiled before keeps running as it was BEFORE the edit, with no error, and one never compiled cannot run.",
+		TestName = "ModifyBusinessProcess_Should_Not_Emit_CompileNotRequiredNote_When_The_Runtime_Does_Not_Interpret_The_Process")]
+	public void ModifyBusinessProcess_Should_Not_Emit_CompileNotRequiredNote_When_The_Server_Requires_A_Compile(string warning) {
 		// Arrange
 		ConsoleLogger.Instance.ClearMessages();
-		FakeModifyBusinessProcessCommand resolvedCommand = new(warning: "Process 'UsrSampleProcess' carries C# in script task 'CalcTotal', so it cannot run until the configuration is compiled. Run compile-creatio on this environment after the save.");
+		FakeModifyBusinessProcessCommand resolvedCommand = new(warning: warning);
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<ModifyBusinessProcessCommand>(Arg.Any<ModifyBusinessProcessOptions>())
 			.Returns(resolvedCommand);
@@ -929,7 +933,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the operation, its argument and its family-wide scope are what a caller decides at call time");
 		description.Should().Contain("get-guidance name=process-tracing",
 			because: "the data and volume costs live in the guide, and the contract must route there");
-		description.Should().Contain("this clio requires 1.6.6.297, for caption, messageStart, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
+		description.Should().Contain("this clio requires 1.6.6.299, for caption, messageStart, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 		prompt.Should().Contain("`clearConnections`, or `setTracing`",
 			because: "the prompt's operation list must match its tool's contract");
@@ -1055,7 +1059,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the contract must route the block to the guide that owns it");
 		description.Should().Contain("by caption, record id or (Approval, callCreatioAi) outcome code",
 			because: "a branch from the element selects its status codes, not captions only");
-		description.Should().Contain("this clio requires 1.6.6.297, for caption, messageStart, creatioAi,",
+		description.Should().Contain("this clio requires 1.6.6.299, for caption, messageStart, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("a Call Creatio.ai element is `type:\"callCreatioAi\"` with its",
 			because: "the prompt must match its tool's generic-route refusal");
