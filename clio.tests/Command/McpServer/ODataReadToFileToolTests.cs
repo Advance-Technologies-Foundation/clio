@@ -84,6 +84,8 @@ public sealed class ODataReadToFileToolTests {
 		// Assert
 		response.Success.Should().BeFalse(
 			because: "an IIS page is not an OData response, so the call must fail");
+		response.ErrorCode.Should().Be("entity-not-found", because: "the page title names HTTP 404");
+		response.StatusCode.Should().Be(404, because: "the title is where file mode learns the status");
 		response.Error.Should().Contain("UsrNoSuchEntity",
 			because: "the diagnostic has to name the entity set the caller asked for");
 		response.Error.Should().Contain("execute-esq",
@@ -92,6 +94,116 @@ public sealed class ODataReadToFileToolTests {
 			because: "the parser message names the symptom rather than the cause and must not be what the caller is handed");
 		fileSystem.File.Exists(outputFile).Should().BeFalse(
 			because: "a rejected body must never be published to the output file");
+	}
+
+	[TestCase("", "transport", null, "run odata-read with the same entity",
+		TestName = "ReadToFile_ShouldNotGuessTheCause_WhenTheBodyDoesNotNameIt(no body)")]
+	[TestCase("<html><head><title>Creatio</title></head></html>", "transport", null, "did not return a JSON OData response",
+		TestName = "ReadToFile_ShouldNotGuessTheCause_WhenTheBodyDoesNotNameIt(page without a status)")]
+	[TestCase("<html><head><title>401 - Unauthorized</title></head></html>", "access-denied", 401, "access problem",
+		TestName = "ReadToFile_ShouldNotGuessTheCause_WhenTheBodyDoesNotNameIt(page titled 401)")]
+	[Category("Unit")]
+	[Description("APD-21747: file mode does not see the HTTP status, so it names a cause only when the body does and otherwise points to odata-read.")]
+	public void ReadToFile_ShouldNotGuessTheCause_WhenTheBodyDoesNotNameIt(string body, string expectedCode,
+		int? expectedStatus, string expectedText) {
+		// Arrange
+		ODataReadToFileTool tool = BuildToolAnswering(Task.FromResult(Encoding.UTF8.GetBytes(body)), out string outputFile,
+			out MockFileSystem fileSystem);
+
+		// Act
+		ODataReadResponse response = tool.ReadToFile(new ODataReadToFileArgs {
+			EnvironmentName = "dev", Entity = "UsrGenre", OutputFile = outputFile
+		});
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the body is not the requested entity set");
+		response.ErrorCode.Should().Be(expectedCode, because: "the code must claim only what the body proves");
+		response.StatusCode.Should().Be(expectedStatus, because: "only a page title gives file mode a status");
+		response.Error.Should().Contain(expectedText, because: "the agent has to learn the next step");
+		fileSystem.File.Exists(outputFile).Should().BeFalse(because: "a rejected body is never published");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21747: a rejected sign-in is an access problem in file mode too, without the user name or the URL.")]
+	public void ReadToFile_ShouldReportAccessDenied_WhenTheSignInIsRejected() {
+		// Arrange
+		ODataReadToFileTool tool = BuildToolAnswering(
+			Task.FromException<byte[]>(new UnauthorizedAccessException("Unauthorized private-user for http://private-host")),
+			out string outputFile, out MockFileSystem _);
+
+		// Act
+		ODataReadResponse response = tool.ReadToFile(new ODataReadToFileArgs {
+			EnvironmentName = "dev", Entity = "UsrGenre", OutputFile = outputFile
+		});
+
+		// Assert
+		response.ErrorCode.Should().Be("access-denied", because: "both read tools must name a rejected sign-in the same way");
+		response.Error.Should().NotContain("private-", because: "the message is clio's own");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21747: a local file clio may not write is not reported as a sign-in Creatio refused.")]
+	public void ReadToFile_ShouldNotReportAccessDenied_WhenALocalFileIsProtected() {
+		// Arrange
+		IODataFileContract fileContract = Substitute.For<IODataFileContract>();
+		fileContract.TryResolveOutputPath(default, out _, out _).ReturnsForAnyArgs(true);
+		fileContract.TryWriteReadResponse(default, default, default, default, out _, out _)
+			.ReturnsForAnyArgs(_ => throw new UnauthorizedAccessException("Access to the path is denied."));
+		ODataReadToFileTool tool = BuildToolAnswering(Task.FromResult(Encoding.UTF8.GetBytes("{\"value\":[]}")),
+			out string outputFile, out MockFileSystem _, fileContract);
+
+		// Act
+		ODataReadResponse response = tool.ReadToFile(new ODataReadToFileArgs {
+			EnvironmentName = "dev", Entity = "UsrGenre", OutputFile = outputFile
+		});
+
+		// Assert
+		response.ErrorCode.Should().Be("transport", because: "Creatio answered the read, so no access was refused by it");
+		response.Error.Should().Be("Access to the path is denied.", because: "the caller has to fix the local path");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21747: an environment that cannot be resolved keeps its own message, although its name holds a standalone 401.")]
+	public void ReadToFile_ShouldNotReportAccessDenied_WhenTheEnvironmentIsUnknown() {
+		// Arrange
+		const string notFound = "Environment with key 'test-401' not found.";
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<IApplicationClient>(Arg.Any<EnvironmentOptions>())
+			.Returns(_ => throw new InvalidOperationException(notFound));
+		MockFileSystem fileSystem = new();
+		ODataReadToFileTool tool = new(resolver, new OperationCorrelationIdProvider(),
+			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)));
+
+		// Act
+		ODataReadResponse response = tool.ReadToFile(new ODataReadToFileArgs {
+			EnvironmentName = "test-401", Entity = "UsrGenre",
+			OutputFile = fileSystem.Path.Combine(fileSystem.Path.GetTempPath(), "unknown-environment.json")
+		});
+
+		// Assert
+		response.ErrorCode.Should().Be("transport", because: "no request was sent, so Creatio refused nothing");
+		response.Error.Should().Be(notFound, because: "the caller has to fix the environment name, not the credentials");
+		response.Entity.Should().Be("UsrGenre", because: "every failure after validation names the entity");
+	}
+
+	private static ODataReadToFileTool BuildToolAnswering(Task<byte[]> answer, out string outputFile,
+		out MockFileSystem fileSystem, IODataFileContract fileContract = null) {
+		fileSystem = new MockFileSystem();
+		outputFile = fileSystem.Path.Combine(fileSystem.Path.GetTempPath(), $"odata-status-{Guid.NewGuid():N}.json");
+		ICreatioApplicationClient client = Substitute.For<ICreatioApplicationClient>();
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<IApplicationClient>(Arg.Any<EnvironmentOptions>()).Returns(client);
+		resolver.Resolve<IServiceUrlBuilder>(Arg.Any<EnvironmentOptions>()).Returns(urlBuilder);
+		urlBuilder.Build(Arg.Any<string>()).Returns("http://creatio/odata/UsrGenre?$top=25");
+		client.ExecuteGetRequestBoundedAsync(
+				Arg.Any<string>(), Arg.Any<long>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(answer);
+		return new ODataReadToFileTool(resolver, new OperationCorrelationIdProvider(),
+			fileContract ?? new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)));
 	}
 
 	[Test]
