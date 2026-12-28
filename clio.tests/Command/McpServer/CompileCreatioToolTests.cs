@@ -1028,6 +1028,30 @@ public sealed class CompileCreatioToolTests
 
 	[Test]
 	[Category("Unit")]
+	[Description("An edit of a process the runtime does not interpret owes a compile although it changes no C#. Both texts an agent reads name that case: the modify-business-process description, which lists when no compile is needed, and the compile-creatio contract, which lists when the warning comes.")]
+	public void CompileTrigger_Should_Name_An_Edit_Of_A_Process_The_Runtime_Does_Not_Interpret()
+	{
+		// Arrange
+		string modifyDescription = ((System.ComponentModel.DescriptionAttribute)
+			typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyBusinessProcessTool)
+				.GetMethod(nameof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyBusinessProcessTool.ModifyBusinessProcess))!
+				.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+				.Single()).Description;
+
+		// Act
+		string preconditions = string.Join(" ", new ToolContractGetTool()
+			.GetToolContracts(new ToolContractGetArgs([CompileCreatioTool.CompileCreatioToolName]))
+			.Tools!.Single().Preconditions!);
+
+		// Assert
+		modifyDescription.Should().Contain("or edits a process the runtime does not interpret",
+			because: "the sentence promises the compile-not-required note for every other edit, and this one gets the demand");
+		preconditions.Should().Contain("any edit of a process the runtime does not interpret",
+			because: "an agent that reads the contract must not take the warning for a mistake when it authored no C#");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Every process-designer write that can answer with the compile warning says the signal speaks for that call only, so an agent does not read a later 'not required' as cancelling a compile an earlier save owed.")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool), nameof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool.CreateBusinessProcess))]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyBusinessProcessTool), nameof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyBusinessProcessTool.ModifyBusinessProcess))]
