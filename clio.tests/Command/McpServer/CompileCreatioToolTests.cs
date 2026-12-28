@@ -1028,7 +1028,7 @@ public sealed class CompileCreatioToolTests
 
 	[Test]
 	[Category("Unit")]
-	[Description("An edit of a process the runtime does not interpret owes a compile although it changes no C#. Both texts an agent reads name that case: the modify-business-process description, which lists when no compile is needed, and the compile-creatio contract, which lists when the warning comes.")]
+	[Description("An edit of a process the runtime does not interpret owes a compile although it changes no C#. Every text an agent reads names that case: the modify-business-process description, which lists when no compile is needed, the compile-creatio contract, which lists when the warning comes, and the compile-creatio description and prompt, which say what a process-name compile is for.")]
 	public void CompileTrigger_Should_Name_An_Edit_Of_A_Process_The_Runtime_Does_Not_Interpret()
 	{
 		// Arrange
@@ -1043,11 +1043,24 @@ public sealed class CompileCreatioToolTests
 			.GetToolContracts(new ToolContractGetArgs([CompileCreatioTool.CompileCreatioToolName]))
 			.Tools!.Single().Preconditions!);
 
+		string compileDescription = ((System.ComponentModel.DescriptionAttribute)
+			typeof(CompileCreatioTool)
+				.GetMethod(nameof(CompileCreatioTool.CompileCreatio))!
+				.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+				.Single()).Description;
+		string compilePrompt = FsmAndCompilePrompt.CompileCreatio("sandbox", null, "UsrProc");
+
 		// Assert
 		modifyDescription.Should().Contain("or edits a process the runtime does not interpret",
 			because: "the sentence promises the compile-not-required note for every other edit, and this one gets the demand");
 		preconditions.Should().Contain("any edit of a process the runtime does not interpret",
 			because: "an agent that reads the contract must not take the warning for a mistake when it authored no C#");
+		foreach (string surface in new[] { compileDescription, compilePrompt }) {
+			surface.Should().Contain("process the runtime does not interpret",
+				because: "a text that names what a process-name compile is for must not leave this case out");
+			surface.Should().Contain("any edit of a",
+				because: "the case is any edit, not only one that changes C#");
+		}
 	}
 
 	[Test]

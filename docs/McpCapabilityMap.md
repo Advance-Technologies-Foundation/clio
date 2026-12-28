@@ -920,7 +920,7 @@ This is the ops-heavy part of the MCP surface.
 - `prune-db-templates`
 - `get-fsm-mode`
 - `set-fsm-mode`
-- `compile-creatio` (full, one `package-name`, or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task or process methods saved by create/modify-business-process on Creatio 10.x)
+- `compile-creatio` (full, one `package-name`, or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task, process methods or any edit of a process the runtime does not interpret, saved by create/modify-business-process on Creatio 10.x)
 - `last-compilation-log` (read-only, long-tail via `clio-run`; reads Creatio's persisted result and never starts a compile)
 - `uninstall-creatio`
 
