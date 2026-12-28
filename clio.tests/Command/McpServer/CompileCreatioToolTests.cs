@@ -1039,10 +1039,12 @@ public sealed class CompileCreatioToolTests
 				.Single()).Description;
 
 		// Act
-		string preconditions = string.Join(" ", new ToolContractGetTool()
+		ToolContractDefinition compileContract = new ToolContractGetTool()
 			.GetToolContracts(new ToolContractGetArgs([CompileCreatioTool.CompileCreatioToolName]))
-			.Tools!.Single().Preconditions!);
-
+			.Tools!.Single();
+		string preconditions = string.Join(" ", compileContract.Preconditions!);
+		string createAntiPattern = compileContract.AntiPatterns!
+			.Single(pattern => pattern.Pattern.StartsWith("create-business-process", StringComparison.Ordinal)).Why;
 		string compileDescription = ((System.ComponentModel.DescriptionAttribute)
 			typeof(CompileCreatioTool)
 				.GetMethod(nameof(CompileCreatioTool.CompileCreatio))!
@@ -1061,6 +1063,10 @@ public sealed class CompileCreatioToolTests
 			surface.Should().Contain("any edit of a",
 				because: "the case is any edit, not only one that changes C#");
 		}
+		compileDescription.Should().Contain("and for any edit of a process the runtime does not interpret - and it speaks for its own call only; everything else in an interpreted process (",
+			because: "the closing rule says which edits run with no compile, and a formula edit of such a process is not one of them");
+		createAntiPattern.Should().Contain("or for any edit of a process the runtime does not interpret",
+			because: "it closes with 'everything else runs with no compile', so it has to name every case that does not");
 	}
 
 	[Test]
