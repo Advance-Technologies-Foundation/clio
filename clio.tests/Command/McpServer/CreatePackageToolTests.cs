@@ -121,6 +121,32 @@ public class CreatePackageToolTests {
 		response.Error.Should().NotContain("creatio.local", because: "the host must not cross the MCP boundary");
 	}
 
+	[TestCase(null, JsonValueKind.Null)]
+	[TestCase(false, JsonValueKind.False)]
+	[TestCase(true, JsonValueKind.True)]
+	[Description("Always writes package-created to the MCP JSON, including null for an unknown outcome, although the MCP serializer drops null properties.")]
+	public void CreatePackage_ShouldWritePackageCreated_ForEveryOutcome(bool? packageCreated,
+		JsonValueKind expectedKind) {
+		// Arrange
+		CreatePackageTool tool = CreateTool(new FakeCreatePackageCommand(new CreatePackageResponse {
+			Success = false,
+			PackageCreated = packageCreated,
+			Error = "the create request failed"
+		}));
+
+		// Act
+		CreatePackageResponse response = tool.CreatePackage(new CreatePackageArgs(EnvironmentName, "Calls"));
+		using JsonDocument json = JsonDocument.Parse(
+			JsonSerializer.Serialize(response, BindingsModule.CreateMcpSerializerOptions()));
+
+		// Assert
+		json.RootElement.TryGetProperty("package-created", out JsonElement created).Should().BeTrue(
+			because: "the documented contract tells the outcomes apart by this field, so it must always be present");
+		created.ValueKind.Should().Be(expectedKind, because: "the field carries the outcome unchanged");
+		json.RootElement.TryGetProperty("package-uid", out _).Should().BeFalse(
+			because: "the other fields without a value stay omitted");
+	}
+
 	private static CreatePackageTool CreateTool(FakeCreatePackageCommand resolvedCommand) {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<CreatePackageCommand>(Arg.Any<CreatePackageOptions>()).Returns(resolvedCommand);

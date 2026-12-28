@@ -175,6 +175,7 @@ open-web-app:open-web-app,open
 pack-nuget-pkg:pack-nuget-pkg,pack
 get-page:get-page,page-get
 find-process-page-usages:find-process-page-usages
+set-business-process-enabled:set-business-process-enabled
 get-process-page-facts:get-process-page-facts,page-facts
 get-page-hierarchy:get-page-hierarchy,page-hierarchy-get
 list-app-sections:list-app-sections
