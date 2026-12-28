@@ -269,9 +269,10 @@ internal static partial class CreatioResponseError {
 			+ "(sync-schemas, update-entity-schema) is served only once the background OData rebuild finishes. "
 			+ "Do not edit the schema again; retry once in about a minute. If it still fails and the sync-schemas "
 			+ "answer left the OData model not confirmed, submit the same sync-schemas batch again, unchanged and "
-			+ "without run-again: it reads OData once more and requests one more OData rebuild. Otherwise (that "
-			+ "answer confirmed the model, so sending the batch again changes nothing, or another tool made the "
-			+ "change), with the user's OK, run compile-creatio.";
+			+ "without run-again: it reads OData once more and requests one more OData rebuild. If that answer "
+			+ "confirmed the model, or another tool made the change, submit a sync-schemas batch with run-again: true "
+			+ "and no seed-data that adds the same columns with the same types (or creates the same entity): they "
+			+ "exist already, so it changes no schema, and it requests the OData rebuild.";
 	}
 
 	/// <summary>

@@ -14,13 +14,13 @@ namespace Clio.Mcp.E2E;
 
 /// <summary>End-to-end tests for the find-process-page-usages MCP tool. Nothing is written.</summary>
 [TestFixture]
-[Category("McpE2E.NoEnvironment")]
 [AllureNUnit]
 [AllureFeature(FindProcessPageUsagesTool.ToolName)]
 [NonParallelizable]
 public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 
 	[Test]
+	[Category("McpE2E.NoEnvironment")]
 	[Description("The tool is in the compact tool index as a read-only tool.")]
 	[AllureTag(FindProcessPageUsagesTool.ToolName)]
 	[AllureName("find-process-page-usages is discoverable on the lazy surface")]
@@ -39,6 +39,7 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Category("McpE2E.NoEnvironment")]
 	[Description("The arguments bind through the real server: an unknown environment is named, and a misspelled filter is refused.")]
 	[AllureTag(FindProcessPageUsagesTool.ToolName)]
 	[AllureName("find-process-page-usages binds its arguments and refuses a misspelled one")]

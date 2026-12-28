@@ -16,6 +16,11 @@ Creatio (`NoEnvironment`, a fast deterministic gate) or needs a stood-up sandbox
 It is not a fourth pyramid tier and does not violate that rule. See
 `spec/mcp-e2e-tiering/` for the classification signals and the `Skipped == 0` acceptance gate.
 
+A test never carries both. A category on a fixture is inherited by its tests, so a Sandbox test
+in a `McpE2E.NoEnvironment` fixture has both and checks nothing: GitHub has no site for it, and pull request
+runs on TeamCity exclude it. Put the tier on the methods, or move the test to a fixture of its own.
+`McpFixturePolicyTests` fails the unit run otherwise.
+
 ### Developer-local destructive sub-tier (`LocalOnly` + `[Explicit]`)
 
 A few Sandbox fixtures run a **real destructive lifecycle** (a full uninstall, or deploy+uninstall) that
