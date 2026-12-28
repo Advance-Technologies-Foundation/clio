@@ -8,6 +8,7 @@ using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Results;
+using FluentAssertions;
 using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 
@@ -29,6 +30,8 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 internal static class ProcessPublishE2ESupport {
 
 	private const string NotPublishedCode = "ProcessSchemaIsNotPublishedException";
+	// The opening of CrtProcessBuilder's ScriptTaskNotices.DescribeCompiledProcessEdit, from 1.6.6.298.
+	private const string NotInterpretedDemand = "The runtime does not interpret this process";
 	private const int RunAttemptsAfterCompile = 12;
 	private static readonly TimeSpan RunRetryDelay = TimeSpan.FromSeconds(15);
 	private static readonly TimeSpan CompilePollDelay = TimeSpan.FromSeconds(10);
@@ -41,6 +44,26 @@ internal static class ProcessPublishE2ESupport {
 	// as the escape \u0027, so both spellings are accepted.
 	private static readonly Regex OperationId = new(@"operation-id (?:'|\\u0027)([0-9a-fA-F-]+)(?:'|\\u0027)",
 		RegexOptions.CultureInvariant);
+
+	/// <summary>
+	/// Asserts the one compile signal a saved edit that changes no C# carries: the compile-not-required note, or - on
+	/// a stand that does not interpret the process, from CrtProcessBuilder 1.6.6.298 - the demand to compile it.
+	/// Never both, whichever the stand gives.
+	/// </summary>
+	/// <param name="answer">The serialized modify-business-process result.</param>
+	internal static void AssertCompileSignalOfAnEditWithoutCSharp(string answer) {
+		if (answer.Contains(NotInterpretedDemand, StringComparison.Ordinal)) {
+			answer.Should().Contain(CommandExecutionResult.CompileRequiredWarningMarker,
+				because: "the runtime runs the generated class of this process, so the saved edit does not run before a compile (ENG-94586)");
+			answer.Should().NotContain(CommandExecutionResult.CompileNotRequiredNote,
+				because: "the note must never contradict the server's compile-required warning");
+			return;
+		}
+		answer.Should().Contain(CommandExecutionResult.CompileNotRequiredNote,
+			because: "an edited process that is interpreted needs no compile; the note keeps an agent from forcing compile-creatio (ENG-95706)");
+		answer.Should().NotContain(CommandExecutionResult.CompileRequiredWarningMarker,
+			because: "an edit that changes no C# of an interpreted process owes no compile");
+	}
 
 	/// <summary>
 	/// Runs the process; when the stand refuses it as not published, compiles it by name, waits for the compile,
