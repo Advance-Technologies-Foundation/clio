@@ -599,12 +599,7 @@ internal sealed class TriggerSmokeRunner(
 		bool cancelledAny = false;
 		foreach (string root in holders.Select(holder => holder.Key)) {
 			if (!cancellable.Contains(root)) {
-				string subProcesses = string.Join(", ", holders[root].Distinct(StringComparer.OrdinalIgnoreCase)
-					.Where(run => !string.Equals(run, root, StringComparison.OrdinalIgnoreCase)));
-				result.Warnings.Add($"Run {root} holds records cleanup deletes"
-					+ (subProcesses.Length == 0 ? string.Empty : $" through its sub-process {subProcesses}")
-					+ " and was not cancelled: it is not a running run attributed to this call. Check what it is before "
-					+ "cancelling it in the process log; until it stops, the records cannot be deleted.");
+				result.Warnings.Add(NotAttributedHolderWarning(root, holders[root]));
 				continue;
 			}
 			if (Budget(stopAt, RequestMs) < MinimumRequestMs) {
@@ -630,6 +625,15 @@ internal sealed class TriggerSmokeRunner(
 				+ "nothing ties them to the trigger.");
 		}
 		return cancelledAny;
+	}
+
+	private static string NotAttributedHolderWarning(string root, IEnumerable<string> holdingRuns) {
+		string subProcesses = string.Join(", ", holdingRuns.Distinct(StringComparer.OrdinalIgnoreCase)
+			.Where(run => !string.Equals(run, root, StringComparison.OrdinalIgnoreCase)));
+		return $"Run {root} holds records cleanup deletes"
+			+ (subProcesses.Length == 0 ? string.Empty : $" through its sub-process {subProcesses}")
+			+ " and was not cancelled: it is not a running run attributed to this call. Check what it is before "
+			+ "cancelling it in the process log; until it stops, the records cannot be deleted.";
 	}
 
 	private JArray SelectByIds(string entity, IEnumerable<(string Alias, string Path)> columns, IReadOnlyCollection<string> ids,
