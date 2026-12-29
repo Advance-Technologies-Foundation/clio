@@ -77,6 +77,10 @@ clio get-info -e <ENVIRONMENT_NAME>
 - Locking restores the original `Maintainer` from the `Description` field set during
   a previous `unlock-package`; if the package was never unlocked the current maintainer
   is preserved unchanged.
+- Creatio caches per session whether a package is editable. With cliogate 2.0.0.56 or later the lock applies at
+  once to the session that ran the command. Other sessions that already read the package, such as an open
+  browser, can still save into it until they sign in again or the site restarts
+  (`clio restart-web-app -e <ENVIRONMENT_NAME>`). Older cliogate versions refresh no session.
 - Always lock packages after completing development work to protect them from accidental edits.
 - Include `lock-package` as the final step in deployment pipelines.
 - This command replaced a DataService-based implementation that silently failed with a
