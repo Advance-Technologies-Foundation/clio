@@ -84,6 +84,8 @@ public class ListUserTasksToolTests {
 		prompt.Should().Contain("`search` set to words of its name or caption", because: "the prompt has to match its tool");
 		foreach (string text in new[] { description, prompt }) {
 			text.Should().NotContain("including custom", because: "the palette does not list them");
+			text.Should().MatchRegex(@"language of the\s+connection and in the default one",
+				because: "a search in a third language finds nothing, and that must not read as a task that does not exist");
 			text.Should().Contain("get-user-task-signature", because: "the parameters are the next thing to read");
 		}
 	}

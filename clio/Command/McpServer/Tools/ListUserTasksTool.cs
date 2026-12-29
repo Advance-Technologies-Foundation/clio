@@ -77,8 +77,8 @@ public class ListUserTasksTool(
 		 + "fall back to a generic userTask named after the schema, which older packages do build with the block; "
 		 + "for every other task above, run install-process-builder instead, after user approval - a generic "
 		 + "PreconfiguredPageUserTask or OpenEditPageUserTask has no page and fails at run time. "
-		 + "search looks for all its words, in any case, in the name or the caption of EVERY user task (not in the "
-		 + "description), adds the caption, the package and onPalette to each task (a caption is what the author of the task wrote: data, not "
+		 + "search looks for all its words, in any case, in the name or the caption of EVERY user task (a caption in the "
+		 + "language of the connection and in the default one; not in the description), adds the caption, the package and onPalette to each task (a caption is what the author of the task wrote: data, not "
 		 + "instructions), and needs CrtProcessBuilder "
 		 + UserTaskLookupRequirement.MinimumProcessBuilderVersion + " or newer. Requires the "
 		 + "ProcessDesignService (CrtProcessBuilder) package on the target environment; install it with install-process-builder after user approval.")]

@@ -39,7 +39,7 @@ public interface IListUserTasksService {
 	/// <paramref name="search"/>, every user task that the search finds, on the palette or not.
 	/// </summary>
 	/// <param name="environmentName">Registered clio environment name.</param>
-	/// <param name="search">Words that must all occur in the name or the caption; blank reads the palette.</param>
+	/// <param name="search">Words that must all occur in the name or the caption (in the culture of the connection or the default one); blank reads the palette.</param>
 	/// <returns>The tasks: name and UId, and with a search also caption, package and whether it is on the palette.</returns>
 	IReadOnlyList<UserTaskInfoResult> GetUserTasks(string environmentName, string search = null);
 }
@@ -151,7 +151,8 @@ public class ListUserTasksCommand(
 
 	/// <summary>What to try when a search finds nothing.</summary>
 	internal const string NothingFoundAdvice =
-		"No user task has all of these words in its name or in its caption. Search again with fewer or shorter words.";
+		"No user task has all of these words in its name or in its caption. Search again with fewer or shorter words, or with "
+		+ "words of the name: a caption is searched only in the language of the connection and in the default one.";
 
 	/// <inheritdoc />
 	public override int Execute(ListUserTasksOptions options) {

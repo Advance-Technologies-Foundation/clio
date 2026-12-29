@@ -182,12 +182,17 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.301 carries over 1.6.6.300 is a correction of two notices: the warning about a task whose class is
+	/// not loaded names <c>changed-only</c> and says when not to compile again, and a required input that a Formula element
+	/// fills is no longer reported as empty. The search is documented as it works: the caption is read in the culture of
+	/// the connection and in the default one. It is a script cut at <c>cf5c595f</c>, the head of the still open package
+	/// pull request, so it has to be cut again after that pull request is merged. No contract, operation or guard moves,
+	/// and the floor of the user task search and signature stays at 1.6.6.300, the first archive that has them.</para>
 	/// <para>What 1.6.6.300 carries over 1.6.6.299 is the generic user task: a search over every user task, the
 	/// <c>GetUserTaskSignature</c> operation, warnings about a task whose class is not loaded, whose required input has no
 	/// value or whose package the process does not depend on, and a describe that lists every parameter of such a task. It
-	/// is a script cut at <c>8653e75a</c>, a commit of the still open package pull request, so it has to be cut again after
-	/// that pull request is merged. One operation is added behind the shared read guard, so the count of
-	/// operations moves to 14 and the count of guard call sites stays.</para>
+	/// is a script cut at <c>8653e75a</c> on the same branch. One operation is added behind the shared read guard, so the
+	/// count of operations moves to 14 and the count of guard call sites stays.</para>
 	/// <para>What 1.6.6.299 carries over 1.6.6.298 is the message start: the <c>messageStart</c> element type and its
 	/// block on create, on addElement and on setElement, and the same block with the build type <c>messagestart</c> on
 	/// describe. A save that leaves such a start useless or harmful succeeds and says so: no throw reaches its name,
@@ -387,7 +392,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"BED3C4425E35B0FD1EF2EC043E1F922FB81CE87E3C89C82063C86D573A471535";
+		"B6CFCC769C1DE78F332A1C596001139534401640954D54C09C22AF4642666A40";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -415,7 +420,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.300";
+	private const string ExpectedArchiveVersion = "1.6.6.301";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -439,7 +444,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "8653e75a4a71d532c6f94b50835d90f6955ed9a8";
+	private const string ExpectedProducingCommit = "cf5c595f4f6829cef646832ac46098fc4143c9bd";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -465,7 +470,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798554113000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798559894000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -1654,6 +1659,8 @@ public class BundledProcessBuilderPackageTests {
 			because: "the demand for a user task whose class is not loaded is recognised by the same marker");
 		archive.Should().Contain("CompileCall = \"compile-creatio with package-name\"",
 			because: "that demand must route to the package of the task, which a process-name compile leaves as it was");
+		archive.Should().Contain("run {CompileCall} {package} and changed-only = true",
+			because: "without changed-only a .NET Framework site first rebuilds all its client content");
 	}
 
 	[Test]

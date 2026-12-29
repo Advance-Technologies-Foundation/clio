@@ -14,7 +14,8 @@ The command reads one user task of a Creatio environment, also a custom one that
 what a process needs to know before it uses the task: the names, types and directions of the parameters, the package
 the task is in, and whether its class is loaded.
 
-To find a task by a word in its name or caption, use the MCP tool `list-user-tasks` with `search`.
+To find a task by a word in its name or caption, use the MCP tool `list-user-tasks` with `search`. It reads a caption
+only in the language of the connection and in the default one.
 
 The environment needs the CrtProcessBuilder package **1.6.6.300** or newer
 ([install-process-builder](install-process-builder.md)), and the user needs the **Can manage process design**

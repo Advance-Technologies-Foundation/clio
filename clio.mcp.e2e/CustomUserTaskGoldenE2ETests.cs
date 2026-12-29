@@ -329,6 +329,9 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				because: "the run would fail, and the build is the first moment to say it: {0}", built));
 			AllureApi.Step("Assert the warning names the package of the task", () =>
 				Unescape(built).Should().Contain(compileCall, because: "a compile of the process would not load the task: {0}", built));
+			AllureApi.Step("Assert the warning asks for a short compile", () =>
+				Unescape(built).Should().Contain("changed-only = true",
+				because: "without it a .NET Framework site first rebuilds all its client content: {0}", built));
 			AllureApi.Step("Assert the create answer does not say that nothing is owed", () =>
 				built.Should().NotContain("nothing is owed", because: "the warning says that a compile is owed: {0}", built));
 			AllureApi.Step("Assert the modify answer warns too", () =>

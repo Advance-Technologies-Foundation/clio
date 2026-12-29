@@ -22,7 +22,8 @@ public static class ListUserTasksPrompt {
 		 List the user-facing user tasks available on Creatio environment `{environmentName}` using the
 		 `list-user-tasks` tool. The result is the same palette the visual process designer shows; each entry has a
 		 name and a UId. A custom user task is normally not on the palette: to find one, call the tool again with
-		 `search` set to words of its name or caption. Before you use a task, read its parameters with
+		 `search` set to words of its name or caption (a caption is searched only in the language of the
+		 connection and in the default one). Before you use a task, read its parameters with
 		 `get-user-task-signature`: they cannot be guessed. Use one of the returned names as the
 		 `userTaskName` of a `userTask` element when building a process with `create-business-process` -
 		 except `PreconfiguredPageUserTask` and `OpenEditPageUserTask`, which are built as `preconfiguredPage` /

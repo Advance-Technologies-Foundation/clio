@@ -51,6 +51,8 @@ Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackag
 
 ## Not verified
 
+- The bundled 1.6.6.301: the runs above are on 1.6.6.300. It corrects two notices and changes no contract.
+- A search by a caption in the culture of the connection and in the default one.
 - Any run on a .NET host.
 - A file inside a list parameter.
 - An environment with file system mode on.

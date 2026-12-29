@@ -29,7 +29,7 @@ task was never compiled.
 
 | # | Requirement | Story |
 |---|---|---|
-| R1 | `list-user-tasks` takes an optional `search`. Every word must occur in the name or the caption. An answer line keeps the name and the UId first and adds the caption as a quoted string, the package and whether the task is on the palette. | 1 |
+| R1 | `list-user-tasks` takes an optional `search`. Every word must occur in the name or the caption; a caption is read in the culture of the connection and in the default one. An answer line keeps the name and the UId first and adds the caption as a quoted string, the package and whether the task is on the palette. | 1 |
 | R2 | Without `search` the request, the answer and the declared package requirement are the same as before. | 1 |
 | R3 | The texts of `list-user-tasks` say that the palette is not the whole set of tasks. | 1 |
 | R4 | A new read-only command and MCP tool `get-user-task-signature` returns one task by name or UId: what it is, the element type to use instead, whether its class is loaded, and its parameters. | 1 |
