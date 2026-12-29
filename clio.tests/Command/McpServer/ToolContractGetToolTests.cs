@@ -1531,6 +1531,15 @@ public sealed class ToolContractGetToolTests {
 			because: "the reflection that drives this assertion must actually find the codes, or the test would pass vacuously");
 		contract.ErrorContract.Codes.Select(code => code.Code).Should().Contain(emittedCodes,
 			because: "issue #1407 reports that the contract advertised structured codes the tool never emitted; the published set must cover every code the tool can return");
+		string fileModeCodes = tool.GetToolContracts(new ToolContractGetArgs([ODataReadToFileTool.ToolName])).Tools!.Single()
+			.OutputContract.Fields.Single(field => field.Name == "error-code").Description;
+		string readDescription = typeof(ODataReadTool).GetMethod(nameof(ODataReadTool.Read))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		string memberDescription = typeof(ODataReadResponse).GetProperty(nameof(ODataReadResponse.ErrorCode))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		foreach (string list in new[] { fileModeCodes, readDescription, memberDescription }) {
+			list.Should().ContainAll(emittedCodes, because: "every hand-written list of the codes must name the same set");
+		}
 	}
 
 	[Test]
@@ -2235,6 +2244,24 @@ public sealed class ToolContractGetToolTests {
 			because: "an agent must know that a culture has to exist before it is sent in title-localizations");
 		operations.Should().Contain("an inactive one is written with a warning",
 			because: "an inactive culture is accepted, which the agent must not read as a failure");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21902: the sync-schemas contract names one way to rebuild a stale OData model - the same batch again - and does not advise compile-creatio.")]
+	public void GetToolContract_ShouldAdviseOnlyTheSameBatch_WhenSyncSchemasLeavesODataNotConfirmed() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractDefinition contract = tool.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName])).Tools!.Single();
+		string warnings = contract.OutputContract.Fields.Single(field => field.Name == "warnings").Description;
+
+		// Assert
+		warnings.Should().Contain("submit the same batch again, unchanged and without `run-again`",
+			because: "that call requests the OData rebuild again");
+		warnings.Should().NotContain("compile-creatio",
+			because: "a full compile does not restore a stale model on .NET");
 	}
 
 	[Test]

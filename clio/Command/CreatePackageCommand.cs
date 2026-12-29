@@ -68,7 +68,9 @@ public sealed record CreatePackageResponse
 	/// request was refused or never reached the environment, and nothing changed; <see langword="null"/> means the
 	/// outcome is unknown: the create request failed, and the package may exist or may still be being created.
 	/// </summary>
+	/// <remarks>Always written: the MCP serializer drops null properties, and here null is an answer.</remarks>
 	[JsonPropertyName("package-created")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.Never)]
 	public bool? PackageCreated { get; init; }
 
 	/// <summary>Gets the failure detail; omitted on success.</summary>

@@ -257,6 +257,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// short first sentence "Finds process steps that open a page." and by three more the cut truncated: update-theme
 	// ("Updates a custom theme."), delete-theme ("Deletes a custom theme.") and list-entity-client-schemas ("Resolves
 	// the page roles of an entity."). Measured 18589, 99 under.
+	// set-business-process-enabled, one more line with the purpose "Enables or disables a process.": measured 18745, 57
+	// over. Paid by four first sentences the cut truncated, the rest of each now its second: run-process ("Runs a
+	// business process."), trigger-smoke ("Tests a record-triggered process."), get-process-page-facts ("Reads facts
+	// for a Pre-configured page.") and get-classic-page-sources ("Writes Classic page sources to a file."). Measured
+	// 18685, 3 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
@@ -608,6 +613,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 58 bytes on the wire, which has 24). That tool takes modify's operations and sends the reader to modify's
 	// description for them, its confirm-signal-throw field says when to set the flag, and the server refuses an
 	// unconfirmed throw unsaved, so the omission loses no gate.
+	// The 1.6.6.298 cut made modify's compile clause name an edit of a process the runtime does not interpret: modify
+	// 35101 as first worded, 29 over. Paid by SWAP inside the same clause: "do NOT run compile-creatio or infer a need
+	// from a raw VwSysProcess read" says the two prohibitions once and drops the quotes, and "instead" went. Measured:
+	// modify 35064 - 8 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result

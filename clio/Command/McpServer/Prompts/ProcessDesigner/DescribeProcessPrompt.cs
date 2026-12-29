@@ -51,8 +51,9 @@ public static class DescribeProcessPrompt {
 		   the `versions[]` family.
 		   A `preconfiguredPage` element also carries its `preconfiguredPage` block: the page it shows, its
 		   completing `buttons`, and `dataSources[]` — where `parameter` names the element parameter that
-		   receives the id of the record the page saved, the handle later steps map from and the only place it
-		   is reported. Read `inSync` and `shadowedPageParameters` there too: `inSync: true` means "nothing
+		   receives the id of the record the page saved, the handle later steps map from. The page's own
+		   parameters are in the element's `parameters`, set or not; an older CrtProcessBuilder
+		   lists only those with a value, so a missing one there is not proof that the element lacks it. Read `inSync` and `shadowedPageParameters` there too: `inSync: true` means "nothing
 		   left to synchronize", not "the element carries every page parameter".
 		   A `fileProcessing` element (the designer's "Process file") carries its `fileProcessing` block: the ONE
 		   group present is its variant (`attachments` for Object attachments - which record's files it reads, how
@@ -124,7 +125,8 @@ public static class DescribeProcessPrompt {
 		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not
 		   run it - `processDisabled`, `notActiveVersion` (with the active version's next run), `staleTrigger` (a
 		   re-save fixes it), `noJob` or `schedulerUnavailable`. Report a timer that is saved but not scheduled, by
-		   its state: under `processDisabled` or `noJob` it never fires; under `staleTrigger` the stored trigger still
+		   its state: under `processDisabled` (`set-business-process-enabled` enables it, only on the user's yes) or
+		   `noJob` it never fires; under `staleTrigger` the stored trigger still
 		   fires on its old schedule until a re-save; under `notActiveVersion` the active version runs its own timer.
 		   A message start has no `buildType`: it is read-only here.
 		   An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,

@@ -85,17 +85,15 @@ internal static partial class CreatioResponseError {
 
 	/// <summary>
 	/// Hint appended to a detected routing error. A 404 "no controller found" is the shape Creatio
-	/// returns for an OData entity set that is not queryable yet. Its most common cause is the
-	/// asynchronous OData rebuild that follows create-entity-schema/create-lookup, so the wording is
-	/// deliberately retry-first (aligned with the core-rules guidance) and only escalates to
-	/// compile/restart when a retry does not resolve it — never steering the agent to restart the
-	/// whole application for what is usually a ~1-2 minute wait.
+	/// returns for an OData entity set that is not in the OData model. Its most common cause is the
+	/// asynchronous OData rebuild that follows create-entity-schema/create-lookup/sync-schemas, so the
+	/// wording is deliberately retry-first (aligned with the core-rules guidance). It never advises a
+	/// compile or a restart: neither speeds the rebuild up, and both cost the whole site.
 	/// </summary>
 	internal const string UnregisteredEntityHint =
-		"The OData entity set is not queryable yet. If it was just created with create-entity-schema or "
-		+ "create-lookup, this is the expected ~1-2 min asynchronous OData rebuild: wait briefly and retry, "
-		+ "do not compile or restart. Compile and restart only if it still fails after retrying (for example "
-		+ "an entity deployed without compilation).";
+		"If the entity was just created with create-entity-schema, create-lookup or sync-schemas, this is the "
+		+ "expected asynchronous OData rebuild: wait 1-2 minutes and retry, do not compile or restart. If it is "
+		+ "still missing after that, check the entity name: it does not exist or is not exposed over OData.";
 
 	/// <summary>
 	/// Hint appended when a write response body could not be parsed as JSON at all. Creatio's OData
@@ -234,7 +232,7 @@ internal static partial class CreatioResponseError {
 			+ "service or proxy response is not trusted text in an MCP transcript; the correlation-id on "
 			+ "this response matches it to clio's own log lines. If the member was added moments ago, "
 			+ "wait for the OData rebuild and retry ONCE before changing anything - the same rejection is "
-			+ "how a column or entity that exists but is not published yet reports itself, and editing "
+			+ "how a column that exists but is not published yet reports itself, and editing "
 			+ "the schema again in response makes it worse. Otherwise the query is at fault: correct the "
 			+ "field, select, expand or order-by names, because an unchanged retry cannot succeed.";
 		string classification = kind == ODataErrorKind.InvalidQuery
