@@ -141,11 +141,13 @@ public sealed class ValidateProcessGraphToolE2ETests {
 	}
 
 	[Test]
-	[Description("Over the real MCP path, the build tokens create-business-process accepts for the data and access-rights elements classify as user tasks rather than unknown types: ManagerMap.ResolveDataId maps 'readData', 'changeData' and 'changeAccessRights', so the graph validates with no UNKNOWN finding. These spellings do not end in 'usertask', so before ENG-92717 each produced a hard validator error on a graph that builds fine. Purely client-side classification \u2014 it needs no Change access rights support in the deployed CrtProcessBuilder package.")]
+	[Description("Over the real MCP path, the build tokens create-business-process accepts for the data and access-rights elements classify as user tasks rather than unknown types: ManagerMap.ResolveDataId maps 'readData', 'changeData', 'addData', 'deleteData' and 'changeAccessRights', so the graph validates with no UNKNOWN finding. These spellings do not end in 'usertask', so without an entry of its own each produces a hard validator error on a graph that builds fine. Purely client-side classification \u2014 it needs no Change access rights support in the deployed CrtProcessBuilder package.")]
 	[AllureTag(ToolName)]
 	[AllureName("validate-process-graph classifies the data and access-rights build tokens as known types")]
 	[TestCase("readData")]
 	[TestCase("changeData")]
+	[TestCase("addData")]
+	[TestCase("deleteData")]
 	[TestCase("changeAccessRights")]
 	public async Task ValidateProcessGraph_Should_ClassifyBuildTokens_AsKnownTypes(string elementType) {
 		// Arrange
@@ -175,6 +177,38 @@ public sealed class ValidateProcessGraphToolE2ETests {
 					+ "not be reported as an unrecognized element type the way it was before the token was mapped");
 		response.HasErrors.Should().BeFalse(
 			because: $"Start -> {elementType} -> End violates no connection rule once the node type is recognized");
+	}
+
+	[Test]
+	[Description("Over the real MCP path, an Add data element named by its build token 'addData' and followed by a user task gets the R17 advice to read the new record first, exactly as the canvas data-id 'addDataUserTask' does. The advice is a warning and leaves the graph without errors.")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-process-graph gives the R17 advice for both spellings of Add data")]
+	[TestCase("addData")]
+	[TestCase("addDataUserTask")]
+	public async Task ValidateProcessGraph_Should_AdviseReadingTheNewRecord_ForBothSpellingsOfAddData(string elementType) {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync();
+		string environmentName = await ResolveEnvironmentOrIgnoreAsync();
+		Dictionary<string, object?> graph = new() {
+			["environment-name"] = environmentName,
+			["nodes"] = new[] {
+				Node("s", "startEvent"), Node("a", elementType), Node("t", "performTask"), Node("e", "endEvent")
+			},
+			["edges"] = new[] {
+				Edge("s", "a", "sequence"), Edge("a", "t", "sequence"), Edge("t", "e", "sequence")
+			}
+		};
+
+		// Act
+		CallToolResult callResult = await CallToolAsync(arrangeContext, graph);
+		ValidateProcessGraphResponse response = EntitySchemaStructuredResultParser.Extract<ValidateProcessGraphResponse>(callResult);
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the graph is well formed");
+		(response.Findings ?? new List<ValidateProcessGraphFinding>())
+			.Should().ContainSingle(finding => finding.RuleId == "R17",
+				because: $"'{elementType}' names the Add data element, which outputs only the Id of the new record");
+		response.HasErrors.Should().BeFalse(because: "R17 is advice, not an error");
 	}
 
 	[Test]

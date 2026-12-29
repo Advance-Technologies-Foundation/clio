@@ -79,7 +79,7 @@ owns all metadata serialization and layout is automatic.
 | Simple start | `startEvent` | Started by user/run action. | — |
 | Signal start | `startEventSignal` | Auto-start on record add/modify/delete (object mode) or a broadcast custom signal. | `SignalType`, object + `EntityChangeType` (Add/Modify/Delete) **or** custom signal value |
 | Start timer | `startEventTimer` | Schedule/CRON. | start time, frequency (Once/Min/Hour/Day/Week/Month/Year/CRON), timezone |
-| Start message | `startEventMessage` | Directed message receipt. | message def |
+| Start message | `startEventMessage` (build token `messageStart`) | A second entry point of a RUNNING instance: its branch begins when a same-name throw runs in the same instance. It never launches a process. | message name |
 | Intermediate catch (message/signal/timer) | `intermediateCatchEventMessage`/`...Signal`/`...Timer` (build tokens `messageWait`/`signalWait`/`timerWait`) | Pause until message/signal/timer; place **before** the element to run after. A message catch continues only on a same-name throw in the same instance. | `SignalType`, `SignalValue`, object/record, `EntityChangeType`, `ExpectChanges` |
 | Throw signal | `intermediateThrowEventSignal` (build token `signalThrow`; the SDK palette id is `intermediateThrowEvent`) | Broadcast a signal to **all active processes**; place **after** the trigger. | `MessageValue` (signal name) |
 | Throw message | `intermediateThrowEventMessage` (build token `messageThrow`) | Message to a same-name catch or message start in the same process instance; it never leaves the instance. | message def |
