@@ -5,7 +5,7 @@ applies-to:
   - clio/Command/RunProcessCommand.cs
   - clio.mcp.e2e/IntermediateEventsToolE2ETests.cs
 ticket: ENG-92722
-date: 2026-12-18
+date: 2026-12-25
 ---
 
 **What is true** — measured on ifw01-8383 (.NET 8, MSSQL, core 10.1.38.0) with processes built by
@@ -21,7 +21,10 @@ CrtProcessBuilder 1.6.6.279, every node created with `IsLogging = true`:
   (measured on ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, CrtProcessBuilder 1.6.6.280).
 
 So start events, message throws and message waits are never logged on this platform, released or not.
-All of the above was measured on core 10.1.38 only. Gateway rows (splits, joins, merges) exist only from
+A message start outside an event sub-process writes no row either: in two runs that continued one, the step after it has a
+completed row and the start has none (.NET Framework stand, core 10.3.0.0, 2026-12-25). Prove such a branch by the
+element AFTER the start.
+All of the above except the message start was measured on core 10.1.38 only. Gateway rows (splits, joins, merges) exist only from
 platform 8.3.4: TSBpm commits b454b6d58 / 032594334, "#RND-64267 Gateway Logging" (September 2025, first tag
 builds-linux/8.3.4.252), and only while the `UseProcessGatewayLogging` feature is on (on by default). That an
 older platform, or one with the feature off, writes no gateway row is a SOURCE TRACE - it was not measured on such a
@@ -38,7 +41,8 @@ either side of that hand-over.
   reads the process schema's message waits and names a wait when the runs that arrived at it outnumber the
   runs that went past it. An arrival is a completed row of the nearest logged element before it (back
   through parallel splits and message throws, never through a choice), or ONE for a way in that reaches the
-  start event with no row before it - every run passes the start once. A departure is a row of the nearest
+  start event with no row before it - every run passes the simple start once. That holds for the simple start only: a
+  message start is passed once per throw of its name, or never, so a wait reached from it is not reported. A departure is a row of the nearest
   logged element after it (on through message throws). A parallel join after the wait is such an element:
   its row needs the wait's branch too. Its MISSING row proves less: the join also waits for its other
   branches, so a missing row names the wait only when every other branch into the join has already arrived;

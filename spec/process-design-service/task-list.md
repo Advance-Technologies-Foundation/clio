@@ -266,8 +266,8 @@ Sub-process is a call-activity (`callActivity` → `SubProcess`); it references 
 
 ### Task 32 — Element "Message start"
 
-**Goal:** Support the **Message start** event (`startEventMessage`) — start a process on an incoming message.
-**Status:** Not implemented. Only Simple and Signal start exist (Timer = Task 11).
+**Goal:** Support the **Message start** event (`startEventMessage`) — a branch that begins when the same process instance throws a message of its name. It does not start a process: nothing outside the instance can send it a message.
+**Status:** In progress (ENG-92720): [spec](../prd/spec-eng-92720-message-start-element.md), [ADR](../adr/adr-eng-92720-message-start-element.md).
 **Scope:** the message the start listens for.
 **Technical:** capture serialization (sibling to Signal start — Task 10).
 **Deliverable:** a `messageStart` descriptor in build / modify; server-side serialization (verified vs capture); `describe-process` read-back; tests + docs + MCP surface.

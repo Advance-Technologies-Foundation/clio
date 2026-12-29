@@ -535,7 +535,7 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The describe contract names the timer block a timer start reads back with its describe-only storedCron, designerKind and scheduled, and the prompt explains the scheduler states, the startTimers summary list and the message start that reports no buildType (TC-U-15); the contract carries no schedule vocabulary (Q10).")]
+	[Description("The describe contract names the timer block a timer start reads back with its describe-only storedCron, designerKind and scheduled, and the prompt explains the scheduler states, the startTimers summary list; the contract carries no schedule vocabulary (Q10).")]
 	public void DescribeProcess_ShouldDocumentTheTimerBlock_WhenToolContractIsRead() {
 		// Arrange
 		string toolText = ReadDescribeToolDescription();
@@ -552,8 +552,6 @@ public sealed class DescribeProcessToolTests {
 			because: "the prompt names why the platform will not run a saved timer");
 		prompt.Should().Contain("start signals, start timers, parameters",
 			because: "the summary mode lists timer starts");
-		prompt.Should().Contain("A message start has no `buildType`: it is read-only here.",
-			because: "the message-start describe changed with this package (Q7)");
 		foreach (string member in new[] { "daysOfWeek", "repeatOnMisfire", "fromHour", "toHour", "dayOfMonth", "workday", "weekday" }) {
 			toolText.Should().NotContain(member,
 				because: "the contract names the block and its read-backs only; the schedule vocabulary is the guide's (Q10)");
@@ -594,8 +592,8 @@ public sealed class DescribeProcessToolTests {
 		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
 
 		// Assert
-		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait and messageThrow blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events owns them)",
-			because: "the contract names the five blocks, the members a write does not take back and the guide that owns them");
+		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait, messageThrow and messageStart blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events first)",
+			because: "the contract names the event blocks, the members a write does not take back and the guide that owns them");
 		prompt.Should().Contain("plus the describe-only `entitySchemaUId` and `recordId.display`",
 			because: "the prompt says which read-back members to drop before a replay");
 		prompt.Should().Contain("source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -",
@@ -604,6 +602,30 @@ public sealed class DescribeProcessToolTests {
 			because: "a wait must not be mistaken for a trigger of the process");
 		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns the five blocks.",
 			because: "the prompt routes the blocks to the guide that owns them");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe prompt names the messagestart buildType and the messageStart block a message start reads back, says that it does not start the process, and keeps the read-only case: a message start inside an event sub-process, or on a package that does not build it, has no buildType.")]
+	public void DescribeProcess_ShouldDocumentTheMessageStart_WhenPromptIsRead() {
+		// Arrange
+		const string process = "UsrProcess_493d4c9";
+
+		// Act
+		string prompt = string.Join(' ', DescribeProcessPrompt.DescribeProcessGuidance(process, "dev")
+			.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+
+		// Assert
+		prompt.Should().Contain("A message start (`buildType` `messagestart`) carries its `messageStart` block",
+			because: "the prompt lists every configuration block the tool reports");
+		prompt.Should().Contain("does not start the process",
+			because: "a narration that says 'runs when a message arrives' tells the user something false");
+		prompt.Should().Contain("such a block is refused when sent back, so give it a name",
+			because: "a message start with no name reads back, but the server refuses that block on a replay");
+		prompt.Should().Contain("Inside an event sub-process it has no `buildType` and is read-only; so is one on a CrtProcessBuilder too old to build it",
+			because: "a nested message start keeps no buildType, so it is not rebuilt as a top-level one");
+		prompt.Should().NotContain("A message start has no `buildType`",
+			because: "a message start outside an event sub-process is buildable and changeable");
 	}
 
 	[Test]
