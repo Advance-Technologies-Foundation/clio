@@ -20,7 +20,7 @@ public sealed class CreateAppTemplateChoiceContractTests {
 
 	private static ToolContractDefinition Contract(string toolName) =>
 		new ToolContractGetTool()
-			.GetToolContracts(new ToolContractGetArgs([toolName], "full"))
+			.GetToolContracts(new ToolContractGetArgs([toolName]))
 			.Tools!.Single();
 
 	private static ToolContractDefinition CreateAppContract() =>
@@ -66,12 +66,18 @@ public sealed class CreateAppTemplateChoiceContractTests {
 			because: "the template choice is one decision, stated once").Subject;
 		choice.Should().Contain("Records for users to manage: keep AppFreedomUI",
 			because: "an ordinary app must keep its starter section");
+		choice.Should().Contain("Only a home page: AppWithHomePage",
+			because: "a home-page-only app needs neither a starter section nor an empty package");
 		choice.Should().Contain("template-code EmptyApp", because: "an app without a section has a template of its own");
 		choice.Should().Contain("unclear, ask the user", because: "the section is the user's decision when the request leaves it open");
 		choice.Should().Contain("when you cannot ask, use EmptyApp and say so in the final summary",
 			because: "a section can be added later, but an unwanted one takes many deletes");
-		preconditions.Should().Contain(text => text.StartsWith("Navigation placement") && text.Contains("except for EmptyApp"),
+		string navigation = preconditions.Should().ContainSingle(text => text.StartsWith("Navigation placement"),
+			because: "the placement is one decision, stated once").Subject;
+		navigation.Should().Contain("except for EmptyApp",
 			because: "an app that adds nothing to navigation has no placement to ask about");
+		navigation.Should().Contain("puts the section or home page the template creates",
+			because: "AppWithHomePage places a home page, not a section");
 	}
 
 	[Test]
@@ -127,6 +133,8 @@ public sealed class CreateAppTemplateChoiceContractTests {
 		prompt.Should().Contain("Use `EmptyApp` when the app needs neither a section nor a home page",
 			because: "a client that reads only the prompt needs the rule too");
 		prompt.Should().Contain("ask the user before the call", because: "an unclear request is the user's decision");
+		prompt.Should().Contain("when you cannot ask, use `EmptyApp` and say so in the final summary",
+			because: "an unattended run needs a rule for an unclear request");
 		prompt.Should().Contain("`add-package-dependency` (at least `CrtCore`)",
 			because: "the first schema of an empty app fails without a dependency");
 	}

@@ -2336,8 +2336,8 @@ internal static class ToolContractCatalog {
 					"Asking after the build makes the user re-decide finished work, and until they answer only System administrators can open the app. Settle the placement and its audience in the same turn you confirm the environment, before this call.")
 			],
 			Preconditions: [
-				"Whether the app needs a section of its own is settled BEFORE this call. Records for users to manage: keep AppFreedomUI. Neither a section nor a home page (shared schemas, a library, an integration package): template-code EmptyApp. When the request leaves it unclear, ask the user; when you cannot ask, use EmptyApp and say so in the final summary - create-app-section can add a section later.",
-				"Navigation placement and audience are settled BEFORE this call, except for EmptyApp, which adds nothing to navigation. This tool puts the new section in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
+				"Whether the app needs a section of its own is settled BEFORE this call. Records for users to manage: keep AppFreedomUI. Only a home page: AppWithHomePage. Neither (shared schemas, a library, an integration package): template-code EmptyApp. When the request leaves it unclear, ask the user; when you cannot ask, use EmptyApp and say so in the final summary - create-app-section can add a section later.",
+				"Navigation placement and audience are settled BEFORE this call, except for EmptyApp, which adds nothing to navigation. This tool puts the section or home page the template creates in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
 			]);
 	}
 
@@ -3766,7 +3766,7 @@ internal static class ToolContractCatalog {
 						GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 						CreateEntityBusinessRuleTool.BusinessRuleCreateToolName
 					],
-					"When application does not exist yet. Suggest user to create a new application with template-code EmptyApp and create business rule there."),
+					"When application does not exist yet. Suggest user to create new empty application and create business rule there."),
 
 			],
 			[],
