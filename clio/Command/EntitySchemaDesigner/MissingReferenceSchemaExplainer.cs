@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Text;
+using Clio.Common;
 
 namespace Clio.Command.EntitySchemaDesigner;
 
@@ -39,7 +40,7 @@ internal interface IMissingReferenceSchemaExplainer {
 }
 
 internal sealed class MissingReferenceSchemaExplainer(IRemoteEntitySchemaDesignerClient designerClient,
-	IEntitySchemaDependencyResolver dependencyResolver) : IMissingReferenceSchemaExplainer {
+	IEntitySchemaDependencyResolver dependencyResolver, ILogger logger) : IMissingReferenceSchemaExplainer {
 
 	/// <inheritdoc />
 	public string Explain(MissingReferenceSchema missing, RemoteCommandOptions options) {
@@ -65,15 +66,22 @@ internal sealed class MissingReferenceSchemaExplainer(IRemoteEntitySchemaDesigne
 	}
 
 	private bool IsVirtual(MissingReferenceSchema missing, RemoteCommandOptions options) {
-		AvailableEntitySchemasResponse withVirtual = designerClient.GetAvailableReferenceSchemas(
-			new GetAvailableSchemasRequestDto {
-				PackageUId = missing.PackageUId,
-				UseFullHierarchy = false,
-				AllowVirtual = true
-			},
-			options);
-		return (withVirtual.Items ?? []).Any(item =>
-			string.Equals(item.Name, missing.SchemaName, StringComparison.OrdinalIgnoreCase));
+		try {
+			AvailableEntitySchemasResponse withVirtual = designerClient.GetAvailableReferenceSchemas(
+				new GetAvailableSchemasRequestDto {
+					PackageUId = missing.PackageUId,
+					UseFullHierarchy = false,
+					AllowVirtual = true
+				},
+				options);
+			return (withVirtual.Items ?? []).Any(item =>
+				string.Equals(item.Name, missing.SchemaName, StringComparison.OrdinalIgnoreCase));
+		} catch (Exception ex) when (ex is not OutOfMemoryException) {
+			// The caller already knows that the schema is missing, and a failed diagnostic read must not replace that.
+			logger.WriteWarning($"Could not check whether reference schema '{missing.SchemaName}' is virtual: "
+				+ SensitiveErrorTextRedactor.Redact(ex.Message));
+			return false;
+		}
 	}
 
 	private static void AppendDependencyHint(StringBuilder message, MissingReferenceSchema missing,

@@ -152,7 +152,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 					callInfo.ArgAt<string>(2),
 					callInfo.ArgAt<RemoteCommandOptions>(3),
 					callInfo.ArgAt<string?>(4)));
-		MissingReferenceSchemaExplainer missingReferenceExplainer = new(_designerClient, _dependencyResolver);
+		MissingReferenceSchemaExplainer missingReferenceExplainer = new(_designerClient, _dependencyResolver, _logger);
 		_manager = new RemoteEntitySchemaColumnManager(
 			_packageListProvider,
 			new EntitySchemaColumnResolvers(
@@ -5034,6 +5034,25 @@ internal class RemoteEntitySchemaColumnManagerTests
 		act.Should().Throw<EntitySchemaDesignerException>(because: "the reference schema does not exist")
 			.WithMessage($"Reference schema 'Order' was not found for lookup column '{columnName}'.",
 				because: "no dependency can supply a schema that no package holds");
+	}
+
+	[TestCase("add", "UsrOrder")]
+	[TestCase("modify", "UsrOwner")]
+	[Description("Adding or changing a lookup column ignores the spaces around the reference schema name.")]
+	public void ModifyColumn_ShouldTrimReferenceSchemaName_WhenItHasSurroundingSpaces(string action, string columnName) {
+		// Arrange
+		SetupSchemaWithLookupColumn();
+		ModifyEntitySchemaColumnOptions options = CreateLookupOptions(action, columnName);
+		options.ReferenceSchemaName = " Order ";
+
+		// Act
+		Action act = () => _manager.ModifyColumn(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(because: "the reference schema does not exist")
+			.WithMessage($"Reference schema 'Order' was not found for lookup column '{columnName}'.",
+				because: "the error must show the name that clio searched for");
+		_dependencyResolver.Received(1).Resolve("Order", PackageUId, "UsrPkg");
 	}
 
 	private void SetupSchemaWithLookupColumn() {

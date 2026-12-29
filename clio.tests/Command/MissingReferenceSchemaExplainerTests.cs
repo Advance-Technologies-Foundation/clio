@@ -1,8 +1,10 @@
 using System;
 using System.Linq;
+using System.Net.Http;
 using Clio.Command;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Command.McpServer;
+using Clio.Common;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -19,6 +21,7 @@ internal sealed class MissingReferenceSchemaExplainerTests {
 
 	private IRemoteEntitySchemaDesignerClient _designer = null!;
 	private IEntitySchemaDependencyResolver _resolver = null!;
+	private ILogger _logger = null!;
 	private MissingReferenceSchemaExplainer _sut = null!;
 
 	[SetUp]
@@ -28,7 +31,8 @@ internal sealed class MissingReferenceSchemaExplainerTests {
 			.Returns(new AvailableEntitySchemasResponse { Success = true, Items = [] });
 		_resolver = Substitute.For<IEntitySchemaDependencyResolver>();
 		SetResolution(EntitySchemaDependencyResolution.None);
-		_sut = new MissingReferenceSchemaExplainer(_designer, _resolver);
+		_logger = Substitute.For<ILogger>();
+		_sut = new MissingReferenceSchemaExplainer(_designer, _resolver, _logger);
 	}
 
 	private void SetResolution(EntitySchemaDependencyResolution resolution) =>
@@ -148,5 +152,26 @@ internal sealed class MissingReferenceSchemaExplainerTests {
 			"Reference schema 'Order' is virtual; lookup column 'UsrOrder' can reference only a non-virtual schema.",
 			because: "the package already sees the schema, so the cause is its kind");
 		_resolver.DidNotReceive().Resolve(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("Still reports the missing schema and its package when the check for a virtual schema fails.")]
+	public void Explain_ShouldKeepNotFoundMessage_WhenVirtualCheckFails() {
+		// Arrange
+		_designer.GetAvailableReferenceSchemas(Arg.Any<GetAvailableSchemasRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => throw new HttpRequestException("The request timed out"));
+		SetResolution(new EntitySchemaDependencyResolution(["CrtOrder"], 0, true, true));
+
+		// Act
+		string message = _sut.Explain(Missing, new RemoteCommandOptions());
+
+		// Assert
+		message.Should().StartWith(
+			"Reference schema 'Order' was not found for lookup column 'UsrOrder'. It exists in package 'CrtOrder'",
+			because: "a failed diagnostic read must not replace the error the caller has to act on");
+		message.Should().NotContain("timed out",
+			because: "sync-schemas would repeat the operation for an error that looks like a network failure");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("'Order' is virtual")
+			&& text.Contains("timed out")));
 	}
 }

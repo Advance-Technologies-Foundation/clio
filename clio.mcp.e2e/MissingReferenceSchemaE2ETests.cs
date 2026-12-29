@@ -1,8 +1,11 @@
-using System.Text.Json;
+using Allure.Net.Commons;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
 using Clio.Mcp.E2E.Support.Creatio;
+using Clio.Mcp.E2E.Support.Mcp;
+using Clio.Mcp.E2E.Support.Results;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
 
@@ -24,10 +27,52 @@ public sealed class MissingReferenceSchemaE2ETests {
 
 	[TestCase(CreateEntitySchemaTool.CreateEntitySchemaToolName)]
 	[TestCase(UpdateEntitySchemaTool.UpdateEntitySchemaToolName)]
-	[Description("The error for a lookup to a schema outside the dependencies names the packages that hold it and the command that adds one; the error for an absent schema gives no dependency advice.")]
+	[AllureTag(CreateEntitySchemaTool.CreateEntitySchemaToolName)]
+	[AllureTag(UpdateEntitySchemaTool.UpdateEntitySchemaToolName)]
 	[AllureName("a missing reference schema error names the missing package dependency")]
-	public async Task LookupColumn_Should_Name_Missing_Dependency_Only_When_Schema_Exists_Elsewhere(string toolName) {
+	[AllureDescription("Requests a lookup to a schema that only packages outside the dependencies hold, then verifies that the error names those packages and the command that adds a dependency.")]
+	[Description("The error for a lookup to a schema outside the dependencies names the packages that hold it and the command that adds one.")]
+	public async Task LookupColumn_Should_Name_Missing_Dependency_When_Schema_Exists_Elsewhere(string toolName) {
 		// Arrange
+		await RunAgainstStubAsync(async (session, environmentName, cancellationToken) => {
+			// Act
+			CommandExecutionEnvelope execution = await CallToolAsync(session, toolName, environmentName,
+				ForeignSchemaName, cancellationToken);
+
+			// Assert
+			AssertFailed(execution);
+			AssertErrorContains(execution, $"Reference schema '{ForeignSchemaName}' was not found",
+				"the error must still say which schema the column could not reference");
+			AssertErrorContains(execution, "StubOwnerApp, StubCoreOwner",
+				"the agent chooses the dependency from the packages that hold the schema");
+			AssertErrorContains(execution, $"add-package-dependency --package-name {TargetPackageName}",
+				"the fix must be in the error itself");
+		});
+	}
+
+	[TestCase(CreateEntitySchemaTool.CreateEntitySchemaToolName)]
+	[TestCase(UpdateEntitySchemaTool.UpdateEntitySchemaToolName)]
+	[AllureTag(CreateEntitySchemaTool.CreateEntitySchemaToolName)]
+	[AllureTag(UpdateEntitySchemaTool.UpdateEntitySchemaToolName)]
+	[AllureName("an absent reference schema error gives no dependency advice")]
+	[AllureDescription("Requests a lookup to a schema that no package holds, then verifies that the error names the schema and does not advise a dependency.")]
+	[Description("The error for a lookup to an absent schema names the schema and gives no dependency advice.")]
+	public async Task LookupColumn_Should_Give_No_Dependency_Advice_When_Schema_Does_Not_Exist(string toolName) {
+		// Arrange
+		await RunAgainstStubAsync(async (session, environmentName, cancellationToken) => {
+			// Act
+			CommandExecutionEnvelope execution = await CallToolAsync(session, toolName, environmentName,
+				AbsentSchemaName, cancellationToken);
+
+			// Assert
+			AssertFailed(execution);
+			AssertErrorContains(execution, $"Reference schema '{AbsentSchemaName}' was not found",
+				"an absent schema is reported by name");
+			AssertNoDependencyAdvice(execution);
+		});
+	}
+
+	private static Task RunAgainstStubAsync(Func<McpServerSession, string, CancellationToken, Task> act) {
 		RuntimeDetectionStubServerConfiguration configuration = new(
 			NetCoreHealthEnabled: true,
 			NetFrameworkHealthEnabled: true,
@@ -37,29 +82,32 @@ public sealed class MissingReferenceSchemaE2ETests {
 			DesignerPackageName: TargetPackageName,
 			DesignerSchemaName: ForeignSchemaName,
 			DesignerWithoutReferenceSchemas: true);
-		await StubEnvironmentStand.RunAsync("clio-missing-reference", configuration,
-			async (session, environmentName, _, cancellationToken) => {
-				// Act
-				CallToolResult foreign = await session.CallToolAsync(toolName,
-					BuildArguments(toolName, environmentName, ForeignSchemaName), cancellationToken);
-				CallToolResult absent = await session.CallToolAsync(toolName,
-					BuildArguments(toolName, environmentName, AbsentSchemaName), cancellationToken);
-
-				// Assert
-				string foreignText = GetText(foreign);
-				foreignText.Should().Contain($"Reference schema '{ForeignSchemaName}' was not found",
-					because: "the error must still say which schema the column could not reference");
-				foreignText.Should().Contain("StubOwnerApp, StubCoreOwner",
-					because: "the agent chooses the dependency from the packages that hold the schema");
-				foreignText.Should().Contain($"add-package-dependency --package-name {TargetPackageName}",
-					because: "the fix must be in the error itself");
-				string absentText = GetText(absent);
-				absentText.Should().Contain($"Reference schema '{AbsentSchemaName}' was not found",
-					because: "an absent schema is reported by name");
-				absentText.Should().NotContain("add-package-dependency",
-					because: "no dependency can supply a schema that no package holds");
-			});
+		return StubEnvironmentStand.RunAsync("clio-missing-reference", configuration,
+			(session, environmentName, _, cancellationToken) => act(session, environmentName, cancellationToken));
 	}
+
+	private static Task<CommandExecutionEnvelope> CallToolAsync(McpServerSession session, string toolName,
+		string environmentName, string referenceSchemaName, CancellationToken cancellationToken) =>
+		AllureApi.Step($"Call {toolName} with a lookup to '{referenceSchemaName}'", async () => {
+			CallToolResult result = await session.CallToolAsync(toolName,
+				BuildArguments(toolName, environmentName, referenceSchemaName), cancellationToken);
+			return McpCommandExecutionParser.Extract(result);
+		});
+
+	[AllureStep("Assert the call failed")]
+	private static void AssertFailed(CommandExecutionEnvelope execution) =>
+		execution.ExitCode.Should().NotBe(0, because: "the column cannot reference a schema that the package does not see");
+
+	[AllureStep("Assert the Error log message contains '{expected}'")]
+	private static void AssertErrorContains(CommandExecutionEnvelope execution, string expected, string reason) =>
+		execution.Output.Should().Contain(
+			message => message.MessageType == LogDecoratorType.Error && message.Value!.Contains(expected),
+			because: reason);
+
+	[AllureStep("Assert no log message advises a dependency")]
+	private static void AssertNoDependencyAdvice(CommandExecutionEnvelope execution) =>
+		execution.Output.Should().NotContain(message => message.Value!.Contains("add-package-dependency"),
+			because: "no dependency can supply a schema that no package holds");
 
 	private static Dictionary<string, object?> BuildArguments(string toolName, string environmentName,
 		string referenceSchemaName) {
@@ -86,15 +134,5 @@ public sealed class MissingReferenceSchemaE2ETests {
 			};
 		}
 		return new Dictionary<string, object?> { ["args"] = arguments };
-	}
-
-	private static string GetText(CallToolResult result) {
-		// Relaxed escaping keeps the quotes of the message readable for the assertions.
-		JsonSerializerOptions options = new() {
-			Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-		};
-		string text = string.Concat(result.Content.OfType<TextContentBlock>().Select(block => block.Text));
-		return System.Text.RegularExpressions.Regex.Unescape(
-			text + JsonSerializer.Serialize(result.StructuredContent, options));
 	}
 }
