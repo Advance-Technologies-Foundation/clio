@@ -182,21 +182,27 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.304 carries over 1.6.6.303 is three renamed members of the user task answers: <c>classLoaded</c>,
+	/// <c>cannotBuildReason</c> and <c>packageName</c>. clio reads only these names, so the floor of the user task search and
+	/// signature moves to 1.6.6.304 with it. The notice about a required input without a value no longer speaks about a
+	/// Boolean, and the build and the signature now ask one owner whether a task is on the palette and whether it can be
+	/// built. No refusal text, operation or guard moves, so the two security counts stay. It is a script cut at
+	/// <c>c208e428</c>, the head of the still open package pull request, so it has to be cut again after that pull request is
+	/// merged, with the marker restamped in a commit of its own before that cut.</para>
 	/// <para>What 1.6.6.303 carries over 1.6.6.302 is silence of that notice when the process holds code that the scan of
 	/// Get and Set calls does not read: a script task of the compiled variant, compiled methods, the older method list or an
 	/// after-save script. The compile marker is restamped again; 1.6.6.300 to 1.6.6.302 carried the stamp of 1.6.6.299. No
-	/// notice text, contract, operation or guard moves, so the floor of the user task search and signature stays at
-	/// 1.6.6.300. It is a script cut at <c>aa1973f5</c>, the head of the still open package pull request, so it has to be cut
-	/// again after that pull request is merged, with the marker restamped in a commit of its own before that cut.</para>
+	/// notice text, contract, operation or guard moves, so the floor of the user task search and signature stayed at
+	/// 1.6.6.300. It is a script cut at <c>aa1973f5</c> on the same branch.</para>
 	/// <para>What 1.6.6.302 carries over 1.6.6.301 is a narrower notice about a required input without a value: a value that
 	/// the C# of the process sets with a literal name counts, and a parameter that it reads counts as read. No notice text,
-	/// contract, operation or guard moves, so the floor of the user task search and signature stays at 1.6.6.300. It is a
+	/// contract, operation or guard moves, so the floor of the user task search and signature stayed at 1.6.6.300. It is a
 	/// script cut at <c>14c3f1e7</c> on the same branch.</para>
 	/// <para>What 1.6.6.301 carries over 1.6.6.300 is a correction of two notices: the warning about a task whose class is
 	/// not loaded names <c>changed-only</c> and says when not to compile again, and a required input that a Formula element
 	/// fills is no longer reported as empty. The search is documented as it works: the caption is read in the culture of
 	/// the connection and in the default one. It is a script cut at <c>cf5c595f</c> on the same branch. No contract,
-	/// operation or guard moves, and the floor of the user task search and signature stays at 1.6.6.300, the first archive
+	/// operation or guard moves, and the floor of the user task search and signature stayed at 1.6.6.300, the first archive
 	/// that has them.</para>
 	/// <para>What 1.6.6.300 carries over 1.6.6.299 is the generic user task: a search over every user task, the
 	/// <c>GetUserTaskSignature</c> operation, warnings about a task whose class is not loaded, whose required input has no
@@ -402,7 +408,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"69C72C4A439174BC3712556DE838D91AF3F441CDDE5F7323B819D1CA59A19456";
+		"118A19B1FB8A433252B1A505B0DB0212E23091B374AC3B2C0A7D202DBFCA0A06";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -430,7 +436,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.303";
+	private const string ExpectedArchiveVersion = "1.6.6.304";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -454,7 +460,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "aa1973f517d1b3c0e924472a65e668de21760698";
+	private const string ExpectedProducingCommit = "c208e428ea454fefb324bfd7ed56467f4f2ca784";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -480,7 +486,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798567467000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798574146000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -495,7 +501,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798567159000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798573936000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

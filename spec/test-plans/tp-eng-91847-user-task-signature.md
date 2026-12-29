@@ -80,8 +80,9 @@ The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case
 
 ## Not verified
 
-- Any run with the member names of 1.6.6.304 (`classLoaded`, `cannotBuildReason`, `packageName`): the runs above used 1.6.6.299 to
-  1.6.6.303, which have the old names or no lookup.
+- The bundled 1.6.6.304, with the member names `classLoaded`, `cannotBuildReason` and `packageName`. The runs above are on 1.6.6.299 to
+  1.6.6.303, as each row says; those have the old names or no lookup.
+- The silence of the notice about a required input when that input is a Boolean (new in 1.6.6.304).
 - The silence of the notice about a required input when the process has code that the scan does not read (new in 1.6.6.303).
 - The archive that is cut after the package pull request is merged. Before that cut the compile marker of the package is restamped in
   a commit of its own; no script or test asks for it.
