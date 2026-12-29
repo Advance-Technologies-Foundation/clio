@@ -78,7 +78,8 @@ public static class FsmAndCompilePrompt
 			  Once confirmed, use clio mcp server `{Tools.CompileCreatioTool.CompileCreatioToolName}` with `process-name`
 			  `{processName}` for registered Creatio environment `{environmentName}`: it compiles the package that process is in
 			  through CrtProcessBuilder (1.6.6.33 or newer) and reports the compiler errors, the process's own first. It is the
-			  compile a script task or process methods saved by create/modify-business-process need; on Creatio 10.x a
+			  compile a script task or process methods saved by create/modify-business-process need, as does any edit of a
+			  process the runtime does not interpret; on Creatio 10.x a
 			  `package-name` compile does not pick such a save up and a full one takes about 20 minutes. Do not pass
 			  `package-name` with it.
 			  On a .NET (Core) host a successful compile WARNS that the process does not run the compiled code until the

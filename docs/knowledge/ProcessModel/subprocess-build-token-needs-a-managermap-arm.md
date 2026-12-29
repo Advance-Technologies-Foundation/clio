@@ -5,8 +5,9 @@ applies-to:
   - clio/Command/ProcessModel/ProcessGraphValidator.cs
   - spec/eng-92707-sub-process-element/
   - clio.tests/Command/ProcessModel/ManagerMapResolveDataIdTests.cs
+  - clio.tests/Common/BundledProcessBuilderSource.cs
 ticket: ENG-92707
-date: 2026-10-14
+date: 2026-12-26
 ---
 
 **What is true** — `ManagerMap.ResolveDataId` maps `"callactivity"` (the diagram-js data-id) to
@@ -15,8 +16,8 @@ suffix arm it falls through to matches only names ending in `usertask`. Anything
 `EventType.Unknown`, and `ProcessGraphValidator.CheckUnknownTypes` turns that into a hard **Error**.
 
 The file records this exact trap for the earlier tokens in its own comment above the arm:
-`sendemail`, `approval`, `openeditpage`, `readdata`, `changedata`, `adddata`, `changeaccessrights`,
-`preconfiguredpage` and `performtask` all had to be listed explicitly for the same reason.
+`sendemail`, `approval`, `openeditpage`, `readdata`, `changedata`, `adddata`, `deletedata`,
+`changeaccessrights`, `preconfiguredpage` and `performtask` all had to be listed explicitly for the same reason.
 
 ENG-95984 added `"fileprocessing"` and `"processfile"` (the Process file element's build token and its alias) one
 release BEFORE any CrtProcessBuilder built them: a clio older than the package that first emits a token cannot be
@@ -28,6 +29,13 @@ never the alias (`ElementTypes.ProcessFile`, package source). The three data-ids
 ENG-91849 added `"timerstart"`, the Timer start's build token (CrtProcessBuilder 1.6.6.187), to the
 `starteventtimer` arm: every start token is an exact match (no prefix or suffix arm covers starts, `signalstart` has
 its own entry too), so a start token the table does not list resolves to `Unknown`.
+
+ENG-92720 added `"messagestart"`, the Message start's build token, to the `starteventmessage` arm, ahead of the package
+that first reports it. A start has a second trap: `ManagerMap.ResolveRuntimeType` recognises a message start by its
+runtime class, but `ProcessParameterBindingWarnings` asks it only when describe gives NO `buildType`. The first package
+that reports `buildType: messagestart` therefore switches that fallback off. Without the arm `validate-process-graph`
+refuses a graph the server builds, and the binding warnings silently lose the link from a throw to the start. They never
+count a message start as one that begins a run.
 
 ENG-108506 added `"callcreatioai"`, the Call Creatio.ai element's build token (CrtProcessBuilder 1.6.6.268), to the
 user-task arm beside `"sendchatmessage"`; its data-id `ExecuteIntentUserTask` ends in the suffix and needs no entry.
@@ -44,7 +52,13 @@ deliberately stays on the prefix arm.
 modify and `describe`'s `buildType` use lowercase collapsed tokens. `ResolveDataId` is deliberately
 the one place that accepts both, so the validate → build → describe loop round-trips whichever
 spelling a surface emits. A token added to `ProcessDesignConstants.ElementTypes` on the package side
-is invisible to it until someone adds the arm.
+is invisible to it until someone adds the arm. `deletedata` stayed missing that way for months: the
+tests listed the tokens someone had thought of.
+
+`ResolveDataId_ShouldKnowEveryElementTypeTokenOfTheBundledPackage` now reads the tokens from the bundled
+archive, so a rebundle that ships a new one fails until its arm exists. It checks only that the token is
+known, not that it maps to the right `EventType`, and a rule that compares the type TEXT (R17 for Add data)
+still has to name both spellings itself.
 
 **What breaks if you ignore it** — `validate-process-graph` reports a hard `UNKNOWN` Error on a graph
 the server builds correctly, and the prescribed agent flow is validate-then-build. The agent therefore

@@ -207,7 +207,7 @@ public sealed class ScriptTaskElementToolE2ETests {
 	}
 
 	[Test]
-	[Description("An edit that does not touch the C# gets the compile-not-required note back, while one that replaces the script body carries the compile-required warning instead.")]
+	[Description("An edit that does not touch the C# gets the compile-not-required note back (or, where the runtime does not interpret the process, the demand every edit of it owes), while one that replaces the script body carries the compile-required warning instead.")]
 	[AllureTag(ModifyToolName)]
 	[AllureName("modify-business-process raises the compile demand only for an edit that changes C#")]
 	public async Task ModifyBusinessProcess_Should_DemandACompile_OnlyWhenTheEditChangesCSharp() {
@@ -237,9 +237,9 @@ public sealed class ScriptTaskElementToolE2ETests {
 			}));
 
 		// Assert
-		unrelated.Should().Contain(CommandExecutionResult.CompileNotRequiredNote,
-			because: "the note speaks for THIS edit, which changed no C#; the compile the create made owed is "
-				+ "still owed, and the create's own warning said so");
+		// The signal speaks for THIS edit, which changed no C#; the compile the create made owed is still owed, and
+		// the create's own warning said so.
+		ProcessPublishE2ESupport.AssertCompileSignalOfAnEditWithoutCSharp(unrelated);
 		bodyEdit.Should().Contain(CommandExecutionResult.CompileRequiredWarningMarker,
 			because: "a replaced body is new C#, and until a compile the environment runs the previous one");
 		bodyEdit.Should().NotContain(CommandExecutionResult.CompileNotRequiredNote,

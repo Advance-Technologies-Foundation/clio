@@ -609,9 +609,10 @@ public sealed class DescribedElement {
 	/// for this element (for example <c>usertask</c>, <c>endevent</c>, <c>signalstart</c>, <c>startevent</c>) — the
 	/// round-trippable counterpart of <see cref="Type"/> (which is the non-consumable .NET class name). For a user
 	/// task this is the generic <c>usertask</c> token; the specific task is in <see cref="UserTaskName"/>.
-	/// <para>Absent (<c>null</c>) for an element the server reports read-only, because no build token produces it - from
-	/// CrtProcessBuilder 1.6.6.187 a message start among them. A caller that decides what an element is from this token
-	/// falls back to <see cref="Type"/> then (<c>ManagerMap.ResolveRuntimeType</c>).</para>
+	/// <para>Absent (<c>null</c>) for an element the server reports read-only, because no build token produces it - a
+	/// message start among them on a server from CrtProcessBuilder 1.6.6.187 on that does not build it yet. A caller that
+	/// decides what an element is from this token falls back to <see cref="Type"/> then
+	/// (<c>ManagerMap.ResolveRuntimeType</c>).</para>
 	/// </summary>
 	[JsonPropertyName("buildType")]
 	public string BuildType { get; set; }
@@ -654,7 +655,11 @@ public sealed class DescribedElement {
 	[JsonPropertyName("useBackgroundMode")]
 	public bool? UseBackgroundMode { get; set; }
 
-	/// <summary>The element's value-bearing parameters (mapping / constant / formula).</summary>
+	/// <summary>
+	/// The element's value-bearing parameters (mapping / constant / formula) and its outputs; for a sub-process every
+	/// parameter, and for a Pre-configured page every parameter of the page, set or not. An older
+	/// CrtProcessBuilder omits the page parameters without a value.
+	/// </summary>
 	[JsonPropertyName("parameters")]
 	public List<DescribedParameter> Parameters { get; set; }
 
@@ -953,6 +958,15 @@ public sealed class DescribedElement {
 	/// </summary>
 	[JsonPropertyName("messageThrow")]
 	public DescribedIntermediateEventName MessageThrow { get; set; }
+
+	/// <summary>
+	/// For a message start outside an event sub-process (<c>buildType</c> <c>messagestart</c>): its <c>messageStart</c>
+	/// block, the message name a same-name throw in the same process instance starts its branch on; <c>name</c> is absent
+	/// when the element has none. <c>null</c> for every other element and on a server that predates the element. A message
+	/// start INSIDE an event sub-process is read as <see cref="DescribedNestedElement.Message"/> instead.
+	/// </summary>
+	[JsonPropertyName("messageStart")]
+	public DescribedIntermediateEventName MessageStart { get; set; }
 
 	/// <summary>
 	/// For an event sub-process (<c>ProcessSchemaEventSubProcess</c>): what is drawn inside its frame - the nested
@@ -1672,10 +1686,8 @@ public sealed class DescribedPreconfiguredPage {
 	/// <summary>
 	/// The page's data sources, each with the ELEMENT PARAMETER holding the id of the record the page saved.
 	/// Empty when the element has none; null from a server that does not report them yet.
-	/// <para>The parameter named here is the handle a mapping uses to pass the saved record to a later element —
-	/// and it does NOT appear in the element's own parameter list, because the server reports element parameters
-	/// only when they are a result, an output, or carry a stored value, and a data-source parameter is none of
-	/// those until run time. This is the only place it surfaces.</para>
+	/// <para>The parameter named here is the handle a mapping uses to pass the saved record to a later element. The
+	/// element's own parameter list may carry it too, but only this member says which data source it belongs to.</para>
 	/// </summary>
 	[JsonPropertyName("dataSources")]
 	public List<DescribedPreconfiguredPageDataSource> DataSources { get; set; }

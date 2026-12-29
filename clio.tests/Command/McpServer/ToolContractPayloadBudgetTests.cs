@@ -616,6 +616,19 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 58 bytes on the wire, which has 24). That tool takes modify's operations and sends the reader to modify's
 	// description for them, its confirm-signal-throw field says when to set the flag, and the server refuses an
 	// unconfirmed throw unsaved, so the omission loses no gate.
+	//
+	// ENG-92720 (2026-12-25, the message start) added messageStart to create's type list and block clause, to modify's
+	// two block lists and guide pointer, to describe's read-back clause and to both floor clauses. Paid by SWAP: the
+	// floor clauses dropped timerWait, signalWait, signalThrow, messageWait and messageThrow, which each description
+	// still names in its block lists. Measured by lowering the ceiling: create 35046, modify 35047, describe 35067 -
+	// 26, 25 and 5 bytes of headroom. Merged with describe's page-parameter clause (2026-12-28): 10 bytes over, paid
+	// by SWAP - "and never 'off by default' either" became "nor 'off by default'". That leaves create 35042, modify
+	// 35045, describe 35069 - 30, 27 and 3 bytes of headroom.
+	//
+	// The 1.6.6.298 cut made modify's compile clause name an edit of a process the runtime does not interpret: modify
+	// 35101 as first worded, 29 over. Paid by SWAP inside the same clause: "do NOT run compile-creatio or infer a need
+	// from a raw VwSysProcess read" says the two prohibitions once and drops the quotes, and "instead" went. Measured:
+	// modify 35064 - 8 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -690,6 +703,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// what the short forms keep: 18941 bytes on the wire - 59 under this guard. The consent descriptions that then
 	// said what the user agrees to and when, with the swaps recorded at MaxToolContractSerializedBytes, measured 18978
 	// bytes on the wire - 22 under this guard.
+	//
+	// ENG-92720 (2026-12-25): "messageStart" in the create call shape's block list (16 bytes) brought the bundle to
+	// 19005 bytes, 5 over. Paid by SWAP: set-active-business-process-version states the one-of rule once, on
+	// version-name, as modify does. Measured by lowering this guard: 18978 bytes on the wire - 22 under it.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]

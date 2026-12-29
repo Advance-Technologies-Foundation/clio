@@ -95,6 +95,29 @@ public sealed class PageDataSourceReferenceValidatorTests {
 	}
 
 	[Test]
+	[Description("A web binding to PageParameters is valid without a declaration and without reading the inherited modelConfig: the client adds that data source to every page. Another undeclared data source is still rejected.")]
+	public void Validate_WebBodyBindsPageParameters_NeedsNoDeclaration() {
+		// Arrange
+		int reads = 0;
+		string parametersOnly = WebBody(viewModelConfigDiff:
+			"""[{"operation":"merge","path":["attributes"],"values":{"UsrOwner":{"modelConfig":{"path":"PageParameters.UsrOwner"}}}}]""");
+		string withPds = parametersOnly.Replace("PageParameters.UsrOwner\"}}",
+			"PageParameters.UsrOwner\"}},\"UsrName\":{\"modelConfig\":{\"path\":\"PDS.Name\"}}");
+		PageDataSourceReferenceValidator validator = CreateValidator();
+
+		// Act
+		SchemaValidationResult valid = validator.Validate(parametersOnly, CountingResolver("{}", () => reads++));
+		int readsForParameters = reads;
+		SchemaValidationResult invalid = validator.Validate(withPds, () => "{}");
+
+		// Assert
+		valid.IsValid.Should().BeTrue(because: "PageParameters exists on every web page at run time");
+		readsForParameters.Should().Be(0, because: "a binding that needs no declaration must not cost a hierarchy read");
+		invalid.Errors.Should().ContainSingle(because: "only PDS is missing")
+			.Which.Should().Contain("'PDS'").And.NotContain("PageParameters");
+	}
+
+	[Test]
 	[Description("A data source the inherited modelConfig declares satisfies the body's bindings.")]
 	public void Validate_DataSourceDeclaredByTemplate_IsValid() {
 		// Arrange

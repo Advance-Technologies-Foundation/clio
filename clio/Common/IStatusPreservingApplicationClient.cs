@@ -49,8 +49,8 @@ public interface IStatusPreservingApplicationClient {
 }
 
 /// <summary>
-/// Sends the write requests whose answer a tool reports as <c>site-response</c>, keeping the HTTP status when
-/// the client can.
+/// Sends the requests whose HTTP status a tool needs - the writes reported as <c>site-response</c> and the OData
+/// reads - keeping the status when the client can.
 /// </summary>
 /// <remarks>
 /// Each method mirrors one string method of <see cref="IApplicationClient"/> - same verb, same replay rule - so
