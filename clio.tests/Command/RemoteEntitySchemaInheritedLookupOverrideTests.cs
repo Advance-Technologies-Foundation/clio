@@ -33,6 +33,7 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 
 	private IRemoteEntitySchemaDesignerClient _designer = null!;
 	private IRetryDelay _retryDelay = null!;
+	private IEntitySchemaDependencyResolver _dependencyResolver = null!;
 	private FindEntitySchemaCommand _finder = null!;
 	private IApplicationPackageListProvider _packages = null!;
 	private IRemoteEntitySchemaCreator _creator = null!;
@@ -45,6 +46,10 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 		_designer = Substitute.For<IRemoteEntitySchemaDesignerClient>();
 		_retryDelay = Substitute.For<IRetryDelay>();
 		services.AddTransient(_ => _retryDelay);
+		_dependencyResolver = Substitute.For<IEntitySchemaDependencyResolver>();
+		_dependencyResolver.Resolve(Arg.Any<string>(), Arg.Any<Guid>(), Arg.Any<string>())
+			.Returns(EntitySchemaDependencyResolution.None);
+		services.AddTransient(_ => _dependencyResolver);
 		_finder = Substitute.For<FindEntitySchemaCommand>(Substitute.For<IApplicationClient>(),
 			Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>());
 		_packages = Substitute.For<IApplicationPackageListProvider>();
@@ -317,7 +322,8 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 	}
 
 	[TestCase("BaseFolder", "*'BaseFolder' is virtual*")]
-	[TestCase("UsrMissingFolder", "*'UsrMissingFolder' was not found*")]
+	[TestCase("UsrMissingFolder",
+		"Reference schema 'UsrMissingFolder' was not found for the override of inherited column 'Folder'.")]
 	[Description("Reports a virtual target and a missing target with distinct errors.")]
 	public void Create_ShouldRefuseOverride_WhenTargetIsVirtualOrMissing(string target, string expectedMessage) {
 		// Arrange
@@ -330,6 +336,26 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 		// Assert
 		act.Should().Throw<EntitySchemaDesignerException>(because: "an override needs an existing non-virtual target")
 			.WithMessage(expectedMessage, because: "each failing precondition has its own message");
+		_saved.Should().BeEmpty(because: "the refusal must precede SaveSchema");
+	}
+
+	[Test]
+	[Description("An override names the package that holds the missing target schema.")]
+	public void Create_ShouldNameMissingDependency_WhenOverrideTargetIsInAnotherPackage() {
+		// Arrange
+		_dependencyResolver.Resolve("OrderFolder", PackageUId, "UsrPkg")
+			.Returns(new EntitySchemaDependencyResolution(["CrtOrder"], 0, true, true));
+		CreateEntitySchemaOptions options = CreateOptions(
+			"{\"name\":\"Folder\",\"override\":true,\"reference-schema-name\":\"OrderFolder\"}");
+
+		// Act
+		Action act = () => _creator.Create(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(because: "the target is not available to the package")
+			.WithMessage("Reference schema 'OrderFolder' was not found for the override of inherited column 'Folder'.*"
+				+ "package 'CrtOrder'*add-package-dependency --package-name UsrPkg --dependencies CrtOrder",
+				because: "the error must name the missing dependency and the command that adds it");
 		_saved.Should().BeEmpty(because: "the refusal must precede SaveSchema");
 	}
 
@@ -617,7 +643,7 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 	[Description("Refuses an override on a design schema whose parent is not populated.")]
 	public void Apply_ShouldRefuseOverride_WhenParentSchemaIsNull() {
 		// Arrange
-		InheritedLookupOverride sut = new(_designer, _retryDelay);
+		InheritedLookupOverride sut = new(_designer, _retryDelay, Substitute.For<IMissingReferenceSchemaExplainer>());
 		EntityDesignSchemaDto schema = new() {
 			Name = "UsrVehicleInFolder", Columns = [], InheritedColumns = CreateInheritedColumns()
 		};
@@ -636,7 +662,7 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 	[Description("Reports a reloaded schema that holds the column as an own column as a failed override.")]
 	public void VerifyPersisted_ShouldThrow_WhenColumnWasSavedAsOwnColumn() {
 		// Arrange
-		InheritedLookupOverride sut = new(_designer, _retryDelay);
+		InheritedLookupOverride sut = new(_designer, _retryDelay, Substitute.For<IMissingReferenceSchemaExplainer>());
 		EntityDesignSchemaDto reloaded = new() {
 			Name = "UsrVehicleInFolder",
 			Columns = [new EntitySchemaColumnDto { Name = "Folder", DataValueType = 10 }],
@@ -656,7 +682,7 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 	[Description("Reports a reloaded schema without the inherited column as a failed override.")]
 	public void VerifyPersisted_ShouldThrow_WhenInheritedColumnIsMissing() {
 		// Arrange
-		InheritedLookupOverride sut = new(_designer, _retryDelay);
+		InheritedLookupOverride sut = new(_designer, _retryDelay, Substitute.For<IMissingReferenceSchemaExplainer>());
 		EntityDesignSchemaDto reloaded = new() { Name = "UsrVehicleInFolder", Columns = [], InheritedColumns = [] };
 
 		// Act
