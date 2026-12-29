@@ -13,10 +13,10 @@ date: 2026-11-05
 **What is true** — since 2026-09-16 the `dotnet test` step of `Team_Atf_ClioMcpE2eTests` no longer
 carries a literal filter. Its arguments are
 `--filter "%McpE2eTestFilter%"`, and the build parameter `McpE2eTestFilter` defaults to
-`TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual` — exactly the literal the step
-had before. Nothing in this repository defines that default; the job config does.
-`clio.mcp.e2e/TestSelection/mcp-e2e-selection.json` mirrors it as `baseFilter`, and
-`McpE2eSelectionCoverageTests.Manifest_ShouldKeepTheTeamCityBaseFilter` pins the mirror, not the
+`TestCategory!=McpE2E.NoEnvironment&TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual`
+(the first clause since clio#2231, because `build.yml` runs that tier for the same commit). Nothing in this repository defines that default; the job config does.
+`clio.mcp.e2e/TestSelection/mcp-e2e-selection.json` mirrors it as `noEnvironmentCategory` plus `baseFilter`, and
+`McpE2eSelectionCoverageTests.Manifest_ShouldKeepTheTeamCityBaseFilter_AndBuildWorkflowShouldRunTheNoEnvironmentTier` pins the mirror, not the
 original. The process-designer lane `TestLab_LoadTesting_ClioMcpTest_ClioMcpE2eProcessDesigner`
 (ENG-97005, TeamCity project "CLIO MCP ProcessDesigner" under ATF) has the same step and parameter, defaulting to
 `TestCategory=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual`; its mirror is
@@ -40,7 +40,7 @@ over several plans because every extra plan is another ≈ 7-minute Creatio depl
 ENG-97005 added the second lane only for the category whose package install does not fit the first
 (see `mcp-e2e-processdesigner-category-splits-the-suite-between-two-teamcity-lanes.md`), and the
 rest of the suite stays on the one plan. The default stays the full filter so trunk keeps the complete
-oracle on both lanes.
+oracle: both lanes plus the GitHub NoEnvironment job.
 
 **What breaks if you ignore it** — renaming the parameter, or changing its default, in TeamCity
 without touching `baseFilter` (or `processDesignerLane.baseFilter`) here is silent on both sides: the

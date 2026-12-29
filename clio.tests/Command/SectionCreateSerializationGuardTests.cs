@@ -16,7 +16,7 @@ namespace Clio.Tests.Command;
 [Property("Module", "Command")]
 // This fixture spawns real threads and blocks on multi-second signals to prove the per-key lock
 // serializes/overlaps work. Left in the parallel pool (Parallelizable(Fixtures)) it adds thread-pool
-// pressure that perturbs timing-sensitive fixtures on net8; run it serially so it neither starves nor
+// pressure that perturbs timing-sensitive fixtures; run it serially so it neither starves nor
 // destabilizes its neighbours.
 [NonParallelizable]
 public sealed class SectionCreateSerializationGuardTests {

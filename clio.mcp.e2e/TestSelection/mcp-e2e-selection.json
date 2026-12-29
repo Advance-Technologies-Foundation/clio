@@ -45,7 +45,7 @@
     "still needs TeamCity. A subset in which no test survives the pull-request TeamCity filter - every test",
     "is NoEnvironment or a category baseFilter excludes (McpE2E.ProcessDesigner, McpE2E.Manual) - is mode",
     "'none' too: the build would deploy a Creatio and execute nothing. The TeamCity step's default",
-    "filter is baseFilter; a full pull-request run sends baseFilter plus TestCategory!=McpE2E.NoEnvironment.",
+    "filter is TestCategory!=McpE2E.NoEnvironment plus baseFilter, and a full pull-request run sends the same.",
     "The same rules also select for the process-designer lane - see _processDesignerLane."
   ],
   "baseFilter": "TestCategory!=McpE2E.ProcessDesigner&TestCategory!=McpE2E.Manual",

@@ -264,8 +264,8 @@ public sealed class KnowledgeManagedTreeDeleterFileSystemTests {
 		if (observed is null) {
 			Assert.Inconclusive(
 				"Directory.Delete(recursive: true) now handles a junction child. "
-				+ "KnowledgeManagedTreeDeleter's unlink may be removable - but only once the LOWEST shipped "
-				+ "target framework also copes (clio ships net8.0 and net10.0; clio.tests runs net10.0 only). "
+				+ "KnowledgeManagedTreeDeleter's unlink may be removable - but only once every "
+				+ "supported .NET 10 runtime copes, not just this one. "
 				+ "Decide deliberately and update "
 				+ "docs/knowledge/platform/recursive-directory-delete-throws-on-a-junction-child.md. "
 				+ "This is NOT a clio regression.");
