@@ -40,7 +40,7 @@ namespace Clio.Mcp.E2E;
 [NonParallelizable]
 public sealed class CustomUserTaskGoldenE2ETests {
 
-	private const string MinimumPackageVersion = "1.6.6.290";
+	private const string MinimumPackageVersion = "1.6.6.299";
 	private const string ExitCodeZero = "\"exit-code\":0";
 
 	/// <summary>The same in the answer of the restart helper, which holds the tool's JSON as a string inside JSON.</summary>

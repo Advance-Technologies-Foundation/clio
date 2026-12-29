@@ -26,7 +26,7 @@ namespace Clio.Mcp.E2E;
 [NonParallelizable]
 public sealed class GenericUserTaskToolE2ETests {
 
-	private const string MinimumPackageVersion = "1.6.6.290";
+	private const string MinimumPackageVersion = "1.6.6.299";
 
 	/// <summary>The built-in Supervisor user, the same on every environment.</summary>
 	private const string SupervisorUserId = "7f3b869f-34f3-4f20-ab4d-7480a5fdf647";

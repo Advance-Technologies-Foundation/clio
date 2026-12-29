@@ -94,18 +94,20 @@ Rules:
 |---|---|---|---|
 | 2026-12-26 | G-1 with G-4 | .NET Framework 4.8, core 10.3.0.0, FSM on, ordinary package, compiled without `changed-only` | passed, 11 min |
 | 2026-12-26 | G-6 | the same stand, compiled without `changed-only` | passed, 5 min |
+| 2026-12-26 | direction through the CLI | .NET Framework 4.8, core 10.3.0.0, FSM on, linked workspace: `modify-user-task-parameters --set-direction "P1=In\|P2=Out"` | passed: In and Out are in `metadata.json` and in the database, the code is unchanged |
 | 2026-12-26 | G-2 | .NET Framework, FSM off, ordinary package | passed: an insert signal on Account starts the process, the task runs, and its output decides whether the notes are written; every element in the log is completed |
 | 2026-12-26 | G-1 with G-4 and G-6 | .NET Framework, core 10.3.1560, FSM off, ordinary package, compiled without `changed-only` | both failed: after the compile error and its repair the site did not load the new code within 30 min; in the other test clio stopped waiting after 600 s although the build had succeeded. This is why the fixture compiles with `changed-only` |
 | 2026-12-26 | G-3 (G-1 with G-4, FSM off) | the same stand, compiled with `changed-only` | passed, 13 min |
 | 2026-12-26 | G-6 | the same stand, compiled with `changed-only` | passed, 6 min |
 | 2026-12-26 | ten business requests to AI agents without memory of earlier work | the same stand | passed: the test cases TC-01 to TC-10 of the Jira task. The two requests that need no custom task did not get one. Checked by runs, and the processes with a custom task in the Process Designer |
-| 2026-12-26 | direction through the CLI | the same stand, linked workspace: `modify-user-task-parameters --set-direction "P1=In\|P2=Out"` | passed: In and Out are in `metadata.json` and in the database, the code is unchanged |
 | 2026-12-27 | ES-01, ES-03, ES-05 | .NET Framework, core 10.3.1560, FSM off, ordinary package | passed, 3 of 3 on the code merged with `master` and with the review fixes. ES-05 is skipped on a stand with FSM on |
 | 2026-12-27 | CU-26 and CU-27 by hand through the CLI, no write | the same stand | passed: create with the name of a source-code schema is refused and nothing is created, and so is `create-schema` with the name of a user task; `update-schema --dry-run` on the stock partial task `ApprovalUserTask` refuses a body with `InternalExecute` and accepts one without it |
+| 2026-12-29 | ES-01, ES-03 | .NET Framework 4.8, core 10.3.0.0, FSM on, CrtProcessBuilder 1.6.6.299 | passed, 2 of 2 on the code merged with `master` 60d5b83d1. ES-05 was skipped because FSM is on, and the stand with FSM off no longer exists, so ES-05 was not repeated after this merge |
 
 ## Not verified and not covered
 
 - Not run on the final code: a .NET host, a real file inside a list, a second code change in an assembly package.
+- A compile with `changed-only` on a stand with FSM on is not covered: the runs with FSM on compiled without it, and the runs with it had FSM off.
 - In G-1 the process was built in the package of the task; a process in another package is not covered.
 - A stored direction has no automated stand test: it was checked by hand, see the table.
 - A core before 10.2.261 is not covered: the sentence about the full compile rests on the platform source.
