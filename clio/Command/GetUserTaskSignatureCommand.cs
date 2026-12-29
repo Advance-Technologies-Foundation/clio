@@ -13,14 +13,15 @@ namespace Clio.Command;
 /// </summary>
 public static class UserTaskLookupRequirement {
 	/// <summary>
-	/// The first CrtProcessBuilder version with the <c>GetUserTaskSignature</c> operation and with <c>search</c> in
-	/// <c>ListUserTasks</c>.
+	/// The first CrtProcessBuilder version whose <c>GetUserTaskSignature</c> operation, and <c>search</c> in
+	/// <c>ListUserTasks</c>, answer with the member names that clio reads.
 	/// </summary>
 	/// <remarks>
 	/// The one place this floor is written. A version and not presence: an older package has no route for the operation,
-	/// and it has no request argument for the list, so it cannot be relied on to say that it did not search.
+	/// and it has no request argument for the list, so it cannot be relied on to say that it did not search. 1.6.6.300 to
+	/// 1.6.6.303 have both, but name some members differently, and clio would read those as absent.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.300";
+	public const string MinimumProcessBuilderVersion = "1.6.6.304";
 }
 
 /// <summary>Options for the <c>get-user-task-signature</c> command.</summary>
@@ -58,8 +59,8 @@ public sealed record UserTaskSignature {
 	public string Description { get; init; }
 
 	/// <summary>The package the task is in: the one to compile.</summary>
-	[JsonPropertyName("package")]
-	public string Package { get; init; }
+	[JsonPropertyName("packageName")]
+	public string PackageName { get; init; }
 
 	/// <summary>Whether the task has an element of its own in the designer palette.</summary>
 	[JsonPropertyName("onPalette")]
@@ -73,17 +74,16 @@ public sealed record UserTaskSignature {
 	[JsonPropertyName("useInstead")]
 	public string UseInstead { get; init; }
 
-	/// <summary>Says that the task cannot be built here and what to use; absent for every other task.</summary>
-	[JsonPropertyName("note")]
-	public string Note { get; init; }
+	/// <summary>Why the task cannot be built here, and what to use; absent for every task that can.</summary>
+	[JsonPropertyName("cannotBuildReason")]
+	public string CannotBuildReason { get; init; }
 
 	/// <summary>
 	/// Whether the class of the task is loaded in the running application; absent when that cannot be told. <c>true</c>
-	/// does not say that the class is up to date, and <c>false</c> does not say that the package was never compiled: a .NET
-	/// host loads a compiled class only when it restarts.
+	/// does not say that the class is up to date, and a .NET host loads a compiled class only when it restarts.
 	/// </summary>
-	[JsonPropertyName("compiled")]
-	public bool? Compiled { get; init; }
+	[JsonPropertyName("classLoaded")]
+	public bool? ClassLoaded { get; init; }
 
 	/// <summary>
 	/// The clio guide to read before the task is used in a process; absent for a task that cannot be built here.
@@ -167,7 +167,7 @@ internal static class UserTaskGuides {
 		if (!string.IsNullOrWhiteSpace(signature.UseInstead)) {
 			return ByElementType.GetValueOrDefault(signature.UseInstead);
 		}
-		return string.IsNullOrWhiteSpace(signature.Note) ? GenericTaskGuide : null;
+		return string.IsNullOrWhiteSpace(signature.CannotBuildReason) ? GenericTaskGuide : null;
 	}
 }
 

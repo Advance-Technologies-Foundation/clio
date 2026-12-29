@@ -99,7 +99,7 @@ public sealed class ListUserTasksService(
 		}
 
 		return (result.UserTasks ?? [])
-			.Select(t => new UserTaskInfoResult(t.Name, t.UId, t.Caption, t.Package, t.OnPalette))
+			.Select(t => new UserTaskInfoResult(t.Name, t.UId, t.Caption, t.PackageName, t.OnPalette))
 			.ToList();
 	}
 
@@ -131,8 +131,8 @@ public sealed class ListUserTasksService(
 		[JsonPropertyName("caption")]
 		public string? Caption { get; set; }
 
-		[JsonPropertyName("package")]
-		public string? Package { get; set; }
+		[JsonPropertyName("packageName")]
+		public string? PackageName { get; set; }
 
 		[JsonPropertyName("onPalette")]
 		public bool? OnPalette { get; set; }
@@ -188,8 +188,8 @@ public class ListUserTasksCommand(
 			// Quoted, because a caption is free text: a tab, a line break or "package:" in it would read as another fact.
 			parts.Add($"caption: {JsonSerializer.Serialize(userTask.Caption, DescribeProcessCommand.OutputOptions)}");
 		}
-		if (!string.IsNullOrWhiteSpace(userTask.Package)) {
-			parts.Add($"package: {userTask.Package}");
+		if (!string.IsNullOrWhiteSpace(userTask.PackageName)) {
+			parts.Add($"package: {userTask.PackageName}");
 		}
 		if (userTask.OnPalette is { } onPalette) {
 			parts.Add($"onPalette: {(onPalette ? "true" : "false")}");
@@ -204,7 +204,7 @@ public class ListUserTasksCommand(
 /// <param name="Name">User-task schema name/code (pass as the user-task name when building a process).</param>
 /// <param name="UId">User-task schema UId.</param>
 /// <param name="Caption">Caption, or <see langword="null"/> when it is empty.</param>
-/// <param name="Package">Package the task is in.</param>
+/// <param name="PackageName">Package the task is in.</param>
 /// <param name="OnPalette">Whether the task has an element of its own in the designer palette.</param>
-public sealed record UserTaskInfoResult(string? Name, string? UId, string? Caption = null, string? Package = null,
+public sealed record UserTaskInfoResult(string? Name, string? UId, string? Caption = null, string? PackageName = null,
 	bool? OnPalette = null);

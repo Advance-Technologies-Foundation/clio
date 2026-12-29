@@ -42,7 +42,7 @@ public sealed class GetUserTaskSignatureCommandTests : BaseCommandTests<GetUserT
 	public void Execute_ShouldWriteCompactJson_WhenTheTaskIsRead() {
 		// Arrange
 		_service.Read("UsrTask").Returns(new UserTaskSignature {
-			Name = "UsrTask", UId = "u", Caption = "Создать счёт", Compiled = false,
+			Name = "UsrTask", UId = "u", Caption = "Создать счёт", ClassLoaded = false,
 			Parameters = [new UserTaskSignatureParameter { Name = "Amount", Type = "Money", Direction = "In" }]
 		});
 		string output = null;
@@ -57,7 +57,7 @@ public sealed class GetUserTaskSignatureCommandTests : BaseCommandTests<GetUserT
 		output.Should().Contain("Создать счёт", because: "an escaped caption costs an agent many times its size");
 		using JsonDocument json = JsonDocument.Parse(output);
 		JsonElement root = json.RootElement;
-		root.GetProperty("compiled").GetBoolean().Should().BeFalse(because: "'not loaded' is the finding, not an absence");
+		root.GetProperty("classLoaded").GetBoolean().Should().BeFalse(because: "'not loaded' is the finding, not an absence");
 		root.GetProperty("deprecated").GetBoolean().Should().BeFalse(because: "a plain flag is always stated");
 		root.TryGetProperty("useInstead", out _).Should().BeFalse(because: "a member with nothing to say is left out");
 		root.GetProperty("parameters")[0].GetProperty("direction").GetString().Should().Be("In",

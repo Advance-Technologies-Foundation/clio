@@ -42,6 +42,11 @@ neighbouring contract. No ceiling moves.
 archive has to be cut again after that pull request is merged. Before that cut the compile marker of the package is restamped in a
 commit of its own; no script or test asks for it.
 
+**D8 - The answers use names that say what a member means.** `classLoaded` (the class of the task is loaded in the running
+application, not: the package was compiled), `cannotBuildReason` (present only when the task cannot be built here) and `packageName`,
+as in the other operations of the service. The archives 1.6.6.300 to 1.6.6.303 call them `compiled`, `note` and `package`. None of
+them was released, so clio has no aliases and the lookup floor is 1.6.6.304. *Rejected*: aliases, which keep names that nobody uses.
+
 ## Consequences
 
 - After the rebundle every process designer command refuses an environment with an older package and names

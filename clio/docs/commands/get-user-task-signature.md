@@ -17,7 +17,7 @@ the task is in, and whether its class is loaded.
 To find a task by a word in its name or caption, use the MCP tool `list-user-tasks` with `search`. It reads a caption
 only in the language of the connection and in the default one.
 
-The environment needs the CrtProcessBuilder package **1.6.6.300** or newer
+The environment needs the CrtProcessBuilder package **1.6.6.304** or newer
 ([install-process-builder](install-process-builder.md)), and the user needs the **Can manage process design**
 permission. The command only reads: it changes and compiles nothing.
 
@@ -57,12 +57,12 @@ One line of JSON. A member that has nothing to say is left out.
 | Member | Meaning |
 |---|---|
 | `name`, `uid`, `caption`, `description` | The identity of the task |
-| `package` | The package the task is in: the one to compile |
+| `packageName` | The package the task is in: the one to compile |
 | `onPalette` | Whether the task has an element of its own in the process designer |
 | `deprecated` | Whether the platform has retired the task |
 | `useInstead` | The element type to build instead of a `userTask` element |
-| `note` | Says that the task cannot be built with clio, and what to use |
-| `compiled` | Whether the class of the task is loaded in the running application. `true` does not say that the class is up to date. `false` means that a process that uses the task fails when the flow reaches it, see [below](#when-compiled-is-false). Left out when this cannot be told |
+| `cannotBuildReason` | Why the task cannot be built with clio, and what to use. Left out for every other task |
+| `classLoaded` | Whether the class of the task is loaded in the running application. `true` does not say that the class is up to date. With `false` a process that uses the task fails when the flow reaches it, see [below](#when-classloaded-is-false). Left out when this cannot be told |
 | `guidance` | The clio guide to read before the task is used (`get-guidance`) |
 | `parameters` | The parameters in the order of the task |
 
@@ -81,7 +81,7 @@ Each parameter:
 
 A stored value is never printed, because a parameter can hold a credential.
 
-### When `compiled` is false
+### When `classLoaded` is false
 
 - The package was never compiled after the task was created: compile it with
   `clio compile-package <package> --changed-only --wait`. The compile reloads the application for every user. A

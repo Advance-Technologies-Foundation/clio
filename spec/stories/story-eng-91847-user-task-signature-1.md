@@ -46,4 +46,5 @@ I map the right names and know before the first run that the task still has to b
 - [x] New public types have XML documentation; no new `CLIO*` diagnostics.
 - [x] Help, docs, `Commands.md`, `WikiAnchors.txt` and the capability map match the behavior.
 - [x] ES-02, ES-04 and G-5 green on a .NET Framework stand (1.6.6.300).
+- [ ] The same tests green with the member names of 1.6.6.304.
 - [ ] ES-02, ES-04 and G-5 green on a .NET stand.

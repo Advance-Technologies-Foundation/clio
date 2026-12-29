@@ -1396,13 +1396,13 @@ public class BundledProcessBuilderPackageTests {
 			because: "clio must never demand a version it does not carry");
 		DeclaresMemberOn(archive, "ListUserTasksRequest", "search").Should().BeTrue(
 			because: "a package without this member ignores the search and answers with the whole palette");
-		foreach (string member in new[] { "package", "onPalette" }) {
+		foreach (string member in new[] { "packageName", "onPalette" }) {
 			DeclaresMemberOn(archive, "UserTaskInfo", member).Should().BeTrue(
 				because: $"clio shows {member} of every task a search finds");
 		}
 		DeclaresMemberOn(archive, "GetUserTaskSignatureRequest", "userTaskName").Should().BeTrue(
 			because: "clio names the task with this key");
-		foreach (string member in new[] { "useInstead", "note", "compiled", "deprecated", "onPalette", "parameters" }) {
+		foreach (string member in new[] { "packageName", "useInstead", "cannotBuildReason", "classLoaded", "deprecated", "onPalette", "parameters" }) {
 			DeclaresMemberOn(archive, "GetUserTaskSignatureResponse", member).Should().BeTrue(
 				because: $"clio reads {member} from the signature");
 		}

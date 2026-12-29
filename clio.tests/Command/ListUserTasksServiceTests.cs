@@ -85,7 +85,7 @@ public sealed class ListUserTasksServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(ListUrl, Arg.Any<string>(), UserTaskSignatureService.RequestTimeoutMilliseconds).Returns(
 			"{\"ListUserTasksResult\":{\"success\":true,\"userTasks\":[{\"name\":\"UsrInvoice\",\"uid\":\"u-1\",\"caption\":"
-			+ "\"Create invoice\",\"package\":\"UsrBilling\",\"onPalette\":false},{\"name\":\"Old\",\"uid\":\"u-2\",\"onPalette\":true}]}}");
+			+ "\"Create invoice\",\"packageName\":\"UsrBilling\",\"onPalette\":false},{\"name\":\"Old\",\"uid\":\"u-2\",\"onPalette\":true}]}}");
 
 		// Act
 		IReadOnlyList<UserTaskInfoResult> tasks = CreateService(client).GetUserTasks(Env, "invoice");

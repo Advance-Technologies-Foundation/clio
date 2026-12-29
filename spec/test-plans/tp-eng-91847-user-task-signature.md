@@ -16,13 +16,14 @@ are in the package repository.
 | "Cannot be told" is shown as "not compiled" | CU-20 |
 | The warning that the class of a user task is not loaded leads to a compile of the wrong package | CU-24, G-5 |
 | The shipped archive is older than the version clio asks for | `BundledProcessBuilderPackageTests` |
+| clio and the archive name a member of the answer differently, and clio reads it as absent | `BundledProcessBuilderPackageTests`, ES-02, ES-04 |
 
 ## Unit (clio.tests)
 
 | ID | Story | What | Test |
 |---|---|---|---|
 | CU-19 | 1 | `search` reaches the request; without it the request and the lines are as before; blank is no search; an old package is refused only for a search; facts that are absent are left out; a caption is one quoted string; a palette that answers a search is refused; a search is bounded in time; nothing found gives exit code 0 and an advice | `ListUserTasksServiceTests`, `ListUserTasksCommandTests`, `ListUserTasksToolTests`, `ProcessDesignerRequiresPackageAttributeTests` |
-| CU-20 | 1 | The route on both hosts; the body; the time limit; every field of the answer; an absent `compiled`; the guide by element type; an unknown task, an HTML page and an answer without an envelope are errors; the version gate; unknown and missing arguments | `UserTaskSignatureServiceTests`, `GetUserTaskSignatureCommandTests`, `GetUserTaskSignatureToolTests`, `ServiceUrlBuilder` tests |
+| CU-20 | 1 | The route on both hosts; the body; the time limit; every field of the answer; an absent `classLoaded`; the guide by element type; an unknown task, an HTML page and an answer without an envelope are errors; the version gate; unknown and missing arguments | `UserTaskSignatureServiceTests`, `GetUserTaskSignatureCommandTests`, `GetUserTaskSignatureToolTests`, `ServiceUrlBuilder` tests |
 | CU-24 | 1 | Every `compile-creatio` text that names the trigger sends the warning that the class of a user task is not loaded to `package-name`, and the after-save script of a user task to `process-name`; the create, modify and new-version texts name a user task whose class is not loaded and send the agent to the call the warning names; the modify and new-version texts say that an untouched element gives no warning | `CompileCreatioToolTests` |
 | CU-29 | 1 | The archive has the warning that the class of a user task is not loaded, with the marker clio looks for and the `package-name` route; `describe-business-process` explains a missing input; clio knows a guide for every element type the archive can name | `BundledProcessBuilderPackageTests`, `DescribeProcessToolTests` |
 
@@ -79,6 +80,8 @@ The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case
 
 ## Not verified
 
+- Any run with the member names of 1.6.6.304 (`classLoaded`, `cannotBuildReason`, `packageName`): the runs above used 1.6.6.299 to
+  1.6.6.303, which have the old names or no lookup.
 - The silence of the notice about a required input when the process has code that the scan does not read (new in 1.6.6.303).
 - The archive that is cut after the package pull request is merged. Before that cut the compile marker of the package is restamped in
   a commit of its own; no script or test asks for it.

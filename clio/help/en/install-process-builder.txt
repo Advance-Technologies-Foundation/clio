@@ -28,9 +28,9 @@ DESCRIPTION
       which switches the active version (they need a CrtProcessBuilder that
       carries the ModifyCaseAsNewVersion and SetActiveCaseVersion operations)
     - describe-business-process
-    - list-user-tasks (its search needs CrtProcessBuilder 1.6.6.300 or later)
+    - list-user-tasks (its search needs CrtProcessBuilder 1.6.6.304 or later)
     - get-user-task-signature, which reads the parameters of one user task
-      (CrtProcessBuilder 1.6.6.300 or later)
+      (CrtProcessBuilder 1.6.6.304 or later)
     - validate-process-graph
     - compile-creatio in its process-name mode, the compile a script task or
       process methods need (CrtProcessBuilder 1.6.6.33 or later). On a .NET

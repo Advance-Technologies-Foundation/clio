@@ -99,7 +99,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			JsonElement loaded = await AllureApi.Step("Read the signature until the class is loaded", () =>
 				ReadLoadedSignatureAsync(context, taskName));
 			AllureApi.Step("Assert the class of the task is loaded", () =>
-				loaded.GetProperty("compiled").GetBoolean().Should().BeTrue(
+				loaded.GetProperty("classLoaded").GetBoolean().Should().BeTrue(
 					because: "until the site reloads, a create answers with a compile warning: {0}", loaded.GetRawText()));
 			compiles.ProcessMayExist = true;
 			string built = await AllureApi.Step("Create the process that uses the task", () =>
@@ -222,7 +222,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			JsonElement loaded = await AllureApi.Step("Read the signature until the class is loaded", () =>
 				ReadLoadedSignatureAsync(context, taskName));
 			AllureApi.Step("Assert the class of the task is loaded", () =>
-				loaded.GetProperty("compiled").GetBoolean().Should().BeTrue(
+				loaded.GetProperty("classLoaded").GetBoolean().Should().BeTrue(
 					because: "until the site reloads, a create answers with a compile warning: {0}", loaded.GetRawText()));
 			compiles.ProcessMayExist = true;
 			string built = await AllureApi.Step("Create the process that uses the task twice", () =>
@@ -320,7 +320,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 
 			// Assert
 			AllureApi.Step("Assert the signature says that the class is not loaded", () =>
-				before.GetProperty("compiled").GetBoolean().Should().BeFalse(because: "the task was never compiled: {0}", before.GetRawText()));
+				before.GetProperty("classLoaded").GetBoolean().Should().BeFalse(because: "the task was never compiled: {0}", before.GetRawText()));
 			AllureApi.Step("Assert the signature has the parameters all the same", () =>
 				before.GetProperty("parameters").EnumerateArray().Select(parameter => parameter.GetProperty("name").GetString())
 				.Should().Equal(["Iban", "IsValid", "Reason"], because: "a process is built from the saved task, not from its class"));
@@ -340,13 +340,13 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				failedRun.Should().Contain("The running code does not have this class", because: "the hint names the cause: {0}", failedRun));
 			if (restart is not null) {
 				AllureApi.Step("Assert a .NET host still runs without the class before the restart", () =>
-					Unescape(beforeRestart).Should().Contain("\"compiled\":false",
+					Unescape(beforeRestart).Should().Contain("\"classLoaded\":false",
 					because: "a .NET host loads a compiled class only when it starts: {0}", beforeRestart));
 				AllureApi.Step("Assert the restart succeeded", () =>
 					restart.Should().Contain(EscapedExitCodeZero, because: "the class is loaded by the restart: {0}", restart));
 			}
 			AllureApi.Step("Assert the signature says that the class is loaded", () =>
-				after.GetProperty("compiled").GetBoolean().Should().BeTrue(because: "the package was compiled: {0}", after.GetRawText()));
+				after.GetProperty("classLoaded").GetBoolean().Should().BeTrue(because: "the package was compiled: {0}", after.GetRawText()));
 			AllureApi.Step("Assert the same change succeeded after the compile", () =>
 				Unescape(changedAfter).Should().Contain(ExitCodeZero,
 				because: "an error answer has no compile warning either: {0}", changedAfter));
@@ -382,7 +382,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		DateTime giveUpAt = DateTime.UtcNow + NewCodeTimeout;
 		while (DateTime.UtcNow < giveUpAt) {
 			string answer = await CallAsync(context, GetUserTaskSignatureTool.ToolName, new() { ["user-task-name"] = taskName });
-			if (Unescape(answer).Contains("\"compiled\":true", StringComparison.Ordinal)) {
+			if (Unescape(answer).Contains("\"classLoaded\":true", StringComparison.Ordinal)) {
 				break;
 			}
 			await Task.Delay(TimeSpan.FromSeconds(15), context.CancellationTokenSource.Token);

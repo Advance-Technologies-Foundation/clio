@@ -1107,7 +1107,7 @@ public sealed class CompileCreatioToolTests
 			because: "process-name compiles the package of the process and leaves the task as it was");
 		description.Should().Contain("the after-save script of a user task is C# of the process: `process-name`",
 			because: "that warning names a user task too, and a compile of the task's package does not build the script");
-		description.Should().Contain("an element it did not touch does not (check `compiled` with `get-user-task-signature`)",
+		description.Should().Contain("an element it did not touch does not (check `classLoaded` with `get-user-task-signature`)",
 			because: "the package judges only what the request added or changed");
 		description.Should().Contain("a process on a CHANGED task runs its previous code without a warning",
 			because: "the class of a changed task is still loaded, so a missing warning does not mean that nothing is owed");
@@ -1439,7 +1439,7 @@ public sealed class CompileCreatioToolTests
 		description.Should().Contain("user task whose class is not loaded",
 			because: "the text lists the saves that owe a compile, and a process without C# owes one for such a task");
 		if (toolType != typeof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool)) {
-			description.Should().Contain("an untouched one gives no warning: check compiled with get-user-task-signature",
+			description.Should().Contain("an untouched one gives no warning: check classLoaded with get-user-task-signature",
 				because: "an edit is judged by the elements it adds or changes, so a missing warning does not clear the others");
 		}
 		description.Should().NotContain("compile-creatio with process-name",

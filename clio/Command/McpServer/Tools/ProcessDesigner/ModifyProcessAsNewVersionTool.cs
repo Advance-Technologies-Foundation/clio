@@ -104,7 +104,7 @@ public class ModifyProcessAsNewVersionTool(
 		 + "runs as-is once activated, so compile-creatio is not needed - UNLESS the response warns that the "
 		 + "version cannot execute until the configuration is compiled, which happens when the source process "
 		 + "was itself not interpretable, or when the process carries a script task or process methods (a version "
-		 + "is a new process name, whose generated code does not exist until compiled), or when the edit adds or changes an element on a user task whose class is not loaded (an untouched one gives no warning: check compiled with get-user-task-signature). Heed the warning over this "
+		 + "is a new process name, whose generated code does not exist until compiled), or when the edit adds or changes an element on a user task whose class is not loaded (an untouched one gives no warning: check classLoaded with get-user-task-signature). Heed the warning over this "
 		 + "sentence: in each case, ask the user and run the compile-creatio call the warning names. "
 		 + "Either signal speaks for THIS call only: a compile an earlier save made owed is still owed. "
 		 + "Use describe-business-process to inspect the family." + McpToolDescriptions.ProcessWriteDigest)]

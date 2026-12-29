@@ -225,7 +225,7 @@ namespace Clio.Tests
         }
 
         [Test]
-        [Description("get-user-task-signature and the search of list-user-tasks declare the version that first carries them, from one constant: an older package has no route for the first and no request argument for the second, so presence alone would let both calls through. The palette list keeps its presence-only gate.")]
+        [Description("get-user-task-signature and the search of list-user-tasks declare the version that first answers both with the member names clio reads, from one constant: an older package has no route for the first and no request argument for the second, or names the members differently, so presence alone would let both calls through. The palette list keeps its presence-only gate.")]
         public void UserTaskLookup_ShouldDeclareTheVersionItFirstShipsIn_FromOneConstant()
         {
             // Arrange
@@ -242,8 +242,8 @@ namespace Clio.Tests
             foreach (RequiresPackageAttribute requirement in requirements)
             {
                 requirement.Should().NotBeNull(because: "the call needs an operation or an argument of a recent package");
-                requirement!.Version.Should().Be("1.6.6.300",
-                    because: "1.6.6.300 is the first archive that carries both");
+                requirement!.Version.Should().Be("1.6.6.304",
+                    because: "1.6.6.304 is the first archive that answers both with the member names clio reads");
                 requirement.Version.Should().Be(UserTaskLookupRequirement.MinimumProcessBuilderVersion,
                     because: "the floor is written in one place, so a new cut moves one constant");
                 requirement.Hint.Should().Be(ExpectedProcessBuilderHint,

@@ -48,7 +48,7 @@ public sealed class UserTaskSignatureServiceTests {
 		_client.ExecutePostRequest(Url, Arg.Do<string>(text => body = text), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns("""
 				{"GetUserTaskSignatureResult":{"success":true,"name":"UsrInvoice","uid":"u-1","caption":"Create invoice",
-				"description":"Creates it","package":"UsrBilling","onPalette":true,"deprecated":true,"compiled":false,
+				"description":"Creates it","packageName":"UsrBilling","onPalette":true,"deprecated":true,"classLoaded":false,
 				"parameters":[
 				{"name":"Account","caption":"Customer","description":"Who pays","type":"Lookup","direction":"In",
 				"isRequired":true,"isResult":false,"referenceSchema":"Account"},
@@ -68,7 +68,7 @@ public sealed class UserTaskSignatureServiceTests {
 			UserTaskSignatureService.RequestTimeoutMilliseconds, Arg.Any<int>(), Arg.Any<int>());
 		signature.Should().BeEquivalentTo(new UserTaskSignature {
 			Name = "UsrInvoice", UId = "u-1", Caption = "Create invoice", Description = "Creates it",
-			Package = "UsrBilling", OnPalette = true, Deprecated = true, Compiled = false,
+			PackageName = "UsrBilling", OnPalette = true, Deprecated = true, ClassLoaded = false,
 			Guidance = "process-parameters",
 			Parameters = [
 				new UserTaskSignatureParameter {
@@ -93,7 +93,7 @@ public sealed class UserTaskSignatureServiceTests {
 		UserTaskSignature signature = _sut.Read("UsrTask");
 
 		// Assert
-		signature.Compiled.Should().BeNull(because: "the package leaves it out when it cannot tell, and false would order a compile");
+		signature.ClassLoaded.Should().BeNull(because: "the package leaves it out when it cannot tell, and false would order a compile");
 		signature.Parameters.Should().BeEmpty(because: "a task without parameters has an empty list, not an absent one");
 	}
 
@@ -112,7 +112,7 @@ public sealed class UserTaskSignatureServiceTests {
 	[TestCase("\"useInstead\":\"fileProcessing\"", "process-files")]
 	[TestCase("\"useInstead\":\"webService\"", "process-web-service")]
 	[TestCase("\"useInstead\":\"someNewerElement\"", null)]
-	[TestCase("\"note\":\"This task cannot be built here.\"", null)]
+	[TestCase("\"cannotBuildReason\":\"This task cannot be built here.\"", null)]
 	[TestCase("\"useInstead\":null", "process-parameters")]
 	[Description("The guide is the one of the element to use instead; a task placed as a userTask gets the guide about mapping, and one that cannot be built or that clio does not know gets none.")]
 	public void Read_ShouldNameTheGuide_WhenOneAnswersTheNextQuestion(string member, string expected) {

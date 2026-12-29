@@ -61,7 +61,7 @@ public sealed class GetUserTaskSignatureToolE2ETests {
 			signature.GetProperty("uid").GetString().Should().Be(StockTaskUId,
 				because: "the UId of a stock task is the same on every environment: {0}", json));
 		AllureApi.Step("Assert the class of the task is loaded", () =>
-			signature.GetProperty("compiled").GetBoolean().Should().BeTrue(
+			signature.GetProperty("classLoaded").GetBoolean().Should().BeTrue(
 				because: "a stock task is compiled with the product: {0}", json));
 		AllureApi.Step("Assert the task is built as a userTask element", () =>
 			signature.TryGetProperty("useInstead", out _).Should().BeFalse(
