@@ -57,9 +57,10 @@ export McpE2E__ProcessEnvironmentVariables__CLIO_HOME="$CLIO_HOME"
 That last one matters: the suite forwards `ProcessEnvironmentVariables` to every clio process it
 spawns, and without it the children look in the real catalog and will not find your environment.
 
-Categories: `McpE2E.NoEnvironment` runs anywhere; **`McpE2E.Sandbox` needs the stand**. GitHub CI does
-not run `clio.mcp.e2e` at all — a locally green result is evidence for you, not for the acceptance
-gate, which needs a TeamCity `Team_Atf_ClioMcpE2eTests` run.
+Categories: `McpE2E.NoEnvironment` runs anywhere; **`McpE2E.Sandbox` needs the stand**. GitHub CI
+runs only the `McpE2E.NoEnvironment` tier (`build.yml`, job `mcp-e2e-noenvironment`), and TeamCity
+skips that tier. For a Sandbox test a locally green result is evidence for you, not for the
+acceptance gate, which needs a TeamCity `Team_Atf_ClioMcpE2eTests` run.
 
 ## 3. The two prerequisites that block the whole suite
 
