@@ -69,7 +69,7 @@ public sealed record ApplicationCreateArgs(
 	string? EnvironmentName = null,
 
 	[property: JsonPropertyName("template-code")]
-	[property: Description("Technical template name (NOT display name). Known values: AppFreedomUI, AppFreedomUIv2, AppWithHomePage, EmptyApp. Defaults to AppFreedomUI when omitted — use this default unless you have a specific reason to change it.")]
+	[property: Description("Technical template name (NOT display name). Known values: AppFreedomUI, AppFreedomUIv2, AppWithHomePage, EmptyApp. Defaults to AppFreedomUI when omitted — use this default for an app with records to manage, and EmptyApp for an app without a section of its own (shared schemas, a library, an integration package). When the request leaves it unclear, ask the user.")]
 	string? TemplateCode = "AppFreedomUI",
 
 	[property: JsonPropertyName("description")]

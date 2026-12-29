@@ -2226,7 +2226,7 @@ internal static class ToolContractCatalog {
 						+ PassthroughEnvironmentNameSuffix),
 					Field("name", StringType, "Application display name, 3 to 100 characters after trimming; any other length is refused before any site call."),
 					Field("code", StringType, "Application code (business-meaningful part; SchemaNamePrefix is auto-applied by clio)."),
-					Field(TemplateCodeFieldName, StringType, "Optional technical template code: AppFreedomUI, AppFreedomUIv2, AppWithHomePage or EmptyApp. Defaults to AppFreedomUI when omitted."),
+					Field(TemplateCodeFieldName, StringType, "Optional technical template code; it decides what is created. AppFreedomUI (the default) and AppFreedomUIv2: a starter section with its entity and pages. AppWithHomePage: a home page, no section and no entity. EmptyApp: only the app and its package, with no schemas and no package dependencies; use it for an app without a section of its own."),
 					Field(IconBackgroundFieldName, StringType, "Optional hex color in #RRGGBB format from the Freedom UI palette. A random palette color is assigned when omitted."),
 					Field(DescriptionFieldName, StringType, "Optional application description."),
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
@@ -2266,7 +2266,7 @@ internal static class ToolContractCatalog {
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
 				Field(PackageUIdFieldName, StringType, PrimaryPackageIdentifierDescription),
 				Field(PackageNameFieldName, StringType, PrimaryPackageNameDescription),
-				Field("canonical-main-entity-name", StringType, "Canonical main entity name created by the app template. Pass directly to sync-schemas as the mutation target. Do not create a new entity via create-app-section unless a second independent section is required."),
+				Field("canonical-main-entity-name", StringType, "Canonical main entity name created by the app template; absent when the template creates no entity (EmptyApp, AppWithHomePage). Pass directly to sync-schemas as the mutation target. Do not create a new entity via create-app-section unless a second independent section is required."),
 				Field(ApplicationIdFieldName, StringType, InstalledApplicationIdentifierDescription),
 				Field(ApplicationNameFieldName, StringType, InstalledApplicationDisplayNameDescription),
 				Field(ApplicationCodeFieldName, StringType, InstalledApplicationCodeDescription),
@@ -2314,19 +2314,30 @@ internal static class ToolContractCatalog {
 						ApplicationGetListTool.ApplicationGetListToolName,
 						ApplicationGetInfoTool.ApplicationGetInfoToolName
 					],
-					"Fallback when the app already exists and the flow must switch to existing-app discovery.")
+					"Fallback when the app already exists and the flow must switch to existing-app discovery."),
+				Flow(
+					[
+						ApplicationCreateTool.ApplicationCreateToolName,
+						AddPackageDependencyTool.AddPackageDependencyToolName,
+						SchemaSyncTool.ToolName
+					],
+					"App without a section of its own: create it with template-code EmptyApp. Its package depends on nothing, so before the first schema add the packages it builds on - at least CrtCore, without which even BaseEntity is not available as a parent.")
 			],
 			[],
 			[
 				new ToolAntiPattern(
+					"create-app with AppFreedomUI → delete-app-section, to get an app without a section",
+					"Removing the starter section takes separate destructive calls for the section, a leftover schema and each data binding, and the entity's table stays in the database. Create the app with template-code EmptyApp instead."),
+				new ToolAntiPattern(
 					"create-app → create-app-section → delete-app-section",
-					"create-app always creates a starter section with canonical-main-entity-name. Calling create-app-section immediately after wastes two round-trips and requires a cleanup delete. Use sync-schemas on canonical-main-entity-name instead."),
+					"The AppFreedomUI and AppFreedomUIv2 templates create a starter section with canonical-main-entity-name. Calling create-app-section immediately after wastes two round-trips and requires a cleanup delete. Use sync-schemas on canonical-main-entity-name instead."),
 				new ToolAntiPattern(
 					"create-app, build the pages, THEN ask which workplace the app belongs to",
 					"Asking after the build makes the user re-decide finished work, and until they answer only System administrators can open the app. Settle the placement and its audience in the same turn you confirm the environment, before this call.")
 			],
 			Preconditions: [
-				"Navigation placement and audience are settled BEFORE this call. This tool puts the new section in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
+				"Whether the app needs a section of its own is settled BEFORE this call. Records for users to manage: keep AppFreedomUI. No section (shared schemas, a library, an integration package): template-code EmptyApp. When the request leaves it unclear, ask the user; when you cannot ask, use EmptyApp and say so in the final summary - create-app-section can add a section later, while an unwanted one is costly to remove.",
+				"Navigation placement and audience are settled BEFORE this call, except for EmptyApp, which adds nothing to navigation. This tool puts the new section in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
 			]);
 	}
 
@@ -2421,7 +2432,7 @@ internal static class ToolContractCatalog {
 					ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
 					ApplicationGetInfoTool.ApplicationGetInfoToolName
 				],
-				"Use application discovery and inspection first, then create the section, then refresh app context once for verification. Do NOT use immediately after create-app for the primary section — that entity already exists under canonical-main-entity-name. Use only when adding a second or subsequent section to an existing app."),
+				"Use application discovery and inspection first, then create the section, then refresh app context once for verification. Do NOT use immediately after create-app for the primary section — that entity already exists under canonical-main-entity-name. Use only when adding a second or subsequent section to an existing app, or the first section to an app that has none (EmptyApp, AppWithHomePage)."),
 			[
 				Flow(
 					[
@@ -7436,7 +7447,7 @@ internal static class ToolContractCatalog {
 					"`update-entity-schema` applies DDL changes directly. No compilation is required as a follow-up."),
 				new ToolAntiPattern(
 					$"{ApplicationCreateTool.ApplicationCreateToolName} → {CompileCreatioTool.CompileCreatioToolName}",
-					"`create-app` provisions a starter section, entity, and pages without any compilation step. Calling `compile-creatio` afterward serves no purpose and forces a runtime reload."),
+					"`create-app` provisions everything its template creates without any compilation step. Calling `compile-creatio` afterward serves no purpose and forces a runtime reload."),
 				new ToolAntiPattern(
 					$"{PageCreateTool.ToolName} → {CompileCreatioTool.CompileCreatioToolName}",
 					"`create-page` writes a page schema into the runtime catalog directly. The new page becomes available without compilation."),

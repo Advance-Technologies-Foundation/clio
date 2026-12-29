@@ -96,7 +96,9 @@ public static class ApplicationPrompt {
 		 Do not add a separate mandatory Data Forge preflight outside the canonical `create-app` flow unless the workflow explicitly needs standalone Data Forge inspection or remediation.
 		 For a new app with one primary record type, treat the entity returned by `create-app` as the canonical main entity and extend it instead of creating a synonym entity for the same records.
 		 `create-app` is a scalar app-shell tool. Keep `name`, `description`, and `optional-template-data-json.appSectionDescription` as plain strings.
-		 `template-code` is the technical template name, not the display name. Known values include `AppFreedomUI`, `AppFreedomUIv2`, `AppWithHomePage`, and `EmptyApp`.
+		 `template-code` is the technical template name, not the display name. Known values include `AppFreedomUI` and `AppFreedomUIv2` (a starter section with its entity and pages), `AppWithHomePage` (a home page without a section), and `EmptyApp` (only the app and its package).
+		 Use `EmptyApp` when the app has no section of its own (shared schemas, a library, an integration package); never create a starter section to delete it afterwards. When the request leaves it unclear, ask the user before the call; when you cannot ask, use `EmptyApp` and say so in the final summary.
+		 An `EmptyApp` package has no dependencies and the response has no `canonical-main-entity-name`: call `{AddPackageDependencyTool.AddPackageDependencyToolName}` (at least `CrtCore`) before creating its first schema.
 		 Do not send `title-localizations`, `description-localizations`, `name-localizations`, or other localization-map fields to `create-app`.
 		 If the app needs localized entity or column captions, run follow-up entity-schema tools such as `sync-schemas` or `update-entity-schema` after `create-app`.
 		 Pass `description` only when the application needs one.
