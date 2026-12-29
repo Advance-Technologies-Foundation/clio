@@ -657,8 +657,8 @@ public sealed class DescribedElement {
 
 	/// <summary>
 	/// The element's value-bearing parameters (mapping / constant / formula) and its outputs; for a sub-process every
-	/// parameter, and for a Pre-configured page every parameter of the page, set or not. An older
-	/// CrtProcessBuilder omits the page parameters without a value.
+	/// parameter, for a Pre-configured page every parameter of the page, and for a generic user task every parameter of
+	/// the task, set or not. An older CrtProcessBuilder omits the page and task parameters without a value.
 	/// </summary>
 	[JsonPropertyName("parameters")]
 	public List<DescribedParameter> Parameters { get; set; }

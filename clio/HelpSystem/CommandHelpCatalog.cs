@@ -293,6 +293,7 @@ internal sealed class CommandHelpCatalog {
 			"list-entity-client-schemas",
 			"find-process-page-usages",
 			"set-business-process-enabled",
+			"get-user-task-signature",
 			"download-configuration",
 			"externalLink",
 			"generate-process-model",

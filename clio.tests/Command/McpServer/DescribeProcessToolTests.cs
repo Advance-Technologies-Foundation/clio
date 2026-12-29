@@ -135,6 +135,8 @@ public sealed class DescribeProcessToolTests {
 		string toolText = ((System.ComponentModel.DescriptionAttribute)typeof(DescribeProcessTool)
 			.GetMethod(nameof(DescribeProcessTool.DescribeProcess))!
 			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false).Single()).Description;
+		toolText.Should().Contain("which does not mean it does not exist; a generic userTask lists every parameter",
+			because: "a missing input of another element must not be read as an input that the element does not have");
 		toolText.Should().Contain("PREDATES",
 			because: "an agent reading the tool contract instead of the prompt must reach the same warning "
 				+ "about what an absent label can mean");

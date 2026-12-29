@@ -107,7 +107,7 @@ public class ModifyUserTaskParametersTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
-				 Modifies parameters on an existing process user task in Creatio.
+				 Changes user task parameters.
 
 				 This tool can add parameters, remove parameters, set directions, or do all of it in one call. The code of the task is kept.
 				 The tool does not compile: the answer names the `compile-creatio` call the task needs before it can run.

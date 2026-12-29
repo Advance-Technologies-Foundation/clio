@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Allure.Net.Commons;
 using Allure.NUnit.Attributes;
+using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
 using Clio.Mcp.E2E.Support.Configuration;
@@ -41,7 +42,7 @@ namespace Clio.Mcp.E2E;
 [NonParallelizable]
 public sealed class CustomUserTaskGoldenE2ETests {
 
-	private const string MinimumPackageVersion = "1.6.6.299";
+	private const string MinimumPackageVersion = UserTaskLookupRequirement.MinimumProcessBuilderVersion;
 	private const string ExitCodeZero = "\"exit-code\":0";
 
 	/// <summary>The same in the answer of the restart helper, which holds the tool's JSON as a string inside JSON.</summary>
@@ -95,6 +96,11 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				RestartOnNetCoreHostAsync(context));
 			string readBack = await AllureApi.Step("Read the stored code back", () =>
 				ReadWhenReadyAsync(context, taskName));
+			JsonElement loaded = await AllureApi.Step("Read the signature until the class is loaded", () =>
+				ReadLoadedSignatureAsync(context, taskName));
+			AllureApi.Step("Assert the class of the task is loaded", () =>
+				loaded.GetProperty("compiled").GetBoolean().Should().BeTrue(
+					because: "until the site reloads, a create answers with a compile warning: {0}", loaded.GetRawText()));
 			string built = await AllureApi.Step("Create the process that uses the task", () =>
 				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
@@ -213,6 +219,11 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				RestartOnNetCoreHostAsync(context));
 			await AllureApi.Step("Wait until the environment answers again", () =>
 				ReadWhenReadyAsync(context, taskName));
+			JsonElement loaded = await AllureApi.Step("Read the signature until the class is loaded", () =>
+				ReadLoadedSignatureAsync(context, taskName));
+			AllureApi.Step("Assert the class of the task is loaded", () =>
+				loaded.GetProperty("compiled").GetBoolean().Should().BeTrue(
+					because: "until the site reloads, a create answers with a compile warning: {0}", loaded.GetRawText()));
 			string built = await AllureApi.Step("Create the process that uses the task twice", () =>
 				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildTypedDescriptor(processName, taskName, package)
@@ -248,6 +259,138 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				compiles.CleanUpAsync(context, taskName, processName));
 		}
 	}
+
+	[Test]
+	[Description("A process on a user task that was never compiled is saved with a warning that names the package to compile, and its run fails with the hint about the missing class. After the package is compiled and, on a .NET host, the application is restarted, the signature says that the class is loaded, the same change of the process has no warning, and the run finishes.")]
+	[AllureTag(GetUserTaskSignatureTool.ToolName)]
+	[AllureName("A process on an uncompiled user task warns until the task is compiled")]
+	[AllureDescription("Creates a user task without a compile, reads its signature, builds and changes a process that uses it and runs the process, then compiles the package and repeats the reads, the change and the run.")]
+	public async Task CustomUserTask_Should_BeReportedAsNotCompiled_UntilItsClassIsLoaded() {
+		// Arrange
+		string package = RequireOwnedStand();
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the owned stand", () =>
+			ProcessDesignerE2EArrange.StartAsync(
+			"uncompiled user task", UserTaskLookupRequirement.MinimumProcessBuilderVersion, sessionTimeout: TimeSpan.FromMinutes(50)));
+		string suffix = Guid.NewGuid().ToString("N")[..12];
+		string taskName = $"UsrClioNotCompiledE2e{suffix}";
+		string processName = $"UsrClioBpNotCompiledE2e{suffix}";
+		string compileCall = $"compile-creatio with package-name '{package}'";
+		CompileTracker compiles = new();
+		try {
+			// Act
+			string created = await AllureApi.Step("Create the task without a compile", () =>
+				CallAsync(context, CreateUserTaskTool.CreateUserTaskToolName, new() {
+				["code"] = taskName, ["package-name"] = package, ["title"] = "Not compiled e2e",
+				["parameters"] = new object[] {
+					Parameter("Iban", "Text"), Parameter("IsValid", "Boolean"), Parameter("Reason", "Text")
+				},
+				["body"] = IbanBody(taskName, "The control digits do not match.")
+			}));
+			AllureApi.Step("Assert the task was created", () =>
+				created.Should().Contain(ExitCodeZero, because: "the task is the subject of the calls below: {0}", created));
+			JsonElement before = await AllureApi.Step("Read the signature before the compile", () =>
+				ReadSignatureAsync(context, taskName));
+			string built = await AllureApi.Step("Create the process that uses the task", () =>
+				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
+				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
+			}));
+			AllureApi.Step("Assert the process was created", () =>
+				built.Should().Contain("created (UId:", because: "an uncompiled task is a warning, not a refusal: {0}", built));
+			compiles.ProcessExists = true;
+			string changedBefore = await AllureApi.Step("Map the input of the task again before the compile", () =>
+				MapIbanAsync(context, processName));
+			string failedRun = await AllureApi.Step("Run the process before the compile", () =>
+				CallAsync(context, RunProcessTool.ToolName, new() {
+				["process-name"] = processName, ["parameters"] = new Dictionary<string, object?> { ["Iban"] = ValidIban }
+			}));
+			CompileOutcome compiled = await AllureApi.Step("Compile the package the warning names", () =>
+				compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package)));
+			AllureApi.Step("Assert the package compiles", () =>
+				compiled.Succeeded.Should().BeTrue(because: "the body is valid C#: {0}", compiled.Text));
+			string beforeRestart = await AllureApi.Step("Read the signature before a restart", () =>
+				CallAsync(context, GetUserTaskSignatureTool.ToolName, new() { ["user-task-name"] = taskName }));
+			string? restart = await AllureApi.Step("Restart a .NET host", () =>
+				CompileE2ESupport.RestartOnNetCoreHostAsync(context));
+			JsonElement after = await AllureApi.Step("Read the signature until the class is loaded", () =>
+				ReadLoadedSignatureAsync(context, taskName));
+			string changedAfter = await AllureApi.Step("Map the input of the task again after the compile", () =>
+				MapIbanAsync(context, processName));
+			JsonElement run = await AllureApi.Step("Run the process after the compile", () =>
+				RunIbanAsync(context, processName, ValidIban, values => IsTrue(values, "IsValid")));
+
+			// Assert
+			AllureApi.Step("Assert the signature says that the class is not loaded", () =>
+				before.GetProperty("compiled").GetBoolean().Should().BeFalse(because: "the task was never compiled: {0}", before.GetRawText()));
+			AllureApi.Step("Assert the signature has the parameters all the same", () =>
+				before.GetProperty("parameters").EnumerateArray().Select(parameter => parameter.GetProperty("name").GetString())
+				.Should().Equal(["Iban", "IsValid", "Reason"], because: "a process is built from the saved task, not from its class"));
+			AllureApi.Step("Assert the create answer warns about the class", () =>
+				built.Should().Contain(CommandExecutionResult.CompileRequiredWarningMarker,
+				because: "the run would fail, and the build is the first moment to say it: {0}", built));
+			AllureApi.Step("Assert the warning names the package of the task", () =>
+				Unescape(built).Should().Contain(compileCall, because: "a compile of the process would not load the task: {0}", built));
+			AllureApi.Step("Assert the create answer does not say that nothing is owed", () =>
+				built.Should().NotContain("nothing is owed", because: "the warning says that a compile is owed: {0}", built));
+			AllureApi.Step("Assert the modify answer warns too", () =>
+				Unescape(changedBefore).Should().Contain(compileCall, because: "the changed element runs the same task: {0}", changedBefore));
+			AllureApi.Step("Assert the run failed on the missing class", () =>
+				failedRun.Should().Contain("The running code does not have this class", because: "the hint names the cause: {0}", failedRun));
+			if (restart is not null) {
+				AllureApi.Step("Assert a .NET host still runs without the class before the restart", () =>
+					Unescape(beforeRestart).Should().Contain("\"compiled\":false",
+					because: "a .NET host loads a compiled class only when it starts: {0}", beforeRestart));
+				AllureApi.Step("Assert the restart succeeded", () =>
+					restart.Should().Contain(EscapedExitCodeZero, because: "the class is loaded by the restart: {0}", restart));
+			}
+			AllureApi.Step("Assert the signature says that the class is loaded", () =>
+				after.GetProperty("compiled").GetBoolean().Should().BeTrue(because: "the package was compiled: {0}", after.GetRawText()));
+			AllureApi.Step("Assert the same change succeeded after the compile", () =>
+				Unescape(changedAfter).Should().Contain(ExitCodeZero,
+				because: "an error answer has no compile warning either: {0}", changedAfter));
+			AllureApi.Step("Assert the same change has no compile warning now", () =>
+				changedAfter.Should().NotContain(CommandExecutionResult.CompileRequiredWarningMarker,
+				because: "the class is loaded, so nothing is owed: {0}", changedAfter));
+			AllureApi.Step("Assert the run gives the verdict of the task", () =>
+				ValueOf(Values(run), "IsValid").Should().BeEquivalentTo("true", because: "the number is a published valid example"));
+		} finally {
+			await AllureApi.Step("Clean up the task and the process", () =>
+				compiles.CleanUpAsync(context, taskName, processName));
+		}
+	}
+
+	private static Task<string> MapIbanAsync(ProcessDesignerArrangeContext context, string processName) =>
+		CallAsync(context, ModifyBusinessProcessTool.ModifyBusinessProcessToolName, new() {
+			["process-name"] = processName,
+			["operations"] = """
+				[ { "op": "addMapping", "mapping": { "elementName": "Check", "elementParameter": "Iban", "processParameter": "Iban" } } ]
+				"""
+		});
+
+	private static async Task<JsonElement> ReadSignatureAsync(ProcessDesignerArrangeContext context, string taskName) {
+		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, GetUserTaskSignatureTool.ToolName,
+			new Dictionary<string, object?> { ["environment-name"] = context.EnvironmentName, ["user-task-name"] = taskName });
+		ProcessDesignerE2ESupport.ShouldHaveLanded(result, "the task is saved on the environment");
+		using JsonDocument document = JsonDocument.Parse(ProcessDesignerE2ESupport.LogText(result));
+		return document.RootElement.Clone();
+	}
+
+	// The application reloads after a compile or a restart, so an answer can be missing or still come from the old code.
+	private static async Task<JsonElement> ReadLoadedSignatureAsync(ProcessDesignerArrangeContext context, string taskName) {
+		DateTime giveUpAt = DateTime.UtcNow + NewCodeTimeout;
+		while (DateTime.UtcNow < giveUpAt) {
+			string answer = await CallAsync(context, GetUserTaskSignatureTool.ToolName, new() { ["user-task-name"] = taskName });
+			if (Unescape(answer).Contains("\"compiled\":true", StringComparison.Ordinal)) {
+				break;
+			}
+			await Task.Delay(TimeSpan.FromSeconds(15), context.CancellationTokenSource.Token);
+		}
+		return await ReadSignatureAsync(context, taskName);
+	}
+
+	// The raw answer holds the log lines as JSON strings, where a quote is written as an escape sequence.
+	private static string Unescape(string answer) =>
+		answer.Replace("\\u0022", "\"", StringComparison.Ordinal).Replace("\\u0027", "'", StringComparison.Ordinal)
+			.Replace("\\\"", "\"", StringComparison.Ordinal);
 
 	private static string RequireOwnedStand() {
 		TeamCityRunGuard.IgnoreIfRunningUnderTeamCityOrGitHubActions(

@@ -367,15 +367,15 @@ public class ModifyBusinessProcessTool(
 		 + "Operations apply in order; any failure aborts the edit (unless its error says WAS saved). A SUCCESSFUL edit may still "
 		 + "report caveats: they arrive as entries with message-type \"Warning\" in execution-log-messages (no "
 		 + "separate 'warnings' field) - outcomes that APPLIED but are not what you would assume. "
-		 + "Some are neutral acknowledgements (a column already unbound), not failures. "
-		 + "Use describe-business-process to inspect the current elements/names first. May remove elements - destructive. "
-		 + "Removals are NOT structurally validated (a broken graph can still be saved); only add/removeElement, "
+		 + "Some are neutral (a column already unbound), not failures. "
+		 + "Read the elements/names with describe-business-process first. May remove elements - destructive. "
+		 + "Removals are NOT structurally validated (a broken graph is saved); only add/removeElement, "
 		 + "add/removeFlow and setFlow re-lay-out the diagram (1.6.6.125+) - read the 'Modifying an existing "
 		 + "process' rules in get-guidance name=process-modeling "
 		 + "first. For a setFlowCondition operation or an expression mapping source read get-guidance "
 			 + "name=process-formulas - it owns the accepted vocabulary, the reference syntax, what each "
 			 + "refusal names, and the length bound. "
-			 + "Requires the CrtProcessBuilder package (install-process-builder, after user approval). Unless the edit adds a scriptTask (get-guidance name=process-script-task first), replaces its body, changes a using or the methods, or edits a process the runtime does not interpret, the result carries the compile-not-required note: do NOT run compile-creatio or infer a need from a raw VwSysProcess read. Such an edit warns compile-REQUIRED: ask the user, then run compile-creatio with process-name. Either signal covers THIS call only; a compile an earlier save owed stays owed." + McpToolDescriptions.ProcessWriteDigest)]
+			 + "Requires the CrtProcessBuilder package (install-process-builder, after user approval). Unless the edit adds a scriptTask (get-guidance name=process-script-task first), replaces its body, changes a using or the methods, runs a user task whose class is not loaded, or edits a process the runtime does not interpret, the result carries the compile-not-required note: do NOT run compile-creatio or infer a need from a raw VwSysProcess read. Such an edit warns compile-REQUIRED: ask the user, then run the compile-creatio call it names. Either signal covers THIS call only; a compile an earlier save owed stays owed." + McpToolDescriptions.ProcessWriteDigest)]
 	public CommandExecutionResult ModifyBusinessProcess(
 		[Description("modify-business-process parameters")] [Required] ModifyBusinessProcessArgs args
 	) {
@@ -428,7 +428,7 @@ public class ModifyBusinessProcessTool(
 			ConfirmSignalThrow = args.ConfirmSignalThrow == true,
 			ConfirmRunningInstances = args.ConfirmRunningInstances == true
 		};
-		// An edit that leaves no new C# behind needs no compile, and the deterministic post-op note says so
+		// An edit that leaves no new C# behind, on user tasks whose classes are loaded, needs no compile, and the deterministic post-op note says so
 		// (ENG-95706). An edit that adds a script task, replaces its body or changes a using does need one, and so
 		// does any edit of a process the runtime does not interpret, which runs its generated class (ENG-94586,
 		// CrtProcessBuilder 1.6.6.298): the server then warns "until the configuration is compiled", and the gate

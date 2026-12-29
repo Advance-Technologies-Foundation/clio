@@ -72,7 +72,8 @@ public record CommandExecutionResult(
 	/// A wire-text match, which is worth being explicit about: it mirrors
 	/// <c>ProcessVersionSaveHandler.NotInterpretableWarning</c> and <c>ScriptTaskNotices.CompileRequiredMarker</c>
 	/// (the Script task's compile demand on create and modify, from CrtProcessBuilder 1.6.6.30, and the demand for any
-	/// edit of a process the runtime does not interpret, from 1.6.6.298) and can only be kept in step by hand. It is
+	/// edit of a process the runtime does not interpret, from 1.6.6.298) and <c>GenericUserTaskNotices.Uncompiled</c> (a
+	/// user task whose class is not loaded, from 1.6.6.300), and can only be kept in step by hand. It is
 	/// a substring rather than the whole sentence so a reworded warning that keeps the clause still suppresses the
 	/// note, because the failure that matters is asserting the OPPOSITE of what the server said. The cleaner shape is
 	/// for the server to report <c>isInterpretable</c> as a field and for this to gate on that; until the contract

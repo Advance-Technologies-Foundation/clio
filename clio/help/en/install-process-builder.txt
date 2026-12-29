@@ -12,7 +12,8 @@ DESCRIPTION
     builds and edits business processes from a declarative descriptor.
 
     The package is required by the process-designer capability, which is exposed
-    as MCP TOOLS and has no CLI verbs - do not expect to run these from a shell:
+    as MCP TOOLS. Only get-user-task-signature is also a CLI verb - do not expect
+    to run the others from a shell:
     - create-business-process / modify-business-process
     - modify-business-process-as-new-version
     - set-active-business-process-version
@@ -27,7 +28,9 @@ DESCRIPTION
       which switches the active version (they need a CrtProcessBuilder that
       carries the ModifyCaseAsNewVersion and SetActiveCaseVersion operations)
     - describe-business-process
-    - list-user-tasks
+    - list-user-tasks (its search needs CrtProcessBuilder 1.6.6.300 or later)
+    - get-user-task-signature, which reads the parameters of one user task
+      (CrtProcessBuilder 1.6.6.300 or later)
     - validate-process-graph
     - compile-creatio in its process-name mode, the compile a script task or
       process methods need (CrtProcessBuilder 1.6.6.33 or later). On a .NET

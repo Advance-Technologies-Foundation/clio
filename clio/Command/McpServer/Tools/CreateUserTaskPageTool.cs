@@ -18,7 +18,7 @@ public sealed class CreateUserTaskPageTool(IUserTaskPageScaffolder scaffolder) {
 	[McpToolExecution(Location = McpToolExecutionLocation.Worker, Lifetime = McpToolExecutionLifetime.PerCall,
 		OperationFamily = McpToolOperationFamily.None, BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Create an editable Classic parameter page for an existing workspace user task. Read get-guidance name=process-custom-elements before scaffolding or customizing this page. Offline: inherits ProcessFlowElementPropertiesPage, generates MAPPING editors for In/Variable parameters, excludes Out/Internal, and sets the task's parameter-page UId. Refuses an existing page/link. Optional SVG files populate task-owned small/large/title image resources, preserving other resources. Deploy afterward and verify process save/reopen. This is not a Freedom UI page or toolbox registration.")]
+	[Description("Creates a user task page. It is an editable Classic parameter page for an existing workspace user task. Read get-guidance name=process-custom-elements before scaffolding or customizing this page. Offline: inherits ProcessFlowElementPropertiesPage, generates MAPPING editors for In/Variable parameters, excludes Out/Internal, and sets the task's parameter-page UId. Refuses an existing page/link. Optional SVG files populate task-owned small/large/title image resources, preserving other resources. Deploy afterward and verify process save/reopen. This is not a Freedom UI page or toolbox registration.")]
 	public CommandExecutionResult Create([Required] CreateUserTaskPageArgs args) {
 		try {
 			ArgumentNullException.ThrowIfNull(args);

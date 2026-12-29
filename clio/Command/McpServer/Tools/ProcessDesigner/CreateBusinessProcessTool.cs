@@ -352,15 +352,15 @@ public class CreateBusinessProcessTool(
 		 + "isTracing:true (process tracing: a traced run logs every parameter value) by name=process-tracing. Use "
 		 + "list-user-tasks to discover valid userTaskName values (not for PreconfiguredPageUserTask or "
 		 + "OpenEditPageUserTask: build those as preconfiguredPage / openEditPage). Requires "
-		 + "CrtProcessBuilder (install-process-builder, after user approval). A process with no scriptTask or methods is "
-		 + "INTERPRETED and runs as-is, and the result carries the compile-not-required note: do NOT run compile-creatio, "
-		 + "and do NOT infer a compile need from a raw VwSysProcess read. A scriptTask is C# the platform compiles - "
+		 + "CrtProcessBuilder (install-process-builder, after user approval). A process with no scriptTask, methods "
+		 + "or user task whose class is not loaded runs as-is, and the result carries the compile-not-required note: do NOT run compile-creatio "
+		 + "or infer a need from a raw VwSysProcess read. A scriptTask is C# the platform compiles - "
 		 + "scriptTask:{body} holds method STATEMENTS ending in return true; reading and writing parameters ONLY "
 		 + "through Get/Set by case-sensitive name, and namespaces beyond the defaults go in top-level "
 		 + "usings[]:[{namespace, alias?}]; helpers several of its scripts share go in top-level methods: C# CLASS "
 		 + "members as one string (Get/Set work there too). It is the last resort after no-code elements, formulas and a compiled "
-		 + "user task (read get-guidance name=process-script-task first); its result carries a compile-REQUIRED "
-		 + "warning instead of the note, and then, after asking the user, compile-creatio with process-name is owed. Either signal "
+		 + "user task (read get-guidance name=process-script-task first); each of the three gives a compile-REQUIRED "
+		 + "warning instead of the note, and then, after asking the user, the compile-creatio call it names is owed. Either signal "
 		 + "speaks for THIS call only: a compile an earlier save made owed is still owed. Caveats of a SUCCESSFUL build arrive as message-type \"Warning\" entries in "
 		 + "execution-log-messages - a Pre-configured page whose "
 		 + "referenced page could not be loaded is built and SAVED carrying none of that page's parameters." + McpToolDescriptions.ProcessWriteDigest)]
@@ -427,7 +427,7 @@ public class CreateBusinessProcessTool(
 				InternalExecute<CreateBusinessProcessCommand>(options), aliases.Warnings);
 		}
 		// A process with no script task is interpreted and runs as-is, and the deterministic post-op note says
-		// so - the one reply the caller cannot skip (ENG-95706). A script task is the exception: the server
+		// so - the one reply the caller cannot skip (ENG-95706). A script task and a user task whose class is not loaded are the exceptions: the server
 		// then warns that the process cannot run "until the configuration is compiled", and the gate drops the
 		// note rather than contradict it (ENG-92711). The gate appends, so a command-set note stays.
 		// One create-business-process call sends one write, BuildProcess: the package and page reads come before
