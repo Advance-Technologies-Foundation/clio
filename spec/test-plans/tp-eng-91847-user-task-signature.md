@@ -14,7 +14,7 @@ are in the package repository.
 | A search is ignored by an old package and the palette looks like the result | CU-19 |
 | A call without a search changes for existing callers | CU-19 |
 | "Cannot be told" is shown as "not compiled" | CU-20 |
-| A warning about a user task leads to a compile of the wrong package | CU-24, G-5 |
+| The warning that the class of a user task is not loaded leads to a compile of the wrong package | CU-24, G-5 |
 | The shipped archive is older than the version clio asks for | `BundledProcessBuilderPackageTests` |
 
 ## Unit (clio.tests)
@@ -22,9 +22,9 @@ are in the package repository.
 | ID | Story | What | Test |
 |---|---|---|---|
 | CU-19 | 1 | `search` reaches the request; without it the request and the lines are as before; blank is no search; an old package is refused only for a search; facts that are absent are left out; a caption is one quoted string; a palette that answers a search is refused; a search is bounded in time; nothing found gives exit code 0 and an advice | `ListUserTasksServiceTests`, `ListUserTasksCommandTests`, `ListUserTasksToolTests`, `ProcessDesignerRequiresPackageAttributeTests` |
-| CU-20 | 1 | The route on both hosts; the body; every field of the answer; an absent `compiled`; the guide by element type; an unknown task, an HTML page and an answer without an envelope are errors; the version gate; unknown and missing arguments | `UserTaskSignatureServiceTests`, `GetUserTaskSignatureCommandTests`, `GetUserTaskSignatureToolTests`, `ServiceUrlBuilder` tests |
+| CU-20 | 1 | The route on both hosts; the body; the time limit; every field of the answer; an absent `compiled`; the guide by element type; an unknown task, an HTML page and an answer without an envelope are errors; the version gate; unknown and missing arguments | `UserTaskSignatureServiceTests`, `GetUserTaskSignatureCommandTests`, `GetUserTaskSignatureToolTests`, `ServiceUrlBuilder` tests |
 | CU-24 | 1 | Every `compile-creatio` text that names the trigger sends the warning that the class of a user task is not loaded to `package-name`, and the after-save script of a user task to `process-name`; the create, modify and new-version texts name a user task whose class is not loaded and send the agent to the call the warning names; the modify and new-version texts say that an untouched element gives no warning | `CompileCreatioToolTests` |
-| CU-29 | 1 | The archive has the warning about a user task, with the marker clio looks for and the `package-name` route; `describe-business-process` explains a missing input; clio knows a guide for every element type the archive can name | `BundledProcessBuilderPackageTests`, `DescribeProcessToolTests` |
+| CU-29 | 1 | The archive has the warning that the class of a user task is not loaded, with the marker clio looks for and the `package-name` route; `describe-business-process` explains a missing input; clio knows a guide for every element type the archive can name | `BundledProcessBuilderPackageTests`, `DescribeProcessToolTests` |
 
 Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackageTests`.
 
@@ -48,10 +48,32 @@ Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackag
 | 2026-12-29 | old package, by hand | .NET Framework, core 10.3.1590.0, FSM off, CrtProcessBuilder 1.6.6.299, clio 3ab0691a4 | passed: `list-user-tasks` with `search`, `get-user-task-signature` and `describe-business-process` each name the installed and the needed version and warn that the update reloads the site |
 | 2026-12-29 | ES-02, ES-04 and the `GenericUserTask` class (ES-01, ES-03, ES-05) | .NET Framework, core 10.3.1590.0, FSM off, CrtProcessBuilder 1.6.6.300, clio 3ab0691a4 | passed, 11 of 11, 2.4 min |
 | 2026-12-29 | `CustomUserTaskGoldenE2ETests`: G-3 (G-1 with G-4), G-5, G-6 | the same stand and versions | passed, 3 of 3, 22.7 min: repair, compile, run and change 11 min 44 s; not compiled until the class is loaded 5 min 32 s; typed values and a list 5 min 17 s |
+| 2026-12-29 | TC-11 to TC-20 of the Jira task: ten business requests, each to an AI agent without memory of earlier work | the same stand and versions | passed, 10 of 10, see the next table |
+| 2026-12-29 | install of the bundled archive | .NET Framework, core 10.3.1590.0, FSM off, CrtProcessBuilder 1.6.6.301 over 1.6.6.300, clio 1b3915770 | passed; the first three searches after it took 6.8 to 9.6 s, with the start of clio |
+| 2026-12-29 | e2e tests with `GetUserTaskSignature`, `ListUserTasks` or `GenericUserTask` in the name | the same stand, 1.6.6.301, clio 1b3915770 | passed, 16 of 16, 5.4 min |
+| 2026-12-29 | G-5 | the same stand, 1.6.6.301, clio 1b3915770 | passed, 7.1 min |
+
+### Agent scenarios
+
+The AS rows of delivery 2 in the plan and the cases of the Jira task that cover them. The TC ids are those of the Jira task, not those
+of the plan. Every case ran on 1.6.6.300.
+
+| ID | What | Covered by |
+|---|---|---|
+| AS-02 | an existing task is reused in a process that a saved record starts | TC-16, with the discount task and a new contact; the bank account request itself is TC-04, run for delivery 1 |
+| AS-03 | the agent finds a task by words and reads its parameters before use, and builds no copy | TC-11, TC-13, TC-20 |
+| AS-12 | a question about a task is answered and nothing changes | TC-12 |
+| no AS row | a task that is saved and not compiled | TC-14 |
+| no AS row | a required input without a value is found and repaired | TC-17 |
+| no AS row | the named task does not exist; a standard task that is not on the palette; the list of a package's own tasks | TC-15; TC-18; TC-19 |
+
+The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case and was not run.
 
 ## Not verified
 
-- The bundled 1.6.6.301: the runs above are on 1.6.6.300. It corrects two notices and changes no contract.
+- G-3, G-6, the refusal of an old package and the agent scenarios on 1.6.6.301: they ran on 1.6.6.300. The newer archive corrects two
+  notices and changes no contract.
+- The archive that is cut after the package pull request is merged.
 - A search by a caption in the culture of the connection and in the default one.
 - Any run on a .NET host.
 - A file inside a list parameter.

@@ -101,13 +101,13 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			AllureApi.Step("Assert the class of the task is loaded", () =>
 				loaded.GetProperty("compiled").GetBoolean().Should().BeTrue(
 					because: "until the site reloads, a create answers with a compile warning: {0}", loaded.GetRawText()));
+			compiles.ProcessMayExist = true;
 			string built = await AllureApi.Step("Create the process that uses the task", () =>
 				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
 			}));
 			AllureApi.Step("Assert the process was created", () =>
 				built.Should().Contain("created (UId:", because: "the process is the subject of the runs below: {0}", built));
-			compiles.ProcessExists = true;
 			string described = await AllureApi.Step("Describe the process", () =>
 				CallAsync(context, DescribeProcessTool.ToolName, new() { ["process-name"] = processName }));
 			JsonElement valid = await AllureApi.Step("Run the process with a valid number", () =>
@@ -224,13 +224,13 @@ public sealed class CustomUserTaskGoldenE2ETests {
 			AllureApi.Step("Assert the class of the task is loaded", () =>
 				loaded.GetProperty("compiled").GetBoolean().Should().BeTrue(
 					because: "until the site reloads, a create answers with a compile warning: {0}", loaded.GetRawText()));
+			compiles.ProcessMayExist = true;
 			string built = await AllureApi.Step("Create the process that uses the task twice", () =>
 				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildTypedDescriptor(processName, taskName, package)
 			}));
 			AllureApi.Step("Assert the process was created", () =>
 				built.Should().Contain("created (UId:", because: "the process is the subject of the run below: {0}", built));
-			compiles.ProcessExists = true;
 			JsonElement run = await AllureApi.Step("Run the process with typed values", () =>
 				RunAsync(context, processName,
 				new Dictionary<string, object?> {
@@ -290,13 +290,13 @@ public sealed class CustomUserTaskGoldenE2ETests {
 				created.Should().Contain(ExitCodeZero, because: "the task is the subject of the calls below: {0}", created));
 			JsonElement before = await AllureApi.Step("Read the signature before the compile", () =>
 				ReadSignatureAsync(context, taskName));
+			compiles.ProcessMayExist = true;
 			string built = await AllureApi.Step("Create the process that uses the task", () =>
 				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
 			}));
 			AllureApi.Step("Assert the process was created", () =>
 				built.Should().Contain("created (UId:", because: "an uncompiled task is a warning, not a refusal: {0}", built));
-			compiles.ProcessExists = true;
 			string changedBefore = await AllureApi.Step("Map the input of the task again before the compile", () =>
 				MapIbanAsync(context, processName));
 			string failedRun = await AllureApi.Step("Run the process before the compile", () =>
@@ -628,8 +628,11 @@ public sealed class CustomUserTaskGoldenE2ETests {
 	/// <summary>What the compiles of one test left behind, and so what may be deleted.</summary>
 	private sealed class CompileTracker {
 
-		/// <summary>Whether the process that uses the task was created.</summary>
-		public bool ProcessExists { get; set; }
+		/// <summary>
+		/// Whether the process that uses the task can be on the stand. Set before the create call, because the call can
+		/// save the process and still fail or lose its answer.
+		/// </summary>
+		public bool ProcessMayExist { get; set; }
 
 		private bool OutcomeUnknown { get; set; }
 
@@ -649,7 +652,7 @@ public sealed class CustomUserTaskGoldenE2ETests {
 		/// does not exist only writes a line to the error output.</remarks>
 		public async Task CleanUpAsync(ProcessDesignerArrangeContext context, string taskName, string processName) {
 			if (!OutcomeUnknown && !LastSucceeded) {
-				if (ProcessExists) {
+				if (ProcessMayExist) {
 					await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName);
 				}
 				await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);

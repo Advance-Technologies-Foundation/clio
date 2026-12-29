@@ -949,7 +949,7 @@ This is the ops-heavy part of the MCP surface.
 - `prune-db-templates`
 - `get-fsm-mode`
 - `set-fsm-mode`
-- `compile-creatio` (full, one `package-name` - with `changed-only` only what has changed, which a custom user task needs - or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task, process methods or any edit of a process the runtime does not interpret, saved by create/modify-business-process on Creatio 10.x. A warning that names a user task names the `package-name` to compile instead)
+- `compile-creatio` (full, one `package-name` - with `changed-only` only what has changed, which a custom user task needs - or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task, process methods or any edit of a process the runtime does not interpret, saved by create/modify-business-process on Creatio 10.x. A warning that the class of a user task is not loaded names the `package-name` to compile instead; the one about the after-save script of a user task stays with `process-name`, because that script is C# of the process)
 - `last-compilation-log` (read-only, long-tail via `clio-run`; reads Creatio's persisted result and never starts a compile)
 - `uninstall-creatio`
 

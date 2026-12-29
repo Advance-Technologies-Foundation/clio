@@ -48,6 +48,9 @@ task was never compiled.
 - A CLI verb for `list-user-tasks`: it stays an MCP tool, as decided for the process designer tools.
 - Stored values of parameters in the signature. A value can be a credential, and a caller that copies a default freezes it.
 
-## Not verified
+## Verification
 
-Nothing here was run on a Creatio environment. The list is in the [test plan](../test-plans/tp-eng-91847-user-task-signature.md).
+The search, the signature, the refusal of an old package, the warning about a task that is not compiled and ten business requests to
+AI agents were run on a .NET Framework environment. No run was made on a .NET host, and the archive has to be cut again after the
+package pull request is merged. The runs and the full list of what is not verified are in the
+[test plan](../test-plans/tp-eng-91847-user-task-signature.md).

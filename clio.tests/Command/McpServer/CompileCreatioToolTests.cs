@@ -1420,7 +1420,7 @@ public sealed class CompileCreatioToolTests
 
 	[Test]
 	[Category("Unit")]
-	[Description("The three process save tools route a compile-required warning to the compile-creatio call the warning names, asked for first. A warning about the C# of the process names process-name and one about a user task names package-name, so a description that fixed either argument would send the agent to the wrong package for the other.")]
+	[Description("The three process save tools route a compile-required warning to the compile-creatio call the warning names, asked for first. A warning about the C# of the process names process-name and one that the class of a user task is not loaded names package-name, so a description that fixed either argument would send the agent to the wrong package for the other.")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool), "CreateBusinessProcess")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyBusinessProcessTool), "ModifyBusinessProcess")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyProcessAsNewVersionTool), "ModifyProcessAsNewVersion")]

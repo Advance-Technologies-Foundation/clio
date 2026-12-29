@@ -41,7 +41,7 @@ public sealed class UserTaskSignatureServiceTests {
 		Answer("{\"GetUserTaskSignatureResult\":{\"success\":true," + members + "}}");
 
 	[Test]
-	[Description("The request names the task in the wrapped body the service takes, and every member of the answer arrives, list items included.")]
+	[Description("The request names the task in the wrapped body the service takes, the read is bounded in time, and every member of the answer arrives, list items included.")]
 	public void Read_ShouldSendTheNameAndProjectEveryMember_WhenTheTaskIsFound() {
 		// Arrange
 		string body = null;
@@ -63,6 +63,9 @@ public sealed class UserTaskSignatureServiceTests {
 		using JsonDocument sent = JsonDocument.Parse(body);
 		sent.RootElement.GetProperty("request").GetProperty("userTaskName").GetString().Should().Be("Usr\"Invoice",
 			because: "the name travels as data inside the wrapped request");
+		// The timeout is what stops a stalled environment from outlasting the time an MCP client waits.
+		_client.Received(1).ExecutePostRequest(Url, Arg.Any<string>(),
+			UserTaskSignatureService.RequestTimeoutMilliseconds, Arg.Any<int>(), Arg.Any<int>());
 		signature.Should().BeEquivalentTo(new UserTaskSignature {
 			Name = "UsrInvoice", UId = "u-1", Caption = "Create invoice", Description = "Creates it",
 			Package = "UsrBilling", OnPalette = true, Deprecated = true, Compiled = false,
