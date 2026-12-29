@@ -25,42 +25,6 @@ internal sealed class TestShardingWorkflowTests {
 		Path.Combine(RepositoryRoot, "clio.tests", "TestSharding", "test-shards.json");
 
 	[Test]
-	[Description("The NET8 compatibility build has one standalone job with the same change conditions as the unit shards.")]
-	public void BuildWorkflow_ShouldRunNet8CompatibilityOnce_WhenUnitGateIsRelevant() {
-		// Arrange
-		Dictionary<object, object> jobs = ReadJobs();
-		Dictionary<object, object> compatibilityJob = GetMap(jobs, "net8-compatibility");
-		Dictionary<object, object> unitShardJob = GetMap(jobs, "unit-test-shards");
-		List<Dictionary<object, object>> compatibilitySteps = GetSteps(compatibilityJob);
-		string compatibilityRun = string.Join("\n", compatibilitySteps
-			.Where(step => step.ContainsKey("run"))
-			.Select(step => step["run"].ToString()));
-
-		// Act
-		bool hasMatrix = compatibilityJob.ContainsKey("strategy");
-		Dictionary<object, object> setupStep = compatibilitySteps.Single(step =>
-			step.TryGetValue("uses", out object? value) && value.ToString() == "actions/setup-dotnet@v4");
-		Dictionary<object, object> setupArguments = GetMap(setupStep, "with");
-
-		// Assert
-		compatibilityJob["name"].Should().Be(".NET 8 Product Compatibility",
-			because: "the dedicated job should have one stable, descriptive check name");
-		compatibilityJob["needs"].Should().Be("changes",
-			because: "compatibility should start as soon as change detection completes");
-		compatibilityJob["if"].Should().Be(unitShardJob["if"],
-			because: "compatibility and unit tests should use the same relevance conditions");
-		hasMatrix.Should().BeFalse(because: "NET8 compatibility must run exactly once rather than once per shard");
-		setupArguments["dotnet-version"].Should().Be("8.0.x",
-			because: "the compatibility lane must install the supported NET8 SDK");
-		compatibilityRun.Should().Contain("dotnet build .\\clio\\clio.csproj",
-			because: "the dedicated lane must build the product project");
-		compatibilityRun.Should().Contain("--framework net8.0",
-			because: "the dedicated lane must validate the NET8 target");
-		compatibilityRun.Should().Contain("-p:RunAnalyzers=false",
-			because: "compatibility should retain the existing analyzer behavior");
-	}
-
-	[Test]
 	[Description("ConflictResolver tests run once in a standalone job with the same change conditions as the unit shards.")]
 	public void BuildWorkflow_ShouldRunConflictResolverOnce_OutsideUnitShardMatrix() {
 		// Arrange
@@ -91,7 +55,7 @@ internal sealed class TestShardingWorkflowTests {
 	}
 
 	[Test]
-	[Description("The required Unit Tests check aggregates all unit shards and both standalone compatibility jobs.")]
+	[Description("The required Unit Tests check aggregates all unit shards and the standalone ConflictResolver job.")]
 	public void BuildWorkflow_ShouldFailUnitAggregate_WhenShardOrCompatibilityFails() {
 		// Arrange
 		Dictionary<object, object> jobs = ReadJobs();
@@ -111,16 +75,13 @@ internal sealed class TestShardingWorkflowTests {
 			because: "the aggregate must still run and report failure when one of its dependencies fails or is skipped");
 		dependencies.Select(value => value.ToString()).Should().BeEquivalentTo(
 			new[] {
-				"changes", "unit-test-shards", "unix-file-mode-tests", "net8-compatibility",
-				"conflict-resolver-tests"
+				"changes", "unit-test-shards", "unix-file-mode-tests", "conflict-resolver-tests"
 			},
-			because: "the aggregate must wait for planning, every shard, the Unix file-mode leg, and both " +
-			"compatibility jobs");
+			because: "the aggregate must wait for planning, every shard, the Unix file-mode leg, and the ConflictResolver job");
 		normalizedFailureCondition.Should().Be(
 			"needs.changes.result!='success'||((needs.changes.outputs.clio-src=='true'||" +
 			"needs.changes.outputs.tests=='true'||github.ref=='refs/heads/master')&&" +
 			"(needs.unit-test-shards.result!='success'||needs.unix-file-mode-tests.result!='success'||" +
-			"needs.net8-compatibility.result!='success'||" +
 			"needs.conflict-resolver-tests.result!='success'))",
 			because: "the stable gate must fail for change detection or any relevant prerequisite without failing irrelevant changes");
 	}
@@ -168,8 +129,6 @@ internal sealed class TestShardingWorkflowTests {
 			because: "normal matrix entries must continue to apply fixture filters");
 		shardedEntries.Should().OnlyContain(entry => !HasProperty(entry, "runConflictResolverTests"),
 			because: "ConflictResolver tests belong exclusively to their standalone workflow job");
-		shardedEntries.Should().OnlyContain(entry => !HasProperty(entry, "runNet8Compatibility"),
-			because: "NET8 compatibility belongs exclusively to its standalone workflow job");
 		unshardedEntries.Should().ContainSingle(
 			because: "disabled sharding must collapse unit execution to exactly one worker");
 		unshardedEntries[0].GetProperty("name").GetString().Should().Be("unit-unsharded",
@@ -178,8 +137,6 @@ internal sealed class TestShardingWorkflowTests {
 			because: "the fallback worker must bypass fixture filtering");
 		unshardedEntries[0].TryGetProperty("runConflictResolverTests", out _).Should().BeFalse(
 			because: "disabled sharding must not move ConflictResolver tests back into the unit worker");
-		unshardedEntries[0].TryGetProperty("runNet8Compatibility", out _).Should().BeFalse(
-			because: "disabled sharding must not move NET8 compatibility back into the unit worker");
 	}
 
 	[Test]
