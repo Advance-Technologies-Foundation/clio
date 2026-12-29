@@ -22,8 +22,8 @@ namespace Clio.Mcp.E2E;
 
 /// <summary>
 /// End-to-end coverage for the Send chat message element (<c>type:"sendChatMessage"</c>, the <c>chatMessage</c>
-/// block) over the real MCP path. Run manually against a stand, one framework at a time (<c>-f net10.0</c>, then
-/// <c>-f net8.0</c>); the process-designer lane runs it with the whole <c>McpE2E.ProcessDesigner</c> category.
+/// block) over the real MCP path. Run manually against a stand;
+/// the process-designer lane runs it with the whole <c>McpE2E.ProcessDesigner</c> category.
 /// <para>What only this level can show is the wire and the platform: the block travels as JSON members the server
 /// contract must declare, the channel, contact and chat template resolve against the stand's records, the element is
 /// stored with the shapes the designer stores, and describe reads them back from a real saved schema.</para>
