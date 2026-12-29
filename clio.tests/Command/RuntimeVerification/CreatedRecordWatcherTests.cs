@@ -345,6 +345,33 @@ public sealed class ProcessRunMonitorTests {
 	}
 
 	[Test]
+	[Description("A failed run that logged no error of its own reports the error of its failed sub-process, found by the Root lookup of the sub-process's row; another run's failure is not picked up (APD-21431).")]
+	public void Read_Should_Report_The_Error_Of_A_Failed_Sub_Process() {
+		// Arrange
+		const string otherRunId = "5d6d8c37-50f1-4d39-8a8b-2f8f7f7d1e11";
+		string rootRunId = ProcessId.ToString("D");
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		ProcessLogTable processLog = new(
+			new ProcessLogTable.Run(otherRunId, otherRunId, Status: 3, Error: "System.Exception: another run"),
+			new ProcessLogTable.Run(rootRunId, rootRunId, Status: 3),
+			new ProcessLogTable.Run("9a0a3b1e-6c0b-4f9b-9c43-1f7b8a0d9e22", rootRunId, Status: 3,
+				Error: "System.Exception: boom\r\n   at X()"));
+		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => processLog.Answer(JObject.Parse(call.ArgAt<string>(1))));
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select).Returns(SelectUrl);
+		ProcessRunMonitor monitor = new(client, urlBuilder);
+
+		// Act
+		ProcessRunState state = monitor.Read(ProcessId, 10_000);
+
+		// Assert
+		state.StatusValue.Should().Be(3, because: "the root run ended in error");
+		state.ErrorSummary.Should().Be("System.Exception: boom",
+			because: "the root logged no text, so the reason is the one its sub-process logged");
+	}
+
+	[Test]
 	[Description("A failed read of the elements a running run waits on keeps the root status that was read, with an empty waitingOn and a note, instead of failing the whole read.")]
 	public void Read_Should_Keep_The_Status_When_The_Waiting_Elements_Cannot_Be_Read() {
 		// Arrange

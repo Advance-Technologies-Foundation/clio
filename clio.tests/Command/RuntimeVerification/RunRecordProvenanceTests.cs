@@ -20,6 +20,7 @@ public sealed class RunRecordProvenanceTests {
 	private const string RunId = "e29511a0-b05e-4b8f-8155-a8a25b76754e";
 	private const string OtherRunId = "5d6d8c37-50f1-4d39-8a8b-2f8f7f7d1e11";
 	private const string SubRunId = "9a0a3b1e-6c0b-4f9b-9c43-1f7b8a0d9e22";
+	private const string OtherSubRunId = "2f6c1d3a-7b48-4e0d-a5f9-3c9d8e7f6a33";
 	private const string HeldActivity = "489ae227-5516-487b-aa09-77de84b6feb4";
 	private const string ParallelActivity = "8b2a5bd0-138b-4d52-90f6-a50d5433b9b4";
 	private const string LinkedNote = "c4ed336c-3e9b-40fe-8b82-5632650c7b8d";
@@ -31,16 +32,25 @@ public sealed class RunRecordProvenanceTests {
 			[.. columns.Select(column => new RuntimeEntitySchemaColumnResult(Guid.NewGuid(), column.Column, null, null,
 				column.Reference is null ? 0 : 10, false, false, column.Reference))]);
 
-	private sealed record Harness(RunRecordProvenance Provenance, List<JObject> Queries);
+	private sealed record Harness(RunRecordProvenance Provenance);
 
-	// Answers each select by its root schema from the given rows.
-	private static Harness Create(Dictionary<string, string> rowsByRoot) {
-		List<JObject> queries = [];
+	// Answers each select by its root schema from the given rows, and the process tables from the given runs: ElementOfRun
+	// belongs to the first run, ElementOfOtherRun to the second.
+	private static Harness Create(Dictionary<string, string> rowsByRoot, params ProcessLogTable.Run[] runs) =>
+		Create(rowsByRoot, false, runs);
+
+	private static Harness Create(Dictionary<string, string> rowsByRoot, bool withoutRoot, params ProcessLogTable.Run[] runs) {
+		ProcessLogTable processTables = new(runs) {
+			WithoutRoot = withoutRoot,
+			Elements = new[] { ElementOfRun, ElementOfOtherRun }.Zip(runs).ToDictionary(pair => pair.First, pair => pair.Second.Id)
+		};
 		IApplicationClient client = Substitute.For<IApplicationClient>();
 		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(call => {
 				JObject query = JObject.Parse(call.ArgAt<string>(1));
-				queries.Add(query);
+				if (query.Value<string>("rootSchemaName") is "SysProcessLog" or "SysProcessElementData") {
+					return processTables.Answer(query);
+				}
 				string rows = rowsByRoot.GetValueOrDefault(query.Value<string>("rootSchemaName"), "[]");
 				return "{\"success\":true,\"rows\":" + rows + "}";
 			});
@@ -51,7 +61,7 @@ public sealed class RunRecordProvenanceTests {
 			.Returns(Schema("Activity", ("Owner", "Contact"), ("CreatedBy", "Contact"), ("ProcessElementId", null)));
 		schemaReader.GetByName("ActivityNote", Arg.Any<int>())
 			.Returns(Schema("ActivityNote", ("Activity", "Activity")));
-		return new Harness(new RunRecordProvenance(client, urlBuilder, schemaReader), queries);
+		return new Harness(new RunRecordProvenance(client, urlBuilder, schemaReader));
 	}
 
 	private static string Lookup(string id) => $"{{\"value\":\"{id}\",\"displayValue\":\"x\"}}";
@@ -63,10 +73,8 @@ public sealed class RunRecordProvenanceTests {
 		Harness harness = Create(new Dictionary<string, string> {
 			["Activity"] = $"[{{\"Id\":\"{HeldActivity}\",\"Owner\":null,\"ProcessElementId\":\"{ElementOfRun}\"}},"
 				+ $"{{\"Id\":\"{ParallelActivity}\",\"Owner\":null,\"ProcessElementId\":\"{ElementOfOtherRun}\"}}]",
-			["ActivityNote"] = $"[{{\"Id\":\"{LinkedNote}\",\"Activity\":{Lookup(HeldActivity)}}}]",
-			["SysProcessElementData"] = $"[{{\"Id\":\"{ElementOfRun}\",\"SysProcess\":{Lookup(RunId)}}},"
-				+ $"{{\"Id\":\"{ElementOfOtherRun}\",\"SysProcess\":{Lookup(OtherRunId)}}}]"
-		});
+			["ActivityNote"] = $"[{{\"Id\":\"{LinkedNote}\",\"Activity\":{Lookup(HeldActivity)}}}]"
+		}, new ProcessLogTable.Run(RunId, RunId), new ProcessLogTable.Run(OtherRunId, OtherRunId));
 		List<CreatedRecord> candidates = [
 			new("Activity", HeldActivity, "Task"),
 			new("Activity", ParallelActivity, "Parallel"),
@@ -86,23 +94,47 @@ public sealed class RunRecordProvenanceTests {
 	}
 
 	[Test]
-	[Description("A record held by a sub-process of the run is tied to the run: its SysProcessLog row names the run as RootId.")]
+	[Description("A record held by a sub-process of the run is tied to the run: the holding element names its run and, through it, the root run. A record held by a sub-process of another run is not (APD-21431).")]
 	public void Resolve_Should_Tie_A_Record_Held_By_A_Sub_Process() {
 		// Arrange
 		Harness harness = Create(new Dictionary<string, string> {
-			["Activity"] = $"[{{\"Id\":\"{HeldActivity}\",\"Owner\":null,\"ProcessElementId\":\"{ElementOfRun}\"}}]",
-			["SysProcessElementData"] = $"[{{\"Id\":\"{ElementOfRun}\",\"SysProcess\":{Lookup(SubRunId)}}}]",
-			["SysProcessLog"] = $"[{{\"Id\":\"{SubRunId}\"}}]"
-		});
+				["Activity"] = $"[{{\"Id\":\"{HeldActivity}\",\"Owner\":null,\"ProcessElementId\":\"{ElementOfRun}\"}},"
+					+ $"{{\"Id\":\"{ParallelActivity}\",\"Owner\":null,\"ProcessElementId\":\"{ElementOfOtherRun}\"}}]"
+			},
+			new ProcessLogTable.Run(SubRunId, RunId), new ProcessLogTable.Run(OtherSubRunId, OtherRunId));
+
+		// Act
+		RecordProvenance provenance = harness.Provenance.Resolve(
+			[new CreatedRecord("Activity", HeldActivity, "Task"), new CreatedRecord("Activity", ParallelActivity, "Parallel")],
+			[], [RunId], 10_000);
+
+		// Assert
+		provenance.Tied.Should().BeEquivalentTo([HeldActivity],
+			because: "a Perform task in a sub-process is part of the run, one in another run's sub-process is not");
+		provenance.HoldingRun[HeldActivity].Should().Be(SubRunId, because: "the sub-process's own run holds the record");
+		provenance.HoldingRoot[HeldActivity].Should().Be(RunId,
+			because: "the root is the run to cancel, and it comes with the holder");
+		provenance.Warnings.Should().BeEmpty(because: "every read succeeded");
+	}
+
+	[Test]
+	[Description("A platform that does not know the root of a run leaves the column out of the answer with success true: the "
+		+ "record of a sub-process stays untied, and that is said instead of passing in silence (APD-21431).")]
+	public void Resolve_Should_Say_That_The_Platform_Does_Not_Name_Root_Runs() {
+		// Arrange
+		Harness harness = Create(new Dictionary<string, string> {
+			["Activity"] = $"[{{\"Id\":\"{HeldActivity}\",\"Owner\":null,\"ProcessElementId\":\"{ElementOfRun}\"}}]"
+		}, true, new ProcessLogTable.Run(SubRunId, RunId));
 
 		// Act
 		RecordProvenance provenance = harness.Provenance.Resolve([new CreatedRecord("Activity", HeldActivity, "Task")], [],
 			[RunId], 10_000);
 
 		// Assert
-		provenance.Tied.Should().Contain(HeldActivity, because: "a Perform task in a sub-process is part of the run");
-		harness.Queries.Should().Contain(query => query.Value<string>("rootSchemaName") == "SysProcessLog",
-			because: "the sub-processes are read by their RootId");
+		provenance.Tied.Should().BeEmpty(because: "nothing shows that the holding run belongs to this one");
+		provenance.HoldingRoot[HeldActivity].Should().Be(SubRunId, because: "the holder is the only run that is known");
+		provenance.Warnings.Should().ContainSingle(warning => warning.Contains("does not name the root run"),
+			because: "a column the server dropped must not look like a run nothing called");
 	}
 
 	[Test]

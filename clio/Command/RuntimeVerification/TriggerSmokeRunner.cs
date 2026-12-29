@@ -80,6 +80,15 @@ public sealed record SmokeProcessRun(
 	[property: System.Text.Json.Serialization.JsonPropertyName("waitingOn")]
 	IReadOnlyList<WaitingElement> WaitingOn) {
 
+	/// <summary>
+	/// Schema code of the process that ran: it tells apart the versions of one process, which share the caption. Null
+	/// when it could not be read.
+	/// </summary>
+	[JsonProperty("code", NullValueHandling = NullValueHandling.Ignore)]
+	[System.Text.Json.Serialization.JsonPropertyName("code")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string Code { get; init; }
+
 	/// <summary>The state the run had when cleanup cancelled it; null when cleanup did not cancel it.</summary>
 	[JsonProperty("stateBeforeCancel", NullValueHandling = NullValueHandling.Ignore)]
 	[System.Text.Json.Serialization.JsonPropertyName("stateBeforeCancel")]
@@ -131,7 +140,7 @@ public sealed class TriggerSmokeResult {
 	[System.Text.Json.Serialization.JsonPropertyName("cleanup")]
 	public CleanupReport Cleanup { get; set; }
 
-	/// <summary>Runs cleanup cancelled before deleting.</summary>
+	/// <summary>Runs cleanup cancelled before deleting; the sub-processes that stopped with them are not listed.</summary>
 	[JsonProperty("cancelled")]
 	[System.Text.Json.Serialization.JsonPropertyName("cancelled")]
 	public List<string> Cancelled { get; set; }
@@ -213,7 +222,7 @@ internal sealed class TriggerSmokeRunner(
 				+ "parallel run of the same login counts too; pass `process` to bind the verdict to the process under test.");
 		}
 		if (request.Cleanup) {
-			CleanUp(request, records, runs, triggerId, stopAt, result);
+			CleanUp(request, records, runs, attribution, triggerId, stopAt, result);
 		}
 		return result;
 	}
@@ -225,11 +234,16 @@ internal sealed class TriggerSmokeRunner(
 		public string Me { get; } = me;
 		public Dictionary<string, RunFacts> Facts { get; } = new(StringComparer.OrdinalIgnoreCase);
 		public bool FactsUnreadable { get; set; }
+		public bool RootsUnknown { get; set; }
+
+		// The run itself when nothing called it, or when its root could not be read.
+		public string RootOf(string runId) => Facts.GetValueOrDefault(runId)?.RootId ?? runId;
 	}
 
 	// What decides whether a run belongs to the named process: its own code, the code of its version family's root
-	// (SysSchema.Parent of a version made by "Save new version"; empty for a root), and the run it is a sub-process of.
-	private sealed record RunFacts(string Code, string FamilyCode, string RootId) {
+	// (SysSchema.Parent of a version made by "Save new version"; empty for a root), and the run it is a sub-process of,
+	// with that run's caption.
+	private sealed record RunFacts(string Code, string FamilyCode, string RootId, string RootCaption) {
 		public bool IsOf(string process) =>
 			string.Equals(Code, process, StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(FamilyCode, process, StringComparison.OrdinalIgnoreCase);
@@ -262,24 +276,31 @@ internal sealed class TriggerSmokeRunner(
 		}
 		// A sub-process counts when its root is a run of the named process.
 		return facts.RootId is not null && !string.Equals(facts.RootId, run.Id, StringComparison.OrdinalIgnoreCase)
-			&& attribution.Facts.TryGetValue(facts.RootId, out RunFacts root)
-			&& root.IsOf(attribution.Process);
+			&& (string.Equals(facts.RootCaption, attribution.Process, StringComparison.OrdinalIgnoreCase)
+				|| (attribution.Facts.TryGetValue(facts.RootId, out RunFacts root) && root.IsOf(attribution.Process)));
 	}
 
-	// The code (SysSchema.Name), the family root's code (SysSchema.Parent.Name) and RootId of the runs not read yet, and of their roots.
+	// The code (SysSchema.Name), the family root's code (SysSchema.Parent.Name) and the root run of the runs not read
+	// yet, and of their roots.
 	private void ReadRunFacts(IEnumerable<CreatedRecord> runs, RunAttribution attribution, DateTimeOffset stopAt,
 		TriggerSmokeResult result) {
-		if (attribution.Process is null || attribution.FactsUnreadable) {
+		if (attribution.FactsUnreadable) {
 			return;
 		}
 		List<string> unread = runs.Select(run => run.Id).Where(id => id is not null && !attribution.Facts.ContainsKey(id)).ToList();
 		try {
 			for (int round = 0; round < 2 && unread.Count > 0; round++) {
-				foreach (JToken row in SelectByIds(ProcessLogEntity, [("Code", "SysSchema.Name"), ("FamilyCode", "SysSchema.Parent.Name"), ("RootId", "RootId")],
-						unread, stopAt)) {
-					string root = RunRecordProvenance.LookupValue(row["RootId"]);
-					attribution.Facts[row["Id"]?.ToString() ?? string.Empty] =
-						new RunFacts(row["Code"]?.ToString(), row["FamilyCode"]?.ToString(), root);
+				foreach (JToken row in SelectByIds(ProcessLogEntity, [("Code", "SysSchema.Name"),
+						("FamilyCode", "SysSchema.Parent.Name"), ("Root", ProcessRunMonitor.ProcessLogRootColumn)], unread, stopAt)) {
+					if (attribution.Process is not null && !attribution.RootsUnknown && ProcessRunMonitor.LacksRoot(row)) {
+						attribution.RootsUnknown = true;
+						result.Warnings.Add("This platform version does not name the root run of a sub-process, so the "
+							+ "sub-processes of `process` stay in `unrelated` and do not count.");
+					}
+					JToken root = row["Root"];
+					attribution.Facts[row["Id"]?.ToString() ?? string.Empty] = new RunFacts(row["Code"]?.ToString(),
+						row["FamilyCode"]?.ToString(), RunRecordProvenance.LookupValue(root),
+						(root as JObject)?["displayValue"]?.ToString());
 				}
 				unread = attribution.Facts.Values.Select(facts => facts.RootId)
 					.Where(id => id is not null && !attribution.Facts.ContainsKey(id)).Distinct().ToList();
@@ -287,8 +308,11 @@ internal sealed class TriggerSmokeRunner(
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException) {
 			attribution.FactsUnreadable = true;
-			result.Warnings.Add("The process code of the runs could not be read, so `process` is matched against the run's "
-				+ "caption only: " + (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name));
+			result.Warnings.Add("The process code of the runs could not be read, so processes[].code is missing"
+				+ (attribution.Process is null
+					? ": "
+					: " and `process` is matched against the run's caption only, so its sub-processes stay in `unrelated`: ")
+				+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name));
 		}
 	}
 
@@ -394,7 +418,9 @@ internal sealed class TriggerSmokeRunner(
 		Dictionary<string, SmokeProcessRun> last = new(StringComparer.OrdinalIgnoreCase);
 		while (true) {
 			WatchOutcome outcome = verification.Watcher.Collect(baseline, RequestMs, stopAt);
-			ReadRunFacts(outcome.Created, attribution, stopAt, result);
+			if (attribution.Process is not null) {
+				ReadRunFacts(outcome.Created, attribution, stopAt, result);
+			}
 			List<CreatedRecord> runs = Attribute(outcome.Created, attribution, result);
 			// A run is read only while the wait lasts; one not reached keeps its last state, so a busy window cannot
 			// stretch a single poll past the wait.
@@ -410,6 +436,10 @@ internal sealed class TriggerSmokeRunner(
 			bool settled = IsSettled(result.Processes, now - quietSince, now - started, timeoutSeconds);
 			int leftMs = (int)(until - now).TotalMilliseconds;
 			if (settled || leftMs <= 0) {
+				// Without `process` nothing in the wait needs the facts, so they do not take time from it.
+				ReadRunFacts(runs, attribution, stopAt, result);
+				result.Processes = result.Processes
+					.Select(run => run with { Code = attribution.Facts.GetValueOrDefault(run.ProcessId)?.Code }).ToList();
 				result.Warnings.AddRange(outcome.Warnings);
 				return runs;
 			}
@@ -499,9 +529,10 @@ internal sealed class TriggerSmokeRunner(
 	// Time links nothing to the trigger: anything another session - the same login included - created or started in
 	// the window looks the same. So cleanup acts only on what it can tie to this call: the trigger it created, the
 	// caller's new records whose lookup points at the trigger or at another such record, and a run only when it is
-	// attributable and holds one of those records. Everything else is reported in cleanup.skipped and left alone.
-	private void CleanUp(TriggerSmokeRequest request, WatchBaseline records, List<CreatedRecord> runs, string triggerId,
-		DateTimeOffset stopAt, TriggerSmokeResult result) {
+	// attributable and holds one of those records, itself or in a sub-process. Everything else is reported in
+	// cleanup.skipped and left alone.
+	private void CleanUp(TriggerSmokeRequest request, WatchBaseline records, List<CreatedRecord> runs,
+		RunAttribution attribution, string triggerId, DateTimeOffset stopAt, TriggerSmokeResult result) {
 		result.Cancelled = [];
 		if (triggerId is null) {
 			result.Cleanup = new CleanupReport { Skipped = [.. result.Created] };
@@ -514,7 +545,7 @@ internal sealed class TriggerSmokeRunner(
 		}
 		string me = records.CurrentUserContactId;
 		RecordProvenance provenance = Tie(triggerId, me, stopAt, result);
-		if (CancelHoldingRuns(provenance, runs, me, stopAt, result)) {
+		if (CancelHoldingRuns(provenance, runs, attribution, me, stopAt, result)) {
 			// A run cancelled mid-way can write before it stops; read again so nothing it wrote is missed.
 			ReadCreated(request, records, triggerId, stopAt, result);
 			provenance = Tie(triggerId, me, stopAt, result);
@@ -552,32 +583,40 @@ internal sealed class TriggerSmokeRunner(
 		return provenance;
 	}
 
-	// Only a running attributable run that holds one of our records through ProcessElementId is cancelled; a run merely
-	// started in the window is not.
-	private bool CancelHoldingRuns(RecordProvenance provenance, List<CreatedRecord> runs, string me, DateTimeOffset stopAt,
-		TriggerSmokeResult result) {
+	// Only a running attributable run that holds one of our records through ProcessElementId, itself or in a sub-process,
+	// is cancelled; a run merely started in the window is not. Cancelling it stops its sub-processes too.
+	private bool CancelHoldingRuns(RecordProvenance provenance, List<CreatedRecord> runs, RunAttribution attribution,
+		string me, DateTimeOffset stopAt, TriggerSmokeResult result) {
 		List<SmokeProcessRun> running = result.Processes.Where(run => run.Status == RunningStatus
 			&& me is not null && string.Equals(runs.FirstOrDefault(record => record.Id == run.ProcessId)?.CreatedById, me,
 				StringComparison.OrdinalIgnoreCase)).ToList();
-		if (running.Count == 0) {
-			return false;
-		}
-		HashSet<string> holding = provenance.Tied
-			.Select(id => provenance.HoldingRun.GetValueOrDefault(id))
-			.Where(run => run is not null)
-			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		// Per root run, the runs of its call chain that hold a record cleanup deletes.
+		ILookup<string, string> holders = provenance.Tied.Where(provenance.HoldingRun.ContainsKey)
+			.ToLookup(id => provenance.HoldingRoot[id], id => provenance.HoldingRun[id], StringComparer.OrdinalIgnoreCase);
+		bool BelongsTo(string runId, string root) => holders[root].Contains(runId, StringComparer.OrdinalIgnoreCase)
+			|| string.Equals(attribution.RootOf(runId), root, StringComparison.OrdinalIgnoreCase);
+		HashSet<string> cancellable = running.Select(run => run.ProcessId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		bool cancelledAny = false;
-		foreach (string processId in running.Select(run => run.ProcessId).Where(holding.Contains)) {
-			if (Budget(stopAt, RequestMs) < MinimumRequestMs) {
-				result.Warnings.Add($"Run {processId} was not cancelled: the call's time budget ran out.");
+		foreach (string root in holders.Select(holder => holder.Key)) {
+			if (!cancellable.Contains(root)) {
+				string subProcesses = string.Join(", ", holders[root].Distinct(StringComparer.OrdinalIgnoreCase)
+					.Where(run => !string.Equals(run, root, StringComparison.OrdinalIgnoreCase)));
+				result.Warnings.Add($"Run {root} holds records cleanup deletes"
+					+ (subProcesses.Length == 0 ? string.Empty : $" through its sub-process {subProcesses}")
+					+ " and was not cancelled: it is not a running run attributed to this call. Check what it is before "
+					+ "cancelling it in the process log; until it stops, the records cannot be deleted.");
 				continue;
 			}
-			if (CancelAndWait(Guid.Parse(processId), stopAt, result)) {
+			if (Budget(stopAt, RequestMs) < MinimumRequestMs) {
+				result.Warnings.Add($"Run {root} was not cancelled: the call's time budget ran out.");
+				continue;
+			}
+			if (CancelAndWait(Guid.Parse(root), stopAt, result)) {
 				cancelledAny = true;
-				result.Cancelled.Add(processId);
+				result.Cancelled.Add(root);
 				// QA D4: the answer keeps what the run was doing when cleanup stopped it.
 				result.Processes = result.Processes
-					.Select(run => run.ProcessId == processId
+					.Select(run => run.Status == RunningStatus && BelongsTo(run.ProcessId, root)
 						? run with {
 							Status = CancelledStatus, WaitingOn = [],
 							StateBeforeCancel = new SmokeRunState(run.Status, run.WaitingOn)
@@ -586,7 +625,7 @@ internal sealed class TriggerSmokeRunner(
 					.ToList();
 			}
 		}
-		if (running.Any(run => !holding.Contains(run.ProcessId))) {
+		if (running.Any(run => !holders.Any(holder => BelongsTo(run.ProcessId, holder.Key)))) {
 			result.Warnings.Add("Runs still running that hold none of the records cleanup deletes were left running: "
 				+ "nothing ties them to the trigger.");
 		}
