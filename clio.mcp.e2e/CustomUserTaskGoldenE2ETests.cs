@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Allure.Net.Commons;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
@@ -60,78 +61,119 @@ public sealed class CustomUserTaskGoldenE2ETests {
 	public async Task CustomUserTask_Should_BeRepairedCompiledRunAndChanged() {
 		// Arrange
 		string package = RequireOwnedStand();
-		await using ProcessDesignerArrangeContext context = await ProcessDesignerE2EArrange.StartAsync(
-			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(90));
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the owned stand", () =>
+			ProcessDesignerE2EArrange.StartAsync(
+			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(90)));
 		string suffix = Guid.NewGuid().ToString("N")[..12];
 		string taskName = $"UsrClioCheckIbanE2e{suffix}";
 		string processName = $"UsrClioBpCheckIbanE2e{suffix}";
 		CompileTracker compiles = new();
 		try {
 			// Act
-			string created = await CallAsync(context, CreateUserTaskTool.CreateUserTaskToolName, new() {
+			string created = await AllureApi.Step("Create the task with a body that has a compile error", () =>
+				CallAsync(context, CreateUserTaskTool.CreateUserTaskToolName, new() {
 				["code"] = taskName, ["package-name"] = package, ["title"] = "Check IBAN; e2e",
 				["parameters"] = new object[] {
 					Parameter("Iban", "Text"), Parameter("IsValid", "Boolean"), Parameter("Reason", "Text")
 				},
 				["body"] = IbanBody(taskName, "The control digits do not match.").Replace("IsValid = rest == 1;",
 					"IsValid = remainder == 1;", StringComparison.Ordinal)
-			});
-			created.Should().Contain(ExitCodeZero, because: "the body has the right shape, and only the build checks C#: {0}", created);
-			CompileOutcome broken = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
-			string repaired = await CallAsync(context, SchemaUpdateTool.ToolName, new() {
+			}));
+			AllureApi.Step("Assert the task was created", () =>
+				created.Should().Contain(ExitCodeZero, because: "the body has the right shape, and only the build checks C#: {0}", created));
+			CompileOutcome broken = await AllureApi.Step("Compile the package and get the compile error", () =>
+				compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package)));
+			string repaired = await AllureApi.Step("Repair the code with update-schema", () =>
+				CallAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = IbanBody(taskName, "The control digits do not match.")
-			});
-			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
-			compiled.Succeeded.Should().BeTrue(because: "the repaired body is valid C#: {0}", compiled.Text);
-			await RestartOnNetCoreHostAsync(context);
-			string readBack = await ReadWhenReadyAsync(context, taskName);
-			string built = await CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
+			}));
+			CompileOutcome compiled = await AllureApi.Step("Compile the repaired code", () =>
+				compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package)));
+			AllureApi.Step("Assert the repaired code compiles", () =>
+				compiled.Succeeded.Should().BeTrue(because: "the repaired body is valid C#: {0}", compiled.Text));
+			await AllureApi.Step("Restart a .NET host after the first successful compile", () =>
+				RestartOnNetCoreHostAsync(context));
+			string readBack = await AllureApi.Step("Read the stored code back", () =>
+				ReadWhenReadyAsync(context, taskName));
+			string built = await AllureApi.Step("Create the process that uses the task", () =>
+				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildIbanDescriptor(processName, taskName, package)
-			});
-			built.Should().Contain("created (UId:", because: "the process is the subject of the runs below: {0}", built);
+			}));
+			AllureApi.Step("Assert the process was created", () =>
+				built.Should().Contain("created (UId:", because: "the process is the subject of the runs below: {0}", built));
 			compiles.ProcessExists = true;
-			string described = await CallAsync(context, DescribeProcessTool.ToolName, new() { ["process-name"] = processName });
-			JsonElement valid = await RunIbanAsync(context, processName, ValidIban, values => IsTrue(values, "IsValid"));
-			JsonElement wrong = await RunIbanAsync(context, processName, WrongDigitIban);
-			JsonElement empty = await RunIbanAsync(context, processName, string.Empty);
-			string changed = await CallAsync(context, SchemaUpdateTool.ToolName, new() {
+			string described = await AllureApi.Step("Describe the process", () =>
+				CallAsync(context, DescribeProcessTool.ToolName, new() { ["process-name"] = processName }));
+			JsonElement valid = await AllureApi.Step("Run the process with a valid number", () =>
+				RunIbanAsync(context, processName, ValidIban, values => IsTrue(values, "IsValid")));
+			JsonElement wrong = await AllureApi.Step("Run the process with a wrong digit", () =>
+				RunIbanAsync(context, processName, WrongDigitIban));
+			JsonElement empty = await AllureApi.Step("Run the process with an empty number", () =>
+				RunIbanAsync(context, processName, string.Empty));
+			string changed = await AllureApi.Step("Change the code of the task", () =>
+				CallAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = IbanBody(taskName, "Changed reason.")
-			});
-			CompileOutcome recompiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
-			await RestartOnNetCoreHostAsync(context);
-			JsonElement afterChange = await RunIbanAsync(context, processName, WrongDigitIban,
-				values => ValueOf(values, "Reason") == "Changed reason.");
+			}));
+			CompileOutcome recompiled = await AllureApi.Step("Compile the changed code", () =>
+				compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package)));
+			await AllureApi.Step("Restart a .NET host after the changed code was compiled", () =>
+				RestartOnNetCoreHostAsync(context));
+			JsonElement afterChange = await AllureApi.Step("Run the same process with the changed code", () =>
+				RunIbanAsync(context, processName, WrongDigitIban,
+				values => ValueOf(values, "Reason") == "Changed reason."));
 
 			// Assert
-			created.Should().Contain(CommandExecutionResult.CompileRequiredWarningMarker,
-				because: "the tool does not compile, so its answer must say that the task cannot run yet");
-			created.Should().Contain($"compile-creatio package-name={package} changed-only=true",
-				because: "the answer names the next call with its argument");
-			broken.Succeeded.Should().BeFalse(because: "the body uses an undeclared variable");
-			broken.Text.Should().Contain("CS0103", because: "the agent repairs the code by the compiler's own error: {0}", broken.Text)
-				.And.Contain(taskName, because: "the error names the file of the task");
-			repaired.Should().Contain("\"success\":true", because: "update-schema stores the code of a user task: {0}", repaired)
-				.And.Contain("compile-creatio", because: "a stored body still owes a compile");
-			readBack.Should().Contain("rest == 1", because: "get-schema returns the code that is stored");
-			built.Should().Contain("nothing is owed",
-				because: "the process itself needs no compile, and the note is about the task it uses");
-			described.Should().ContainAll([taskName, "Iban"],
-				because: "the description names the custom task of the element and its mapped input");
-			ValueOf(Values(valid), "IsValid").Should().BeEquivalentTo("true", because: "the number is a published valid example");
-			ValueOf(Values(valid), "Reason").Should().BeEmpty(because: "a valid number has no reason");
-			ValueOf(Values(valid), "BranchMark").Should().Be("An IBAN has 15 to 34 characters.",
-				because: "a condition on an output of the task sends a valid number to the valid branch");
-			ValueOf(Values(wrong), "BranchMark").Should().BeNullOrEmpty(because: "a wrong number does not take the valid branch");
-			ValueOf(Values(wrong), "IsValid").Should().BeEquivalentTo("false", because: "one digit is wrong");
-			ValueOf(Values(wrong), "Reason").Should().Be("The control digits do not match.", because: "the task explains the verdict");
-			ValueOf(Values(empty), "IsValid").Should().BeEquivalentTo("false", because: "an empty text is not an account number");
-			ValueOf(Values(empty), "Reason").Should().Be("An IBAN has 15 to 34 characters.", because: "the reason is another one than for a wrong digit");
-			changed.Should().Contain("\"success\":true", because: "the code of a used task can be changed: {0}", changed);
-			recompiled.Succeeded.Should().BeTrue(because: "the changed body is valid C#: {0}", recompiled.Text);
-			ValueOf(Values(afterChange), "Reason").Should().Be("Changed reason.",
-				because: "the process that was built before the change runs the new code without being saved again");
+			AllureApi.Step("Assert the create answer says that a compile is owed", () =>
+				created.Should().Contain(CommandExecutionResult.CompileRequiredWarningMarker,
+				because: "the tool does not compile, so its answer must say that the task cannot run yet"));
+			AllureApi.Step("Assert the create answer names the compile call", () =>
+				created.Should().Contain($"compile-creatio package-name={package} changed-only=true",
+				because: "the answer names the next call with its argument"));
+			AllureApi.Step("Assert the first compile failed", () =>
+				broken.Succeeded.Should().BeFalse(because: "the body uses an undeclared variable"));
+			AllureApi.Step("Assert the compile answer has the compiler error", () =>
+				broken.Text.Should().Contain("CS0103", because: "the agent repairs the code by the compiler's own error: {0}", broken.Text));
+			AllureApi.Step("Assert the compile error names the task", () =>
+				broken.Text.Should().Contain(taskName, because: "the error names the file of the task"));
+			AllureApi.Step("Assert update-schema stored the repaired code", () =>
+				repaired.Should().Contain("\"success\":true", because: "update-schema stores the code of a user task: {0}", repaired));
+			AllureApi.Step("Assert the update answer says that a compile is owed", () =>
+				repaired.Should().Contain("compile-creatio", because: "a stored body still owes a compile"));
+			AllureApi.Step("Assert get-schema returns the repaired code", () =>
+				readBack.Should().Contain("rest == 1", because: "get-schema returns the code that is stored"));
+			AllureApi.Step("Assert the process itself owes no compile", () =>
+				built.Should().Contain("nothing is owed",
+				because: "the process itself needs no compile, and the note is about the task it uses"));
+			AllureApi.Step("Assert the description names the task and its input", () =>
+				described.Should().ContainAll([taskName, "Iban"],
+				because: "the description names the custom task of the element and its mapped input"));
+			AllureApi.Step("Assert the valid number is accepted", () =>
+				ValueOf(Values(valid), "IsValid").Should().BeEquivalentTo("true", because: "the number is a published valid example"));
+			AllureApi.Step("Assert the valid number has no reason", () =>
+				ValueOf(Values(valid), "Reason").Should().BeEmpty(because: "a valid number has no reason"));
+			AllureApi.Step("Assert the valid number takes the valid branch", () =>
+				ValueOf(Values(valid), "BranchMark").Should().Be("An IBAN has 15 to 34 characters.",
+				because: "a condition on an output of the task sends a valid number to the valid branch"));
+			AllureApi.Step("Assert the wrong number does not take the valid branch", () =>
+				ValueOf(Values(wrong), "BranchMark").Should().BeNullOrEmpty(because: "a wrong number does not take the valid branch"));
+			AllureApi.Step("Assert the wrong number is refused", () =>
+				ValueOf(Values(wrong), "IsValid").Should().BeEquivalentTo("false", because: "one digit is wrong"));
+			AllureApi.Step("Assert the reason names the control digits", () =>
+				ValueOf(Values(wrong), "Reason").Should().Be("The control digits do not match.", because: "the task explains the verdict"));
+			AllureApi.Step("Assert the empty number is refused", () =>
+				ValueOf(Values(empty), "IsValid").Should().BeEquivalentTo("false", because: "an empty text is not an account number"));
+			AllureApi.Step("Assert the empty number has its own reason", () =>
+				ValueOf(Values(empty), "Reason").Should().Be("An IBAN has 15 to 34 characters.", because: "the reason is another one than for a wrong digit"));
+			AllureApi.Step("Assert the code of the used task was changed", () =>
+				changed.Should().Contain("\"success\":true", because: "the code of a used task can be changed: {0}", changed));
+			AllureApi.Step("Assert the changed code compiles", () =>
+				recompiled.Succeeded.Should().BeTrue(because: "the changed body is valid C#: {0}", recompiled.Text));
+			AllureApi.Step("Assert the unchanged process runs the new code", () =>
+				ValueOf(Values(afterChange), "Reason").Should().Be("Changed reason.",
+				because: "the process that was built before the change runs the new code without being saved again"));
 		} finally {
-			await compiles.CleanUpAsync(context, taskName, processName);
+			await AllureApi.Step("Clean up the task and the process", () =>
+				compiles.CleanUpAsync(context, taskName, processName));
 		}
 	}
 
@@ -142,15 +184,17 @@ public sealed class CustomUserTaskGoldenE2ETests {
 	public async Task CustomUserTask_Should_TakeTypedValuesAndAList_AndReturnValues() {
 		// Arrange
 		string package = RequireOwnedStand();
-		await using ProcessDesignerArrangeContext context = await ProcessDesignerE2EArrange.StartAsync(
-			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(50));
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the owned stand", () =>
+			ProcessDesignerE2EArrange.StartAsync(
+			"custom user task", MinimumPackageVersion, sessionTimeout: TimeSpan.FromMinutes(50)));
 		string suffix = Guid.NewGuid().ToString("N")[..12];
 		string taskName = $"UsrClioTypedTaskE2e{suffix}";
 		string processName = $"UsrClioBpTypedTaskE2e{suffix}";
 		CompileTracker compiles = new();
 		try {
 			// Act
-			string created = await CallAsync(context, CreateUserTaskTool.CreateUserTaskToolName, new() {
+			string created = await AllureApi.Step("Create the task with typed values and two lists", () =>
+				CallAsync(context, CreateUserTaskTool.CreateUserTaskToolName, new() {
 				["code"] = taskName, ["package-name"] = package, ["title"] = "Typed values e2e",
 				["parameters"] = new object[] {
 					new Dictionary<string, object?> { ["code"] = "Person", ["title"] = "Person", ["type"] = "Lookup", ["lookup"] = "Contact" },
@@ -158,37 +202,50 @@ public sealed class CustomUserTaskGoldenE2ETests {
 					Parameter("Total", "Money"), Parameter("Echo", "Text"), List("Lines"), List("Doubled")
 				},
 				["body"] = TypedBody(taskName)
-			});
-			created.Should().Contain(ExitCodeZero, because: "all types are supported: {0}", created);
-			CompileOutcome compiled = await compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package));
-			compiled.Succeeded.Should().BeTrue(because: "the body is valid C#: {0}", compiled.Text);
-			await RestartOnNetCoreHostAsync(context);
-			await ReadWhenReadyAsync(context, taskName);
-			string built = await CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
+			}));
+			AllureApi.Step("Assert the task was created", () =>
+				created.Should().Contain(ExitCodeZero, because: "all types are supported: {0}", created));
+			CompileOutcome compiled = await AllureApi.Step("Compile the package", () =>
+				compiles.RunAsync(() => CompileE2ESupport.CompileChangedPackageAndWaitAsync(context, package)));
+			AllureApi.Step("Assert the code compiles", () =>
+				compiled.Succeeded.Should().BeTrue(because: "the body is valid C#: {0}", compiled.Text));
+			await AllureApi.Step("Restart a .NET host after the compile", () =>
+				RestartOnNetCoreHostAsync(context));
+			await AllureApi.Step("Wait until the environment answers again", () =>
+				ReadWhenReadyAsync(context, taskName));
+			string built = await AllureApi.Step("Create the process that uses the task twice", () =>
+				CallAsync(context, CreateBusinessProcessTool.CreateBusinessProcessToolName, new() {
 				["descriptor"] = BuildTypedDescriptor(processName, taskName, package)
-			});
-			built.Should().Contain("created (UId:", because: "the process is the subject of the run below: {0}", built);
+			}));
+			AllureApi.Step("Assert the process was created", () =>
+				built.Should().Contain("created (UId:", because: "the process is the subject of the run below: {0}", built));
 			compiles.ProcessExists = true;
-			JsonElement run = await RunAsync(context, processName,
+			JsonElement run = await AllureApi.Step("Run the process with typed values", () =>
+				RunAsync(context, processName,
 				new Dictionary<string, object?> {
 					["Person"] = SupervisorContactId, ["PersonId"] = SupervisorContactId, ["Limit"] = 12.5
 				}, ["PersonName", "Total", "Echo", "EchoOfDoubled"],
-				values => ValueOf(values, "PersonName").Length > 0);
+				values => ValueOf(values, "PersonName").Length > 0));
 
 			// Assert
 			JsonElement values = Values(run);
-			ValueOf(values, "PersonName").Should().Be("Supervisor",
-				because: "the task reads the name of the mapped contact through the user connection: {0}", run.GetRawText());
-			ValueOf(values, "Echo").Should().MatchRegex("^1;[1-9][0-9]*(\\.[0-9]+)?$",
-				because: "the list arrives with its one row and with the value of its item, which must not be empty");
+			AllureApi.Step("Assert the task read the mapped contact", () =>
+				ValueOf(values, "PersonName").Should().Be("Supervisor",
+				because: "the task reads the name of the mapped contact through the user connection: {0}", run.GetRawText()));
+			AllureApi.Step("Assert the list arrived with its row and value", () =>
+				ValueOf(values, "Echo").Should().MatchRegex("^1;[1-9][0-9]*(\\.[0-9]+)?$",
+				because: "the list arrives with its one row and with the value of its item, which must not be empty"));
 			decimal echoed = decimal.Parse(ValueOf(values, "Echo").Split(';')[1], System.Globalization.CultureInfo.InvariantCulture);
-			decimal.Parse(ValueOf(values, "Total"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture)
-				.Should().Be(12.5m + (echoed * 2), because: "the total adds the money input to the doubled list value");
-			ValueOf(values, "EchoOfDoubled").Should().Be(
+			AllureApi.Step("Assert the total uses the money input and the list value", () =>
+				decimal.Parse(ValueOf(values, "Total"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture)
+				.Should().Be(12.5m + (echoed * 2), because: "the total adds the money input to the doubled list value"));
+			AllureApi.Step("Assert the second element read the returned list", () =>
+				ValueOf(values, "EchoOfDoubled").Should().Be(
 				string.Create(System.Globalization.CultureInfo.InvariantCulture, $"1;{echoed * 2:0.##}"),
-				because: "a second element reads the list that the first one returned, with the value of its item: {0}", run.GetRawText());
+				because: "a second element reads the list that the first one returned, with the value of its item: {0}", run.GetRawText()));
 		} finally {
-			await compiles.CleanUpAsync(context, taskName, processName);
+			await AllureApi.Step("Clean up the task and the process", () =>
+				compiles.CleanUpAsync(context, taskName, processName));
 		}
 	}
 

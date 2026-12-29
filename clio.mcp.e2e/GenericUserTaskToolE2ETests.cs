@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Allure.Net.Commons;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
@@ -37,34 +38,41 @@ public sealed class GenericUserTaskToolE2ETests {
 	[AllureName("A generic user task element takes mapped inputs and returns the task's output")]
 	public async Task GenericUserTask_Should_RunWithMappedInputs_AndReturnTheTaskOutput() {
 		// Arrange
-		await using ProcessDesignerArrangeContext context =
-			await ProcessDesignerE2EArrange.StartAsync("generic user task", MinimumPackageVersion);
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the sandbox environment", () =>
+			ProcessDesignerE2EArrange.StartAsync("generic user task", MinimumPackageVersion));
 		string processName = $"UsrClioBpGenericTaskE2e{Guid.NewGuid():N}";
 		try {
 			// Act
-			string created = Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
+			string created = await AllureApi.Step("Create a process with a platform user task", async () =>
+				Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
 				CreateBusinessProcessTool.CreateBusinessProcessToolName, new Dictionary<string, object?> {
 					["environment-name"] = context.EnvironmentName,
 					["descriptor"] = BuildDescriptor(processName, "CheckCanExecuteOperationUserTask")
-				}));
-			string described = Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
+				})));
+			string described = await AllureApi.Step("Describe the process", async () =>
+				Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
 				DescribeProcessTool.ToolName, new Dictionary<string, object?> {
 					["environment-name"] = context.EnvironmentName,
 					["process-name"] = processName
-				}));
-			JsonElement allowed = await RunAsync(context, processName, SupervisorUserId);
-			JsonElement unknown = await RunAsync(context, processName, Guid.NewGuid().ToString());
+				})));
+			JsonElement allowed = await AllureApi.Step("Run the process for Supervisor", () =>
+				RunAsync(context, processName, SupervisorUserId));
+			JsonElement unknown = await AllureApi.Step("Run the process for an unknown user", () =>
+				RunAsync(context, processName, Guid.NewGuid().ToString()));
 
 			// Assert
-			created.Should().Contain(CommandExecutionResult.UserTaskCompileNote.Split('.')[0],
-				because: "the request carries a userTask element, so the note must not claim that nothing can owe a compile");
-			described.Should().ContainAll(["CheckCanExecuteOperationUserTask", "UserId", "OperationCode"],
-				because: "the description names the task of the element and the inputs that are mapped");
+			AllureApi.Step("Assert the create answer says that a custom task may owe a compile", () =>
+				created.Should().Contain(CommandExecutionResult.UserTaskCompileNote.Split('.')[0],
+				because: "the request carries a userTask element, so the note must not claim that nothing can owe a compile"));
+			AllureApi.Step("Assert the description names the task and its mapped inputs", () =>
+				described.Should().ContainAll(["CheckCanExecuteOperationUserTask", "UserId", "OperationCode"],
+				because: "the description names the task of the element and the inputs that are mapped"));
 			AssertResult(allowed, expected: true, "Supervisor may manage the solution, and the task says so");
 			AssertResult(unknown, expected: false,
 				"the second run differs only in the mapped user, so the input really reaches the task");
 		} finally {
-			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName);
+			await AllureApi.Step("Clean up the process", () =>
+				ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName));
 		}
 	}
 
@@ -74,31 +82,36 @@ public sealed class GenericUserTaskToolE2ETests {
 	[AllureName("An unknown user task name is refused")]
 	public async Task GenericUserTask_Should_BeRefused_WhenTheTaskDoesNotExist() {
 		// Arrange
-		await using ProcessDesignerArrangeContext context =
-			await ProcessDesignerE2EArrange.StartAsync("generic user task", MinimumPackageVersion);
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the sandbox environment", () =>
+			ProcessDesignerE2EArrange.StartAsync("generic user task", MinimumPackageVersion));
 		string processName = $"UsrClioBpUnknownTaskE2e{Guid.NewGuid():N}";
 		string taskName = $"UsrNoSuchTask{Guid.NewGuid():N}";
 		bool refused = false;
 		try {
 			// Act
-			string answer = Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
+			string answer = await AllureApi.Step("Create a process with an unknown user task", async () =>
+				Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
 				CreateBusinessProcessTool.CreateBusinessProcessToolName, new Dictionary<string, object?> {
 					["environment-name"] = context.EnvironmentName,
 					["descriptor"] = BuildDescriptor(processName, taskName)
-				}));
-			string described = Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
+				})));
+			string described = await AllureApi.Step("Describe the process that must not exist", async () =>
+				Text(await ProcessDesignerE2EArrange.CallToolAsync(context,
 				DescribeProcessTool.ToolName, new Dictionary<string, object?> {
 					["environment-name"] = context.EnvironmentName,
 					["process-name"] = processName
-				}));
+				})));
 			refused = described.Contains("was not found", StringComparison.Ordinal);
 
 			// Assert
-			answer.Should().Contain(taskName, because: "the refusal names the task the caller has to correct");
-			refused.Should().BeTrue(because: "a refused descriptor builds nothing: {0}", described);
+			AllureApi.Step("Assert the refusal names the unknown task", () =>
+				answer.Should().Contain(taskName, because: "the refusal names the task the caller has to correct"));
+			AllureApi.Step("Assert no process was created", () =>
+				refused.Should().BeTrue(because: "a refused descriptor builds nothing: {0}", described));
 		} finally {
 			if (!refused) {
-				await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName);
+				await AllureApi.Step("Clean up a process that should not exist", () =>
+					ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, processName));
 			}
 		}
 	}
@@ -109,61 +122,89 @@ public sealed class GenericUserTaskToolE2ETests {
 	[AllureName("A custom user task keeps its code through a parameter change")]
 	public async Task CustomUserTask_Should_KeepItsCode_WhenItsParametersChange() {
 		// Arrange
-		await using ProcessDesignerArrangeContext context =
-			await ProcessDesignerE2EArrange.StartAsync("custom user task code", MinimumPackageVersion);
-		await IgnoreInFileSystemModeAsync(context);
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the sandbox environment", () =>
+			ProcessDesignerE2EArrange.StartAsync("custom user task code", MinimumPackageVersion));
+		await AllureApi.Step("Check that file system mode is off", () =>
+			IgnoreInFileSystemModeAsync(context));
 		bool sameNameRefused = true;
 		string taskName = $"UsrClioTaskCodeE2e{Guid.NewGuid().ToString("N")[..12]}";
 		try {
 			// Act
-			string refusedCreate = await CreateTaskAsync(context, taskName, "Result = Source;");
-			string created = await CreateTaskAsync(context, taskName, TaskBody(taskName, "first"));
-			created.Should().Contain("\"exit-code\":0", because: "the task is the subject of the calls below: {0}", created);
+			string refusedCreate = await AllureApi.Step("Create a task with a body of a wrong shape", () =>
+				CreateTaskAsync(context, taskName, "Result = Source;"));
+			string created = await AllureApi.Step("Create the task with its code", () =>
+				CreateTaskAsync(context, taskName, TaskBody(taskName, "first")));
+			AllureApi.Step("Assert the task was created", () =>
+				created.Should().Contain("\"exit-code\":0", because: "the task is the subject of the calls below: {0}", created));
 			sameNameRefused = false;
-			string sameName = await CallTaskToolAsync(context, SchemaCreateTool.ToolName, new() {
+			string sameName = await AllureApi.Step("Create a source-code schema with the name of the task", () =>
+				CallTaskToolAsync(context, SchemaCreateTool.ToolName, new() {
 				["schema-name"] = taskName, ["package-name"] = PackageName
-			});
+			}));
 			sameNameRefused = sameName.Contains($"A process user task named '{taskName}' already exists", StringComparison.Ordinal);
-			sameNameRefused.Should().BeTrue(
-				because: "a source-code schema with this name would hide the task from the calls below: {0}", sameName);
-			string modified = await CallTaskToolAsync(context, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, new() {
+			AllureApi.Step("Assert the same name is refused", () =>
+				sameNameRefused.Should().BeTrue(
+				because: "a source-code schema with this name would hide the task from the calls below: {0}", sameName));
+			string modified = await AllureApi.Step("Remove one parameter and add another", () =>
+				CallTaskToolAsync(context, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, new() {
 				["user-task-name"] = taskName, ["remove-parameter-names"] = new[] { "Unused" },
 				["add-parameters"] = new object[] {
 					new Dictionary<string, object?> { ["code"] = "Extra", ["title"] = "Extra", ["type"] = "Integer" }
 				}
-			});
-			string afterModify = await CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName });
-			string refusedUpdate = await CallTaskToolAsync(context, SchemaUpdateTool.ToolName, new() {
+			}));
+			string afterModify = await AllureApi.Step("Read the code after the parameter change", () =>
+				CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName }));
+			string refusedUpdate = await AllureApi.Step("Update the task with a body of a wrong shape", () =>
+				CallTaskToolAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = "Result = Source;"
-			});
-			string afterRefusal = await CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName });
-			string removedAgain = await RemoveParameterAsync(context, taskName, "Unused");
-			string removedNew = await RemoveParameterAsync(context, taskName, "Extra");
-			string updated = await CallTaskToolAsync(context, SchemaUpdateTool.ToolName, new() {
+			}));
+			string afterRefusal = await AllureApi.Step("Read the code after the refused update", () =>
+				CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName }));
+			string removedAgain = await AllureApi.Step("Remove the parameter that is already removed", () =>
+				RemoveParameterAsync(context, taskName, "Unused"));
+			string removedNew = await AllureApi.Step("Remove the parameter that was added", () =>
+				RemoveParameterAsync(context, taskName, "Extra"));
+			string updated = await AllureApi.Step("Update the task with new code", () =>
+				CallTaskToolAsync(context, SchemaUpdateTool.ToolName, new() {
 				["schema-name"] = taskName, ["body"] = TaskBody(taskName, "second")
-			});
-			string afterUpdate = await CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName });
+			}));
+			string afterUpdate = await AllureApi.Step("Read the code after the update", () =>
+				CallTaskToolAsync(context, GetSchemaTool.ToolName, new() { ["schema-name"] = taskName }));
 
 			// Assert
-			refusedCreate.Should().Contain("InternalExecute", because: "the refusal shows the shape the code needs")
-				.And.NotContain("\"exit-code\":0", because: "the same name could be created afterwards, so nothing was written");
-			modified.Should().Contain("\"exit-code\":0", because: "both parameter changes are valid: {0}", modified);
-			afterModify.Should().Contain("first",
-				because: "a server side save of a user task drops the code that is not sent back: {0}", afterModify)
-				.And.Contain("\"schemaKind\":\"user-task\"", because: "a source-code schema can have the same name: {0}", afterModify);
-			refusedUpdate.Should().Contain("\"success\":false", because: "code without the class would never run: {0}", refusedUpdate);
-			afterRefusal.Should().Contain("first", because: "a refused update leaves the stored code alone: {0}", afterRefusal);
-			removedAgain.Should().NotContain("\"exit-code\":0", because: "the first change really removed it: {0}", removedAgain);
-			removedNew.Should().Contain("\"exit-code\":0", because: "the first change really added it: {0}", removedNew);
-			updated.Should().Contain("\"success\":true", because: "the body has the right shape: {0}", updated);
-			afterUpdate.Should().Contain("second", because: "the new code is stored: {0}", afterUpdate)
-				.And.NotContain("first", because: "the code is replaced, not added");
+			AllureApi.Step("Assert the refused create shows the needed shape", () =>
+				refusedCreate.Should().Contain("InternalExecute", because: "the refusal shows the shape the code needs"));
+			AllureApi.Step("Assert the refused create is not a success", () =>
+				refusedCreate.Should().NotContain("\"exit-code\":0", because: "the same name could be created afterwards, so nothing was written"));
+			AllureApi.Step("Assert the parameters were changed", () =>
+				modified.Should().Contain("\"exit-code\":0", because: "both parameter changes are valid: {0}", modified));
+			AllureApi.Step("Assert the parameter change kept the code", () =>
+				afterModify.Should().Contain("first",
+				because: "a server side save of a user task drops the code that is not sent back: {0}", afterModify));
+			AllureApi.Step("Assert the answer names the kind of the schema", () =>
+				afterModify.Should().Contain("\"schemaKind\":\"user-task\"", because: "a source-code schema can have the same name: {0}", afterModify));
+			AllureApi.Step("Assert the wrong body is refused", () =>
+				refusedUpdate.Should().Contain("\"success\":false", because: "code without the class would never run: {0}", refusedUpdate));
+			AllureApi.Step("Assert the refused update kept the code", () =>
+				afterRefusal.Should().Contain("first", because: "a refused update leaves the stored code alone: {0}", afterRefusal));
+			AllureApi.Step("Assert the removed parameter is gone", () =>
+				removedAgain.Should().NotContain("\"exit-code\":0", because: "the first change really removed it: {0}", removedAgain));
+			AllureApi.Step("Assert the added parameter was there", () =>
+				removedNew.Should().Contain("\"exit-code\":0", because: "the first change really added it: {0}", removedNew));
+			AllureApi.Step("Assert the new code was stored", () =>
+				updated.Should().Contain("\"success\":true", because: "the body has the right shape: {0}", updated));
+			AllureApi.Step("Assert the new code is read back", () =>
+				afterUpdate.Should().Contain("second", because: "the new code is stored: {0}", afterUpdate));
+			AllureApi.Step("Assert the old code is replaced", () =>
+				afterUpdate.Should().NotContain("first", because: "the code is replaced, not added"));
 		} finally {
 			// Also after a failed create: the task can be saved although the answer is a failure.
-			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
+			await AllureApi.Step("Clean up the task", () =>
+				ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName));
 			if (!sameNameRefused) {
 				// One call deletes one schema, and half a class that stays would break the builds of the stand.
-				await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName);
+				await AllureApi.Step("Clean up the schema with the same name", () =>
+					ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName, taskName));
 			}
 		}
 	}
@@ -237,10 +278,12 @@ public sealed class GenericUserTaskToolE2ETests {
 	}
 
 	private static void AssertResult(JsonElement run, bool expected, string reason) {
-		run.GetProperty("status").GetString().Should().Be("completed",
-			because: "a platform task needs no compile, so the process runs at once: {0}", run.GetRawText());
-		bool.Parse(run.GetProperty("resultParameterValues").GetProperty("Allowed").ToString()).Should().Be(expected,
-			because: reason);
+		AllureApi.Step("Assert the run is completed", () =>
+			run.GetProperty("status").GetString().Should().Be("completed",
+			because: "a platform task needs no compile, so the process runs at once: {0}", run.GetRawText()));
+		AllureApi.Step("Assert the task output is the expected verdict", () =>
+			bool.Parse(run.GetProperty("resultParameterValues").GetProperty("Allowed").ToString()).Should().Be(expected,
+			because: reason));
 	}
 
 	private static string Text(CallToolResult result) =>
