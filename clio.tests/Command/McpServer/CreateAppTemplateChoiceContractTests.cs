@@ -130,6 +130,8 @@ public sealed class CreateAppTemplateChoiceContractTests {
 		string prompt = ApplicationPrompt.ApplicationCreate("dev", "My App", "UsrMyApp", "AppFreedomUI", "#1F5F8B");
 
 		// Assert
+		prompt.Should().Contain("Keep `AppFreedomUI` when users manage records in the app",
+			because: "an ordinary app must keep its starter section");
 		prompt.Should().Contain("Use `EmptyApp` when the app needs neither a section nor a home page",
 			because: "a client that reads only the prompt needs the rule too");
 		prompt.Should().Contain("ask the user before the call", because: "an unclear request is the user's decision");

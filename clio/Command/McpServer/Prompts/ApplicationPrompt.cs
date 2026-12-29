@@ -97,14 +97,14 @@ public static class ApplicationPrompt {
 		 For a new app with one primary record type, treat the entity returned by `create-app` as the canonical main entity and extend it instead of creating a synonym entity for the same records.
 		 `create-app` is a scalar app-shell tool. Keep `name`, `description`, and `optional-template-data-json.appSectionDescription` as plain strings.
 		 `template-code` is the technical template name, not the display name. Known values include `AppFreedomUI` and `AppFreedomUIv2` (a starter section with its entity and pages), `AppWithHomePage` (a home page without a section), and `EmptyApp` (only the app and its package).
-		 Use `EmptyApp` when the app needs neither a section nor a home page (shared schemas, a library, an integration package); never create a starter section to delete it afterwards. When the request leaves it unclear, ask the user before the call; when you cannot ask, use `EmptyApp` and say so in the final summary.
+		 Keep `AppFreedomUI` when users manage records in the app. Use `EmptyApp` when the app needs neither a section nor a home page (shared schemas, a library, an integration package); never create a starter section to delete it afterwards. When the request leaves it unclear, ask the user before the call; when you cannot ask, use `EmptyApp` and say so in the final summary.
 		 An `EmptyApp` package has no dependencies and the response has no `canonical-main-entity-name`: call `{AddPackageDependencyTool.AddPackageDependencyToolName}` (at least `CrtCore`) before creating its first schema.
 		 Do not send `title-localizations`, `description-localizations`, `name-localizations`, or other localization-map fields to `create-app`.
 		 If the app needs localized entity or column captions, run follow-up entity-schema tools such as `sync-schemas` or `update-entity-schema` after `create-app`.
 		 Pass `description` only when the application needs one.
 		 Pass `icon-id` only when a specific icon identifier is required.
 		 Pass `client-type-id` only when a non-default Creatio client type is required. When supplied it takes precedence over `with-mobile-pages`.
-		 Keep `with-mobile-pages` as a top-level boolean. When omitted it defaults to `true`, generating the main entity `_MobileFormPage` and `_MobileListPage` alongside the web pages.
+		 Keep `with-mobile-pages` as a top-level boolean. When omitted it defaults to `true`, so a template that creates a section also generates the main entity `_MobileFormPage` and `_MobileListPage` alongside the web pages.
 		 When the user's plan is web-only (no mobile app target), proactively set `with-mobile-pages` to `false` before calling `create-app` so the mobile pages are not created and do not need manual cleanup afterwards.
 		 Pass `optional-template-data-json` only when the selected template requires entity-specific options such as `entitySchemaName`, `useExistingEntitySchema`, `useAIContentGeneration`, or `appSectionDescription`.
 		 Detect the connected user's profile language ONCE per session via `get-user-culture` and reuse it for the application name and captions; if it returns `success:false`, ASK the user which language to use — do NOT silently use the host locale or `en-US`.
