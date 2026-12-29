@@ -65,11 +65,13 @@ public sealed class ProcessGraphValidatorTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("R17 fires whatever casing the Add data source node uses: the rule normalizes the type, so a data-id spelled AddDataUserTask is the same element kind as addDataUserTask and must not escape the warning.")]
+	[Description("R17 fires whatever spelling the Add data source node uses: the canvas data-id in any casing and the build token 'addData' name one element kind, and none of them may escape the warning.")]
 	[TestCase("addDataUserTask")]
 	[TestCase("AddDataUserTask")]
 	[TestCase("adddatausertask")]
-	public void Validate_ShouldRaiseR17_WhenAddDataChainsIntoANonReadDataInAnySourceCasing(string addDataType) {
+	[TestCase("addData")]
+	[TestCase("adddata")]
+	public void Validate_ShouldRaiseR17_WhenAddDataChainsIntoANonReadDataInAnySourceSpelling(string addDataType) {
 		// Arrange
 		List<ProcessGraphNode> nodes =
 			[Node("s", "startEvent"), Node("a", addDataType), Node("t", "performTask"), Node("e", "endEvent")];
