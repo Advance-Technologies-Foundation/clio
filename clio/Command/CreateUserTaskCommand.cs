@@ -174,7 +174,8 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 			.GetDefinitions(options.ParameterDefinitions, options.Parameters);
 		IReadOnlyList<UserTaskParameterDefinition> itemDefinitions = UserTaskSchemaSupport
 			.GetDefinitions(options.ParameterItemDefinitions, options.ParameterItems);
-		JArray parameters = BuildParameters(options.Culture, definitions, itemDefinitions, package.UId);
+		JArray parameters = BuildParameters(options.Culture, taskName, definitions, itemDefinitions,
+			package.UId);
 		UserTaskDirectionPlan directions = UserTaskDirectionPlan.Create(_directionApplier, package.Name, taskName,
 			hasWorkspace, UserTaskSchemaSupport.ExtractStoredDirections(definitions));
 		RequireNameWithoutSourceCodeSchema(taskName);
@@ -225,12 +226,12 @@ public class CreateUserTaskCommand : RemoteCommand<CreateUserTaskOptions> {
 		}
 	}
 
-	private JArray BuildParameters(string culture, IReadOnlyList<UserTaskParameterDefinition> definitions,
-		IReadOnlyList<UserTaskParameterDefinition> itemDefinitions, Guid packageUId) {
+	private JArray BuildParameters(string culture, string taskName,
+		IReadOnlyList<UserTaskParameterDefinition> definitions, IReadOnlyList<UserTaskParameterDefinition> itemDefinitions, Guid packageUId) {
 		UserTaskLookupSchema ResolveLookup(string lookup) =>
 			_userTaskLookupSchemaResolver.Resolve(packageUId, lookup, RequestTimeout);
 		JArray parameters = UserTaskSchemaSupport.ToJson(
-			UserTaskSchemaSupport.BuildParameters(culture, definitions, ResolveLookup));
+			UserTaskSchemaSupport.BuildParameters(culture, taskName, definitions, ResolveLookup));
 		UserTaskSchemaSupport.AttachParameterItems(parameters,
 			UserTaskSchemaSupport.BuildParameterItems(culture, itemDefinitions, ResolveLookup));
 		return parameters;
@@ -707,7 +708,7 @@ internal static class UserTaskSchemaSupport {
 		PropertyNameCaseInsensitive = true
 	};
 
-	internal static List<UserTaskParameterDto> BuildParameters(string culture,
+	internal static List<UserTaskParameterDto> BuildParameters(string culture, string taskName,
 		IEnumerable<UserTaskParameterDefinition> parameterDefinitions,
 		Func<string, UserTaskLookupSchema> lookupSchemaResolver = null) {
 		var parameters = new List<UserTaskParameterDto>();
@@ -715,6 +716,7 @@ internal static class UserTaskSchemaSupport {
 		foreach (UserTaskParameterDefinition parameterDefinition in parameterDefinitions) {
 			UserTaskParameterDto parameter = ParseParameter(culture, parameterDefinition, lookupSchemaResolver,
 				isCompositeListItem: false);
+			EnsureCanNameAProperty(parameter.Name, taskName);
 			if (!parameterNames.Add(parameter.Name)) {
 				throw new InvalidOperationException(
 					$"Parameter '{parameter.Name}' is defined more than once. Parameter names must be unique.");
@@ -881,6 +883,31 @@ internal static class UserTaskSchemaSupport {
 			Direction = direction,
 			Icon = parameterType.Icon
 		};
+	}
+
+	/// <summary>
+	/// Refuses a parameter code that cannot name a property. The platform saves a dot, a reserved word and the name of
+	/// the task itself, writes the code as it is into the generated class, and the build of the whole configuration
+	/// then fails.
+	/// </summary>
+	private static void EnsureCanNameAProperty(string code, string taskName) {
+		if (string.Equals(code, taskName, StringComparison.Ordinal)) {
+			throw new InvalidOperationException(
+				$"Parameter code '{code}' is the name of the user task. A property cannot have the name of its class, so "
+				+ "the build of the configuration would fail. Use another code.");
+		}
+
+		if (ClioIdentifier.IsIdentifierFragment(code) && !ClioIdentifier.IsReservedWord(code)) {
+			return;
+		}
+
+		string advice = code.Contains('.')
+			? " To add a field to a list, add an item to the parameter of type "
+				+ "'Serializable list of composite values' instead."
+			: string.Empty;
+		throw new InvalidOperationException(
+			$"Parameter code '{code}' cannot name a property of the generated class. Use Latin letters, digits and "
+			+ $"underscores, do not start with a digit, and do not use a reserved word of C#.{advice}");
 	}
 
 	private static IEnumerable<JObject> FindParametersByName(JArray parameters, string parameterName) {

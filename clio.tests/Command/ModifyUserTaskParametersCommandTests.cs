@@ -320,6 +320,10 @@ public class ModifyUserTaskParametersCommandTests : BaseCommandTests<ModifyUserT
 			Options(add: "code=existingtext;title=Text;type=Text"));
 		yield return Refused("file outside a list", "cannot have type File",
 			Options(add: "code=Attachment;title=Attachment;type=File"));
+		yield return Refused("code that cannot name a property", "Parameter code 'Lines.Amount' cannot name a property",
+			Options(add: "code=Lines.Amount;title=Amount;type=Money"));
+		yield return Refused("code that is the name of the task", "'UsrSendInvoice' is the name of the user task",
+			Options(add: "code=UsrSendInvoice;title=Invoice;type=Text"));
 		yield return Refused("item of a missing list", "Composite list parameter 'Missing' was not found",
 			Options(item: "parent=Missing;code=Item;title=Item;type=Text"));
 		yield return Refused("item of a parameter that is not a list",

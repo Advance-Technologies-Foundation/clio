@@ -108,6 +108,11 @@ File is accepted only for an item of a Serializable list of composite values,
 also when the task needs one file. A File parameter outside a list is refused,
 because it breaks the build of the configuration.
 
+A parameter code becomes a property of the generated class: Latin letters, digits
+and underscores, not a digit first, not a reserved word of C#, and not the name of
+the task. Any other code is refused, because it breaks the build of the
+configuration.
+
 Use Unlimited text for a string of unlimited length, such as an ErrorMessage
 output. Text and String are the plain text type.
 

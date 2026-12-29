@@ -722,6 +722,10 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 	[TestCase("code=Broken;title=Broken parameter;type=Text;required=maybe", null, "invalid boolean value 'maybe'")]
 	[TestCase("code=Photo;title=Photo;type=File", null,
 		"'Photo' cannot have type File*'Serializable list of composite values' with a File item")]
+	[TestCase("code=Lines.Amount;title=Amount;type=Money", null,
+		"Parameter code 'Lines.Amount' cannot name a property*add an item to the parameter of type")]
+	[TestCase("code=object;title=Object;type=Text", null, "Parameter code 'object' cannot name a property*reserved word of C#.")]
+	[TestCase("code=2ndLine;title=Second line;type=Text", null, "Parameter code '2ndLine' cannot name a property")]
 	[TestCase("code=Plain;title=Plain;type=Text", "parent=Plain;code=Item;title=Item;type=Text", "'Plain' is not type=")]
 	[TestCase("code=Plain;title=Plain;type=Text", "parent=Missing;code=Item;title=Item;type=Text", "'Missing' was not found")]
 	[Description("Refuses a parameter or list item that cannot be created before any request, and says what is wrong with it.")]
@@ -740,6 +744,56 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 		result.Should().Be(1, because: "the platform cannot carry this parameter");
 		error.Should().Match($"*{expected}*", because: "the caller has to know what to change");
 		_service.Operations.Should().BeEmpty(because: "a refusal must not leave a half-made task behind");
+	}
+
+	[Test]
+	[Description("Refuses a parameter that has the name of the task, because a property cannot have the name of its class.")]
+	public void Execute_Should_Refuse_Parameter_With_The_Name_Of_The_Task() {
+		// Arrange
+		CreateUserTaskOptions options = Options();
+		options.Parameters = [$"code={TaskName};title=Value;type=Text"];
+		string error = null;
+		_logger.When(logger => logger.WriteError(Arg.Any<string>())).Do(call => error = call.Arg<string>());
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "the build of the configuration would fail");
+		error.Should().Contain($"'{TaskName}' is the name of the user task", because: "the caller has to pick another code");
+		_service.Operations.Should().BeEmpty(because: "a refusal must not leave a half-made task behind");
+	}
+
+	[TestCase("Object")]
+	[TestCase("_amount2")]
+	[Description("Accepts a parameter code that differs from a reserved word in case, or starts with an underscore.")]
+	public void Execute_Should_Accept_Parameter_Code_That_Can_Name_A_Property(string code) {
+		// Arrange
+		CreateUserTaskOptions options = Options();
+		options.Parameters = [$"code={code};title=Value;type=Text"];
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the generated class compiles with this name");
+		_service.Saved()["parameters"]!.Should().ContainSingle(because: "one parameter was requested")
+			.Which["name"]!.Value<string>().Should().Be(code, because: "the code is sent as it was given");
+	}
+
+	[Test]
+	[Description("Sends an item whose code is a reserved word, because the generated class has no property for an item.")]
+	public void Execute_Should_Accept_Reserved_Word_As_List_Item_Code() {
+		// Arrange
+		CreateUserTaskOptions options = Options();
+		options.Parameters = ["code=Lines;title=Lines;type=Serializable list of composite values"];
+		options.ParameterItems = ["parent=Lines;code=object;title=Object;type=Text"];
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "only a top-level parameter becomes a property");
 	}
 
 	[Test]
@@ -1016,7 +1070,7 @@ public class CreateUserTaskCommandTests : BaseCommandTests<CreateUserTaskOptions
 	};
 
 	private static List<UserTaskParameterDto> BuildParameters(params string[] definitions) =>
-		UserTaskSchemaSupport.BuildParameters("en-US", definitions.Select(UserTaskParameterDefinition.Parse));
+		UserTaskSchemaSupport.BuildParameters("en-US", TaskName, definitions.Select(UserTaskParameterDefinition.Parse));
 
 	private void ArrangePrefix(string schemaNamePrefix) =>
 		_sysSettings.GetSysSettingValueByCode(SysSettingCodes.SchemaNamePrefix).Returns(schemaNamePrefix);

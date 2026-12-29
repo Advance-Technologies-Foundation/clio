@@ -144,7 +144,7 @@ public class ModifyUserTaskParametersCommand : RemoteCommand<ModifyUserTaskParam
 		string taskName = schema["name"]?.ToString() ?? userTaskName;
 		(string packageName, Guid packageUId) = ReadPackage(schema, taskName);
 		JArray parameters = ApplyParameterChanges(schema, taskName, parameterNamesToRemove,
-			UserTaskSchemaSupport.BuildParameters(options.Culture, definitions, ResolveLookup), directionUpdates);
+			UserTaskSchemaSupport.BuildParameters(options.Culture, taskName, definitions, ResolveLookup), directionUpdates);
 		UserTaskSchemaSupport.AttachParameterItems(parameters,
 			UserTaskSchemaSupport.BuildParameterItems(options.Culture, itemDefinitions, ResolveLookup));
 		UserTaskDirectionPlan directions = UserTaskDirectionPlan.Create(_directionApplier, packageName, taskName,
