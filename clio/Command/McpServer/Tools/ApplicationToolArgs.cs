@@ -60,7 +60,7 @@ public sealed record ApplicationCreateArgs(
 		"If you pass an already-prefixed code (e.g. 'UsrTodoList'), the prefix is not duplicated. " +
 		"The effective prefix and the resulting application code are returned in the response as 'schema-name-prefix' and 'application-code'. " +
 		"Use 'schema-name-prefix' from the response as the prefix for ALL subsequent schema names (lookups, entity columns, supporting entities). " +
-		"Creatio derives the package name, main entity schema name, and page schema names ({prefix}{code}_FormPage, {prefix}{code}_ListPage, etc.) directly from this code.")]
+		"Creatio derives the package name and, when the template creates them, the main entity schema name and page schema names ({prefix}{code}_FormPage, {prefix}{code}_ListPage, etc.) directly from this code.")]
 	[property: Required]
 	string Code,
 
@@ -69,7 +69,7 @@ public sealed record ApplicationCreateArgs(
 	string? EnvironmentName = null,
 
 	[property: JsonPropertyName("template-code")]
-	[property: Description("Technical template name (NOT display name). Known values: AppFreedomUI, AppFreedomUIv2, AppWithHomePage, EmptyApp. Defaults to AppFreedomUI when omitted — use this default for an app with records to manage, and EmptyApp for an app without a section of its own (shared schemas, a library, an integration package). When the request leaves it unclear, ask the user.")]
+	[property: Description("Technical template name (NOT display name). Known values: AppFreedomUI, AppFreedomUIv2, AppWithHomePage, EmptyApp. Defaults to AppFreedomUI when omitted — use this default for an app with records to manage, and EmptyApp for an app that needs neither a section nor a home page (shared schemas, a library, an integration package). When the request leaves it unclear, ask the user.")]
 	string? TemplateCode = "AppFreedomUI",
 
 	[property: JsonPropertyName("description")]

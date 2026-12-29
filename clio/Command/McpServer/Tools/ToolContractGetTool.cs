@@ -2226,7 +2226,7 @@ internal static class ToolContractCatalog {
 						+ PassthroughEnvironmentNameSuffix),
 					Field("name", StringType, "Application display name, 3 to 100 characters after trimming; any other length is refused before any site call."),
 					Field("code", StringType, "Application code (business-meaningful part; SchemaNamePrefix is auto-applied by clio)."),
-					Field(TemplateCodeFieldName, StringType, "Optional technical template code; it decides what is created. AppFreedomUI (the default) and AppFreedomUIv2: a starter section with its entity and pages. AppWithHomePage: a home page, no section and no entity. EmptyApp: only the app and its package, with no schemas and no package dependencies; use it for an app without a section of its own."),
+					Field(TemplateCodeFieldName, StringType, "Optional technical template code; it decides what is created. AppFreedomUI (the default) and AppFreedomUIv2: a starter section with its entity and pages. AppWithHomePage: a home page, no section and no entity. EmptyApp: only the app and its package, with no schemas and no package dependencies."),
 					Field(IconBackgroundFieldName, StringType, "Optional hex color in #RRGGBB format from the Freedom UI palette. A random palette color is assigned when omitted."),
 					Field(DescriptionFieldName, StringType, "Optional application description."),
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
@@ -2321,7 +2321,7 @@ internal static class ToolContractCatalog {
 						AddPackageDependencyTool.AddPackageDependencyToolName,
 						SchemaSyncTool.ToolName
 					],
-					"App without a section of its own: create it with template-code EmptyApp. Its package depends on nothing, so before the first schema add the packages it builds on - at least CrtCore, without which even BaseEntity is not available as a parent.")
+					"With template-code EmptyApp the package depends on nothing: before its first schema add the packages it builds on - at least CrtCore, without which even BaseEntity is not available as a parent.")
 			],
 			[],
 			[
@@ -2336,7 +2336,7 @@ internal static class ToolContractCatalog {
 					"Asking after the build makes the user re-decide finished work, and until they answer only System administrators can open the app. Settle the placement and its audience in the same turn you confirm the environment, before this call.")
 			],
 			Preconditions: [
-				"Whether the app needs a section of its own is settled BEFORE this call. Records for users to manage: keep AppFreedomUI. No section (shared schemas, a library, an integration package): template-code EmptyApp. When the request leaves it unclear, ask the user; when you cannot ask, use EmptyApp and say so in the final summary - create-app-section can add a section later, while an unwanted one is costly to remove.",
+				"Whether the app needs a section of its own is settled BEFORE this call. Records for users to manage: keep AppFreedomUI. Neither a section nor a home page (shared schemas, a library, an integration package): template-code EmptyApp. When the request leaves it unclear, ask the user; when you cannot ask, use EmptyApp and say so in the final summary - create-app-section can add a section later.",
 				"Navigation placement and audience are settled BEFORE this call, except for EmptyApp, which adds nothing to navigation. This tool puts the new section in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
 			]);
 	}
@@ -3766,7 +3766,7 @@ internal static class ToolContractCatalog {
 						GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 						CreateEntityBusinessRuleTool.BusinessRuleCreateToolName
 					],
-					"When application does not exist yet. Suggest user to create new empty application and create business rule there."),
+					"When application does not exist yet. Suggest user to create a new application with template-code EmptyApp and create business rule there."),
 
 			],
 			[],

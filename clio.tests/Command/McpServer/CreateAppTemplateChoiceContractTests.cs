@@ -26,9 +26,6 @@ public sealed class CreateAppTemplateChoiceContractTests {
 	private static ToolContractDefinition CreateAppContract() =>
 		Contract(ApplicationCreateTool.ApplicationCreateToolName);
 
-	private static string CreatePrompt() =>
-		ApplicationPrompt.ApplicationCreate("dev", "My App", "UsrMyApp", "AppFreedomUI", "#1F5F8B");
-
 	[Test]
 	[Description("The template-code field says what each known template creates.")]
 	public void TemplateCode_ShouldSayWhatEachTemplateCreates() {
@@ -124,10 +121,10 @@ public sealed class CreateAppTemplateChoiceContractTests {
 	[Description("The create-app prompt carries the same choice as the contract.")]
 	public void Prompt_ShouldCarryTheTemplateChoice() {
 		// Act
-		string prompt = CreatePrompt();
+		string prompt = ApplicationPrompt.ApplicationCreate("dev", "My App", "UsrMyApp", "AppFreedomUI", "#1F5F8B");
 
 		// Assert
-		prompt.Should().Contain("Use `EmptyApp` when the app has no section of its own",
+		prompt.Should().Contain("Use `EmptyApp` when the app needs neither a section nor a home page",
 			because: "a client that reads only the prompt needs the rule too");
 		prompt.Should().Contain("ask the user before the call", because: "an unclear request is the user's decision");
 		prompt.Should().Contain("`add-package-dependency` (at least `CrtCore`)",
@@ -139,16 +136,17 @@ public sealed class CreateAppTemplateChoiceContractTests {
 	public void ToolDescriptions_ShouldPointToEmptyApp() {
 		// Arrange
 		MethodInfo method = typeof(ApplicationCreateTool).GetMethod(nameof(ApplicationCreateTool.ApplicationCreate))!;
-		PropertyInfo argument = typeof(ApplicationCreateArgs).GetProperty(nameof(ApplicationCreateArgs.TemplateCode))!;
+		using JsonDocument schema = EmittedSchemaProbe.EmittedInputSchema(ApplicationCreateTool.ApplicationCreateToolName);
 
 		// Act
 		string tool = method.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
-		string templateCode = argument.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		string templateCode = EmittedSchemaProbe.PropertyDescription(
+			EmittedSchemaProbe.EffectiveArgumentSchema(schema.RootElement), "template-code");
 
 		// Assert
-		tool.Should().Contain("for an app without a section of its own pass template-code EmptyApp",
+		tool.Should().Contain("for an app that needs neither a section nor a home page pass template-code EmptyApp",
 			because: "an agent that skips the contract still sees the tool description");
-		templateCode.Should().Contain("EmptyApp for an app without a section of its own",
+		templateCode.Should().Contain("EmptyApp for an app that needs neither a section nor a home page",
 			because: "the argument text is read at the moment the value is chosen");
 	}
 }
