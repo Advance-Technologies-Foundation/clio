@@ -54,8 +54,12 @@ Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackag
 | 2026-12-29 | G-5 | the same stand, 1.6.6.301, clio 1b3915770 | passed, 7.1 min |
 | 2026-12-29 | install of the bundled archive | the same stand, 1.6.6.302 | passed |
 | 2026-12-29 | e2e tests with `GetUserTaskSignature`, `ListUserTasks` or `GenericUserTask` in the name | the same stand, 1.6.6.302 | passed, 16 of 16, 4.1 min |
-| 2026-12-29 | `CustomUserTaskGoldenE2ETests` | the same stand, 1.6.6.302 | 2 of 3 passed. `CustomUserTask_Should_BeRepairedCompiledRunAndChanged` (G-3) failed: the site was away for three minutes at the first compile, and no compile was recorded. To be repeated on 1.6.6.303 |
+| 2026-12-29 | `CustomUserTaskGoldenE2ETests` | the same stand, 1.6.6.302 | 2 of 3 passed. `CustomUserTask_Should_BeRepairedCompiledRunAndChanged` (G-3) failed: the site was away for three minutes at the first compile, and no compile was recorded. Passed on 1.6.6.303, see below |
 | 2026-12-29 | the notice about a required input without a value, by hand | the same stand, 1.6.6.302 | passed: it stays for a process without a value and is gone where a script sets it |
+| 2026-12-29 | install of the bundled archive | the same stand, 1.6.6.303, clio faea17165 | passed |
+| 2026-12-29 | e2e tests with `GetUserTaskSignature`, `ListUserTasks` or `GenericUserTask` in the name | the same stand and versions | passed, 16 of 16, 3.0 min |
+| 2026-12-29 | `CustomUserTaskGoldenE2ETests`: G-3 (G-1 with G-4), G-5, G-6 | the same stand and versions | passed, 3 of 3, 19.1 min |
+| 2026-12-29 | the notice about a required input without a value, by hand | the same stand and versions | passed: it stays for a process without a value and is gone where a script sets it |
 
 ### Agent scenarios
 
@@ -75,9 +79,6 @@ The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case
 
 ## Not verified
 
-- The bundled 1.6.6.303. The runs above are on 1.6.6.300 to 1.6.6.302, as each row says. The later archives correct when and how
-  notices about a user task appear and change no contract.
-- G-3 on an archive newer than 1.6.6.300: the run on 1.6.6.302 failed, see above.
 - The silence of the notice about a required input when the process has code that the scan does not read (new in 1.6.6.303).
 - The archive that is cut after the package pull request is merged. Before that cut the compile marker of the package is restamped in
   a commit of its own; no script or test asks for it.
