@@ -65,11 +65,13 @@ public sealed class ProcessGraphValidatorTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("R17 fires whatever casing the Add data source node uses: the rule normalizes the type, so a data-id spelled AddDataUserTask is the same element kind as addDataUserTask and must not escape the warning.")]
+	[Description("R17 fires whatever spelling the Add data source node uses: the canvas data-id in any casing and the build token 'addData' name one element kind, and none of them may escape the warning.")]
 	[TestCase("addDataUserTask")]
 	[TestCase("AddDataUserTask")]
 	[TestCase("adddatausertask")]
-	public void Validate_ShouldRaiseR17_WhenAddDataChainsIntoANonReadDataInAnySourceCasing(string addDataType) {
+	[TestCase("addData")]
+	[TestCase("adddata")]
+	public void Validate_ShouldRaiseR17_WhenAddDataChainsIntoANonReadDataInAnySourceSpelling(string addDataType) {
 		// Arrange
 		List<ProcessGraphNode> nodes =
 			[Node("s", "startEvent"), Node("a", addDataType), Node("t", "performTask"), Node("e", "endEvent")];
@@ -204,6 +206,45 @@ public sealed class ProcessGraphValidatorTests {
 			because: "a process may react to as many triggers as it has signals (ENG-98559)");
 		result.HasErrors.Should().BeFalse(
 			because: "nothing else about this graph is invalid — each start has one outgoing flow and every node lies on a start→end path");
+	}
+
+	[TestCase(false, TestName = "Validate_ShouldAcceptSeveralMessageStarts_WhenTheyAreTheOnlyStarts")]
+	[TestCase(true, TestName = "Validate_ShouldAcceptSeveralMessageStarts_WhenOneSimpleStartIsBesideThem")]
+	[Category("Unit")]
+	[Description("R3: message starts, written with their build token, may be several, alone or beside one simple start; the graph has no error, an unknown element type included. That nothing can launch a process with only message starts is the server's notice, not a validator finding.")]
+	public void Validate_ShouldAcceptSeveralMessageStarts(bool withSimpleStart) {
+		// Arrange
+		List<ProcessGraphNode> nodes = [Node("m1", "messageStart"), Node("m2", "messagestart"),
+			Node("x1", "readData"), Node("x2", "readData"), Node("e", "endEvent")];
+		List<ProcessGraphEdge> edges = [Seq("m1", "x1"), Seq("m2", "x2"), Seq("x1", "e"), Seq("x2", "e")];
+		if (withSimpleStart) {
+			nodes.AddRange([Node("s", "startEvent"), Node("x3", "readData")]);
+			edges.AddRange([Seq("s", "x3"), Seq("x3", "e")]);
+		}
+
+		// Act
+		ProcessGraphValidationResult result = Validate(nodes, edges);
+
+		// Assert
+		result.Findings.Should().NotContain(f => f.Severity == ProcessGraphSeverity.Error,
+			because: "a message start is a known, triggered start, and only the simple start is capped at one");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("R1: a flow INTO a message start is an error, as for every other start; the build token must carry the start role for the rule to see it.")]
+	public void Validate_ShouldReturnR1Error_WhenAFlowEntersAMessageStart() {
+		// Arrange
+		List<ProcessGraphNode> nodes = [Node("s", "startEvent"), Node("m", "messageStart"), Node("e", "endEvent")];
+		List<ProcessGraphEdge> edges = [Seq("s", "m"), Seq("m", "e")];
+
+		// Act
+		ProcessGraphValidationResult result = Validate(nodes, edges);
+
+		// Assert
+		result.Findings.Should().Contain(f => f.RuleId == "R1" && f.Severity == ProcessGraphSeverity.Error
+				&& f.NodeName == "m",
+			because: "a message start begins a branch, so nothing may flow into it");
 	}
 
 	[Test]

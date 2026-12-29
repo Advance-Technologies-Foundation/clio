@@ -61,6 +61,8 @@ changes the describe of every message-start process; the owner accepted it in th
 `ProcessParameterBindingWarnings` decides "is a start" by `buildType` today; it adds `timerstart` and, when `buildType`
 is null, falls back to the element's runtime `Type`, so a message start keeps counting as a start. *Rejected*: a
 separate ticket (the timer handler needs the plain-start handler to stop claiming timers anyway).
+*Superseded in part by [ENG-92720](adr-eng-92720-message-start-element.md) D14*: the fallback stays, but a message
+start no longer counts as a start, because it begins no run.
 
 **D6 - The contracts name only the type, the block, `setTimer` and the guide; paid by swaps, no ceiling raise
 (Q10).** The full vocabulary lives in `process-timer-start`. Every added byte of the create, modify, describe and

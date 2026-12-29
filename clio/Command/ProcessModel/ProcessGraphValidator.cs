@@ -465,7 +465,7 @@ public sealed class ProcessGraphValidator : IProcessGraphValidator {
 	// advertise.
 	private static void CheckAddDataChaining(ProcessGraphNode node, List<ProcessGraphEdge> outs,
 			IReadOnlyDictionary<string, ProcessGraphNode> nodeByName, List<ProcessGraphFinding> findings) {
-		if (NormalizedType(node.Type) != "adddatausertask") {
+		if (!IsAddData(node.Type)) {
 			return;
 		}
 		foreach (ProcessGraphEdge edge in outs) {
@@ -481,6 +481,10 @@ public sealed class ProcessGraphValidator : IProcessGraphValidator {
 	// Lower-cased, trimmed element type. Every spelling comparison in the rules goes through this so a
 	// data-id, a build token and a casing variant of either are treated as the one element kind they name.
 	private static string NormalizedType(string type) => type?.Trim().ToLowerInvariant() ?? string.Empty;
+
+	// Both spellings of the Add data element: the canvas data-id and the build/describe token.
+	private static bool IsAddData(string type) =>
+		NormalizedType(type) is "adddatausertask" or "adddata";
 
 	// Both spellings of the Read data element: the canvas data-id and the build/describe token.
 	private static bool IsReadData(string type) =>
