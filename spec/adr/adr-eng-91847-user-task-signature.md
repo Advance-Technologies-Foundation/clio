@@ -39,7 +39,8 @@ clio knows which guides are published and the package does not. An element type 
 neighbouring contract. No ceiling moves.
 
 **D7 - The archive is cut from the head of an open package pull request.** clio needs the version to test its own gates. The
-archive has to be cut again after that pull request is merged.
+archive has to be cut again after that pull request is merged. Before that cut the compile marker of the package is restamped in a
+commit of its own; no script or test asks for it.
 
 ## Consequences
 

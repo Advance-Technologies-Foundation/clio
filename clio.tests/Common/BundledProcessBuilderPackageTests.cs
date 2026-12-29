@@ -182,11 +182,16 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.303 carries over 1.6.6.302 is silence of that notice when the process holds code that the scan of
+	/// Get and Set calls does not read: a script task of the compiled variant, compiled methods, the older method list or an
+	/// after-save script. The compile marker is restamped again; 1.6.6.300 to 1.6.6.302 carried the stamp of 1.6.6.299. No
+	/// notice text, contract, operation or guard moves, so the floor of the user task search and signature stays at
+	/// 1.6.6.300. It is a script cut at <c>aa1973f5</c>, the head of the still open package pull request, so it has to be cut
+	/// again after that pull request is merged, with the marker restamped in a commit of its own before that cut.</para>
 	/// <para>What 1.6.6.302 carries over 1.6.6.301 is a narrower notice about a required input without a value: a value that
 	/// the C# of the process sets with a literal name counts, and a parameter that it reads counts as read. No notice text,
 	/// contract, operation or guard moves, so the floor of the user task search and signature stays at 1.6.6.300. It is a
-	/// script cut at <c>14c3f1e7</c>, the head of the still open package pull request, so it has to be cut again after that
-	/// pull request is merged.</para>
+	/// script cut at <c>14c3f1e7</c> on the same branch.</para>
 	/// <para>What 1.6.6.301 carries over 1.6.6.300 is a correction of two notices: the warning about a task whose class is
 	/// not loaded names <c>changed-only</c> and says when not to compile again, and a required input that a Formula element
 	/// fills is no longer reported as empty. The search is documented as it works: the caption is read in the culture of
@@ -397,7 +402,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"94730D94EAA1160047D1B9D058E71DD02A3B710BECAD800B423DE5BCDF160EF1";
+		"69C72C4A439174BC3712556DE838D91AF3F441CDDE5F7323B819D1CA59A19456";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -425,7 +430,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.302";
+	private const string ExpectedArchiveVersion = "1.6.6.303";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -449,7 +454,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "14c3f1e70d635a4f68ef68a029373f7e5391c265";
+	private const string ExpectedProducingCommit = "aa1973f517d1b3c0e924472a65e668de21760698";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -475,7 +480,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798564133000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798567467000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -490,7 +495,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798461988000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798567159000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

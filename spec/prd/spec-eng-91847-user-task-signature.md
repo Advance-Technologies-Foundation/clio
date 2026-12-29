@@ -52,5 +52,6 @@ task was never compiled.
 
 The search, the signature, the refusal of an old package, the warning about a task that is not compiled and ten business requests to
 AI agents were run on a .NET Framework environment. No run was made on a .NET host, and the archive has to be cut again after the
-package pull request is merged. The runs and the full list of what is not verified are in the
+package pull request is merged. Before that cut the compile marker of the package is restamped in a commit of its own; no script or
+test asks for it, see [every-process-builder-cut-restamps-the-compile-marker.md](../../docs/knowledge/Package/every-process-builder-cut-restamps-the-compile-marker.md). The runs and the full list of what is not verified are in the
 [test plan](../test-plans/tp-eng-91847-user-task-signature.md).

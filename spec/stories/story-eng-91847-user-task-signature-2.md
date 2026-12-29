@@ -35,6 +35,7 @@ the refusal of an old package can be fixed with one command
 ## Definition of Done
 
 - [x] The archive is cut from the committed head of the package pull request, with a version no branch of either repository uses.
-- [ ] The archive is cut again after the package pull request is merged.
+- [ ] The archive is cut again after the package pull request is merged. Before that cut the compile marker of the package is restamped
+  in a commit of its own; no script or test asks for it, see [every-process-builder-cut-restamps-the-compile-marker.md](../../docs/knowledge/Package/every-process-builder-cut-restamps-the-compile-marker.md).
 - [x] The package is installed on a .NET Framework environment and answers both operations (1.6.6.300).
 - [ ] The package is installed on a .NET environment and answers both operations.
