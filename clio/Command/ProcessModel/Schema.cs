@@ -1184,7 +1184,11 @@ public static class ManagerMap{
 			// "timerstart" is the Timer start's build/describe token (ENG-91849, CrtProcessBuilder 1.6.6.187). Every start
 			// token is an exact match here (no prefix arm covers starts), so it needs its own entry, as "signalstart" does.
 			"starteventtimer" or "timerstart" => EventType.StartTimer,
-			"starteventmessage" => EventType.StartMessageEvent,
+			// "messagestart" is the Message start's build/describe token (ENG-92720). It has to be known before a package
+			// reports it: ResolveRuntimeType is asked only when describe gives no buildType, so with an unknown token here
+			// validate-process-graph refuses a graph the server builds, and the binding warnings lose the link from the
+			// throw to the start.
+			"starteventmessage" or "messagestart" => EventType.StartMessageEvent,
 			"endevent" => EventType.EndEvent,
 			"exclusivegateway" => EventType.ExclusiveGateway,
 			"parallelgateway" => EventType.ParallelGateway,
@@ -1206,13 +1210,13 @@ public static class ManagerMap{
 			// none ends with the "usertask" suffix the arm below matches on, so a missing entry resolves a VALID
 			// graph to Unknown and validate-process-graph rejects it. The camelCase data-ids
 			// emailTemplateUserTask / approvalUserTask / openEditPageUserTask are already covered by that suffix arm.
-			// "readdata" / "changedata" / "adddata" / "changeaccessrights" are the same case: dedicated build/describe
-			// tokens whose data-ids (readDataUserTask / changeDataUserTask / changeAdminRightsUserTask) already
-			// resolve through that suffix arm, while the token a descriptor actually carries does not end in
+			// "readdata" / "changedata" / "adddata" / "deletedata" / "changeaccessrights" are the same case: dedicated
+			// build/describe tokens whose data-ids (readDataUserTask / changeDataUserTask / addDataUserTask /
+			// deleteDataUserTask / changeAdminRightsUserTask) already resolve through that suffix arm, while the token a descriptor actually carries does not end in
 			// "usertask" and would otherwise fall to Unknown — a hard validator Error on a graph that builds fine.
-			// "preconfiguredpage" is the same case once more, and it was the last build token still missing: the
-			// element's own data-id is PreconfiguredPageUserTask, which the suffix arm below covers, while the
-			// token a DESCRIPTOR carries does not end in "usertask" and fell to Unknown.
+			// "preconfiguredpage" is the same case once more: the element's own data-id is
+			// PreconfiguredPageUserTask, which the suffix arm below covers, while the token
+			// a DESCRIPTOR carries does not end in "usertask" and fell to Unknown.
 			// "fileprocessing" / "processfile" are the Process file element's build token and its alias (ENG-96505):
 			// CrtProcessBuilder 1.6.6.103 builds both and describe emits the token, never the alias. A
 			// descriptor carries a token, not a data-id; the three data-ids (Object/Process/ReportFileProcessingUserTask) end
@@ -1222,7 +1226,7 @@ public static class ManagerMap{
 			// "callcreatioai" is the Call Creatio.ai (Sub-agent) element's build token (ENG-108506); its data-id
 			// ExecuteIntentUserTask ends in the suffix and needs no entry.
 			"usertask" or "performtask" or "sendemail" or "approval" or "openeditpage" or "readdata"
-					or "changedata" or "adddata" or "changeaccessrights" or "preconfiguredpage"
+					or "changedata" or "adddata" or "deletedata" or "changeaccessrights" or "preconfiguredpage"
 					or "fileprocessing" or "processfile" or "sendchatmessage" or "callcreatioai" => EventType.UserTask,
 			// The five intermediate event kinds CrtProcessBuilder builds (ENG-92722): each build token and its canvas
 			// data-id resolve to the EXACT kind, ahead of the two coarse prefix arms below, so a catch timer or a catch
@@ -1249,9 +1253,12 @@ public static class ManagerMap{
 	/// </summary>
 	/// <remarks>
 	/// Only the start-event classes are mapped; anything else is <see cref="EventType.Unknown"/>. From CrtProcessBuilder
-	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a message start - which the package does
-	/// not build - is described with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback a caller that
-	/// decides "is a start" from the build token would stop counting a message start as one.
+	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a package that does not build the message
+	/// start describes one with no <c>buildType</c> at all (ENG-91849, Q7). The fallback keeps a plain, signal or timer
+	/// start with no <c>buildType</c> counted as a start by the binding warnings. A message start is recognised but not
+	/// counted, because it begins no run, and not linked to a throw, because describe gives no message name without a
+	/// <c>buildType</c>. A package that builds it reports <c>messagestart</c>, which <see cref="ResolveDataId"/>
+	/// resolves (ENG-92720).
 	/// </remarks>
 	/// <param name="runtimeType">The element's runtime class name. <see langword="null"/>/empty is allowed.</param>
 	/// <returns>The matching start <see cref="EventType"/>, or <see cref="EventType.Unknown"/>.</returns>

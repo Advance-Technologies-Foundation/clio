@@ -51,7 +51,7 @@ public static class CreateBusinessProcessPrompt {
 		 that share one chain: declare a Guid parameter with `mergeFrom` [`"<Start>.RecordId"`, ...] (omit its
 		 `direction`: a merged parameter is always Internal) and let the shared chain read the record by it
 		 (`get-guidance name=process-multi-start`). Branches `mergeFrom` cannot merge - signal starts on different
-		 objects, a timer or message start, gateway branches after one start - each set the shared parameter with a
+		 objects, a timer start, gateway branches after one start - each set the shared parameter with a
 		 `formulaTask` whose `formula.resultProcessParameter` names it (`get-guidance name=process-parameters`).
 		 To run the process on a schedule (once, or every so many minutes, hours, days or months, on weekdays, yearly,
 		 or by a Quartz cron), use a `timerStart` element with its `timer` block; the server builds the cron the
@@ -166,6 +166,17 @@ public static class CreateBusinessProcessPrompt {
 		 (a message never leaves its run). Running the WHOLE process on a schedule or on a record change is a start
 		 (`timerStart`, `signalStart`), not a wait. Read `get-guidance name=process-intermediate-events` before
 		 writing one - that guide owns the five blocks.
+		 To give a run a second branch that begins when the run itself throws a message, add a `messageStart` element
+		 with its `messageStart` block (`name`), and a `messageThrow` of exactly that name on the path of another start.
+		 It does NOT start a process: an e-mail, a chat message, a webhook or another process cannot send that message,
+		 and nothing can run a process that has message starts only. Keep a `startEvent`, `signalStart` or `timerStart`
+		 beside it, and lead both branches into one `parallelGateway` before the end, since an end on either branch
+		 stops the whole run. Put at least one step between the message start and any parallel gateway, that join
+		 included: a gateway right after it never fires, unless the start has `useBackgroundMode: true`. When a condition
+		 can skip the throw, the join belongs on the throw's own path, before that path merges with the one that skips
+		 the throw, or it waits for ever. When the user asks to "start the process when a message arrives", ask what sends it: a new or
+		 changed record is a `signalStart`; another process calls this one with a `subProcess` element, which needs a
+		 `startEvent` here. Read `get-guidance name=process-intermediate-events-details` before writing one.
 		 A SUCCESSFUL build can still report caveats, and they arrive as `message-type: "Warning"` entries in
 		 `execution-log-messages` — there is no separate `warnings` field on the response, so looking for one
 		 and finding nothing is not evidence there were none.
