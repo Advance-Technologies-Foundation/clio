@@ -267,7 +267,8 @@ public class BindingsModule {
 			sp.GetRequiredService<IEntitySchemaCaptionCultureResolver>(),
 			sp.GetRequiredService<Clio.Command.Localization.ICultureAvailabilityGuard>(),
 			sp.GetRequiredService<IInheritedLookupOverride>(),
-			sp.GetRequiredService<IReplacingLayerPermissionSwitches>()));
+			sp.GetRequiredService<IReplacingLayerPermissionSwitches>(),
+			sp.GetRequiredService<IMissingReferenceSchemaExplainer>()));
 		services.AddSingleton<IWorkspacePathBuilder, WorkspacePathBuilder>();
 		services.AddTransient<IVsProjectFactory, VsProjectFactory>();
 		services.AddTransient<ICreatioPkgProjectCreator, CreatioPkgProjectCreator>();
