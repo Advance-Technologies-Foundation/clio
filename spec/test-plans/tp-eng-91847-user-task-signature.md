@@ -71,8 +71,9 @@ The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case
 
 ## Not verified
 
-- G-3, G-6, the refusal of an old package and the agent scenarios on 1.6.6.301: they ran on 1.6.6.300. The newer archive corrects two
-  notices and changes no contract.
+- The bundled 1.6.6.302. The runs above are on 1.6.6.300 and 1.6.6.301, as each row says. The two later archives correct when and how
+  notices about a user task appear and change no contract.
+- The notice about a required input without a value, when only the C# of the process sets the input (new in 1.6.6.302).
 - The archive that is cut after the package pull request is merged.
 - A search by a caption in the culture of the connection and in the default one.
 - Any run on a .NET host.
