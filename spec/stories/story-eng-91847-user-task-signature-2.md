@@ -36,4 +36,5 @@ the refusal of an old package can be fixed with one command
 
 - [x] The archive is cut from the committed head of the package pull request, with a version no branch of either repository uses.
 - [ ] The archive is cut again after the package pull request is merged.
-- [ ] The package is installed on a .NET Framework and on a .NET environment and answers both operations.
+- [x] The package is installed on a .NET Framework environment and answers both operations (1.6.6.300).
+- [ ] The package is installed on a .NET environment and answers both operations.

@@ -182,6 +182,12 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.300 carries over 1.6.6.299 is the generic user task: a search over every user task, the
+	/// <c>GetUserTaskSignature</c> operation, warnings about a task whose class is not loaded, whose required input has no
+	/// value or whose package the process does not depend on, and a describe that lists every parameter of such a task. It
+	/// is a script cut at <c>8653e75a</c>, a commit of the still open package pull request, so it has to be cut again after
+	/// that pull request is merged. One operation is added behind the shared read guard, so the count of
+	/// operations moves to 14 and the count of guard call sites stays.</para>
 	/// <para>What 1.6.6.299 carries over 1.6.6.298 is the message start: the <c>messageStart</c> element type and its
 	/// block on create, on addElement and on setElement, and the same block with the build type <c>messagestart</c> on
 	/// describe. A save that leaves such a start useless or harmful succeeds and says so: no throw reaches its name,

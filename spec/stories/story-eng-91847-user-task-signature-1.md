@@ -36,13 +36,14 @@ I map the right names and know before the first run that the task still has to b
 - AC2: a search or a signature on an older package is refused with "update"; the floor does not refuse a palette call (CU-19, CU-20).
 - AC3: the signature keeps the package's facts and leaves an unknown one out; an unknown task is an error (CU-20).
 - AC4: the route is right on both hosts (CU-20).
-- AC5: a warning that names a user task leads to `package-name`, any other process warning to `process-name` (CU-24).
+- AC5: a warning that the class of a user task is not loaded leads to `package-name`, any other process warning to `process-name` (CU-24).
 - AC6: all contract budgets hold with their old ceilings.
 
 ## Definition of Done
 
 - [x] CU-19, CU-20 and CU-24 implemented and green.
-- [x] ES-02, ES-04 and G-5 written; they compile and were not run, because they need an environment with the new package.
+- [x] ES-02, ES-04 and G-5 written; they compile.
 - [x] New public types have XML documentation; no new `CLIO*` diagnostics.
 - [x] Help, docs, `Commands.md`, `WikiAnchors.txt` and the capability map match the behavior.
-- [ ] ES-02, ES-04 and G-5 green on a stand.
+- [x] ES-02, ES-04 and G-5 green on a .NET Framework stand (1.6.6.300).
+- [ ] ES-02, ES-04 and G-5 green on a .NET stand.

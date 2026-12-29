@@ -2445,11 +2445,17 @@ public sealed class DescribedParameter {
 	[JsonPropertyName("referenceSchema")]
 	public string ReferenceSchema { get; set; }
 
-	/// <summary>Value source: <c>None</c>, <c>ConstValue</c>, <c>Mapping</c>, <c>Script</c>, <c>SystemValue</c>, etc.</summary>
+	/// <summary>
+	/// Value source: <c>None</c>, <c>ConstValue</c>, <c>Mapping</c>, <c>Script</c>, <c>SystemValue</c>, etc. The server
+	/// sends null, and the output has no such member, for a parameter of a generic user task that this process does not set.
+	/// </summary>
 	[JsonPropertyName("source")]
 	public string Source { get; set; }
 
-	/// <summary>The source value/expression (for a formula source this is the <c>[#...#]</c> expression).</summary>
+	/// <summary>
+	/// The source value/expression (for a formula source this is the <c>[#...#]</c> expression). Null, and absent from the
+	/// output, when there is no value.
+	/// </summary>
 	[JsonPropertyName("value")]
 	public string Value { get; set; }
 

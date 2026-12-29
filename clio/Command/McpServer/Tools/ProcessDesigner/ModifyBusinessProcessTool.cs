@@ -347,8 +347,8 @@ public class ModifyBusinessProcessTool(
 		 + "(ActivityCategory, ShowInScheduler - reason points at addMapping); a column this element cannot carry; a "
 		 + "column the host entity does not have at all (that one needs a data-model change); an expression that is "
 		 + "not a platform macro at all (it must look like [#...#]; a bare value is refused - use recordId) or is a "
-		 + "macro family that cannot hold a record reference; referenceSchema sent without recordId (it is a check on "
-		 + "the fixed-record source only, so accepting it would ignore it); an invalid recordId; and a "
+		 + "macro family that cannot hold a record reference; referenceSchema sent without recordId (it only checks "
+		 + "the fixed-record source); an invalid recordId; and a "
 		 + "processParameter/sourceElement of an incompatible type (same type group, and for a lookup the same "
 		 + "reference entity). TWO outcomes SUCCEED with a warning rather than failing: a column that exists but "
 		 + "carries no connection-registry row IS written at run time yet stays invisible to the record page's "
@@ -358,8 +358,8 @@ public class ModifyBusinessProcessTool(
 		 + "column empty at run time), "
 		 + "clearConnections (elementName + connections:[{column}] - UNBINDS those columns and leaves the "
 		 + "element parameters in place; only column is read and a source is rejected. Idempotent, and it reports "
-		 + "which bindings it actually cleared, because a cleared connection vanishes from describe-business-process "
-		 + "and is then indistinguishable from one that was never bound). "
+		 + "which bindings it actually cleared, because describe-business-process "
+		 + "does not show a cleared connection). "
 		 + "addUsing / removeUsing (using:{namespace, alias?}) and setMethods (methods: C# class members as one "
 		 + "string, empty clears): the process-level usings and methods of its scriptTask C#. "
 		 + "setTracing (enabled:true|false): process tracing, on the version root; a traced run logs every "
@@ -375,7 +375,7 @@ public class ModifyBusinessProcessTool(
 		 + "first. For a setFlowCondition operation or an expression mapping source read get-guidance "
 			 + "name=process-formulas - it owns the accepted vocabulary, the reference syntax, what each "
 			 + "refusal names, and the length bound. "
-			 + "Requires the CrtProcessBuilder package (install-process-builder, after user approval). Unless the edit adds a scriptTask (get-guidance name=process-script-task first), replaces its body, changes a using or the methods, runs a user task whose class is not loaded, or edits a process the runtime does not interpret, the result carries the compile-not-required note: do NOT run compile-creatio or infer a need from a raw VwSysProcess read. Such an edit warns compile-REQUIRED: ask the user, then run the compile-creatio call it names. Either signal covers THIS call only; a compile an earlier save owed stays owed." + McpToolDescriptions.ProcessWriteDigest)]
+			 + "Requires the CrtProcessBuilder package (install-process-builder, after user approval). Unless the edit adds a scriptTask (get-guidance name=process-script-task first), replaces its body, changes a using or the methods, adds or changes an element on a user task whose class is not loaded (an untouched one gives no warning: check compiled with get-user-task-signature), or edits a process the runtime does not interpret, the result carries the compile-not-required note: do NOT run compile-creatio or infer a need from a raw VwSysProcess read. Such an edit warns compile-REQUIRED: ask the user, then run the compile-creatio call it names. Either signal covers THIS call only; a compile an earlier save owed stays owed." + McpToolDescriptions.ProcessWriteDigest)]
 	public CommandExecutionResult ModifyBusinessProcess(
 		[Description("modify-business-process parameters")] [Required] ModifyBusinessProcessArgs args
 	) {

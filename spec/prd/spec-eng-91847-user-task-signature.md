@@ -35,7 +35,7 @@ task was never compiled.
 | R4 | A new read-only command and MCP tool `get-user-task-signature` returns one task by name or UId: what it is, the element type to use instead, whether its class is loaded, and its parameters. | 1 |
 | R5 | An absent `compiled` stays absent: "cannot be told" is not shown as `false`. | 1 |
 | R6 | An unknown task is an error that names the search. Nothing found by a search is an answer with exit code 0 and an advice. | 1 |
-| R7 | When a warning names a user task, `compile-creatio` is described as the call with `package-name` and the package the warning names. Other process warnings keep `process-name`. The create, modify and new-version texts name a user task whose class is not loaded among the saves that owe a compile, and send the agent to the call that the warning names. | 1 |
+| R7 | When a warning says that the class of a user task is not loaded, `compile-creatio` is described as the call with `package-name` and the package the warning names. Other process warnings keep `process-name`, also the one about the after-save script of a user task, which is C# of the process. The create, modify and new-version texts name a user task whose class is not loaded among the saves that owe a compile, say that only an added or changed element is judged, and send the agent to the call that the warning names. | 1 |
 | R8 | The search and the signature need the CrtProcessBuilder version that has them. An older one is refused with the way to update. | 1, 2 |
 | R9 | clio bundles that version. | 2 |
 | R10 | No size ceiling of the MCP contracts is raised. | 1 |

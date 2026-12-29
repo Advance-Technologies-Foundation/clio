@@ -1085,8 +1085,8 @@ public sealed class CompileCreatioToolTests
 
 	[Test]
 	[Category("Unit")]
-	[Description("A warning about the class of a user task carries the same marker as one about the C# of the process, but asks for the package of the task. The tool description, the process-name argument, the flow, the preconditions and the anti-pattern name that exception, and the description says that a changed task gives no warning.")]
-	public void CompileCreatio_ShouldSendAUserTaskWarningToPackageName_WhereverItNamesTheTrigger()
+	[Description("A warning about the class of a user task carries the same marker as one about the C# of the process, but asks for the package of the task. The tool description, the process-name argument, the flow, the preconditions and the anti-pattern name that exception and no wider one, because the after-save script of a user task is C# of the process. The description says that a changed task and an untouched element give no warning.")]
+	public void CompileCreatio_ShouldSendOnlyTheNotLoadedClassToPackageName_WhereverItNamesTheTrigger()
 	{
 		// Arrange
 		string description = ((System.ComponentModel.DescriptionAttribute)typeof(CompileCreatioTool)
@@ -1103,22 +1103,27 @@ public sealed class CompileCreatioToolTests
 			.Where(text => text.Contains(CommandExecutionResult.CompileRequiredWarningMarker, StringComparison.Ordinal))];
 
 		// Assert
-		description.Should().Contain("except that a warning that names a USER TASK asks for `package-name` with the package it names",
+		description.Should().Contain("except that a warning that the CLASS of a user task is not loaded asks for `package-name` with the package it names",
 			because: "process-name compiles the package of the process and leaves the task as it was");
-		description.Should().Contain("one on a CHANGED task runs its previous code without a warning",
+		description.Should().Contain("the after-save script of a user task is C# of the process: `process-name`",
+			because: "that warning names a user task too, and a compile of the task's package does not build the script");
+		description.Should().Contain("an element it did not touch does not (check `compiled` with `get-user-task-signature`)",
+			because: "the package judges only what the request added or changed");
+		description.Should().Contain("a process on a CHANGED task runs its previous code without a warning",
 			because: "the class of a changed task is still loaded, so a missing warning does not mean that nothing is owed");
 		typeof(CompileCreatioArgs).GetConstructors().SelectMany(constructor => constructor.GetParameters())
 			.Single(parameter => parameter.Name == nameof(CompileCreatioArgs.ProcessName))
 			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
 			.Cast<System.ComponentModel.DescriptionAttribute>().Single().Description
-			.Should().Contain("Not for a warning that names a user task",
+			.Should().Contain("Not for a warning that the class of a user task is not loaded",
 				because: "an agent that fills the argument reads its own description");
 		contract.AntiPatterns!.Should().Contain(
-			pattern => pattern.Why.Contains("for a user task whose class is not loaded", StringComparison.Ordinal),
+			pattern => pattern.Why.Contains("for a user task whose class is not loaded", StringComparison.Ordinal)
+				&& pattern.Why.Contains("an element that the call did not add or change", StringComparison.Ordinal),
 			because: "the anti-pattern lists when a process owes a compile, and a list without this case forbids it");
 		triggers.Should().HaveCount(3, because: "anti-vacuity: the flow and two preconditions name the trigger");
 		triggers.Should().OnlyContain(
-			text => text.Contains("user task", StringComparison.OrdinalIgnoreCase)
+			text => text.Contains("the class of a user task is not loaded", StringComparison.OrdinalIgnoreCase)
 				&& text.Contains("`package-name` it names", StringComparison.Ordinal),
 			because: "an agent may read any one of them");
 	}
@@ -1433,6 +1438,10 @@ public sealed class CompileCreatioToolTests
 			because: "only the warning knows whether the process or a user task has to be compiled");
 		description.Should().Contain("user task whose class is not loaded",
 			because: "the text lists the saves that owe a compile, and a process without C# owes one for such a task");
+		if (toolType != typeof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool)) {
+			description.Should().Contain("an untouched one gives no warning: check compiled with get-user-task-signature",
+				because: "an edit is judged by the elements it adds or changes, so a missing warning does not clear the others");
+		}
 		description.Should().NotContain("compile-creatio with process-name",
 			because: "that compiles the package of the process, which leaves a user task of another package as it was");
 		description.Should().MatchRegex(@"\bask(ing)? the user\b",

@@ -23,7 +23,7 @@ are in the package repository.
 |---|---|---|---|
 | CU-19 | 1 | `search` reaches the request; without it the request and the lines are as before; blank is no search; an old package is refused only for a search; facts that are absent are left out; a caption is one quoted string; a palette that answers a search is refused; a search is bounded in time; nothing found gives exit code 0 and an advice | `ListUserTasksServiceTests`, `ListUserTasksCommandTests`, `ListUserTasksToolTests`, `ProcessDesignerRequiresPackageAttributeTests` |
 | CU-20 | 1 | The route on both hosts; the body; every field of the answer; an absent `compiled`; the guide by element type; an unknown task, an HTML page and an answer without an envelope are errors; the version gate; unknown and missing arguments | `UserTaskSignatureServiceTests`, `GetUserTaskSignatureCommandTests`, `GetUserTaskSignatureToolTests`, `ServiceUrlBuilder` tests |
-| CU-24 | 1 | Every `compile-creatio` text that names the trigger also has the user task case; the create, modify and new-version texts name a user task whose class is not loaded and send the agent to the call the warning names | `CompileCreatioToolTests` |
+| CU-24 | 1 | Every `compile-creatio` text that names the trigger sends the warning that the class of a user task is not loaded to `package-name`, and the after-save script of a user task to `process-name`; the create, modify and new-version texts name a user task whose class is not loaded and send the agent to the call the warning names; the modify and new-version texts say that an untouched element gives no warning | `CompileCreatioToolTests` |
 | CU-29 | 1 | The archive has the warning about a user task, with the marker clio looks for and the `package-name` route; `describe-business-process` explains a missing input; clio knows a guide for every element type the archive can name | `BundledProcessBuilderPackageTests`, `DescribeProcessToolTests` |
 
 Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackageTests`.
@@ -45,12 +45,15 @@ Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackag
 | Date | ID | Host, core, FSM, package type | Result |
 |---|---|---|---|
 | 2026-12-29 | EN-03 | no stand | passed |
+| 2026-12-29 | old package, by hand | .NET Framework, core 10.3.1590.0, FSM off, CrtProcessBuilder 1.6.6.299, clio 3ab0691a4 | passed: `list-user-tasks` with `search`, `get-user-task-signature` and `describe-business-process` each name the installed and the needed version and warn that the update reloads the site |
+| 2026-12-29 | ES-02, ES-04 and the `GenericUserTask` class (ES-01, ES-03, ES-05) | .NET Framework, core 10.3.1590.0, FSM off, CrtProcessBuilder 1.6.6.300, clio 3ab0691a4 | passed, 11 of 11, 2.4 min |
+| 2026-12-29 | `CustomUserTaskGoldenE2ETests`: G-3 (G-1 with G-4), G-5, G-6 | the same stand and versions | passed, 3 of 3, 22.7 min: repair, compile, run and change 11 min 44 s; not compiled until the class is loaded 5 min 32 s; typed values and a list 5 min 17 s |
 
 ## Not verified
 
-- ES-02, ES-04 and G-5 were not run: no environment had the new package.
-- The answers of both operations over HTTP, on .NET Framework and on .NET.
-- The refusal of an environment with an older package, over the real MCP path.
+- Any run on a .NET host.
+- A file inside a list parameter.
+- An environment with file system mode on.
+- A core older than 10.2.261.
 - The time and the size of the answer of a search on an environment with many user tasks.
-- The archive has not been installed anywhere.
 - The hint of `run-process` for a task of an assembly package that was never built.
