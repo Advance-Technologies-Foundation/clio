@@ -1531,6 +1531,15 @@ public sealed class ToolContractGetToolTests {
 			because: "the reflection that drives this assertion must actually find the codes, or the test would pass vacuously");
 		contract.ErrorContract.Codes.Select(code => code.Code).Should().Contain(emittedCodes,
 			because: "issue #1407 reports that the contract advertised structured codes the tool never emitted; the published set must cover every code the tool can return");
+		string fileModeCodes = tool.GetToolContracts(new ToolContractGetArgs([ODataReadToFileTool.ToolName])).Tools!.Single()
+			.OutputContract.Fields.Single(field => field.Name == "error-code").Description;
+		string readDescription = typeof(ODataReadTool).GetMethod(nameof(ODataReadTool.Read))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		string memberDescription = typeof(ODataReadResponse).GetProperty(nameof(ODataReadResponse.ErrorCode))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		foreach (string list in new[] { fileModeCodes, readDescription, memberDescription }) {
+			list.Should().ContainAll(emittedCodes, because: "every hand-written list of the codes must name the same set");
+		}
 	}
 
 	[Test]
