@@ -15,7 +15,7 @@ public sealed class ManagerMapResolveDataIdTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("ResolveDataId maps every start-event data-id, and the Timer start's build token in both spellings (TC-U-01), to its matching start EventType - never Unknown, which validate-process-graph would report as an error on a graph the server builds.")]
+	[Description("ResolveDataId maps every start-event data-id, and the build tokens of the Timer start and the Message start in both spellings, to its matching start EventType - never Unknown, which validate-process-graph would report as an error on a graph the server builds.")]
 	[TestCase("startEvent", ManagerMap.EventType.StartEvent)]
 	[TestCase("startEventSignal", ManagerMap.EventType.StartSignalEvent)]
 	[TestCase("startEventTimer", ManagerMap.EventType.StartTimer)]
@@ -23,6 +23,9 @@ public sealed class ManagerMapResolveDataIdTests {
 	[TestCase("timerStart", ManagerMap.EventType.StartTimer)]
 	[TestCase("timerstart", ManagerMap.EventType.StartTimer)]
 	[TestCase("startEventMessage", ManagerMap.EventType.StartMessageEvent)]
+	// The Message start's build/describe token, the same case as the Timer start's.
+	[TestCase("messageStart", ManagerMap.EventType.StartMessageEvent)]
+	[TestCase("messagestart", ManagerMap.EventType.StartMessageEvent)]
 	public void ResolveDataId_ShouldReturnStartEventType_WhenStartDataId(string dataId, ManagerMap.EventType expected) {
 		// Act
 		ManagerMap.EventType actual = ManagerMap.ResolveDataId(dataId);
@@ -30,6 +33,8 @@ public sealed class ManagerMapResolveDataIdTests {
 		// Assert
 		actual.Should().Be(expected,
 			because: "start-event data-ids must classify as their concrete start EventType for rule R1");
+		ManagerMap.ResolveRole(actual).Should().Be(ManagerMap.ProcessElementRole.Start,
+			because: "the connection rules and the binding warnings recognise a start by its role");
 	}
 
 	[Category("Unit")]

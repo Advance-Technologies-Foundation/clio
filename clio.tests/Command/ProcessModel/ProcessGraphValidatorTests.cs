@@ -206,6 +206,45 @@ public sealed class ProcessGraphValidatorTests {
 			because: "nothing else about this graph is invalid — each start has one outgoing flow and every node lies on a start→end path");
 	}
 
+	[TestCase(false, TestName = "Validate_ShouldAcceptSeveralMessageStarts_WhenTheyAreTheOnlyStarts")]
+	[TestCase(true, TestName = "Validate_ShouldAcceptSeveralMessageStarts_WhenOneSimpleStartIsBesideThem")]
+	[Category("Unit")]
+	[Description("R3: message starts, written with their build token, may be several, alone or beside one simple start; the graph has no error, an unknown element type included. That nothing can launch a process with only message starts is the server's notice, not a validator finding.")]
+	public void Validate_ShouldAcceptSeveralMessageStarts(bool withSimpleStart) {
+		// Arrange
+		List<ProcessGraphNode> nodes = [Node("m1", "messageStart"), Node("m2", "messagestart"),
+			Node("x1", "readData"), Node("x2", "readData"), Node("e", "endEvent")];
+		List<ProcessGraphEdge> edges = [Seq("m1", "x1"), Seq("m2", "x2"), Seq("x1", "e"), Seq("x2", "e")];
+		if (withSimpleStart) {
+			nodes.AddRange([Node("s", "startEvent"), Node("x3", "readData")]);
+			edges.AddRange([Seq("s", "x3"), Seq("x3", "e")]);
+		}
+
+		// Act
+		ProcessGraphValidationResult result = Validate(nodes, edges);
+
+		// Assert
+		result.Findings.Should().NotContain(f => f.Severity == ProcessGraphSeverity.Error,
+			because: "a message start is a known, triggered start, and only the simple start is capped at one");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("R1: a flow INTO a message start is an error, as for every other start; the build token must carry the start role for the rule to see it.")]
+	public void Validate_ShouldReturnR1Error_WhenAFlowEntersAMessageStart() {
+		// Arrange
+		List<ProcessGraphNode> nodes = [Node("s", "startEvent"), Node("m", "messageStart"), Node("e", "endEvent")];
+		List<ProcessGraphEdge> edges = [Seq("s", "m"), Seq("m", "e")];
+
+		// Act
+		ProcessGraphValidationResult result = Validate(nodes, edges);
+
+		// Assert
+		result.Findings.Should().Contain(f => f.RuleId == "R1" && f.Severity == ProcessGraphSeverity.Error
+				&& f.NodeName == "m",
+			because: "a message start begins a branch, so nothing may flow into it");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("R3: a SECOND SIMPLE start is still an error — the per-kind cap (ENG-98559) allows several triggers but one manual launch.")]
