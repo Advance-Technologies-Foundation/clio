@@ -125,8 +125,8 @@ Without a workspace the package comes from `PageSchemaMetadataHelper.QueryPackag
    `ModifiedOnUtc`, and the load right after it takes the task. The platform skips a file whose `ModifiedOnUtc` is already in the
    database and still answers `success: true`, so clio changes the file only when the save wrote it.
 6. **Wait budget.** The CLI build waits 600 s, the default of `compile-package --wait`.
-7. **The guide.** The tool texts do not name the guide `process-custom-user-task` yet: a test refuses the name of a guide that is
-   not published. The name is added together with the re-pin of `curated-knowledge-names.json`.
+7. **The guide.** A test refuses the name of a guide that is not published. So the tool texts name `process-custom-user-task` only
+   since the re-pin of `curated-knowledge-names.json` to 1.15.413, in a pull request after the guide was published.
 8. **`body-file` over MCP.** `create-user-task` reads only a local file of at most 4 MiB, named by a full path, and only over
    stdio: over HTTP the path would point at the machine that runs clio. A link is refused only as the last part of the path. The
    tool reads the file once and hands the text to the command. `validate-page` uses the same code (`McpBodyFile`). The older tools

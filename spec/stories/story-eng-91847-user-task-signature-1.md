@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-91847-user-task-signature.md](../prd/spec-eng-91847-user-task-signature.md)
 **ADR**: [adr-eng-91847-user-task-signature.md](../adr/adr-eng-91847-user-task-signature.md)
 **Test plan**: [tp-eng-91847-user-task-signature.md](../test-plans/tp-eng-91847-user-task-signature.md)
-**Status**: review
+**Status**: done
 
 ---
 
@@ -46,5 +46,5 @@ I map the right names and know before the first run that the task still has to b
 - [x] New public types have XML documentation; no new `CLIO*` diagnostics.
 - [x] Help, docs, `Commands.md`, `WikiAnchors.txt` and the capability map match the behavior.
 - [x] ES-02, ES-04 and G-5 green on a .NET Framework stand (1.6.6.300).
-- [ ] The same tests green with the member names of 1.6.6.304.
-- [ ] ES-02, ES-04 and G-5 green on a .NET stand.
+- [x] The same tests green with the member names of 1.6.6.304.
+- [x] ES-02, ES-04 and G-5 green on a .NET stand.

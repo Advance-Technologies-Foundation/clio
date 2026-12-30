@@ -40,6 +40,7 @@ public class CreateUserTaskTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
 				 Creates a process user task in a package. Its C# code and initial parameters are sent in the same call.
+				 Read get-guidance name=process-custom-user-task first: when to choose a custom task, the class, the parameters.
 
 				 The tool does not compile: the answer names the `compile-creatio` call the task needs before it can run.
 				 Without `body` the task is created without code and does nothing when it runs; add the code later with `update-schema`.
@@ -109,10 +110,10 @@ public class ModifyUserTaskParametersTool(
 	[Description("""
 				 Changes user task parameters.
 
-				 This tool can add parameters, remove parameters, set directions, or do all of it in one call. The code of the task is kept.
+				 It adds and removes parameters and sets directions, all in one call. Because it can remove parameters from an existing schema, treat it as destructive. The code of the task is kept.
+				 Read get-guidance name=process-custom-user-task before changing a task that a process already uses.
 				 The tool does not compile: the answer names the `compile-creatio` call the task needs before it can run.
 				 Changing the direction of an existing parameter (also to Variable) or adding a parameter with direction In or Out needs `workspace-path` and file system development mode on the environment; other changes need neither.
-				 Because it can remove parameters from an existing schema, treat it as destructive.
 				 """)]
 	public CommandExecutionResult ModifyUserTaskParameters(
 		[Description("modify-user-task-parameters parameters")] [Required] ModifyUserTaskParametersArgs args
