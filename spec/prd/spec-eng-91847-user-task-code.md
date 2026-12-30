@@ -88,7 +88,7 @@ The plan marks these as not checked; the stand gate has to close the ones it cov
 
 | Point | Closed by |
 |---|---|
-| A .NET host: the restart after the compile | G-1 on .NET |
+| A .NET host: the restart after the compile | G-1 on .NET: passed on 2026-12-30 for an ordinary package |
 | FSM off (source says that create and save use no files) | G-3 |
 | Values of a real file inside a composite list | G-6 |
 | A second code change in an assembly package (only the first load was run) | G-1 for the assembly package |
