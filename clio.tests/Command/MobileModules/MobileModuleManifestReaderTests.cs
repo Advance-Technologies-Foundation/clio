@@ -226,9 +226,16 @@ public sealed class MobileModuleManifestReaderTests {
 		result.HasUnreadPaths.Should().BeTrue(because: "the locked manifest may declare more elements");
 	}
 
-	[Test]
-	[Description("The packages folder itself is not read when it is a link to a server.")]
-	public void Read_ShouldNotReadPackages_WhenTheyAreALinkToANetworkPath() {
+	[TestCase(@"\\server\share")]
+	[TestCase(@"\\?\UNC\server\share")]
+	[TestCase(@"GLOBALROOT\Device\Mup\server\share")]
+	[TestCase(@"\links\packages")]
+	[TestCase(@"..\shared\packages")]
+	[TestCase(@"C:\shared\..\packages")]
+	[TestCase(@"C:\shared \packages")]
+	[TestCase(@"C:\shared.\packages")]
+	[Description("The packages folder itself is not opened when it is a link and the target is not a full local path.")]
+	public void Read_ShouldNotReadPackages_WhenTheLinkTargetIsNotAFullLocalPath(string target) {
 		// Arrange
 		IFileSystem fileSystem = Substitute.For<IFileSystem>();
 		MockFileSystem workspace = TestMobileModules.Workspace();
@@ -241,14 +248,14 @@ public sealed class MobileModuleManifestReaderTests {
 		string packages = workspace.Path.Combine(TestMobileModules.WorkspaceRoot, "packages");
 		IDirectoryInfo root = workspace.DirectoryInfo.New(TestMobileModules.WorkspaceRoot);
 		fileSystem.DirectoryInfo.New(TestMobileModules.WorkspaceRoot).Returns(root);
-		fileSystem.DirectoryInfo.New(packages).LinkTarget.Returns(@"\\server\share");
+		fileSystem.DirectoryInfo.New(packages).LinkTarget.Returns(target);
 
 		// Act
 		MobileModuleManifestSet result = new MobileModuleManifestReader(fileSystem, () => McpHostTransportKind.Stdio)
 			.Read(TestMobileModules.WorkspaceRoot);
 
 		// Assert
-		result.Warnings.Should().ContainSingle(because: "the caller has to know").Which.Should().Contain("network path",
+		result.Warnings.Should().ContainSingle(because: "the caller has to know").Which.Should().Contain("full local path",
 			because: "that is the reason");
 		directory.DidNotReceive().Exists(packages);
 		directory.DidNotReceive().GetDirectories(packages);
@@ -268,19 +275,20 @@ public sealed class MobileModuleManifestReaderTests {
 		MobileModuleManifestSet result = TestMobileModules.Reader(fileSystem).Read(TestMobileModules.WorkspaceRoot);
 
 		// Assert
-		result.Warnings.Should().NotContain(w => w.Contains("network path"), because: "the target is on this machine");
+		result.Warnings.Should().NotContain(w => w.Contains("full local path"), because: "the target is on this machine");
 		result.HasUnreadPaths.Should().BeFalse(because: "nothing was skipped");
 	}
 
 	[TestCase(true)]
 	[TestCase(false)]
-	[Description("The packages folder is not opened when a folder on the way to its target is a link to a server or cannot be inspected.")]
-	public void Read_ShouldNotReadPackages_WhenTheirTargetIsBehindANetworkLink(bool canInspect) {
+	[Description("The packages folder is not opened when a folder on the way to its target is a link or cannot be inspected.")]
+	public void Read_ShouldNotReadPackages_WhenTheirTargetIsBehindAnotherLink(bool canInspect) {
 		// Arrange
 		MockFileSystem workspace = TestMobileModules.Workspace();
 		string packages = workspace.Path.Combine(TestMobileModules.WorkspaceRoot, "packages");
 		string shared = MockUnixSupport.Path(@"C:\shared");
 		IDirectory directory = Substitute.For<IDirectory>();
+		directory.Exists(shared).Returns(true);
 		directory.Exists(TestMobileModules.WorkspaceRoot).Returns(true);
 		directory.GetCurrentDirectory().Returns(TestMobileModules.WorkspaceRoot);
 		IDirectoryInfo root = workspace.DirectoryInfo.New(TestMobileModules.WorkspaceRoot);
@@ -301,7 +309,7 @@ public sealed class MobileModuleManifestReaderTests {
 			.Read(TestMobileModules.WorkspaceRoot);
 
 		// Assert
-		result.Warnings.Should().ContainSingle(because: "the caller has to know").Which.Should().Contain("network path",
+		result.Warnings.Should().ContainSingle(because: "the caller has to know").Which.Should().Contain("full local path",
 			because: "that is the reason");
 		directory.DidNotReceive().Exists(packages);
 		directory.DidNotReceive().GetDirectories(packages);

@@ -40,7 +40,6 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 
 	private const string PackagesFolderName = "packages";
 	private const string UnsupportedNamePlaceholder = "(unsupported name)";
-	private const int MaxLinkHops = 8;
 
 	private readonly IFileSystem _fileSystem;
 	private readonly Func<McpHostTransportKind> _transportReader;
@@ -94,8 +93,8 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 		List<string> warnings = [];
 		bool hasUnreadPaths = false;
 		string packages = _fileSystem.Path.Combine(root, PackagesFolderName);
-		if (LeadsToNetwork(packages)) {
-			warnings.Add($"The folder '{PackagesFolderName}' is not read: it is a link that leads to a network path or cannot be followed.");
+		if (IsUnsafeLink(packages)) {
+			warnings.Add($"The folder '{PackagesFolderName}' is not read: it is a link, and its target has to be a full local path without another link.");
 			return new MobileModuleManifestSet { WorkspaceRoot = root, Warnings = warnings, HasUnreadPaths = true };
 		}
 		foreach (string module in GetDirectories(packages).SelectMany(GetModules)) {
@@ -167,46 +166,30 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	private static string DescribePosition(Exception exception) =>
 		exception is JsonException { LineNumber: { } line } ? $" (line {line + 1})" : string.Empty;
 
-	// The packages folder may be a link, for example to another drive, but not to a server.
-	private bool LeadsToNetwork(string packages) {
+	// Opening a path on a server sends the credentials of this account to it. So a linked packages folder is read only when
+	// the target is a full local path, and no folder on the way is another link, checked from the root down.
+	private bool IsUnsafeLink(string packages) {
 		try {
-			string link = packages;
-			string remainder = string.Empty;
-			for (int hop = 0; hop < MaxLinkHops; hop++) {
-				if (GetLinkTarget(link) is not { } target) {
-					return false;
-				}
-				if (McpBodyFile.IsNetworkOrDevicePath(target)) {
+			if (_fileSystem.DirectoryInfo.New(packages).LinkTarget is not { } target) {
+				return FileSystemLinks.IsLink(_fileSystem, packages);
+			}
+			if (McpBodyFile.IsNetworkOrDevicePath(target) || !_fileSystem.Path.IsPathFullyQualified(target)
+					|| !McpBodyFile.HasLocalRoot(target, _fileSystem.Path)) {
+				return true;
+			}
+			string folder = _fileSystem.Path.GetPathRoot(target)!;
+			foreach (string name in target[folder.Length..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)) {
+				folder = _fileSystem.Path.Combine(folder, name);
+				// .NET drops a dot or a space at the end of a name, so it would check another folder than Windows opens.
+				if (name[^1] is '.' or ' ' || FileSystemLinks.IsLink(_fileSystem, folder)) {
 					return true;
 				}
-				string next = _fileSystem.Path.GetFullPath(
-					_fileSystem.Path.Combine(_fileSystem.Path.GetDirectoryName(link) ?? string.Empty, target, remainder));
-				if (FindFirstLink(next) is not { } found) {
-					return false;
-				}
-				(link, remainder) = found;
 			}
-			return true;
+			return false;
 		} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
 			return true;
 		}
 	}
-
-	// From the root down: asking about a folder behind a link already opens the target of the link.
-	private (string Link, string Remainder)? FindFirstLink(string path) {
-		string folder = _fileSystem.Path.GetPathRoot(path) ?? string.Empty;
-		string[] names = path[folder.Length..].Split(
-			[_fileSystem.Path.DirectorySeparatorChar, _fileSystem.Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
-		for (int i = 0; i < names.Length; i++) {
-			folder = _fileSystem.Path.Combine(folder, names[i]);
-			if (GetLinkTarget(folder) is not null) {
-				return (folder, _fileSystem.Path.Combine(names[(i + 1)..]));
-			}
-		}
-		return null;
-	}
-
-	private string? GetLinkTarget(string path) => _fileSystem.DirectoryInfo.New(path).LinkTarget;
 
 	private string ReadText(string path) {
 		using Stream stream = _fileSystem.File.OpenRead(path);
