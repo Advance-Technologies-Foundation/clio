@@ -21,17 +21,27 @@ target environment and prepends it automatically; the default prefix is "Usr".
 Passing the full prefixed code (e.g. "UsrOrdersApp") also works — the prefix
 is not duplicated.
 
-Choose the application template with --template-code. Known values are:
-AppFreedomUIv2, AppFreedomUI, AppWithHomePage, EmptyApp.
+Choose the application template with --template-code. The template decides what
+is created:
+
+- `AppFreedomUI`, `AppFreedomUIv2` - a starter section with its entity and pages.
+- `AppWithHomePage` - a home page, with no section and no entity.
+- `EmptyApp` - only the application and its package, with no schemas and no
+  package dependencies. Use it for an application that needs neither a section
+  nor a home page, such as shared schemas, a library or an integration package.
+  Add the packages it builds on with
+  [`add-package-dependency`](add-package-dependency.md) (at least `CrtCore`)
+  before creating the first schema.
 
 Optionally supply --icon-background as one of the Freedom UI palette colors and
 --icon-id as a GUID or the special value 'auto' to let Creatio choose a random
 icon. When --icon-background is omitted a random palette color is assigned
 automatically.
 
-By default create-app generates the full set of five pages, including the main
-entity `_MobileFormPage` and `_MobileListPage`. Pass --with-mobile-pages false
-to create a web-only application; the two mobile pages are then skipped.
+With a template that creates a section, create-app by default generates the full
+set of five pages, including the main entity `_MobileFormPage` and
+`_MobileListPage`. Pass --with-mobile-pages false to create a web-only
+application; the two mobile pages are then skipped.
 
 By default Creatio mints a new canonical entity for the application's primary
 section. Pass --entity-schema-name `<Name>` to build that section over an entity
@@ -100,7 +110,7 @@ of the primary package that was created together with the application.
 clio create-app --name "My Orders App" --code OrdersApp --template-code AppFreedomUIv2 -e dev
 # create a Freedom UI v2 application; clio prepends the active SchemaNamePrefix automatically
 
-clio create-app --name "Sales" --code SalesApp --template-code EmptyApp --icon-background "#0058EF" -e dev
+clio create-app --name "Shared Schemas" --code SharedSchemas --template-code EmptyApp --icon-background "#0058EF" -e dev
 # create an empty application with a specific Freedom UI palette color
 
 clio create-app --name "Web Portal" --code WebPortal --template-code AppFreedomUI --with-mobile-pages false -e dev
