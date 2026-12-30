@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
@@ -883,5 +884,82 @@ public sealed class DescribeProcessCommandTests {
 		result.Should().Be(1, because: "there is no such element to return");
 		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("NoSuchStep")
 			&& text.Contains("ReadContact")));
+	}
+
+	private const string ReadNotice = "This process was read from its generated class: do not repeat a saved edit.";
+
+	// Bound from the wire, so the notice arrives the way a server sends it rather than through a property.
+	private static DescribeProcessResult CapturedProcessWithWarnings(string fixture, string warningsJson) {
+		string path = System.IO.Path.Combine(TestContext.CurrentContext.TestDirectory, "Examples", "ProcessDescribe",
+			fixture);
+		JsonObject wire = JsonNode.Parse(System.IO.File.ReadAllText(path))!.AsObject();
+		if (warningsJson is not null) {
+			wire["warnings"] = JsonNode.Parse(warningsJson);
+		}
+		return DescribeProcessCommand.OmitDecodedFilterPayloads(
+			wire.Deserialize<DescribeProcessResult>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }));
+	}
+
+	[TestCase("summary", null, "summary")]
+	[TestCase(null, null, "summary")]
+	[TestCase(null, "ReadFiledRequest", "element")]
+	[TestCase("element", "ReadFiledRequest", "element")]
+	[TestCase("full", null, null)]
+	[Category("Unit")]
+	[Description("The notices the server gives about the whole answer reach the caller in the summary (asked for or picked by size) and element replies as they do in full: element=<name> is how an agent checks its own edit, and without the notice a saved edit read from an older class looks lost.")]
+	public void BuildReply_ShouldCarryTheServerWarnings_InEveryGraphMode(string mode, string element, string replyMode) {
+		// Arrange
+		DescribeProcessResult process = CapturedProcessWithWarnings(
+			Clio.Tests.Command.ProcessModel.ProcessDigestTests.LargeFixture, $"""["{ReadNotice}","Second notice."]""");
+
+		// Act
+		JsonNode reply = JsonNode.Parse(DescribeProcessCommand.BuildReply(process, mode, element, out _))!;
+
+		// Assert
+		(reply["mode"]?.GetValue<string>()).Should().Be(replyMode,
+			because: "the case must exercise the reply it names (an explicit full names no mode)");
+		reply["warnings"].Should().NotBeNull(because: "the caller must learn that the answer can be older than the saved process");
+		reply["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()).Should().Equal(
+			[ReadNotice, "Second notice."], because: "every notice is passed on whole and in the server's order");
+	}
+
+	[TestCase($"""["{ReadNotice}"]""", " " + ReadNotice)]
+	[TestCase(null, "")]
+	[Category("Unit")]
+	[Description("An element the answer does not hold is refused with the server's notices: an element just added to a compiled process is missing from its older class, and a bare refusal would read as a lost edit.")]
+	public void BuildReply_ShouldAddTheServerWarningsToTheRefusal_WhenTheElementIsMissing(string warningsJson, string ending) {
+		// Arrange
+		DescribeProcessResult process = CapturedProcessWithWarnings(
+			Clio.Tests.Command.ProcessModel.ProcessDigestTests.SmallFixture, warningsJson);
+		string names = string.Join(", ", process.Elements.Select(element => element.Name));
+
+		// Act
+		string reply = DescribeProcessCommand.BuildReply(process, null, "JustAddedStep", out string refusal);
+
+		// Assert
+		reply.Should().BeNull(because: "there is no such element to return");
+		refusal.Should().Be($"process '{process.Name}' has no element named 'JustAddedStep'. Elements: {names}.{ending}",
+			because: "the caller learns why an element it saved can be missing, and nothing is added when the server gave no notice");
+	}
+
+	[TestCase("summary", null, null)]
+	[TestCase("summary", null, "[]")]
+	[TestCase("summary", null, "null")]
+	[TestCase("element", "ReadFiledRequest", null)]
+	[TestCase("element", "ReadFiledRequest", "[]")]
+	[TestCase("element", "ReadFiledRequest", "null")]
+	[Category("Unit")]
+	[Description("A package that reports no notice - an older one, or a process read from its metadata - leaves the warnings key out of the summary and element replies.")]
+	public void BuildReply_ShouldLeaveOutWarnings_WhenTheServerGivesNone(string mode, string element, string warningsJson) {
+		// Arrange
+		DescribeProcessResult process = CapturedProcessWithWarnings(
+			Clio.Tests.Command.ProcessModel.ProcessDigestTests.LargeFixture, warningsJson);
+
+		// Act
+		JsonObject reply = JsonNode.Parse(DescribeProcessCommand.BuildReply(process, mode, element, out _))!.AsObject();
+
+		// Assert
+		reply["mode"]!.GetValue<string>().Should().Be(mode, because: "the case must exercise the reply it names");
+		reply.ContainsKey("warnings").Should().BeFalse(because: "an empty or null key would read as a notice about nothing");
 	}
 }

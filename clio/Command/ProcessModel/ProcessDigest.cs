@@ -33,8 +33,9 @@ internal static class ProcessDigest {
 	internal const int AutoSummaryThresholdBytes = Clio.Command.McpServer.McpResultSize.InlineReplyBudgetBytes;
 
 	/// <summary>
-	/// The UTF-8 size the whole summary REPLY aims to stay within - the <c>mode</c>, <c>fullChars</c> and <c>more</c>
-	/// envelope included; above it captions go first, then list tails, then the header's free text.
+	/// The UTF-8 size the whole summary REPLY aims to stay within - the <c>mode</c>, <c>warnings</c>, <c>fullChars</c>
+	/// and <c>more</c> envelope included; above it captions go first, then list tails, then the header's free text. The
+	/// server's warnings are never shortened, so notices longer than the budget take the reply over it.
 	/// </summary>
 	internal const int SummaryBudgetBytes = 3_072;
 
@@ -69,6 +70,7 @@ internal static class ProcessDigest {
 
 	/// <summary>The graph and summary member that lists the process elements.</summary>
 	private const string ElementsMember = "elements";
+	private const string WarningsMember = "warnings";
 	private const string SequenceKind = "sequence";
 	private const string ConditionalKind = "conditional";
 
@@ -157,19 +159,24 @@ internal static class ProcessDigest {
 		FitSummary(result, checksum, envelope: null);
 
 	/// <summary>
-	/// The summary REPLY of a describe: <c>mode</c> first, the summary, then <c>fullChars</c> and the <c>more</c>
-	/// pointer - the whole object fitted to <see cref="SummaryBudgetBytes"/>.
+	/// The summary REPLY of a describe: <c>mode</c> first, the summary, then the server's <c>warnings</c> when it
+	/// gave any, <c>fullChars</c> and the <c>more</c> pointer - the whole object fitted to
+	/// <see cref="SummaryBudgetBytes"/>.
 	/// </summary>
+	/// <remarks>
+	/// The warnings sit in the envelope because the fitting never shortens it: what a notice tells the caller to do
+	/// can be its last sentence.
+	/// </remarks>
 	/// <param name="result">The described process.</param>
 	/// <param name="checksum">Its <see cref="Checksum"/>.</param>
 	/// <param name="fullChars">Length of the full graph, reported so the caller sees what mode=full costs.</param>
 	/// <returns>The reply object.</returns>
 	internal static JsonObject BuildSummaryReply(DescribeProcessResult result, string checksum, int fullChars) {
-		JsonObject envelope = new() {
-			["fullChars"] = fullChars,
-			["more"] = $"mode=full returns the whole graph ({fullChars} chars); element=<name> returns one element "
-				+ "in full (mappings, filters, formulas, its flows); mode=versions returns the version list."
-		};
+		JsonObject envelope = new();
+		AddWarnings(envelope, result);
+		envelope["fullChars"] = fullChars;
+		envelope["more"] = $"mode=full returns the whole graph ({fullChars} chars); element=<name> returns one element "
+			+ "in full (mappings, filters, formulas, its flows); mode=versions returns the version list.";
 		return FitSummary(result, checksum, envelope);
 	}
 
@@ -244,7 +251,8 @@ internal static class ProcessDigest {
 
 	/// <summary>
 	/// One element in full - every member describe reports for it, mappings, filters and formulas included -
-	/// with the flows that enter and leave it, or an empty object when the process has no element by that name.
+	/// with the flows that enter and leave it and the server's <c>warnings</c> when it gave any, or an empty object
+	/// when the process has no element by that name.
 	/// </summary>
 	/// <param name="result">The described process.</param>
 	/// <param name="elementName">The element's name (case-insensitive).</param>
@@ -261,15 +269,17 @@ internal static class ProcessDigest {
 			return new JsonObject();
 		}
 		List<DescribedFlow> flows = result.Flows ?? [];
-		return new JsonObject {
+		JsonObject view = new() {
 			["mode"] = ElementMode,
 			["name"] = result.Name,
 			[SchemaUIdMember] = result.SchemaUId,
-			["checksum"] = checksum,
-			["element"] = JsonSerializer.SerializeToNode(element, DescribeProcessCommand.OutputOptions),
-			["flowsIn"] = ToArray(flows.Where(flow => IsNamed(flow?.Target, element.Name))),
-			["flowsOut"] = ToArray(flows.Where(flow => IsNamed(flow?.Source, element.Name)))
+			["checksum"] = checksum
 		};
+		AddWarnings(view, result);
+		view["element"] = JsonSerializer.SerializeToNode(element, DescribeProcessCommand.OutputOptions);
+		view["flowsIn"] = ToArray(flows.Where(flow => IsNamed(flow?.Target, element.Name)));
+		view["flowsOut"] = ToArray(flows.Where(flow => IsNamed(flow?.Source, element.Name)));
+		return view;
 	}
 
 	/// <summary>
@@ -475,6 +485,13 @@ internal static class ProcessDigest {
 	private static void AddIfPresent<T>(JsonObject target, string member, T value) {
 		if (value is not null) {
 			target[member] = JsonValue.Create(value);
+		}
+	}
+
+	private static void AddWarnings(JsonObject target, DescribeProcessResult result) {
+		if (result.Warnings is { Count: > 0 } warnings) {
+			target[WarningsMember] = new JsonArray(warnings.Select(warning => (JsonNode)JsonValue.Create(warning))
+				.ToArray());
 		}
 	}
 

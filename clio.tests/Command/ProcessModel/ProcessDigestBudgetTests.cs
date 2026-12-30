@@ -160,6 +160,47 @@ public sealed class ProcessDigestBudgetTests {
 	}
 
 	[Test]
+	[Description("The server's notices count towards the summary reply's budget but are never shortened: their point can sit at the end (do not repeat a saved edit), so the lists and the header give way instead.")]
+	public void SummaryReply_ShouldKeepTheServerWarningsWhole_WhenTheRestIsCut() {
+		// Arrange
+		string notice = new string('N', 700) + " do not repeat the edit.";
+		JsonObject wire = JsonSerializer.SerializeToNode(Grown(150), DescribeProcessCommand.OutputOptions)!.AsObject();
+		wire["warnings"] = new JsonArray(notice);
+		DescribeProcessResult process = wire.Deserialize<DescribeProcessResult>();
+		process.Caption = new string('C', 4_000);
+		process.VersionReadWarning = new string('W', 4_000);
+
+		// Act
+		JsonObject reply = ProcessDigest.BuildSummaryReply(process, "abc123", 99_999);
+
+		// Assert
+		reply["omitted"]!["elements"]!.GetValue<int>().Should().BeGreaterThan(0,
+			because: "anti-vacuity: the lists must have given way for the notice to stay");
+		reply["warnings"].Should().NotBeNull(because: "the notice outlives every cut");
+		reply["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()).Should().Equal([notice],
+			because: "a shortened notice can lose the one instruction it carries");
+		ProcessDigest.Size(reply).Should().BeLessThanOrEqualTo(ProcessDigest.SummaryBudgetBytes,
+			because: "the notice is part of the reply the budget covers");
+	}
+
+	[Test]
+	[Description("A server notice that is over the summary budget on its own still arrives whole: the reply goes over the budget rather than lose what the notice tells the caller to do.")]
+	public void SummaryReply_ShouldKeepAServerWarningWhole_WhenItAloneIsOverTheBudget() {
+		// Arrange
+		string notice = new string('N', ProcessDigest.SummaryBudgetBytes) + " do not repeat the edit.";
+		DescribeProcessResult process = Small();
+		process.Warnings = [notice];
+
+		// Act
+		JsonObject reply = ProcessDigest.BuildSummaryReply(process, "abc123", 1);
+
+		// Assert
+		reply["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()).Should().Equal([notice],
+			because: "the budget is a target and the notice is an instruction");
+		reply["name"]!.GetValue<string>().Should().Be(process.Name, because: "the identity is never cut");
+	}
+
+	[Test]
 	[Description("Review ENG-103023 #1: each post-write change list is capped at 25 entries with an omitted count, and the whole write-digest line between two very different large processes stays under the 18,000-byte wire line.")]
 	public void WriteDigest_ShouldCapChangeLists_AndStayUnderTheWireLine() {
 		// Arrange

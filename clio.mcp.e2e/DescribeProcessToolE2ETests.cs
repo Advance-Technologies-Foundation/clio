@@ -214,10 +214,10 @@ public sealed class DescribeProcessToolE2ETests {
 	}
 
 	[Test]
-	[Description("ENG-103023: over the real MCP path, mode=summary, mode=versions and element=<name> each answer with the mode they name, the summary and version views stay far below the ~20 KB spill line, and an explicit mode=full is still the whole graph.")]
+	[Description("ENG-103023: over the real MCP path, mode=summary, mode=versions and element=<name> each answer with the mode they name, the summary and version views stay far below the ~20 KB spill line, an explicit mode=full is still the whole graph, and the summary and element replies carry the same server warnings as full.")]
 	[AllureTag(ToolName)]
 	[AllureName("describe-business-process answers summary, versions, element and full modes")]
-	[AllureDescription("Describes the configured sandbox process four times - summary, versions, the first element by name, and full - and asserts each reply names its mode, the compact replies are under 8 KB on the wire, and full carries the element graph.")]
+	[AllureDescription("Describes the configured sandbox process four times - summary, versions, the first element by name, and full - and asserts each reply names its mode, the compact replies are under 8 KB on the wire, full carries the element graph, and summary and element report the same warnings as full - none when the server gives none.")]
 	public async Task DescribeProcess_Should_AnswerEachMode_ForKnownProcess() {
 		// Arrange
 		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
@@ -249,6 +249,14 @@ public sealed class DescribeProcessToolE2ETests {
 			because: "the element view returns the element that was asked for");
 		full["elements"]!.AsArray()[0]!["buildType"].Should().NotBeNull(
 			because: "an explicit full is the whole graph, as before ENG-103023");
+		// Compared with full rather than expected outright: whether the server gives a notice depends on its
+		// CrtProcessBuilder and on how it read this process.
+		string? fullWarnings = full["warnings"]?.ToJsonString();
+		TestContext.Out.WriteLine($"server warnings for {context.ProcessCode}: {fullWarnings ?? "none, so only their absence is checked"}");
+		(summary["warnings"]?.ToJsonString()).Should().Be(fullWarnings,
+			because: "a notice about the whole answer must reach the caller of the summary too");
+		(element["warnings"]?.ToJsonString()).Should().Be(fullWarnings,
+			because: "element=<name> is how an agent checks its own edit, so it must carry the notice as well");
 		foreach (CallToolResult compact in new[] { summaryResult, versionsResult }) {
 			JsonSerializer.Serialize(compact).Length.Should().BeLessThan(8_192,
 				because: "the compact views exist to stay far below the spill line");

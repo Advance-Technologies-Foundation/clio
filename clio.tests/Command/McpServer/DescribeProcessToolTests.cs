@@ -537,6 +537,26 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The describe contract and its prompt tell the agent to read the server's warnings before the values and not to repeat a saved edit that such an answer does not show.")]
+	public void DescribeProcess_ShouldDocumentTheServerWarnings_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("version, checksum, warnings)", because: "the contract lists what the summary carries");
+		toolText.Should().Contain("Read warnings first in any mode but versions",
+			because: "a notice about the whole answer is worth nothing to a caller who reads the values first");
+		toolText.Should().Contain("do not repeat a saved edit",
+			because: "repeating a saved edit is the mistake the notice exists to prevent");
+		prompt.Should().Contain("When the reply carries `warnings`", because: "the prompt walks through the same reply");
+		prompt.Should().Contain("do not repeat it", because: "the prompt gives the same instruction");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The describe contract names the timer block a timer start reads back with its describe-only storedCron, designerKind and scheduled, and the prompt explains the scheduler states, the startTimers summary list; the contract carries no schedule vocabulary (Q10).")]
 	public void DescribeProcess_ShouldDocumentTheTimerBlock_WhenToolContractIsRead() {
 		// Arrange

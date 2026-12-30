@@ -46,7 +46,7 @@ modify-as-new-version and set-active still read back every version they write.
 `describe-business-process` without `mode` returns the full graph prefixed with `"mode":"full"` when that
 reply - the serialized command result, the text the agent reads (`McpResultSize.OfCommandReply`, the same
 layer `McpResultSize.Of` measures for every tool) - is at most 18000 bytes; otherwise the summary, held to
-3072 UTF-8 bytes with its `mode`/`fullChars`/`more` envelope. The graph is an escaped string inside that
+3072 UTF-8 bytes with its `mode`/`warnings`/`fullChars`/`more` envelope. The graph is an escaped string inside that
 result, so each quote and backslash costs two bytes and a graph's character count understates the reply
 (the old 15000-character rule let a quote-heavy graph spill). An explicit `mode=full` is the old reply
 plus additive members; `ReviewChain.full-reply.pre-ENG-103023.json` is that old reply, committed as a baseline.
