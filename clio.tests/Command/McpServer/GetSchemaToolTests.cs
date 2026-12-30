@@ -52,6 +52,23 @@ public class GetSchemaToolTests {
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
+	[TestCase(typeof(GetSchemaTool), nameof(GetSchemaTool.GetSchema))]
+	[TestCase(typeof(SchemaUpdateTool), nameof(SchemaUpdateTool.UpdateSchema))]
+	[Category("Unit")]
+	[Description("The published texts of get-schema and update-schema name process user tasks, because no other tool tells an agent how to read or change the code of a task.")]
+	public void SchemaTools_ShouldNameUserTasks_InTheirDescription(System.Type tool, string method) {
+		// Arrange
+		System.Reflection.MethodInfo toolMethod = tool.GetMethod(method)!;
+
+		// Act
+		string description = System.Reflection.CustomAttributeExtensions
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>(toolMethod)!.Description;
+
+		// Assert
+		description.Should().Contain("process user task",
+			because: "an agent chooses a tool by its text and would otherwise look for a separate one");
+	}
+
 	private sealed class FakeGetSourceCodeSchemaCommand : GetSourceCodeSchemaCommand {
 		public GetSourceCodeSchemaOptions CapturedOptions { get; private set; }
 

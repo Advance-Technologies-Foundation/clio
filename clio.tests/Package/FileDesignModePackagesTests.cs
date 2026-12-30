@@ -253,6 +253,26 @@ public class FileDesignModePackagesTests {
 		_logger.DidNotReceive().WriteError(Arg.Any<string>());
 	}
 
+	[TestCase("[\"UsrPkg\"]", "UsrPkg")]
+	[TestCase("")]
+	[Description("LoadPackagesToDb sends the given package names as a bare JSON array, and an empty body, which means every package, when there are none.")]
+	public void LoadPackagesToDb_ShouldSendPackageNamesAsArray(string expectedBody, params string[] packageNames) {
+		// Arrange
+		ArrangeFileDesignModeProbe(success: true, value: true);
+		_applicationClient.ExecutePostRequest(LoadPackagesToDbUrl, Arg.Any<string>(), Timeout.Infinite, Arg.Any<int>(), Arg.Any<int>())
+			.Returns("load-response");
+		_jsonConverter.DeserializeObject<PackageSynchronizationResponse>("load-response")
+			.Returns(new PackageSynchronizationResponse { Success = true });
+
+		// Act
+		FileDesignModeLoadResult result = _sut.LoadPackagesToDb(packageNames);
+
+		// Assert
+		result.Should().Be(FileDesignModeLoadResult.Completed, because: "the platform completed the load");
+		_applicationClient.Received(1).ExecutePostRequest(LoadPackagesToDbUrl, expectedBody, Timeout.Infinite,
+			Arg.Any<int>(), Arg.Any<int>());
+	}
+
 	[Test]
 	[Description("LoadPackagesToFileSystem reports a disabled file design mode without writing an error, mirroring the database direction")]
 	public void LoadPackagesToFileSystem_ShouldReportFailure_WhenFileDesignModeIsDisabled() {

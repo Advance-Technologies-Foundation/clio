@@ -29,6 +29,7 @@ public sealed class ProcessDesignerGoLiveTests {
 		typeof(ModifyBusinessProcessTool),
 		typeof(DescribeProcessTool),
 		typeof(ListUserTasksTool),
+		typeof(GetUserTaskSignatureTool),
 		typeof(ValidateProcessGraphTool),
 		// Added after go-live, ungated from the start: the dynamic-case tools ship the same way.
 		typeof(CreateDynamicCaseTool),
@@ -51,6 +52,7 @@ public sealed class ProcessDesignerGoLiveTests {
 		ModifyBusinessProcessTool.ModifyBusinessProcessToolName,
 		DescribeProcessTool.ToolName,
 		ListUserTasksTool.ListUserTasksToolName,
+		GetUserTaskSignatureTool.ToolName,
 		ValidateProcessGraphTool.ToolName,
 		CreateDynamicCaseTool.CreateDynamicCaseToolName,
 		DescribeDynamicCaseTool.DescribeDynamicCaseToolName,

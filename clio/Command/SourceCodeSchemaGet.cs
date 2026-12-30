@@ -9,10 +9,10 @@ using Newtonsoft.Json.Linq;
 using IoFileSystem = System.IO.Abstractions.IFileSystem;
 
 [Verb("get-schema", Aliases = ["schema-get"],
-	HelpText = "Read the body and metadata of a C# source-code schema from a remote Creatio environment")]
+	HelpText = "Read the C# body and metadata of a source-code schema or a process user task from a remote Creatio environment")]
 public class GetSourceCodeSchemaOptions : EnvironmentOptions {
 
-	[Option("schema-name", Required = true, HelpText = "C# source-code schema name")]
+	[Option("schema-name", Required = true, HelpText = "Name of the C# source-code schema or process user task")]
 	public string SchemaName { get; set; }
 
 	[Option("output-file", Required = false,
@@ -29,6 +29,15 @@ public sealed class GetSourceCodeSchemaResponse {
 	[JsonProperty("schemaName")]
 	[System.Text.Json.Serialization.JsonPropertyName("schemaName")]
 	public string SchemaName { get; set; }
+
+	/// <summary>
+	/// Gets or sets which of the two kinds that can share a name was read: <c>source-code</c> or <c>user-task</c>; null in a
+	/// failed answer, and then omitted from the JSON.
+	/// </summary>
+	[JsonProperty("schemaKind", NullValueHandling = NullValueHandling.Ignore)]
+	[System.Text.Json.Serialization.JsonPropertyName("schemaKind")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string SchemaKind { get; set; }
 
 	[JsonProperty("schemaUId")]
 	[System.Text.Json.Serialization.JsonPropertyName("schemaUId")]
@@ -56,8 +65,6 @@ public sealed class GetSourceCodeSchemaResponse {
 }
 
 public class GetSourceCodeSchemaCommand : Command<GetSourceCodeSchemaOptions> {
-
-	private static readonly SchemaDesignerKind Kind = SchemaDesignerKind.SourceCode;
 
 	private readonly IApplicationClient _applicationClient;
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
@@ -99,14 +106,14 @@ public class GetSourceCodeSchemaCommand : Command<GetSourceCodeSchemaOptions> {
 					return false;
 				}
 			}
-			(string schemaUId, string resolveError) = SchemaDesignerHelper.ResolveSchemaUId(
-				_applicationClient, _serviceUrlBuilder, options.SchemaName, Kind);
+			((string schemaUId, string resolveError), SchemaDesignerKind kind) =
+				SchemaDesignerHelper.ResolveSourceCodeOrUserTask(_applicationClient, _serviceUrlBuilder, options.SchemaName);
 			if (resolveError != null) {
 				response = new GetSourceCodeSchemaResponse { Success = false, Error = resolveError };
 				return false;
 			}
 			(JObject schema, string loadError) = SchemaDesignerHelper.LoadSchema(
-				_applicationClient, _serviceUrlBuilder, schemaUId, Kind, options.SchemaName);
+				_applicationClient, _serviceUrlBuilder, schemaUId, kind, options.SchemaName);
 			if (loadError != null) {
 				response = new GetSourceCodeSchemaResponse { Success = false, Error = loadError };
 				return false;
@@ -119,6 +126,7 @@ public class GetSourceCodeSchemaCommand : Command<GetSourceCodeSchemaOptions> {
 			response = new GetSourceCodeSchemaResponse {
 				Success = true,
 				SchemaName = schemaName,
+				SchemaKind = kind.AnswerName,
 				SchemaUId = schemaUId,
 				PackageName = packageName,
 				Caption = caption,

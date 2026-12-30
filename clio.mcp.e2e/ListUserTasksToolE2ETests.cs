@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Allure.Net.Commons;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
+using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
@@ -16,8 +17,8 @@ using ModelContextProtocol.Protocol;
 namespace Clio.Mcp.E2E;
 
 /// <summary>
-/// End-to-end coverage for <c>list-user-tasks</c>. NOT in CI — run manually. The advertised-tool test is
-/// hermetic; the functional test is gated on a reachable environment with the ProcessDesignService package.
+/// End-to-end coverage for <c>list-user-tasks</c>. The contract tests are hermetic; the functional ones are gated on a
+/// reachable environment with the ProcessDesignService package.
 /// </summary>
 [TestFixture]
 [AllureNUnit]
@@ -27,6 +28,13 @@ namespace Clio.Mcp.E2E;
 public sealed class ListUserTasksToolE2ETests {
 
 	private const string ToolName = ListUserTasksTool.ListUserTasksToolName;
+
+	private const string ReadDataTaskName = "ReadDataUserTask";
+	private const string ReadDataTaskUId = "cb455b6f-78ff-4b1e-b241-c2bbc0b37e9f";
+
+	/// <summary>A task of the CrtBase package without a row on the palette.</summary>
+	private const string TaskOffThePalette = "CheckCanExecuteOperationUserTask";
+	private const string UIdOffThePalette = "b9cdf58c-44b2-4c80-b6d6-8cb0c5c99cb9";
 
 	[Test]
 	[Description("Starts the real clio MCP server and verifies list-user-tasks is discoverable via the get-tool-contract compact index (hermetic).")]
@@ -59,11 +67,50 @@ public sealed class ListUserTasksToolE2ETests {
 		});
 
 		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a successful palette read should return a normal MCP tool result, not a transport error");
-		string callResultJson = JsonSerializer.Serialize(callResult);
-		callResultJson.Should().Contain("UserTask",
-			because: "the user task palette always includes built-in *UserTask schemas (run against an environment with the ProcessDesignService package)");
+		AllureApi.Step("Assert the call returned a normal tool result", () =>
+			callResult.IsError.Should().NotBeTrue(
+				because: "a successful palette read should return a normal MCP tool result, not a transport error"));
+		string answer = ProcessDesignerE2ESupport.LogText(callResult);
+		AllureApi.Step("Assert the palette has a known stock task with its UId", () =>
+			answer.Split('\n').Should().Contain($"{ReadDataTaskName}\t{ReadDataTaskUId}",
+				because: "Read data is on the palette of every environment, and its UId never changes: {0}", answer));
+		AllureApi.Step("Assert a task without a palette row is not listed", () =>
+			answer.Should().NotContain(TaskOffThePalette,
+				because: "a call without a search answers with the palette only"));
+	}
+
+	[Test]
+	[Description("Over the real MCP path, a search finds a user task that is not on the palette, by words in any order and any letter case, and shows its UId, its package and that it is not on the palette.")]
+	[AllureTag(ToolName)]
+	[AllureName("list-user-tasks finds a user task that is not on the palette")]
+	[AllureDescription("Searches by two words of a name over the real MCP path, checks the line of the task that was found, and searches for words that no task has.")]
+	public async Task ListUserTasks_Should_FindATaskThatIsNotOnThePalette_WhenSearched() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await AllureApi.Step("Arrange an MCP session for the sandbox environment", () =>
+			ProcessDesignerE2EArrange.StartAsync("user task search", UserTaskLookupRequirement.MinimumProcessBuilderVersion));
+
+		// Act
+		CallToolResult found = await AllureApi.Step("Search by two words of the name", () =>
+			SearchAsync(context, "operationuser CANEXECUTE"));
+		CallToolResult nothing = await AllureApi.Step("Search for words that no task has", () =>
+			SearchAsync(context, $"NoSuchTask{Guid.NewGuid():N}"));
+
+		// Assert
+		string answer = ProcessDesignerE2ESupport.LogText(found);
+		string line = answer.Split('\n').FirstOrDefault(row => row.StartsWith(TaskOffThePalette + "\t", StringComparison.Ordinal)) ?? string.Empty;
+		AllureApi.Step("Assert the search found the task", () =>
+			line.Should().Contain(UIdOffThePalette, because: "both words are in the name of the task: {0}", answer));
+		AllureApi.Step("Assert the answer names the package of the task", () =>
+			line.Should().Contain("package: CrtBase", because: "a compile call and a package dependency need it: {0}", line));
+		AllureApi.Step("Assert the answer says that the task is not on the palette", () =>
+			line.Should().Contain("onPalette: false", because: "the designer does not offer this task: {0}", line));
+		AllureApi.Step("Assert the search left other tasks out", () =>
+			answer.Should().NotContain(ReadDataTaskName, because: "the name and the caption of Read data have neither word: {0}", answer));
+		AllureApi.Step("Assert an empty result is a success", () =>
+			ProcessDesignerE2ESupport.ShouldHaveLanded(nothing, "a search without a match is an answer, not an error"));
+		AllureApi.Step("Assert an empty result says what to try", () =>
+			ProcessDesignerE2ESupport.LogText(nothing).Should().Contain(ListUserTasksCommand.NothingFoundAdvice,
+				because: "an agent must not read an empty result as a task that does not exist"));
 	}
 
 	[Test]
@@ -166,6 +213,16 @@ public sealed class ListUserTasksToolE2ETests {
 			because: "the palette lists ExecuteIntentUserTask, and the contract must say the generic route refuses it");
 		description.Should().Contain("build it as type callCreatioAi with its creatioAi block",
 			because: "the contract points to the element type that builds a Call Creatio.ai element");
+	}
+
+	private static async Task<CallToolResult> SearchAsync(ProcessDesignerArrangeContext context, string search) {
+		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, ToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["search"] = search
+		});
+		ProcessDesignerE2ESupport.IgnoreWhenProcessBuilderIsBehind(ProcessDesignerE2ESupport.ToolText(result),
+			UserTaskLookupRequirement.MinimumProcessBuilderVersion);
+		return result;
 	}
 
 	private static async Task<CallToolResult> CallToolAsync(ArrangeContext context, Dictionary<string, object?> args) {

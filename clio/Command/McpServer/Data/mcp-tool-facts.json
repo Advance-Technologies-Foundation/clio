@@ -81,7 +81,8 @@
   "create-sub-agent": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "create-sys-setting": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "create-theme": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
-  "create-user-task": {"effect": "destroy", "rebuilds-environment": true, "scope": "environment", "connections": "none", "host-paths": [
+  "create-user-task": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "body-file", "kind": "file", "access": "read"},
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
   "create-user-task-page": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none", "host-paths": [
@@ -367,7 +368,7 @@
       {"argument": "action", "value": "add", "effect": "change"},
       {"argument": "action", "value": "modify", "effect": "change"}
   ]},
-  "modify-user-task-parameters": {"effect": "destroy", "rebuilds-environment": true, "scope": "environment", "connections": "none", "host-paths": [
+  "modify-user-task-parameters": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
   "modify-sub-agent": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},

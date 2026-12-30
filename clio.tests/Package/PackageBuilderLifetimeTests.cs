@@ -80,7 +80,7 @@ public sealed class PackageBuilderLifetimeTests {
 		Action act = () => sut.Build(["UsrPackage"]);
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(
+		act.Should().Throw<PackageBuildNotConfirmedException>(
 				because: "a give-up on the poll thread must surface on the main thread instead of leaving the loop running to its full timeout with nothing watching the compile")
 			.WithMessage("*could not be monitored*")
 			.WithInnerException<InvalidOperationException>()

@@ -6,51 +6,120 @@
 
 ## Name
 
-modify-user-task-parameters - add or remove parameters on an existing workspace user task
+modify-user-task-parameters - add or remove parameters on an existing user task
 
 ## Description
 
-modify-user-task-parameters updates parameters on an existing ProcessUserTask
-schema that belongs to one of the packages in the current workspace.
+modify-user-task-parameters adds parameters to an existing process user task,
+removes them, or sets their direction. It saves the task and then builds the
+package that owns it once.
 
-The command first resolves the user task through Workspace Explorer,
-then loads the schema through ProcessUserTaskSchemaDesignerService.svc/GetSchema,
-applies requested parameter additions, removals, and direction updates,
-saves the schema, and builds the owning package.
+The code of the task and everything that the call does not name are kept,
+including the directions of the other parameters. To change the code use
+get-schema and update-schema.
 
-Child items can be added to parameters of type Serializable list of
-composite values with --add-parameter-item. Separate multiple item
-definitions with |.
+No workspace is needed, except to set a direction, see "Parameter directions".
+When the command does run in a workspace directory, the task must belong to a
+package of that workspace.
 
-Supported parameter types include Guid and its designer label
-Unique identifier.
+## Build and exit code
 
-Existing explicit directions are read from the linked workspace before saving and
-restored for retained parameters. Removing and re-adding a parameter gives it the
-new definition's direction; `--set-direction` takes precedence over preserved values.
-This also makes FSM necessary for an unrelated edit when retained workspace parameters
-already have explicit directions. Clio reports a failed import rather than claiming
-those directions were preserved on the server.
+The command builds the package once, after everything is saved, and waits up to
+10 minutes for the result. The exit code is 0 only when the build succeeded.
 
-When parameter direction is present, added or changed, clio persists it through the
-workspace file design mode flow because the current Creatio SaveSchema
-route does not persist parameter direction:
-1. Save the schema through the designer service
-2. Build the package so updated schema files appear in the workspace
-3. Patch Schemas/<SchemaName>/metadata.json and set parameter L12
-4. Load workspace packages to the database
-5. Build the package again
+When the code does not compile, the command prints the compiler errors with
+file, line and column and exits with code 1. The task stays saved. Until its
+code compiles or the task is deleted, nobody can build the configuration of this
+environment. Do not run the command again: the change is saved.
+Fix the code and compile again:
 
-Step 4 requires file system development mode (FSM) to be enabled on the
-environment. When it fails, the command stops with exit code 1 and skips
-step 5, because building from an unchanged database copy would report
-directions as applied while nothing on the environment changed. Steps 1-2
-have already run at that point: the other parameter changes ARE saved and
-built on the environment and only the directions are missing. Enable FSM
-(clio turn-fsm on) and finish with 'clio pkg-to-db' followed by
-'clio compile-package <PACKAGE>'.
+```bash
+clio update-schema --schema-name <TASK> --body-file <FILE> -e <ENVIRONMENT>
+clio compile-package <PACKAGE> --changed-only --wait -e <ENVIRONMENT>
+```
 
-This command must be executed from a workspace directory.
+When the environment does not report a result in time, the exit code is also 1
+and the message says that the result is unknown. Check it with
+clio last-compilation-log.
+
+On a Creatio core older than 10.2.261 the environment does not see a saved user
+task as a change, so the package build compiles nothing. Run the full compile
+there: clio compile-configuration --all.
+
+A .NET environment runs the new code only after an application restart
+(clio restart-web-app). The command does not restart it. A .NET Framework
+environment reloads itself after the build. If you compile the package with
+clio compile-package instead, add --changed-only: without it the reload can come
+15 minutes or more after the build. Until then a new task fails with "Could not load type" and a changed one
+runs its previous code.
+
+## MCP tools
+
+The MCP tools create-user-task and modify-user-task-parameters do not compile
+anything. Their answer names the next call, which is compile-creatio with
+package-name and changed-only (without both on a core older than 10.2.261).
+
+## Parameters
+
+Add parameters with --add-parameter. Separate multiple definitions with |. Add
+items to a parameter of type Serializable list of composite values with
+--add-parameter-item.
+
+Supported parameter types are Boolean, Date, DateTime, File, Float, Guid
+(or Unique identifier), Integer, Lookup, Money, Serializable list of composite
+values, Text, Unlimited text (or MaxSizeText), and Time.
+
+File is accepted only for an item of a Serializable list of composite values,
+also when the task needs one file. A File parameter outside a list is refused,
+because it breaks the build of the configuration.
+
+A parameter code becomes a property of the generated class: Latin letters, digits
+and underscores, not a digit first, not a reserved word of C#, and not the name of
+the task. Any other code is refused, because it breaks the build of the
+configuration.
+
+Use Unlimited text for a string of unlimited length, such as an ErrorMessage
+output. Text and String are the plain text type.
+
+resulting marks the one result of the element. The default is false, and an output
+does not need it: every parameter can be mapped and used in a condition. Creatio
+accepts one resulting parameter: with two, a process that has a condition after the
+task is refused, and the command warns about it. To clear the mark, remove and add
+the parameter in one call, then map it again in the processes that use the task.
+
+An [[element:...]] macro in an e-mail body accepts only an output that has this mark
+or is stored with the direction Out. For any other output, map it to a process
+parameter and use [[param:...]].
+
+## Parameter directions
+
+A new parameter is Variable by default, which maps both ways. Setting a direction
+with --set-direction, or adding a parameter with direction In or Out, needs both:
+
+- the command runs in a workspace directory that has the package and is linked
+  to the environment
+- file system development mode (FSM) is on in the environment
+
+Without them:
+
+- a call that also adds or removes something is saved without the directions, a
+  warning names the parameters, and the exit code stays 0
+- a call that only sets directions stops with exit code 1, and no direction is
+  changed
+
+A workspace is linked when the environment writes its schema files there: clio
+checks that the save updated the metadata.json of the task.
+
+clio writes the direction to the metadata.json of the task in the workspace and
+then loads this package, and no other, from the files into the database. The load
+overwrites changes of this package that exist only in the database. When the file
+is written but the environment does not load the package, the command stops with
+exit code 1 before the build. The task is saved, so do not repeat the call: enable
+FSM (clio turn-fsm on), set the same directions again from this workspace with
+`clio modify-user-task-parameters` --set-direction, and compile the package.
+
+The direction of a list item is never stored. Items are always Variable, and a
+warning says so.
 
 ## Synopsis
 
@@ -82,8 +151,8 @@ definitions with |
 parent=<listParameterName>;code=<name>;
 title=<caption>;type=<type> format with
 optional lookup and boolean flags: lookup,
-direction, required, resulting, serializable,
-copyValue, lazyLoad, containsPerformerId.
+required, resulting, serializable, copyValue,
+lazyLoad, containsPerformerId.
 The parent parameter must be type=Serializable
 list of composite values. Use Unique identifier
 for designer-aligned Guid items. Separate
@@ -107,22 +176,18 @@ Default: en-US
 
 --Login               -l   User login
 
---timeout                  Request timeout in milliseconds
+--timeout                  Timeout of each request in milliseconds. The
+build has its own limit of 10 minutes, and the
+package load that stores a direction has none
 ```
 
-Use `type=Unlimited text` (alias `MaxSizeText`) for an unlimited-length string,
-for example an `ErrorMessage` output. `Text` and `String` retain their existing type.
-
-```text
-code=ErrorMessage;title=Error message;type=Unlimited text;direction=Out;resulting=true;serializable=true
-```
 ## Example
 
 ```bash
 clio modify-user-task-parameters UsrSendInvoice
---add-parameter "code=IsError;title=Is error;type=Boolean;direction=In"
+--add-parameter "code=IsError;title=Is error;type=Boolean"
 -e docker_fix2
-add one parameter to an existing workspace user task
+add one parameter to an existing user task
 
 clio modify-user-task-parameters UsrSendInvoice
 --add-parameter "code=AccountRef;title=Account reference;type=Lookup;lookup=Account"
@@ -137,14 +202,14 @@ add child items to an existing composite serializable list parameter
 clio modify-user-task-parameters UsrSendInvoice
 --set-direction "IsError=Out|ResultMessage=Variable"
 -e docker_fix2
-update direction on existing parameters by patching metadata.json,
-loading packages to the database, and rebuilding the package
+run it in a linked workspace with FSM on: set the direction of existing
+parameters and build the owning package
 
 clio modify-user-task-parameters UsrSendInvoice
---add-parameter "code=IsError;title=Is error;type=Boolean;direction=In|code=ResultMessage;title=Result message;type=Text;direction=Out"
+--add-parameter "code=IsError;title=Is error;type=Boolean|code=ResultMessage;title=Result message;type=Text"
 --remove-parameter "ObsoleteFlag|LegacyResult"
 -e docker_fix2
-add two parameters, remove two parameters, and rebuild the owning package
+add two parameters, remove two parameters, and build the owning package
 ```
 
 ## Reporting Bugs

@@ -182,6 +182,33 @@ public class BundledProcessBuilderPackageTests {
 	/// be confirmed, and a 'signal' block on an operation other than setSignal and addElement is told that only
 	/// setSignal reads it. No source file was added and no request or response member changed, so the two security
 	/// counts stay. The create, modify and modify-as-new-version floor moves to 1.6.6.290 with it.</para>
+	/// <para>What 1.6.6.304 carries over 1.6.6.303 is three renamed members of the user task answers: <c>classLoaded</c>,
+	/// <c>cannotBuildReason</c> and <c>packageName</c>. clio reads only these names, so the floor of the user task search and
+	/// signature moves to 1.6.6.304 with it. The notice about a required input without a value no longer speaks about a
+	/// Boolean, and the build and the signature now ask one owner whether a task is on the palette and whether it can be
+	/// built. No refusal text, operation or guard moves, so the two security counts stay. It is a script cut at
+	/// <c>c208e428</c>, the last commit of the package pull request, which is merged: <c>main</c> has the same files, except the
+	/// version and the stamp in <c>descriptor.json</c>.</para>
+	/// <para>What 1.6.6.303 carries over 1.6.6.302 is silence of that notice when the process holds code that the scan of
+	/// Get and Set calls does not read: a script task of the compiled variant, compiled methods, the older method list or an
+	/// after-save script. The compile marker is restamped again; 1.6.6.300 to 1.6.6.302 carried the stamp of 1.6.6.299. No
+	/// notice text, contract, operation or guard moves, so the floor of the user task search and signature stayed at
+	/// 1.6.6.300. It is a script cut at <c>aa1973f5</c> on the same branch.</para>
+	/// <para>What 1.6.6.302 carries over 1.6.6.301 is a narrower notice about a required input without a value: a value that
+	/// the C# of the process sets with a literal name counts, and a parameter that it reads counts as read. No notice text,
+	/// contract, operation or guard moves, so the floor of the user task search and signature stayed at 1.6.6.300. It is a
+	/// script cut at <c>14c3f1e7</c> on the same branch.</para>
+	/// <para>What 1.6.6.301 carries over 1.6.6.300 is a correction of two notices: the warning about a task whose class is
+	/// not loaded names <c>changed-only</c> and says when not to compile again, and a required input that a Formula element
+	/// fills is no longer reported as empty. The search is documented as it works: the caption is read in the culture of
+	/// the connection and in the default one. It is a script cut at <c>cf5c595f</c> on the same branch. No contract,
+	/// operation or guard moves, and the floor of the user task search and signature stayed at 1.6.6.300, the first archive
+	/// that has them.</para>
+	/// <para>What 1.6.6.300 carries over 1.6.6.299 is the generic user task: a search over every user task, the
+	/// <c>GetUserTaskSignature</c> operation, warnings about a task whose class is not loaded, whose required input has no
+	/// value or whose package the process does not depend on, and a describe that lists every parameter of such a task. It
+	/// is a script cut at <c>8653e75a</c> on the same branch. One operation is added behind the shared read guard, so the
+	/// count of operations moves to 14 and the count of guard call sites stays.</para>
 	/// <para>What 1.6.6.299 carries over 1.6.6.298 is the message start: the <c>messageStart</c> element type and its
 	/// block on create, on addElement and on setElement, and the same block with the build type <c>messagestart</c> on
 	/// describe. A save that leaves such a start useless or harmful succeeds and says so: no throw reaches its name,
@@ -381,7 +408,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"830E1D44D2E119FEA16772182453B8082808CC3AA78591ADB1E1971D78759956";
+		"118A19B1FB8A433252B1A505B0DB0212E23091B374AC3B2C0A7D202DBFCA0A06";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -409,7 +436,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.299";
+	private const string ExpectedArchiveVersion = "1.6.6.304";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -433,7 +460,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "3cca775d19ea016dbd7b3dc4632e9c3595ad2ee5";
+	private const string ExpectedProducingCommit = "c208e428ea454fefb324bfd7ed56467f4f2ca784";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -459,7 +486,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798462274000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1798574146000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -474,7 +501,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798461988000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1798573936000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -496,23 +523,23 @@ public class BundledProcessBuilderPackageTests {
 	/// sources.
 	/// </summary>
 	/// <remarks>
-	/// Six, NOT seven, and the difference is worth writing down because it is the first thing anyone
+	/// Six, NOT eight, and the difference is worth writing down because it is the first thing anyone
 	/// recomputing this number gets wrong: it is not one gate per gated operation. Of the
 	/// <see cref="ExpectedOperationContractCount"/> operations, one is ungated
 	/// (<see cref="UngatedOperations"/>), the five case operations are gated by the case gate
-	/// (<see cref="CaseGateMethodName"/>, pinned separately), and the remaining seven are gated at six places, because
-	/// <c>ProcessDesigner.Execute</c> is a SHARED boundary for the two read operations — it applies the guard
-	/// once and both <c>ListUserTasks</c> and <c>DescribeProcess</c> pass through it. The four write
+	/// (<see cref="CaseGateMethodName"/>, pinned separately), and the remaining eight are gated at six places, because
+	/// <c>ProcessDesigner.Execute</c> is a SHARED boundary for the three read operations — it applies the guard
+	/// once and <c>ListUserTasks</c>, <c>GetUserTaskSignature</c> and <c>DescribeProcess</c> pass through it. The four write
 	/// operations and <c>CompileProcess</c> do not use it (they own their own error handling), so they gate in
-	/// their own handlers. Hence: 5 handlers + 1 shared read boundary = 6, covering 7 gated operations.
+	/// their own handlers. Hence: 5 handlers + 1 shared read boundary = 6, covering 8 gated operations.
 	/// <c>CompileProcess</c> also calls <c>EnsureCanCompileConfiguration</c>, which this count does not scan:
 	/// it is a second gate on the same operation, not a different operation's.
 	/// <para>
 	/// EXACT rather than a floor, but do NOT read more into that than it gives. A floor equal to the current
 	/// count already catches a dropped gate — remove one of the six and five remain — so exactness adds only
 	/// the detection of an ADDED call site, which is never a regression. Its real value is that the number is
-	/// now stated with its arithmetic: a reader who assumes one gate per operation concludes a floor of 7 sits
-	/// one above the truth and that a correct archive would fail it, which is how this pin came to be reported
+	/// now stated with its arithmetic: a reader who assumes one gate per operation concludes a floor of 8 sits
+	/// two above the truth and that a correct archive would fail it, which is how this pin came to be reported
 	/// as broken when it was not. The arithmetic and the number are edited TOGETHER or not at all: a
 	/// derivation that no longer totals the pin gives a maintainer facing a red test a documented reason to
 	/// LOWER it, which would then accept an archive with operations de-gated.
@@ -532,12 +559,13 @@ public class BundledProcessBuilderPackageTests {
 	/// (ProcessVersionActivateHandlerTests),
 	/// <c>CompileProcess_WithoutProcessDesignRight_ShouldRefuseBeforeTheRepository</c>
 	/// (ProcessCompileHandlerTests),
-	/// <c>ListUserTasks_ShouldRefuseAndNotQueryCatalog_WhenGuardDenies</c> and
-	/// <c>DescribeProcess_ShouldRefuseAndNotQueryDescriber_WhenGuardDenies</c> (both
+	/// <c>ListUserTasks_ShouldRefuseAndNotQueryCatalog_WhenGuardDenies</c>,
+	/// <c>GetUserTaskSignature_ShouldRefuseAndNotRead_WhenGuardDenies</c> and
+	/// <c>DescribeProcess_ShouldRefuseAndNotQueryDescriber_WhenGuardDenies</c> (all three
 	/// ProcessDesignerOrchestratorTests, the shared boundary) — plus <c>ProcessDesignGuardTests</c> for the
 	/// gate itself. Those are strictly stronger than any byte scan: they prove the guard is on the execution
-	/// path, not merely present in the text. Seven named deny tests for seven gated operations, six call sites
-	/// because two of them share a boundary. The two version entries carry the package repository's own
+	/// path, not merely present in the text. Eight named deny tests for eight gated operations, six call sites
+	/// because three of them share a boundary. The two version entries carry the package repository's own
 	/// naming rather than this file's, because a name invented here would be an enumeration of tests that do
 	/// not exist — which is worse than none.
 	/// <para>
@@ -571,7 +599,7 @@ public class BundledProcessBuilderPackageTests {
 	/// argued exception, so a second one must not be able to arrive unnoticed. Raise this together with the
 	/// allowlist, in the same commit, or not at all.
 	/// </remarks>
-	private const int ExpectedOperationContractCount = 13;
+	private const int ExpectedOperationContractCount = 14;
 
 	/// <summary>
 	/// The operations allowed to ship WITHOUT the authorization gate.
@@ -603,6 +631,7 @@ public class BundledProcessBuilderPackageTests {
 		typeof(Clio.Command.CompileBusinessProcessOptions),
 		typeof(Clio.Command.DescribeProcessOptions),
 		typeof(Clio.Command.ListUserTasksOptions),
+		typeof(Clio.Command.GetUserTaskSignatureOptions),
 		typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ValidateProcessGraphArgs),
 		typeof(Clio.Command.CreateDynamicCaseOptions),
 		typeof(Clio.Command.DescribeDynamicCaseOptions),
@@ -934,8 +963,8 @@ public class BundledProcessBuilderPackageTests {
 		callSites.Should().Be(ExpectedAuthorizationGateCallSites,
 			because: "the gate sits BELOW the service boundary, in the domain handlers, so it is these call "
 				+ "sites and not a per-[WebInvoke] attribute that authorize a request. Five handlers plus "
-				+ "the one shared read boundary in ProcessDesigner.Execute cover all seven gated operations — "
-				+ $"see {nameof(ExpectedAuthorizationGateCallSites)} for why that is six and not seven. An "
+				+ "the one shared read boundary in ProcessDesigner.Execute cover all eight gated operations — "
+				+ $"see {nameof(ExpectedAuthorizationGateCallSites)} for why that is six and not eight. An "
 				+ "archive rebuilt from a pre-gate prototype installs fine and answers the install command's "
 				+ "own probe BETTER than a gated one would, so this is the only place the property is checked");
 	}
@@ -1358,6 +1387,44 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
+	[Description("The version number alone does not say what an archive can do, because every branch cuts numbers of its own. So when the bundled archive meets the floor of the user task search and signature, its bytes must carry both: the request keys clio sends and the answer members clio reads.")]
+	public void BundledArchive_ShouldCarryTheUserTaskLookup_WhenItMeetsItsFloor() {
+		// Arrange
+		PackageVersion bundledVersion = ReadBundledVersionThroughTheCatalog();
+		PackageVersion floor = PackageVersion.ParseVersion(UserTaskLookupRequirement.MinimumProcessBuilderVersion);
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		bool meetsTheFloor = bundledVersion >= floor;
+
+		// Assert
+		meetsTheFloor.Should().BeTrue(
+			because: "clio must never demand a version it does not carry");
+		DeclaresMemberOn(archive, "ListUserTasksRequest", "search").Should().BeTrue(
+			because: "a package without this member ignores the search and answers with the whole palette");
+		foreach (string member in new[] { "packageName", "onPalette" }) {
+			DeclaresMemberOn(archive, "UserTaskInfo", member).Should().BeTrue(
+				because: $"clio shows {member} of every task a search finds");
+		}
+		DeclaresMemberOn(archive, "GetUserTaskSignatureRequest", "userTaskName").Should().BeTrue(
+			because: "clio names the task with this key");
+		foreach (string member in new[] { "packageName", "useInstead", "cannotBuildReason", "classLoaded", "deprecated", "onPalette", "parameters" }) {
+			DeclaresMemberOn(archive, "GetUserTaskSignatureResponse", member).Should().BeTrue(
+				because: $"clio reads {member} from the signature");
+		}
+		foreach (string member in new[] { "name", "type", "direction", "isRequired", "isResult", "referenceSchema", "itemProperties" }) {
+			DeclaresMemberOn(archive, "UserTaskSignatureParameter", member).Should().BeTrue(
+				because: $"clio reads {member} of every parameter");
+		}
+		string[] elementTypes = [.. System.Text.RegularExpressions.Regex
+			.Matches(archive, @"\[UserTasks\.\w+\] = ""(?<type>\w+)""", System.Text.RegularExpressions.RegexOptions.None,
+				TimeSpan.FromSeconds(10))
+			.Select(match => match.Groups["type"].Value).Append("webService").Distinct()];
+		elementTypes.Should().BeEquivalentTo(UserTaskGuides.ByElementType.Keys,
+			because: "clio names a guide for every element type the package can send in useInstead, and only for those");
+	}
+
+	[Test]
 	[Description("Every literal version declared in a [RequiresPackage] against the bundled package must be satisfiable by the archive clio itself ships, or clio demands of an environment something it cannot supply and its own remediation cannot help.")]
 	public void BundledArchive_ShouldCarryAtLeastEveryDeclaredRequirement() {
 		// Arrange
@@ -1390,16 +1457,17 @@ public class BundledProcessBuilderPackageTests {
 		// losing were exactly the versioned literals that make the loop below enforce anything. The declaring
 		// SET has no slack to consume and names the type that drifted. The first real
 		// property-level literal is modify-dynamic-case's column-change floor on
-		// ModifyDynamicCaseOptions.IsColumnChange (ENG-106401), on a type that already carries a class-level gate,
+		// ModifyDynamicCaseOptions.IsColumnChange (ENG-106401), and ListUserTasksOptions.IsSearch is the second, each on a type that already carries a class-level gate,
 		// so the declaring set does not see it; the literal count below does, and
 		// GetProcessBuilderRequirements_ShouldSeeAPropertyLevelDeclaration falsifies that arm on a fixture-local type.
 		declaringTypes.Should().BeEquivalentTo(ProcessBuilderGatedTypes,
 			because: $"every gate must be visible to this scan and no other type may carry one. Add or remove "
 				+ $"a gate and {nameof(ProcessBuilderGatedTypes)} moves in the same commit, so a lost "
 				+ "declaration cannot pass as slack and a new one cannot arrive unreviewed");
-		// The loop EXECUTES today: eleven declarations carry a version literal (the four dynamic-case change and
+		// The loop EXECUTES today: thirteen declarations carry a version literal (the four dynamic-case change and
 		// version tools share one floor, DynamicCaseChangeRequirement, and modify-dynamic-case's column change adds
-		// its own property-level one), and they do NOT all agree with
+		// its own property-level one; get-user-task-signature and the search of list-user-tasks share
+		// UserTaskLookupRequirement), and they do NOT all agree with
 		// each other — create, modify and modify-as-new-version on one process floor (1.6.6.30 at ENG-92711, risen since; create and modify had
 		// diverged before, when modify's page-change reconciliation promise needed a newer archive than create's;
 		// the new-version route followed because it shares the operations vocabulary and runs no read-back),
@@ -1410,7 +1478,7 @@ public class BundledProcessBuilderPackageTests {
 		// commit that adds one is exactly when it must already work. It replaces the old pin (descriptor
 		// version == a constant), which needed hand-synchronising on every rebundle and asserted a
 		// coincidence, not a rule.
-		versioned.Should().HaveCount(11,
+		versioned.Should().HaveCount(13,
 			because: "the version loop is the only automated coupling stopping an archive below the floor the "
 				+ "version tools demand from shipping, so a literal silently becoming presence-only must "
 				+ "redden here rather than leave the loop iterating over fewer gates than exist");
@@ -1579,7 +1647,7 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("clio decides that a save needs a compile by matching CommandExecutionResult.CompileRequiredWarningMarker inside the server's warning text, and only the manual E2E ever exercised that match. If the server wording drifts, clio appends 'compile-creatio not required' to the result of a process that carries a script task, and the agent never compiles it. The same probe pins the demand for an edit of a process the runtime does not interpret, and that the server warnings route the compile to process-name rather than to a package or a full compile.")]
+	[Description("clio decides that a save needs a compile by matching CommandExecutionResult.CompileRequiredWarningMarker inside the server's warning text, and only the manual E2E ever exercised that match. If the server wording drifts, clio appends 'compile-creatio not required' to the result of a process that carries a script task, and the agent never compiles it. The same probe pins the demand for an edit of a process the runtime does not interpret, the demand for a user task whose class is not loaded, and that the warnings about the process route the compile to process-name rather than to a package or a full compile.")]
 	public void BundledArchive_ShouldCarryTheCompileRequiredMarkerAndTheProcessNameRoute() {
 		// Arrange
 		string archive = ReadBundledArchiveAsText();
@@ -1603,6 +1671,12 @@ public class BundledProcessBuilderPackageTests {
 			because: "that demand is recognised by the same marker, so it has to be built around the constant");
 		archive.Should().Contain("compile-creatio with process-name set to the new version",
 			because: "the new-version warning must route the compile of the version to process-name as well");
+		archive.Should().Contain("so an element that uses it does not run {ScriptTaskNotices.CompileRequiredMarker}",
+			because: "the demand for a user task whose class is not loaded is recognised by the same marker");
+		archive.Should().Contain("CompileCall = \"compile-creatio with package-name\"",
+			because: "that demand must route to the package of the task, which a process-name compile leaves as it was");
+		archive.Should().Contain("run {CompileCall} {package} and changed-only = true",
+			because: "without changed-only a .NET Framework site first rebuilds all its client content");
 	}
 
 	[Test]

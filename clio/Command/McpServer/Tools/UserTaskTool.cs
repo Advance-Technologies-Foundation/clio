@@ -2,9 +2,15 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
+using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
+using System.Threading.Tasks;
 using Clio.Common;
+using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
+using IFileSystem = System.IO.Abstractions.IFileSystem;
 
 namespace Clio.Command.McpServer.Tools;
 
@@ -14,13 +20,15 @@ namespace Clio.Command.McpServer.Tools;
 public class CreateUserTaskTool(
 	CreateUserTaskCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
+	IToolCommandResolver commandResolver,
+	IFileSystem fileSystem,
+	IHttpContextAccessor httpContextAccessor = null)
 	: BaseTool<CreateUserTaskOptions>(command, logger, commandResolver) {
 
 	internal const string CreateUserTaskToolName = "create-user-task";
 
 	/// <summary>
-	/// Creates a workspace-owned user task and optionally adds initial parameters.
+	/// Creates a user task, optionally with its C# code and initial parameters. Does not compile.
 	/// </summary>
 	[McpServerTool(Name = CreateUserTaskToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[McpToolExecution(
@@ -31,22 +39,44 @@ public class CreateUserTaskTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
-				 Creates a new user task in a package from the specified local workspace and builds that package.
-				 
-				 The tool can create an empty task or create it with initial parameters in one operation.
-				 The workspace path is required because the package must exist in the local workspace.
+				 Creates a process user task in a package. Its C# code and initial parameters are sent in the same call.
+				 Read get-guidance name=process-custom-user-task first: when to choose a custom task, the class, the parameters.
+
+				 The tool does not compile: the answer names the `compile-creatio` call the task needs before it can run.
+				 Without `body` the task is created without code and does nothing when it runs; add the code later with `update-schema`.
+				 `workspace-path` is optional. It is needed only to store parameter directions In and Out, together with file system
+				 development mode on the environment; without them the parameters are saved as Variable, which maps both ways, and
+				 the answer warns about it.
 				 """)]
-	public CommandExecutionResult CreateUserTask(
-		[Description("create-user-task parameters")] [Required] CreateUserTaskArgs args
+	public async Task<CommandExecutionResult> CreateUserTask(
+		[Description("create-user-task parameters")] [Required] CreateUserTaskArgs args,
+		CancellationToken cancellationToken = default
 	) {
+		if (args is null) {
+			return CommandExecutionResult.FromValidationError("args is required.");
+		}
+		if (UserTaskToolSupport.FindArgumentError(args.ExtensionData, args.GetType(), args.Parameters) is { } error) {
+			return CommandExecutionResult.FromValidationError(error);
+		}
+		string body = args.Body;
+		if (!string.IsNullOrWhiteSpace(args.BodyFile)) {
+			(body, string bodyFileProblem) = await McpBodyFile
+				.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, cancellationToken).ConfigureAwait(false);
+			if (bodyFileProblem is not null) {
+				return CommandExecutionResult.FromValidationError(bodyFileProblem);
+			}
+		}
+
 		CreateUserTaskOptions options = new() {
 			Code = args.Code,
 			Package = args.PackageName,
 			Title = args.Title,
 			Description = args.Description,
+			Body = body,
 			Culture = string.IsNullOrWhiteSpace(args.Culture) ? "en-US" : args.Culture,
-			Parameters = UserTaskToolSupport.SerializeParameterDefinitions(args.Parameters),
-			ParameterItems = UserTaskToolSupport.SerializeNestedParameterItemDefinitions(args.Parameters),
+			ParameterDefinitions = UserTaskToolSupport.BuildDefinitions(args.Parameters),
+			ParameterItemDefinitions = UserTaskToolSupport.BuildItemDefinitions(args.Parameters),
+			SkipBuild = true,
 			Environment = args.EnvironmentName,
 			WorkspacePath = args.WorkspacePath
 		};
@@ -66,7 +96,7 @@ public class ModifyUserTaskParametersTool(
 
 
 	/// <summary>
-	/// Adds and/or removes parameters on an existing workspace-owned user task.
+	/// Adds and/or removes parameters on an existing user task. Does not compile.
 	/// </summary>
 	[McpServerTool(Name = ModifyUserTaskParametersToolName, ReadOnly = false, Destructive = true, Idempotent = false,
 		OpenWorld = false)]
@@ -78,20 +108,33 @@ public class ModifyUserTaskParametersTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
-				 Modifies parameters on an existing workspace-owned user task in Creatio.
-				 
-				 This tool can add parameters, remove parameters, or do both in one call.
-				 Preserving existing explicit directions also requires a linked FSM workspace, even when no direction change is requested.
-				 Because it can remove parameters from an existing schema, treat it as destructive.
+				 Changes user task parameters.
+
+				 It adds and removes parameters and sets directions, all in one call. Because it can remove parameters from an existing schema, treat it as destructive. The code of the task is kept.
+				 Read get-guidance name=process-custom-user-task before changing a task that a process already uses.
+				 The tool does not compile: the answer names the `compile-creatio` call the task needs before it can run.
+				 Changing the direction of an existing parameter (also to Variable) or adding a parameter with direction In or Out needs `workspace-path` and file system development mode on the environment; other changes need neither.
 				 """)]
 	public CommandExecutionResult ModifyUserTaskParameters(
 		[Description("modify-user-task-parameters parameters")] [Required] ModifyUserTaskParametersArgs args
 	) {
+		if (args is null) {
+			return CommandExecutionResult.FromValidationError("args is required.");
+		}
+		if (UserTaskToolSupport.FindArgumentError(args.ExtensionData, args.GetType(), args.AddParameters,
+				args.AddParameterItems, args.SetParameterDirections) is { } error) {
+			return CommandExecutionResult.FromValidationError(error);
+		}
+
 		ModifyUserTaskParametersOptions options = new() {
 			UserTaskName = args.UserTaskName,
 			Culture = string.IsNullOrWhiteSpace(args.Culture) ? "en-US" : args.Culture,
-			AddParameters = UserTaskToolSupport.SerializeParameterDefinitions(args.AddParameters),
-			AddParameterItems = UserTaskToolSupport.SerializeAllParameterItemDefinitions(args.AddParameters, args.AddParameterItems),
+			ParameterDefinitions = UserTaskToolSupport.BuildDefinitions(args.AddParameters),
+			ParameterItemDefinitions = [
+				.. UserTaskToolSupport.BuildItemDefinitions(args.AddParameters),
+				.. UserTaskToolSupport.BuildItemDefinitions(args.AddParameterItems)
+			],
+			SkipBuild = true,
 			RemoveParameters = args.RemoveParameterNames,
 			SetDirections = UserTaskToolSupport.SerializeDirectionUpdates(args.SetParameterDirections),
 			Environment = args.EnvironmentName,
@@ -102,127 +145,100 @@ public class ModifyUserTaskParametersTool(
 }
 
 internal static class UserTaskToolSupport {
-	public static IEnumerable<string> SerializeParameterDefinitions(IEnumerable<UserTaskParameterArgs> parameters) {
-		return parameters?
-			.Select(SerializeParameterDefinition)
-			.ToList();
-	}
 
-	public static IEnumerable<string> SerializeNestedParameterItemDefinitions(IEnumerable<UserTaskParameterArgs> parameters) {
-		return parameters?
-			.SelectMany(SerializeNestedParameterItemDefinitions)
-			.ToList();
-	}
+	/// <summary>Maps parameters to typed definitions, so no value is turned into text and parsed again.</summary>
+	public static IReadOnlyList<UserTaskParameterDefinition> BuildDefinitions(
+		IEnumerable<UserTaskParameterArgs> parameters) =>
+		[.. (parameters ?? []).Select(parameter => BuildDefinition(parameter, parent: null))];
 
-	public static IEnumerable<string> SerializeParameterItemDefinitions(IEnumerable<UserTaskParameterItemArgs> parameterItems) {
-		return parameterItems?
-			.SelectMany(SerializeParameterItemDefinitions)
-			.ToList();
-	}
+	/// <summary>Maps the child items of parameters, at every depth, to typed definitions.</summary>
+	public static IReadOnlyList<UserTaskParameterDefinition> BuildItemDefinitions(
+		IEnumerable<UserTaskParameterArgs> parameters) =>
+		[.. (parameters ?? []).SelectMany(parameter => BuildItemDefinitions(parameter.Code, parameter.Items))];
 
-	public static IEnumerable<string> SerializeAllParameterItemDefinitions(IEnumerable<UserTaskParameterArgs> parameters,
-		IEnumerable<UserTaskParameterItemArgs> parameterItems) {
-		return (SerializeNestedParameterItemDefinitions(parameters) ?? Enumerable.Empty<string>())
-			.Concat(SerializeParameterItemDefinitions(parameterItems) ?? Enumerable.Empty<string>())
-			.ToList();
-	}
+	/// <summary>Maps separately given child items, with their own children, to typed definitions.</summary>
+	public static IReadOnlyList<UserTaskParameterDefinition> BuildItemDefinitions(
+		IEnumerable<UserTaskParameterItemArgs> parameterItems) =>
+		[.. (parameterItems ?? []).SelectMany(item => BuildItemDefinitions(item.ParentParameterName, [item.ToParameter()]))];
 
 	public static IEnumerable<string> SerializeDirectionUpdates(IEnumerable<UserTaskParameterDirectionArgs> updates) {
 		return updates?
-			.Select(SerializeDirectionUpdate)
+			.Select(update => $"{update.ParameterName}={update.Direction}")
 			.ToList();
 	}
 
-	private static string SerializeParameterDefinition(UserTaskParameterArgs parameter) {
-		List<string> segments = [
-			$"code={parameter.Code}",
-			$"title={parameter.Title}",
-			$"type={parameter.Type}"
-		];
-		AddOptionalString(segments, "lookup", parameter.Lookup);
-		AddOptionalString(segments, "direction", parameter.Direction);
-		AddOptionalBoolean(segments, "required", parameter.Required);
-		AddOptionalBoolean(segments, "resulting", parameter.Resulting);
-		AddOptionalBoolean(segments, "serializable", parameter.Serializable);
-		AddOptionalBoolean(segments, "copyValue", parameter.CopyValue);
-		AddOptionalBoolean(segments, "lazyLoad", parameter.LazyLoad);
-		AddOptionalBoolean(segments, "containsPerformerId", parameter.ContainsPerformerId);
-		return string.Join(";", segments);
+	/// <summary>
+	/// Finds an argument the tool does not know, on the call itself or on any nested object. The binder drops such a
+	/// key without an error, and a misspelled <c>direction</c> or <c>body</c> would then report success.
+	/// </summary>
+	/// <param name="extensionData">Unknown keys of the call.</param>
+	/// <param name="argsType">Argument record of the call, for the list of valid names.</param>
+	/// <param name="nested">Lists of nested argument objects.</param>
+	/// <returns>The refusal text, or <see langword="null"/>.</returns>
+	public static string FindArgumentError(IReadOnlyDictionary<string, JsonElement> extensionData, System.Type argsType,
+		params IEnumerable<UserTaskNestedArgs>[] nested) {
+		string error = McpToolArgumentSupport.BuildUnknownArgumentError(extensionData, DescribeValidNames(argsType));
+		return error ?? nested.Select(FindNestedError).FirstOrDefault(nestedError => nestedError is not null);
 	}
 
-	private static IEnumerable<string> SerializeNestedParameterItemDefinitions(UserTaskParameterArgs parameter) {
-		foreach (UserTaskParameterArgs item in parameter.Items ?? Enumerable.Empty<UserTaskParameterArgs>()) {
-			yield return SerializeParameterItemDefinition(parameter.Code, item);
-
-			foreach (string nestedItem in SerializeNestedParameterItemDefinitions(item)) {
-				yield return nestedItem;
+	private static string FindNestedError(IEnumerable<UserTaskNestedArgs> nested) {
+		foreach (UserTaskNestedArgs item in nested ?? []) {
+			if (item is null) {
+				return "A list of parameters must not contain null.";
+			}
+			string error = McpToolArgumentSupport.BuildUnknownArgumentError(item.ExtensionData,
+				DescribeValidNames(item.GetType()));
+			if (error is not null) {
+				return $"In '{McpToolArgumentSupport.DescribeCallerKey(item.DisplayName)}': {error}";
+			}
+			if (FindNestedError(item.Children) is { } childError) {
+				return childError;
 			}
 		}
+		return null;
 	}
 
-	private static string SerializeParameterItemDefinition(UserTaskParameterItemArgs parameterItem) {
-		return SerializeParameterItemDefinition(
-			parameterItem.ParentParameterName,
-			new UserTaskParameterArgs(
-				parameterItem.Code,
-				parameterItem.Title,
-				parameterItem.Type,
-				parameterItem.Lookup,
-				parameterItem.Required,
-				parameterItem.Direction,
-				parameterItem.Resulting,
-				parameterItem.Serializable,
-				parameterItem.CopyValue,
-				parameterItem.LazyLoad,
-				parameterItem.ContainsPerformerId,
-				parameterItem.Items));
-	}
+	private static string DescribeValidNames(System.Type argsType) =>
+		"Valid: " + string.Join(", ", argsType.GetProperties()
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name)
+			.Where(name => name is not null)) + ".";
 
-	private static IEnumerable<string> SerializeParameterItemDefinitions(UserTaskParameterItemArgs parameterItem) {
-		yield return SerializeParameterItemDefinition(parameterItem);
+	private static IEnumerable<UserTaskParameterDefinition> BuildItemDefinitions(string parent,
+		IEnumerable<UserTaskParameterArgs> items) =>
+		(items ?? []).SelectMany(item => BuildItemDefinitions(item.Code, item.Items)
+			.Prepend(BuildDefinition(item, parent)));
 
-		foreach (UserTaskParameterArgs item in parameterItem.Items ?? Enumerable.Empty<UserTaskParameterArgs>()) {
-			yield return SerializeParameterItemDefinition(parameterItem.Code, item);
+	private static UserTaskParameterDefinition BuildDefinition(UserTaskParameterArgs parameter, string parent) =>
+		UserTaskParameterDefinition.FromSettings(
+			("parent", parent),
+			("code", parameter.Code),
+			("title", parameter.Title),
+			("type", parameter.Type),
+			("lookup", parameter.Lookup),
+			("direction", parameter.Direction),
+			("required", parameter.Required?.ToString()),
+			("resulting", parameter.Resulting?.ToString()),
+			("serializable", parameter.Serializable?.ToString()),
+			("copyValue", parameter.CopyValue?.ToString()),
+			("lazyLoad", parameter.LazyLoad?.ToString()),
+			("containsPerformerId", parameter.ContainsPerformerId?.ToString()));
+}
 
-			foreach (string nestedItem in SerializeNestedParameterItemDefinitions(item)) {
-				yield return nestedItem;
-			}
-		}
-	}
+/// <summary>
+/// A nested argument object that can carry unknown keys. A class and not an interface: the container registers every
+/// class that implements a clio interface, and an argument record cannot be built by it.
+/// </summary>
+public abstract record UserTaskNestedArgs {
 
-	private static string SerializeParameterItemDefinition(string parentParameterName, UserTaskParameterArgs parameter) {
-		List<string> segments = [
-			$"parent={parentParameterName}",
-			$"code={parameter.Code}",
-			$"title={parameter.Title}",
-			$"type={parameter.Type}"
-		];
-		AddOptionalString(segments, "lookup", parameter.Lookup);
-		AddOptionalString(segments, "direction", parameter.Direction);
-		AddOptionalBoolean(segments, "required", parameter.Required);
-		AddOptionalBoolean(segments, "resulting", parameter.Resulting);
-		AddOptionalBoolean(segments, "serializable", parameter.Serializable);
-		AddOptionalBoolean(segments, "copyValue", parameter.CopyValue);
-		AddOptionalBoolean(segments, "lazyLoad", parameter.LazyLoad);
-		AddOptionalBoolean(segments, "containsPerformerId", parameter.ContainsPerformerId);
-		return string.Join(";", segments);
-	}
+	/// <summary>Unknown arguments, refused with the valid names.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
 
-	private static string SerializeDirectionUpdate(UserTaskParameterDirectionArgs update) {
-		return $"{update.ParameterName}={update.Direction}";
-	}
+	/// <summary>How a refusal names this object.</summary>
+	internal abstract string DisplayName { get; }
 
-	private static void AddOptionalBoolean(List<string> segments, string key, bool? value) {
-		if (value.HasValue) {
-			segments.Add($"{key}={value.Value.ToString().ToLowerInvariant()}");
-		}
-	}
-
-	private static void AddOptionalString(List<string> segments, string key, string value) {
-		if (!string.IsNullOrWhiteSpace(value)) {
-			segments.Add($"{key}={value.Trim()}");
-		}
-	}
+	/// <summary>Objects nested in this one.</summary>
+	internal virtual IEnumerable<UserTaskNestedArgs> Children => [];
 }
 
 /// <summary>
@@ -240,7 +256,7 @@ public record UserTaskParameterArgs(
 	string Title,
 
 	[property:JsonPropertyName("type")]
-	[Description("Parameter type. Supported values: Boolean, Date, DateTime, Float, Guid, Unique identifier, Integer, Lookup, Money, Serializable list of composite values, Text, Unlimited text (MaxSizeText), Time.")]
+	[Description("Parameter type. Supported values: Boolean, Date, DateTime, File (only for a child item of a composite list, also for one file), Float, Guid, Unique identifier, Integer, Lookup, Money, Serializable list of composite values, Text, Unlimited text (MaxSizeText), Time.")]
 	[Required]
 	string Type,
 
@@ -253,11 +269,11 @@ public record UserTaskParameterArgs(
 	bool? Required = null,
 
 	[property:JsonPropertyName("direction")]
-	[Description("Parameter direction. Supported values: In, Out, Variable, 0, 1, 2. Defaults to Variable when omitted.")]
+	[Description("Parameter direction. Supported values: In, Out, Variable, 0, 1, 2. Defaults to Variable when omitted. In and Out are stored only with workspace-path and file system development mode; else the parameter is saved as Variable, with a warning. Never stored for a child item.")]
 	string Direction = null,
 
 	[property:JsonPropertyName("resulting")]
-	[Description("Whether the parameter is marked as resulting.")]
+	[Description("Marks THE ONE result of the element. Defaults to false; leave it out: every output can be mapped and used in a condition without it. With two, a process that has a condition after the task is refused.")]
 	bool? Resulting = null,
 
 	[property:JsonPropertyName("serializable")]
@@ -279,7 +295,20 @@ public record UserTaskParameterArgs(
 	[property:JsonPropertyName("items")]
 	[Description("Child items for parameters of type Serializable list of composite values.")]
 	IEnumerable<UserTaskParameterArgs> Items = null
-);
+) : UserTaskNestedArgs {
+
+	/// <summary>
+	/// The keys of one parameter, for the description of a list of them: the contract of a hidden tool shows such a
+	/// list as a plain array, so its description is the only place where a caller sees them.
+	/// </summary>
+	internal const string Shape = "{code, title, type, direction, required, lookup (object name, for type Lookup), items (same objects, for a list)}. "
+		+ "type: Text, Unlimited text, Integer, Float, Money, Boolean, Date, DateTime, Time, Guid, Lookup, Serializable list of composite values, File (only in items). "
+		+ "An output needs no mark to be mapped; for an e-mail body map it to a process parameter and use [[param:...]].";
+
+	internal override string DisplayName => Code;
+
+	internal override IEnumerable<UserTaskNestedArgs> Children => Items;
+}
 
 /// <summary>
 /// Structured child item input for composite list user task parameters.
@@ -301,7 +330,7 @@ public record UserTaskParameterItemArgs(
 	string Title,
 
 	[property:JsonPropertyName("type")]
-	[Description("Child item type. Supported values: Boolean, Date, DateTime, Float, Guid, Unique identifier, Integer, Lookup, Money, Serializable list of composite values, Text, Unlimited text (MaxSizeText), Time.")]
+	[Description("Child item type. Supported values: Boolean, Date, DateTime, File, Float, Guid, Unique identifier, Integer, Lookup, Money, Serializable list of composite values, Text, Unlimited text (MaxSizeText), Time.")]
 	[Required]
 	string Type,
 
@@ -314,7 +343,7 @@ public record UserTaskParameterItemArgs(
 	bool? Required = null,
 
 	[property:JsonPropertyName("direction")]
-	[Description("Optional child item direction. Supported values: In, Out, Variable, 0, 1, 2.")]
+	[Description("Child item direction: In, Out, Variable, 0, 1, 2. The platform does not store it: child items are saved as Variable, with a warning.")]
 	string Direction = null,
 
 	[property:JsonPropertyName("resulting")]
@@ -340,7 +369,16 @@ public record UserTaskParameterItemArgs(
 	[property:JsonPropertyName("items")]
 	[Description("Nested child items for composite list child items.")]
 	IEnumerable<UserTaskParameterArgs> Items = null
-);
+) : UserTaskNestedArgs {
+
+	internal override string DisplayName => Code;
+
+	internal override IEnumerable<UserTaskNestedArgs> Children => Items;
+
+	/// <summary>The item itself, without its parent.</summary>
+	internal UserTaskParameterArgs ToParameter() => new(Code, Title, Type, Lookup, Required, Direction, Resulting,
+		Serializable, CopyValue, LazyLoad, ContainsPerformerId, Items);
+}
 
 /// <summary>
 /// Structured direction update input for existing user task parameters.
@@ -355,7 +393,10 @@ public record UserTaskParameterDirectionArgs(
 	[Description("New parameter direction. Supported values: In, Out, Variable, 0, 1, 2.")]
 	[Required]
 	string Direction
-);
+) : UserTaskNestedArgs {
+
+	internal override string DisplayName => ParameterName;
+}
 
 /// <summary>
 /// Arguments for the <c>create-user-task</c> MCP tool.
@@ -367,7 +408,7 @@ public record CreateUserTaskArgs(
 	string Code,
 
 	[property:JsonPropertyName("package-name")]
-	[Description("Workspace package name that will own the user task")]
+	[Description("Name of the package that will own the user task")]
 	[Required]
 	string PackageName,
 
@@ -382,9 +423,8 @@ public record CreateUserTaskArgs(
 	string EnvironmentName,
 
 	[property:JsonPropertyName("workspace-path")]
-	[Description("Absolute path to the local workspace")]
-	[Required]
-	string WorkspacePath,
+	[Description("Absolute path to a local workspace that has the package and is linked to the environment. Optional: needed only to store parameter directions In and Out.")]
+	string WorkspacePath = null,
 
 	[property:JsonPropertyName("description")]
 	[Description("Optional user task description")]
@@ -395,9 +435,22 @@ public record CreateUserTaskArgs(
 	string Culture = null,
 
 	[property:JsonPropertyName("parameters")]
-	[Description("Optional initial parameters to create with the user task.")]
-	IEnumerable<UserTaskParameterArgs> Parameters = null
-);
+	[Description("Optional initial parameters. Each: " + UserTaskParameterArgs.Shape)]
+	IEnumerable<UserTaskParameterArgs> Parameters = null,
+
+	[property:JsonPropertyName("body")]
+	[Description("C# code of the task. Server code: ask the user before adding it. A `partial class <final task name>` in namespace Terrasoft.Core.Process.Configuration that overrides InternalExecute; parameters are properties of the class. It needs no other override, and a guessed one breaks the build. Another shape is refused with the expected skeleton, before anything is created.")]
+	string Body = null,
+
+	[property:JsonPropertyName("body-file")]
+	[Description("Absolute local path to a file with the C# code, only over the local stdio transport. Takes precedence over body when both are provided.")]
+	string BodyFile = null
+) {
+
+	/// <summary>Unknown arguments, refused with the valid names.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Arguments for the <c>modify-user-task-parameters</c> MCP tool.
@@ -414,20 +467,19 @@ public record ModifyUserTaskParametersArgs(
 	string EnvironmentName,
 
 	[property:JsonPropertyName("workspace-path")]
-	[Description("Absolute path to the local workspace")]
-	[Required]
-	string WorkspacePath,
+	[Description("Absolute path to a local workspace that has the task's package and is linked to the environment. Optional: needed only to add a parameter with direction In or Out or to change a direction.")]
+	string WorkspacePath = null,
 
 	[property:JsonPropertyName("culture")]
 	[Description("Culture for added parameter titles. Defaults to en-US.")]
 	string Culture = null,
 
 	[property:JsonPropertyName("add-parameters")]
-	[Description("Parameters to add to the existing user task.")]
+	[Description("Parameters to add. Each: " + UserTaskParameterArgs.Shape)]
 	IEnumerable<UserTaskParameterArgs> AddParameters = null,
 
 	[property:JsonPropertyName("add-parameter-items")]
-	[Description("Child items to add to existing or newly added composite list parameters.")]
+	[Description("Child items to add to a composite list parameter. Each: {parent-parameter-name, code, title, type}, more keys as in add-parameters.")]
 	IEnumerable<UserTaskParameterItemArgs> AddParameterItems = null,
 
 	[property:JsonPropertyName("remove-parameter-names")]
@@ -435,6 +487,11 @@ public record ModifyUserTaskParametersArgs(
 	IEnumerable<string> RemoveParameterNames = null,
 
 	[property:JsonPropertyName("set-parameter-directions")]
-	[Description("Direction updates for existing parameters on the user task.")]
+	[Description("Direction updates for existing parameters. Each: {parameter-name, direction}, direction In, Out or Variable.")]
 	IEnumerable<UserTaskParameterDirectionArgs> SetParameterDirections = null
-);
+) {
+
+	/// <summary>Unknown arguments, refused with the valid names.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
+}

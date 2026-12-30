@@ -271,7 +271,7 @@ public sealed class UserTaskUnlimitedTextToolE2ETests : McpContractFixtureBase {
 
 	private static Dictionary<string, object?> Parameter(string name, string type) => new() {
 		["code"] = name, ["title"] = name, ["type"] = type,
-		["direction"] = "Out", ["resulting"] = true, ["serializable"] = true
+		["direction"] = "Out", ["serializable"] = true
 	};
 
 	private static JsonElement FindParameter(JsonDocument document, string name) =>
