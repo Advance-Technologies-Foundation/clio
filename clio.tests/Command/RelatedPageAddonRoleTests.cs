@@ -270,6 +270,8 @@ public sealed class RelatedPageAddonRoleTests {
 			.SetName("Toggle_OnOnlyForEmployees");
 		yield return new TestCaseData("Sales", null, States((SalesId, 1), (UserId, 1)), "All employees")
 			.SetName("Toggle_OnOnlyForOneRoleAndUser");
+		yield return new TestCaseData("Sales", null, States((Employees, 0), (SalesId, 1)), "All employees")
+			.SetName("Toggle_OffForAudienceWinsOverRole");
 		yield return new TestCaseData("Sales", """[{"Source":"DbFeatureProvider","State":true,"StateForCurrentUser":true}]""",
 			States((Employees, 0)), "All employees").SetName("Toggle_OffForAudienceWinsOverDefault");
 		yield return new TestCaseData("Sales", """[{"Source":"DbFeatureProvider","State":true,"StateForCurrentUser":true}]""",
@@ -293,6 +295,21 @@ public sealed class RelatedPageAddonRoleTests {
 		// Assert
 		act.Should().Throw<ArgumentException>().WithMessage($"*unsupported audience*RelatedPagesByUserRole*off for '{audience}'*",
 			because: "the message has to say for whom the feature must be turned on");
+		AssertNothingSaved();
+	}
+
+	[Test]
+	[Description("Names both audiences in one refusal when roles of employees and of external users are requested and the toggle is off for both.")]
+	public void Create_ShouldNameBothAudiences_WhenToggleIsOffForBoth() {
+		// Arrange
+		_rowsBySchema["AdminUnitFeatureState"] = States((Employees, 0), (ExternalUsers, 0));
+
+		// Act
+		Action act = () => Create(Default(roleName: "Sales"), Default(roleName: "Partners"), BaseDefault);
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*off for 'All employees' and 'All external users'*",
+			because: "the caller has to learn about both audiences from the first refusal");
 		AssertNothingSaved();
 	}
 
