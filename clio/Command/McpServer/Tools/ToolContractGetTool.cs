@@ -6772,7 +6772,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildPageUpdate() {
 		return new ToolContractDefinition(
 			PageUpdateTool.ToolName,
-			"Fallback single-page save path for a full Freedom UI page body read from `get-page.files.bodyFile` when the workflow explicitly requires dry-run or legacy save behavior. Set `validate=false` only for a pre-existing page defect; client-side content and run-process validation are skipped, but JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, new custom mobile component confirmation, and the page baseline/conflict guard remain mandatory. " +
+			"Fallback single-page save path for a full Freedom UI page body read from `get-page.files.bodyFile` when the workflow explicitly requires dry-run or legacy save behavior. Set `validate=false` only for a pre-existing page defect; client-side content and run-process validation are skipped, but JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, custom component confirmation, and the page baseline/conflict guard remain mandatory. " +
 			SchemaValidationService.CustomCssPolicySummary,
 			new ToolInputSchemaContract(
 				[SchemaNameFieldName],
@@ -6832,7 +6832,7 @@ internal static class ToolContractCatalog {
 				Default(ValidateFieldName, "true", "Set false only for a pre-existing defect."),
 				Default(VerifyFieldName, BooleanFalseLiteral, "No read-back by default."),
 				Default(IncludeOperationsFieldName, "true", "Lists every own-body operation; false gives counts per type."),
-				Default("mode", "replace", "Body is written verbatim; 'append' merges with the existing body.")
+				Default("mode", "replace", "Verbatim; 'append' merges with the existing body.")
 			],
 			[
 				Example("Dry-run validate one page body read from the get-page files.bodyFile", new Dictionary<string, object?> {
