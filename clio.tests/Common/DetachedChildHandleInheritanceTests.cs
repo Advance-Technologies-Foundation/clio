@@ -20,9 +20,10 @@ public sealed class DetachedChildHandleInheritanceTests {
 	private const int StandardOutputHandle = -11;
 	private const int HandleFlagInherit = 1;
 
-	[Test]
-	[Description("A caller capturing clio's output through a pipe reaches end of file while the detached child still runs, and the output handle stays inheritable for later children.")]
-	public async Task FireAndForgetAsync_ShouldNotHoldCallersOutputPipe_WhenOutputIsDiscarded() {
+	[TestCase(true, TestName = "FireAndForgetAsync_ShouldNotHoldCallersOutputPipe_WhenItIsStandardOutput")]
+	[TestCase(false, TestName = "FireAndForgetAsync_ShouldNotHoldCallersOutputPipe_WhenItIsAnExtraInheritedHandle")]
+	[Description("A caller capturing clio's output through a pipe reaches end of file while the detached child still runs, whether clio holds the pipe as its standard output or as the extra copy cmd leaves it, and the handle stays inheritable for later children.")]
+	public async Task FireAndForgetAsync_ShouldNotHoldCallersOutputPipe_WhenOutputIsDiscarded(bool isStandardOutput) {
 		// Arrange
 		ProcessExecutor sut = new(Substitute.For<ILogger>());
 		using AnonymousPipeServerStream caller = new(PipeDirection.In, HandleInheritability.Inheritable);
@@ -32,7 +33,9 @@ public sealed class DetachedChildHandleInheritanceTests {
 
 		// Act
 		try {
-			SetStdHandle(StandardOutputHandle, caller.ClientSafePipeHandle.DangerousGetHandle());
+			if (isStandardOutput) {
+				SetStdHandle(StandardOutputHandle, caller.ClientSafePipeHandle.DangerousGetHandle());
+			}
 			launch = await sut.FireAndForgetAsync(new ProcessExecutionOptions("ping", "-n 30 127.0.0.1") {
 				DiscardOutput = true
 			});

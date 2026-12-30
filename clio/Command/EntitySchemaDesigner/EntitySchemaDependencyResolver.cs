@@ -58,6 +58,21 @@ public sealed record EntitySchemaDependencyResolution(
 	public static EntitySchemaDependencyResolution LookupFailed(string reason) =>
 		new([], 0, false, true, reason);
 
+	/// <summary>Upper bound on the candidate packages named in a message.</summary>
+	private const int MaxReportedCandidates = 8;
+
+	/// <summary>
+	/// Renders the ranked candidates for a message, capped, with a pointer to the full list when it is longer.
+	/// </summary>
+	/// <param name="schemaName">Entity schema the candidates contribute.</param>
+	/// <returns>Comma-separated package names.</returns>
+	internal string FormatCandidates(string schemaName) {
+		string reported = string.Join(", ", Candidates.Take(MaxReportedCandidates));
+		return Candidates.Count > MaxReportedCandidates
+			? $"{reported} (+{Candidates.Count - MaxReportedCandidates} more, see find-entity-schema --schema-name {schemaName})"
+			: reported;
+	}
+
 }
 
 /// <summary>

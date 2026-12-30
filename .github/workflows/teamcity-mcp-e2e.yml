@@ -40,8 +40,8 @@
 # can affect, chosen by .github/scripts/Select-McpE2eTestFilter.ps1 from the rules in
 # clio.mcp.e2e/TestSelection/mcp-e2e-selection.json and delivered as the McpE2eTestFilter build
 # property. The TeamCity step reads it as --filter "%McpE2eTestFilter%"; its default is the full
-# suite, which is what the VCS-triggered master builds and manual dispatches still run. The
-# McpE2E.NoEnvironment tier is not sent to TeamCity at all: build.yml runs it on hosted runners.
+# suite without the McpE2E.NoEnvironment tier, which is what the VCS-triggered master builds and
+# manual dispatches run. That tier does not run on TeamCity: build.yml runs it on hosted runners.
 #
 # ENG-97005 - THE PROCESS-DESIGNER LANE. The McpE2E.ProcessDesigner category needs a stand that
 # carries CrtProcessBuilder, and Team_Atf_ClioMcpE2eTests never installs it (its default filter
@@ -160,8 +160,8 @@ jobs:
   # runs the whole suite on both lanes.
   # McpE2E.NoEnvironment tests are excluded here because build.yml runs them on hosted runners
   # (job "MCP e2e NoEnvironment"); set the repository variable MCP_E2E_KEEP_NOENVIRONMENT_ON_TEAMCITY
-  # to `true` to keep them on TeamCity as well. A manual run (workflow_dispatch) has no diff: the
-  # existing lane keeps the TeamCity default (the full suite) and the process-designer lane gets the
+  # to `true` to keep them in pull-request runs on TeamCity as well. A manual run (workflow_dispatch) has no diff: the
+  # existing lane keeps the TeamCity default (the full suite without NoEnvironment) and the process-designer lane gets the
   # manifest's base filter, so the category it runs is pinned by this repository on a manual run too.
   # Hosted runner on purpose: this job needs the full checkout and no corporate network.
   select:
@@ -197,14 +197,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:BASE_SHA)) {
             # Manual run: no diff to classify. The existing lane keeps the TeamCity default filter (the full
-            # suite); the process-designer lane gets the manifest's base filter rather than the configuration's
+            # suite without NoEnvironment); the process-designer lane gets the manifest's base filter rather than the configuration's
             # default, so what it runs is pinned by this repository here too (McpE2eSelectionCoverageTests).
             $manifest = Get-Content -LiteralPath ./clio.mcp.e2e/TestSelection/mcp-e2e-selection.json -Raw | ConvertFrom-Json
             $pdFilter = $manifest.processDesignerLane.baseFilter
             if ($pdFilter -isnot [string] -or $pdFilter -notmatch '^[A-Za-z0-9_.~=!&|()]+$') {
               throw "processDesignerLane.baseFilter in the manifest is not a dotnet test filter: '$pdFilter'"
             }
-            Write-Host "Manual run: existing lane -> TeamCity default (full suite); process-designer lane -> $pdFilter"
+            Write-Host "Manual run: existing lane -> TeamCity default (full suite without NoEnvironment); process-designer lane -> $pdFilter"
             "mode=full" >> $env:GITHUB_OUTPUT
             "filter=" >> $env:GITHUB_OUTPUT
             "pd_mode=full" >> $env:GITHUB_OUTPUT
