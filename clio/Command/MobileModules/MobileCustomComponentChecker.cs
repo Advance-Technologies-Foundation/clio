@@ -76,10 +76,11 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 		if (manifests.Error is not null) {
 			return new MobileCustomComponentReport { WorkspaceError = manifests.Error };
 		}
+		bool knowsAllElements = KnowsAllElements(manifests);
 		return new MobileCustomComponentReport {
 			Warnings = types.Count == 0 ? [] : [
 				.. manifests.Warnings,
-				.. FindUndeclared(types, manifests).Select(type => KnowsAllElements(manifests)
+				.. FindUndeclared(types, manifests).Select(type => knowsAllElements
 					? $"{Describe(type)} was not found in the local module manifests. update-page and sync-pages refuse it when "
 						+ "it is new on the page. Check the type, or build the module and copy its module-manifest.json to the package."
 					: DescribeUnchecked(type, manifests))
@@ -109,8 +110,9 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 		List<string> warnings = [];
 		if (save.CheckManifests) {
 			warnings.AddRange(manifests.Warnings);
+			bool knowsAllElements = KnowsAllElements(manifests);
 			foreach (CustomType type in FindUndeclared(types, manifests)) {
-				if (!KnowsAllElements(manifests)) {
+				if (!knowsAllElements) {
 					warnings.Add(DescribeUnchecked(type, manifests));
 				} else if (stored.Contains(type.Name)) {
 					warnings.Add($"{Describe(type)} was not found in the local module manifests. The page already has it, so it is kept.");

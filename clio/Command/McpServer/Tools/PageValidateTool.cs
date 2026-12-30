@@ -93,18 +93,12 @@ public sealed class PageValidateTool(
 		// does not declare itself.
 		SchemaValidationResult dataSourceResult = dataSourceValidator.Validate(body, resolveTemplateModelConfig: null);
 		if (dataSourceResult.Warnings.Count > 0) {
-			result = new PageSyncValidationResult {
-				MarkersOk = result.MarkersOk, JsSyntaxOk = result.JsSyntaxOk, ContentOk = result.ContentOk,
-				Errors = result.Errors, Warnings = (result.Warnings ?? []).Concat(dataSourceResult.Warnings).ToList()
-			};
+			result = FoldInWarnings(result, dataSourceResult.Warnings);
 		}
 		if (result.JsSyntaxOk && result.MarkersOk && result.ContentOk) {
 			SchemaValidationResult parents = PageParentNameValidation.Validate(body, args.KnownContainers);
 			if (!parents.IsValid) result = FoldInContentErrors(result, parents);
-			if (parents.Warnings.Count > 0) result = new PageSyncValidationResult {
-				MarkersOk = result.MarkersOk, JsSyntaxOk = result.JsSyntaxOk, ContentOk = result.ContentOk,
-				Errors = result.Errors, Warnings = (result.Warnings ?? []).Concat(parents.Warnings).ToList()
-			};
+			if (parents.Warnings.Count > 0) result = FoldInWarnings(result, parents.Warnings);
 		}
 		return new PageValidateResponse {
 			Valid = result.MarkersOk && result.JsSyntaxOk && result.ContentOk,
@@ -144,10 +138,7 @@ public sealed class PageValidateTool(
 				new SchemaValidationResult { IsValid = false, Errors = { customComponents.WorkspaceError } });
 		}
 		if (customComponents.Warnings.Count > 0) {
-			mobileResult = new PageSyncValidationResult {
-				MarkersOk = mobileResult.MarkersOk, JsSyntaxOk = mobileResult.JsSyntaxOk, ContentOk = mobileResult.ContentOk,
-				Errors = mobileResult.Errors, Warnings = (mobileResult.Warnings ?? []).Concat(customComponents.Warnings).ToList()
-			};
+			mobileResult = FoldInWarnings(mobileResult, customComponents.Warnings);
 		}
 		return new PageValidateResponse {
 			Valid = mobileResult.ContentOk,
@@ -204,6 +195,12 @@ public sealed class PageValidateTool(
 		};
 		return true;
 	}
+
+	private static PageSyncValidationResult FoldInWarnings(PageSyncValidationResult result, IEnumerable<string> warnings) =>
+		new() {
+			MarkersOk = result.MarkersOk, JsSyntaxOk = result.JsSyntaxOk, ContentOk = result.ContentOk,
+			Errors = result.Errors, Warnings = (result.Warnings ?? []).Concat(warnings).ToList()
+		};
 
 	// Folds an extra content-validation result's errors into the envelope and forces ContentOk=false; shared by the
 	// async chart-widget and run-process structural checks that run outside the static content-validation pipeline.

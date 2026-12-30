@@ -99,6 +99,17 @@ internal static class PageOutputDirectoryResolver {
 	}
 
 	/// <summary>
+	/// Resolves a path against the process current directory, under the same lock as <see cref="ResolveDefaultAnchor"/>.
+	/// </summary>
+	/// <param name="fileSystem">File system the path is on.</param>
+	/// <param name="path">The path; <see langword="null"/> gives the current directory itself.</param>
+	internal static string ResolveFromCurrentDirectory(IFileSystem fileSystem, string? path) {
+		lock (McpServer.Tools.McpToolExecutionLock.CwdLock) {
+			return path is null ? fileSystem.Directory.GetCurrentDirectory() : fileSystem.Path.GetFullPath(path);
+		}
+	}
+
+	/// <summary>
 	/// Walks up from <paramref name="startDirectory"/> looking for a directory that contains
 	/// <c>.clio/workspaceSettings.json</c>. Matches the workspace marker <em>file</em> — not the
 	/// bare <c>.clio</c> directory — so an orphaned <c>~/.clio</c> (e.g. a pre-consolidation cache

@@ -24,16 +24,16 @@ internal static class MobileCustomComponentInfo {
 		ComponentInfoResponse response, IMobileModuleManifestReader manifestReader, MobileCustomComponentQuery query) {
 		string? type = query.ComponentType?.Trim();
 		bool isList = string.IsNullOrEmpty(type) || string.Equals(type, "list", StringComparison.OrdinalIgnoreCase);
-		bool isAnswered = !string.IsNullOrWhiteSpace(query.Composite)
-			|| (isList ? !response.Success : response.Success || !MobileCustomElementScanner.IsCustomType(type));
-		if (isAnswered && string.IsNullOrWhiteSpace(query.WorkspacePath)) {
+		bool canHaveComponents = string.IsNullOrWhiteSpace(query.Composite)
+			&& (isList ? response.Success : !response.Success && MobileCustomElementScanner.IsCustomType(type));
+		if (!canHaveComponents && string.IsNullOrWhiteSpace(query.WorkspacePath)) {
 			return response;
 		}
 		MobileModuleManifestSet manifests = manifestReader.Read(query.WorkspacePath);
 		if (manifests.Error is not null) {
 			return new ComponentInfoResponse { Success = false, Mode = "list", Error = manifests.Error, Items = [] };
 		}
-		if (isAnswered) {
+		if (!canHaveComponents) {
 			return response;
 		}
 		List<string> warnings = [.. manifests.Warnings];

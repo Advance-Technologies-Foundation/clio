@@ -825,7 +825,7 @@
 				if (!TryValidatePlacementSlots(options.Body, isAppend: false, out response)) return false;
 				if (!TryValidateParents(options.Body, context, out response)) return false;
 				if (!TryCheckCustomComponents(options, context, options.Body,
-					() => TryLoadSchemaForSave(options.SchemaName, context, out JObject stored, out _)
+					() => !context.IsCreateReplacing && TryLoadSchemaForSave(options.SchemaName, context, out JObject stored, out _)
 						? stored["body"]?.ToString()
 						: null,
 					out MobileCustomComponentReport customComponents, out response)) return false;

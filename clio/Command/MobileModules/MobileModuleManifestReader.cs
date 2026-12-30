@@ -60,40 +60,27 @@ public sealed class MobileModuleManifestReader : IMobileModuleManifestReader {
 		if (isExplicit && McpBodyFile.IsNetworkOrDevicePath(workspacePath!)) {
 			return new MobileModuleManifestSet { Error = NonLocalMessage };
 		}
+		MobileModuleManifestSet notFound = isExplicit
+			? NotAWorkspace(workspacePath!)
+			: new MobileModuleManifestSet { NoWorkspaceAdvice = PassWorkspacePathAdvice };
 		try {
-			string start = ResolveStart(isExplicit ? workspacePath : null);
+			string start = PageOutputDirectoryResolver.ResolveFromCurrentDirectory(_fileSystem, isExplicit ? workspacePath : null);
 			if (isExplicit && !McpBodyFile.HasLocalRoot(start, _fileSystem.Path)) {
 				return new MobileModuleManifestSet { Error = NonLocalMessage };
 			}
 			string? root = _fileSystem.Directory.Exists(start)
 				? PageOutputDirectoryResolver.FindWorkspaceRoot(_fileSystem, start)
 				: null;
-			if (root is not null) {
-				return ReadManifests(root);
-			}
-			return isExplicit
-				? NotAWorkspace(workspacePath!)
-				: new MobileModuleManifestSet { NoWorkspaceAdvice = PassWorkspacePathAdvice };
+			return root is null ? notFound : ReadManifests(root);
 		} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
 				or ArgumentException or NotSupportedException) {
-			return isExplicit
-				? NotAWorkspace(workspacePath!)
-				: new MobileModuleManifestSet { NoWorkspaceAdvice = PassWorkspacePathAdvice };
+			return notFound;
 		}
 	}
 
 	private static MobileModuleManifestSet NotAWorkspace(string workspacePath) => new() {
 		Error = $"workspace-path '{workspacePath}' is not a clio workspace: no .clio/workspaceSettings.json there or above it."
 	};
-
-	private string ResolveStart(string? workspacePath) {
-		// The MCP workspace tools change the current directory of the process under this lock.
-		lock (McpToolExecutionLock.CwdLock) {
-			return workspacePath is null
-				? _fileSystem.Directory.GetCurrentDirectory()
-				: _fileSystem.Path.GetFullPath(workspacePath);
-		}
-	}
 
 	private MobileModuleManifestSet ReadManifests(string root) {
 		List<MobileModuleManifest> manifests = [];

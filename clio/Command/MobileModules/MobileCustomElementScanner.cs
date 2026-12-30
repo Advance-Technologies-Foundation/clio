@@ -17,7 +17,7 @@ internal static class MobileCustomElementScanner {
 	internal const string CustomTypePrefix = "usr.";
 
 	// A `type` outside these sections names something else: a data source, an attribute, a validator.
-	private static readonly string[] ViewSections = ["viewConfigDiff", "viewConfig"];
+	private static readonly string[] ViewSections = [SchemaValidationService.ViewConfigDiffPropertyName, "viewConfig"];
 
 	/// <summary>Whether a component type names a custom element.</summary>
 	/// <param name="type">The component type.</param>
@@ -64,7 +64,7 @@ internal static class MobileCustomElementScanner {
 			if (property.NameEquals("type") && property.Value.ValueKind == JsonValueKind.String
 				&& IsCustomType(property.Value.GetString())) {
 				found.Add(new MobileCustomElement(property.Value.GetString()!, path));
-			} else {
+			} else if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) {
 				Collect(property.Value, $"{path}.{property.Name}", found);
 			}
 		}

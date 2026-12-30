@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO.Abstractions.TestingHelpers;
 using System.Text.Json;
 using System.Threading;
@@ -23,11 +24,12 @@ public sealed class CustomMobileComponentToolTests {
 
 	private static MockFileSystem Workspace() => TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
 
+	private static ComponentCatalogState EmptyCatalog() =>
+		new([], new Dictionary<string, ComponentRegistryEntry>(), "latest", ComponentRegistrySource.Local);
+
 	private static IMobileComponentInfoCatalog EmptyMobileCatalog() {
 		IMobileComponentInfoCatalog catalog = Substitute.For<IMobileComponentInfoCatalog>();
-		catalog.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(
-			new ComponentCatalogState([], new System.Collections.Generic.Dictionary<string, ComponentRegistryEntry>(),
-				"latest", ComponentRegistrySource.Local));
+		catalog.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(EmptyCatalog());
 		return catalog;
 	}
 
@@ -38,9 +40,7 @@ public sealed class CustomMobileComponentToolTests {
 
 	private static Task<ComponentInfoResponse> GetInfo(ComponentInfoArgs args, MockFileSystem fileSystem) {
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
-		webCatalog.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(
-			new ComponentCatalogState([], new System.Collections.Generic.Dictionary<string, ComponentRegistryEntry>(),
-				"latest", ComponentRegistrySource.Local));
+		webCatalog.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(EmptyCatalog());
 		return new ComponentInfoTool(webCatalog, EmptyMobileCatalog(), Substitute.For<IComponentRegistryDocsClient>(),
 			Substitute.For<IPlatformVersionResolverFactory>(), Substitute.For<IToolCommandResolver>(),
 			TestMobileModules.Reader(fileSystem)).GetComponentInfo(args);

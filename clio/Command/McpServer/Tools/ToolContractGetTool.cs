@@ -4940,7 +4940,7 @@ internal static class ToolContractCatalog {
 					Field(PagesFieldName, ArrayType, "Page update requests built from the CONTENTS of the file at `get-page.files.bodyFile` \u2014 sync-pages takes the body inline only, so read that file and pass its text as `body` (it has no `body-file` parameter; update-page does). Each page item requires `schema-name` and full `body`; optional `resources` is a JSON object string of localizable string key-value pairs the platform does NOT auto-provide (custom tab/group titles, button captions, validator messages, explicit caption overrides). Only include keys with NO matching DS-bound view model attribute on the page; matching keys are auto-provided by the platform \u2014 see `page-schema-resources` guidance." + McpToolDescriptions.PageResourcesAdditive + " Each page item also accepts `optional-properties` (JSON array of {key, value} merged into schema optionalProperties), `checksum` (the `editable.checksum` from the get-page THIS page's edit is based on — pass it on every save that follows a get-page and it becomes the authoritative conflict baseline for that page), `force` (skip the external-modification check for this page and deliberately overwrite out-of-band changes; set true ONLY after the user explicitly confirms it), and `require-checksum` (refuse this page with a `checksum-missing` / `checksum-unavailable` conflict instead of saving it unchecked, and re-read the checksum right before the save; not atomic; a saved page reports `conflict-guarantee`; cannot be combined with `force`), and `confirm-custom-components` (array). " + McpToolDescriptions.ConfirmCustomComponents),
 					Field(ValidateFieldName, BooleanType, "Run client-side content validation before save. Set false only as an escape hatch for pre-existing page defects; the structural floor still runs. This flag and `force` are orthogonal — one gates content checks, the other the baseline/conflict guard — so they can be combined; the per-page result then carries a warning that both guards are relaxed."),
 					Field(VerifyFieldName, BooleanType, "Read the page back after save."),
-					Field("workspace-path", StringType, McpToolDescriptions.WorkspacePath)
+					Field(WorkspacePathFieldName, StringType, McpToolDescriptions.WorkspacePath)
 				]),
 			EnvelopeOutput(
 				SuccessFieldName,
@@ -6398,7 +6398,7 @@ internal static class ToolContractCatalog {
 					Field("uri", StringType, "Emergency fallback only: direct application URI. Prefer 'environment-name'."),
 					Field(LoginFieldName, StringType, "Emergency fallback only: login paired with 'uri'."),
 					Field(PasswordFieldName, StringType, "Emergency fallback only: password paired with 'uri'."),
-					Field("workspace-path", StringType, McpToolDescriptions.WorkspacePath)
+					Field(WorkspacePathFieldName, StringType, McpToolDescriptions.WorkspacePath)
 				],
 				Validators: [
 					new ToolContractValidator(
@@ -6787,7 +6787,7 @@ internal static class ToolContractCatalog {
 					Field("parent-schema-uid", StringType, "Guarded create (+`parent-package-name`, `parent-checksum`, `target-package-uid`): created only while the replaced layer is unchanged, else conflict `parent-changed`/`parent-checksum-mismatch`/`parent-checksum-unavailable`/`schema-created-externally`. Not atomic."),
 					Field("parent-package-name", StringType, "Replaced layer's package."),
 					Field("parent-checksum", StringType, "Replaced layer's checksum."),
-					Field("workspace-path", StringType, McpToolDescriptions.WorkspacePath),
+					Field(WorkspacePathFieldName, StringType, McpToolDescriptions.WorkspacePath),
 					Field("confirm-custom-components", ArrayType, McpToolDescriptions.ConfirmCustomComponents)),
 				AnyOf: EnvironmentOrExplicitConnectionRequirements()),
 			EnvelopeOutput(
@@ -6953,7 +6953,7 @@ internal static class ToolContractCatalog {
 					Field(ResourcesFieldName, StringType, "Optional JSON object string of localizable strings the platform does NOT auto-provide (custom titles, button captions, validator messages, explicit overrides). Applicable to web pages only. Only include keys with NO matching DS-bound view model attribute on the page \u2014 see `page-schema-resources` guidance."),
 					Field(VersionFieldName, StringType, "Optional target platform version used to scope registry-driven chart-widget validation. Uses the latest catalog when omitted."),
                     Field("known-containers", ArrayType, "Inherited element names from the page bundle. Unresolved parents fail when supplied; otherwise they warn because template context is unavailable."),
-					Field("workspace-path", StringType, McpToolDescriptions.WorkspacePath)
+					Field(WorkspacePathFieldName, StringType, McpToolDescriptions.WorkspacePath)
 				],
 				AnyOf: [
 					new[] { "body" },

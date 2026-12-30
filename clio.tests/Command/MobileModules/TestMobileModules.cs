@@ -20,13 +20,13 @@ internal static class TestMobileModules {
 		MockFileSystem fileSystem = new();
 		fileSystem.AddFile(fileSystem.Path.Combine(WorkspaceRoot, ".clio", "workspaceSettings.json"), new MockFileData("{}"));
 		for (int i = 0; i < manifests.Length; i++) {
-			fileSystem.AddFile(ManifestPath(fileSystem, $"UsrPackage{i}", "UsrModule"), new MockFileData(manifests[i]));
+			fileSystem.AddFile(ManifestPath(fileSystem, $"UsrPackage{i}"), new MockFileData(manifests[i]));
 		}
 		return fileSystem;
 	}
 
-	internal static string ManifestPath(MockFileSystem fileSystem, string package, string module) =>
-		fileSystem.Path.Combine(WorkspaceRoot, "packages", package, "Files", "src", "mobile", module, "module-manifest.json");
+	private static string ManifestPath(MockFileSystem fileSystem, string package) =>
+		fileSystem.Path.Combine(WorkspaceRoot, "packages", package, "Files", "src", "mobile", "UsrModule", "module-manifest.json");
 
 	/// <summary>A reader over the file system; without one it finds no workspace.</summary>
 	internal static IMobileModuleManifestReader Reader(MockFileSystem fileSystem = null,
@@ -42,6 +42,6 @@ internal static class TestMobileModules {
 		for (int i = 0; i < types.Length; i++) {
 			operations.Add($$"""{"operation":"insert","name":"Element{{i}}","parentName":"Main","propertyName":"items","index":{{i}},"values":{"type":"{{types[i]}}" } }""");
 		}
-		return $$"""{"viewConfigDiff":[{{string.Join(",", operations)}}],"viewModelConfigDiff":[],"modelConfigDiff":[]}""";
+		return PagePlacementSlotValidationTests.MobileBody($"[{string.Join(",", operations)}]");
 	}
 }
