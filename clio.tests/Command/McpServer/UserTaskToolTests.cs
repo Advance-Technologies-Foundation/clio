@@ -368,6 +368,24 @@ public class UserTaskToolTests {
 		prompt.Should().ContainAll(["does not compile", "`compile-creatio`", "`get-schema`", "`update-schema`"],
 			because: "the task needs a compile, and its code is changed with the schema tools");
 		prompt.Should().Contain("workspace path: `<not provided>`", because: "a workspace is optional");
+		prompt.Should().Contain("get-guidance name=process-custom-user-task",
+			because: "the rules for the class are only in that guide");
+	}
+
+	[Category("Unit")]
+	[TestCase(typeof(CreateUserTaskTool), nameof(CreateUserTaskTool.CreateUserTask))]
+	[TestCase(typeof(ModifyUserTaskParametersTool), nameof(ModifyUserTaskParametersTool.ModifyUserTaskParameters))]
+	[Description("The descriptions of the user task tools send the agent to the guide about custom user tasks.")]
+	public void UserTaskSurface_ShouldNameTheCustomUserTaskGuide(Type owner, string methodName) {
+		// Arrange
+		MethodInfo method = owner.GetMethod(methodName)!;
+
+		// Act
+		string text = method.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Assert
+		text.Should().Contain("get-guidance name=process-custom-user-task",
+			because: "the rules for the class and for a task in use are only in that guide");
 	}
 
 	[Test]

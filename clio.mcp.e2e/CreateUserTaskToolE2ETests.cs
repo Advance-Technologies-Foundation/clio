@@ -55,7 +55,7 @@ public sealed class CreateUserTaskToolE2ETests : McpContractFixtureBase {
 		await using ArrangeContext context = Arrange();
 
 		// Act
-		ToolContractDefinition contract = await ReadContractAsync(context);
+		ToolContractDefinition contract = await ReadContractAsync(context, ToolName);
 
 		// Assert
 		string codeDescription = contract.InputSchema.Properties
@@ -79,7 +79,7 @@ public sealed class CreateUserTaskToolE2ETests : McpContractFixtureBase {
 		await using ArrangeContext context = Arrange();
 
 		// Act
-		ToolContractDefinition contract = await ReadContractAsync(context);
+		ToolContractDefinition contract = await ReadContractAsync(context, ToolName);
 
 		// Assert
 		string bodyDescription = contract.InputSchema.Properties
@@ -92,6 +92,27 @@ public sealed class CreateUserTaskToolE2ETests : McpContractFixtureBase {
 			because: "a body of another shape is refused, so the contract has to describe the shape");
 		contract.InputSchema.Required.Should().BeEquivalentTo(["code", "package-name", "title", "environment-name"],
 			because: "neither the code nor a workspace is needed to create a task");
+	}
+
+	[TestCase(ToolName, "full", "It is needed only to store parameter directions")]
+	[TestCase(ToolName, "short", "`workspace-path` is optional")]
+	[TestCase(ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, "full", "treat it as destructive")]
+	[TestCase(ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName, "short", "treat it as destructive")]
+	[Description("Verifies over the real MCP server that the full and the short contract of the user task tools name the guide about custom user tasks and keep the text around it.")]
+	[AllureTag(ToolName, ModifyUserTaskParametersTool.ModifyUserTaskParametersToolName)]
+	[AllureName("user task tools name the custom user task guide in the full and the short contract")]
+	public async Task UserTaskTools_Should_Name_The_Custom_User_Task_Guide(string toolName, string detail, string keptText) {
+		// Arrange
+		await using ArrangeContext context = Arrange();
+
+		// Act
+		ToolContractDefinition contract = await ReadContractAsync(context, toolName, detail);
+
+		// Assert
+		contract.Description.Should().Contain("get-guidance name=process-custom-user-task",
+			because: "the rules for the class and for a task in use are only in that guide");
+		contract.Description.Should().Contain(keptText,
+			because: "naming the guide must not push the rest of the description out of the contract");
 	}
 
 	// A body of the wrong shape is not covered here: the check needs the final name of the task, and the prefix of that
@@ -127,13 +148,14 @@ public sealed class CreateUserTaskToolE2ETests : McpContractFixtureBase {
 			because: "the refusal comes before the environment is looked up, so it needs no environment");
 	}
 
-	private static async Task<ToolContractDefinition> ReadContractAsync(ArrangeContext context) {
+	private static async Task<ToolContractDefinition> ReadContractAsync(ArrangeContext context, string toolName,
+		string detail = "full") {
 		CallToolResult callResult = await context.Session.CallToolAsync(
 			ToolContractGetTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
-					["tool-names"] = new[] { ToolName },
-					["detail"] = "full"
+					["tool-names"] = new[] { toolName },
+					["detail"] = detail
 				}
 			},
 			context.CancellationTokenSource.Token);
@@ -142,8 +164,8 @@ public sealed class CreateUserTaskToolE2ETests : McpContractFixtureBase {
 		ToolContractGetResponse response =
 			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(callResult);
 		response.Tools.Should().NotBeNull(
-			because: $"a full-detail contract request for {ToolName} must return its definition");
-		return response.Tools!.Should().ContainSingle(definition => definition.Name == ToolName,
-			because: $"the contract request named only {ToolName}").Which;
+			because: $"a contract request for {toolName} must return its definition");
+		return response.Tools!.Should().ContainSingle(definition => definition.Name == toolName,
+			because: $"the contract request named only {toolName}").Which;
 	}
 }

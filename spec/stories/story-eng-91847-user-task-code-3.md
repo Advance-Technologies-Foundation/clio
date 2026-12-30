@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-91847-user-task-code.md](../prd/spec-eng-91847-user-task-code.md) - R3, R10, R12
 **ADR**: [adr-eng-91847-user-task-code.md](../adr/adr-eng-91847-user-task-code.md) - D3, D4, D9, D10
 **Test plan**: [tp-eng-91847-user-task-code.md](../test-plans/tp-eng-91847-user-task-code.md)
-**Status**: review
+**Status**: done
 **Depends on**: [story 1](story-eng-91847-user-task-code-1.md)
 
 ---
@@ -48,4 +48,4 @@ I repair the code without touching files and without deleting the task
 - [x] CU-15..18 and the update part of CU-23 implemented and green.
 - [x] ADR open point 2 answered: the class name is compared with the stored name of the task.
 - [x] The existing tests of `get-schema` and `update-schema` for source-code schemas are green without changes to their expectations.
-- [ ] Ships in the same clio release as story 1.
+- [x] Ships in the same clio release as story 1: both came to `master` in one pull request.

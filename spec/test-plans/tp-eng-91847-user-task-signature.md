@@ -67,11 +67,16 @@ Budgets: `ToolContractPayloadBudgetTests`. Archive: `BundledProcessBuilderPackag
 | 2026-12-29 | the notice about a required input that is a Boolean (`Active` of `SynchronizeSubjectRemindingUserTask`) | the same stand | 1.6.6.303 reported it, 1.6.6.304 does not; the six other required inputs are still reported |
 | 2026-12-29 | e2e tests with `GetUserTaskSignature`, `ListUserTasks` or `GenericUserTask` in the name | the same stand, 1.6.6.304 | 16 of 16 passed, 3.2 min |
 | 2026-12-29 | `CustomUserTaskGoldenE2ETests` | the same stand, 1.6.6.304 | 3 of 3 passed, 20.1 min |
+| 2026-12-30 | install of cliogate and of the bundled archive on a stand that had neither | .NET 10.0.16, core 10.3.1614.0, FSM off, CrtProcessBuilder 1.6.6.304, clio 03561e6d2 | the first install of the archive, started right after cliogate had restarted the site, ended with "not confirmed" and nothing was installed; the second passed |
+| 2026-12-30 | `classLoaded` of a new task, by hand | the same stand and versions, ordinary package | passed: `false` after the compile, `true` after the restart |
+| 2026-12-30 | e2e tests with `GetUserTaskSignature`, `ListUserTasks` or `GenericUserTask` in the name | the same stand and versions | passed, 16 of 16, 1.9 min |
+| 2026-12-30 | `CustomUserTaskGoldenE2ETests`: G-3 (G-1 with G-4), G-5, G-6, each with the restart | the same stand and versions | passed, 3 of 3, 10.8 min |
+| 2026-12-30 | two business requests, each to a new AI agent without memory of earlier work | the same stand and versions | passed: one agent found an existing task by `search` and built a process on it without new code; the other wrote, compiled and loaded a task and built a process on it. The answers of both processes were checked by runs |
 
 ### Agent scenarios
 
 The AS rows of delivery 2 in the plan and the cases of the Jira task that cover them. The TC ids are those of the Jira task, not those
-of the plan. Every case ran on 1.6.6.300.
+of the plan. Every case ran on 1.6.6.300 on .NET Framework.
 
 | ID | What | Covered by |
 |---|---|---|
@@ -81,21 +86,15 @@ of the plan. Every case ran on 1.6.6.300.
 | no AS row | a task that is saved and not compiled | TC-14 |
 | no AS row | a required input without a value is found and repaired | TC-17 |
 | no AS row | the named task does not exist; a standard task that is not on the palette; the list of a package's own tasks | TC-15; TC-18; TC-19 |
-| 2026-12-30 | install of cliogate and of the bundled archive on a stand that had neither | .NET 10.0.16, core 10.3.1614.0, FSM off, CrtProcessBuilder 1.6.6.304, clio 03561e6d2 | the first install of the archive, started right after cliogate had restarted the site, ended with "not confirmed" and nothing was installed; the second passed |
-| 2026-12-30 | `classLoaded` of a new task, by hand | the same stand and versions, ordinary package | passed: `false` after the compile, `true` after the restart |
-| 2026-12-30 | e2e tests with `GetUserTaskSignature`, `ListUserTasks` or `GenericUserTask` in the name | the same stand and versions | passed, 16 of 16, 1.9 min |
-| 2026-12-30 | `CustomUserTaskGoldenE2ETests`: G-3 (G-1 with G-4), G-5, G-6, each with the restart | the same stand and versions | passed, 3 of 3, 10.8 min |
-| 2026-12-30 | two business requests, each to a new AI agent without memory of earlier work | the same stand and versions | passed: one agent found an existing task by `search` and built a process on it without new code; the other wrote, compiled and loaded a task and built a process on it. The answers of both processes were checked by runs |
 
-The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case and was not run.
+The other AS rows belong to delivery 1. AS-08, a file inside a list, has no case; it was checked by hand on .NET, see the run log of
+[tp-eng-91847-user-task-code.md](tp-eng-91847-user-task-code.md).
 
 ## Not verified
 
 - The silence of the notice about a required input when the process has code that the scan does not read (new in 1.6.6.303).
-- The archive that is cut after the package pull request is merged. Before that cut the compile marker of the package is restamped in
-  a commit of its own; no script or test asks for it.
 - A search by a caption in the culture of the connection and in the default one.
-- A file inside a list parameter.
+- A file inside a list parameter on .NET Framework.
 - An environment with file system mode on.
 - A core older than 10.2.261.
 - The time and the size of the answer of a search on an environment with many user tasks.
