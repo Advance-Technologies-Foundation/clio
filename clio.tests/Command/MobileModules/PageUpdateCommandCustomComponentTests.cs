@@ -1,3 +1,4 @@
+using System.Linq;
 using Clio.Command;
 using FluentAssertions;
 using NUnit.Framework;
@@ -162,6 +163,8 @@ public sealed class PageUpdateCommandCustomComponentTests {
 
 		// Assert
 		result.Should().Be(canReadLayers, because: $"only a layer that was read shows that the component is not new: {response.Error}");
+		(response.Warnings ?? []).Any(w => w.Contains("parent layers")).Should().Be(!canReadLayers,
+			because: "the refusal alone would say that the save adds a component the page inherits");
 		_harness.AssertSaved(canReadLayers);
 	}
 

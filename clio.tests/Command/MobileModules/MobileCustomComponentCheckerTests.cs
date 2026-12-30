@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO.Abstractions.TestingHelpers;
+using System.Linq;
 using Clio.Command.MobileModules;
 using FluentAssertions;
 using NUnit.Framework;
@@ -128,6 +130,52 @@ public sealed class MobileCustomComponentCheckerTests {
 		unknownElements.Warnings.Should().ContainSingle(w => w.Contains("UsrPackage1"), because: "the caller learns which manifest it is");
 		noWorkspace.Errors.Should().BeEmpty(because: "no workspace is no reason to refuse");
 		noWorkspace.Warnings.Should().ContainSingle(w => w.Contains("workspace-path"), because: "the argument solves it");
+	}
+
+	[Test]
+	[Description("A type is not refused as undeclared when a linked package was not read: it may be declared there.")]
+	public void CheckSave_ShouldOnlyWarn_WhenAFolderWasNotRead() {
+		// Arrange
+		MockFileSystem workspace = TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
+		string target = MockUnixSupport.Path(@"C:\outside");
+		workspace.AddDirectory(target);
+		workspace.Directory.CreateSymbolicLink(
+			workspace.Path.Combine(TestMobileModules.WorkspaceRoot, "packages", "UsrLinked"), target);
+
+		// Act
+		MobileCustomComponentReport report = TestMobileModules.Checker(workspace).CheckSave(
+			new MobileCustomComponentSave(TestMobileModules.Body("usr.New"), () => []) {
+				WorkspacePath = TestMobileModules.WorkspaceRoot,
+				ConfirmedTypes = ["usr.New"]
+			});
+
+		// Assert
+		report.Errors.Should().BeEmpty(because: "clio did not look everywhere");
+		report.Warnings.Should().Contain(w => w.Contains("UsrLinked"), because: "the caller learns what was not read")
+			.And.Contain(w => w.Contains("usr.New") && w.Contains("was not checked"), because: "the type may still be wrong");
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("A manifest of an unknown version is named and not used; only the remaining manifests can refuse a type.")]
+	public void Check_ShouldWarnAboutManifest_WhenItIsUnusable(bool hasValidManifest) {
+		// Arrange
+		const string unusable = """{"manifestVersion":2,"viewElements":[{"type":"usr.New"}]}""";
+		string[] manifests = hasValidManifest ? [unusable, TestMobileModules.DealSummaryManifest] : [unusable];
+		string body = TestMobileModules.Body("usr.New");
+
+		// Act
+		MobileCustomComponentReport saved = CheckSave(manifests, body, TestMobileModules.Body(), ["usr.New"]);
+		MobileCustomComponentReport validated = TestMobileModules.Checker(TestMobileModules.Workspace(manifests))
+			.CheckBody(body, TestMobileModules.WorkspaceRoot);
+
+		// Assert
+		saved.Errors.Any(e => e.StartsWith("custom-component-not-declared")).Should().Be(hasValidManifest,
+			because: "without a usable manifest there is nothing to check the type against");
+		saved.Warnings.Should().Contain(w => w.Contains("UsrPackage0") && w.Contains("is not used"),
+			because: "the caller learns why the type is not found");
+		validated.Errors.Should().BeEmpty(because: "nothing is being saved");
+		validated.Warnings.Should().Contain(w => w.Contains("UsrPackage0") && w.Contains("is not used"), because: "both checks say it");
 	}
 
 	[Test]

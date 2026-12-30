@@ -39,6 +39,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	internal const int MaxManifestBytes = 256 * 1024;
 
 	private const string PackagesFolderName = "packages";
+	private const string UnsupportedNamePlaceholder = "(unsupported name)";
 	private const int MaxLinkHops = 8;
 
 	private readonly IFileSystem _fileSystem;
@@ -91,10 +92,11 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	private MobileModuleManifestSet ReadManifests(string root) {
 		List<MobileModuleManifest> manifests = [];
 		List<string> warnings = [];
+		bool hasUnreadPaths = false;
 		string packages = _fileSystem.Path.Combine(root, PackagesFolderName);
 		if (LeadsToNetwork(packages)) {
 			warnings.Add($"The folder '{PackagesFolderName}' is not read: it is a link to a network path.");
-			return new MobileModuleManifestSet { WorkspaceRoot = root, Warnings = warnings };
+			return new MobileModuleManifestSet { WorkspaceRoot = root, Warnings = warnings, HasUnreadPaths = true };
 		}
 		foreach (string module in GetDirectories(packages).SelectMany(GetModules)) {
 			string path = _fileSystem.Path.Combine(module, ManifestFileName);
@@ -104,12 +106,16 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 			string relativePath = GetDisplayPath(path);
 			try {
 				manifests.Add(Parse(ReadText(path), relativePath));
-			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
-					or JsonException or InvalidOperationException or InvalidManifestException) {
+			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+				warnings.Add($"The module manifest '{relativePath}' is not used: {DescribeReadFailure(exception)}");
+				hasUnreadPaths = true;
+			} catch (Exception exception) when (exception is JsonException or InvalidOperationException or InvalidManifestException) {
 				warnings.Add($"The module manifest '{relativePath}' is not used: {exception.Message}");
 			}
 		}
-		return new MobileModuleManifestSet { WorkspaceRoot = root, Manifests = manifests, Warnings = warnings };
+		return new MobileModuleManifestSet {
+			WorkspaceRoot = root, Manifests = manifests, Warnings = warnings, HasUnreadPaths = hasUnreadPaths
+		};
 
 		IEnumerable<string> GetModules(string package) {
 			// One level at a time: asking about a folder behind a link already opens the target of the link.
@@ -130,7 +136,8 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 						.Where(directory => !IsSkippedLink(directory)).ToList()
 					: [];
 			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-				warnings.Add($"The folder '{GetDisplayPath(path)}' is not read: {exception.Message}");
+				warnings.Add($"The folder '{GetDisplayPath(path)}' is not read: {DescribeReadFailure(exception)}");
+				hasUnreadPaths = true;
 				return [];
 			}
 		}
@@ -140,12 +147,19 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 				return false;
 			}
 			warnings.Add($"'{GetDisplayPath(path)}' is not read: it is a link.");
+			hasUnreadPaths = true;
 			return true;
 		}
 
+		// Folder names come from the package too, so they follow the rule for names.
 		string GetDisplayPath(string path) =>
-			TextUtilities.SanitizeForDisplay(_fileSystem.Path.GetRelativePath(root, path).Replace('\\', '/'));
+			string.Join('/', _fileSystem.Path.GetRelativePath(root, path).Replace('\\', '/').Split('/')
+				.Select(name => IsName(name) ? name : UnsupportedNamePlaceholder));
 	}
+
+	// The message of the exception repeats the full path, with the folder names as they are.
+	private static string DescribeReadFailure(Exception exception) =>
+		exception is UnauthorizedAccessException ? "access is denied." : "it cannot be read.";
 
 	// The packages folder may be a link, for example to another drive, but not to a server.
 	private bool LeadsToNetwork(string path) {

@@ -98,6 +98,35 @@ public sealed class CustomMobileComponentToolTests {
 		response.Pages[1].ConfirmedCustomComponents.Should().Equal([DealSummary], because: "the summary for the user names it");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("sync-pages with verification names the confirmed types, also when the page cannot be read back.")]
+	public async Task SyncPages_ShouldReportConfirmedTypes_WhenSavedPageIsVerified(bool canReadBack) {
+		// Arrange
+		PageUpdateCommand updateCommand = new CustomComponentPageHarness().CreateCommand();
+		PageGetCommand getCommand = canReadBack
+			? PageSyncToolBaselineTests.CreateGetCommandWithChecksum("verified")
+			: PageSyncToolBaselineTests.CreateFailingGetCommand();
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		resolver.Resolve<PageGetCommand>(Arg.Any<PageGetOptions>()).Returns(getCommand);
+		MockFileSystem fileSystem = new();
+		PageSyncTool tool = new(resolver, fileSystem, EmptyMobileCatalog(), Substitute.For<IComponentInfoCatalog>(),
+			new PageBaselineGuard(fileSystem), new PersistedResourceKeyReader(),
+			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(new PageSyncArgs("dev", [
+			new PageSyncPageInput(CustomComponentPageHarness.SchemaName, TestMobileModules.Body(DealSummary),
+				ConfirmCustomComponents: [DealSummary])
+		], Validate: false, Verify: true, WorkspacePath: TestMobileModules.WorkspaceRoot));
+
+		// Assert
+		PageSyncPageResult page = response.Pages[0];
+		page.Success.Should().Be(canReadBack, because: $"the page fails only when it cannot be read back: {page.Error}");
+		page.ConfirmedCustomComponents.Should().Equal([DealSummary], because: "the component is saved in both cases");
+	}
+
 	[Test]
 	[Description("update-page binds the kebab-case arguments and hands them to the command.")]
 	public void BuildOptions_ShouldCarryCustomComponentArguments_WhenTheyArePassed() {

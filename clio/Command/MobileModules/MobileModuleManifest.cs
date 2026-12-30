@@ -35,6 +35,9 @@ public sealed record MobileModuleManifestSet {
 	/// <summary>The manifests that were read.</summary>
 	public IReadOnlyList<MobileModuleManifest> Manifests { get; init; } = [];
 
-	/// <summary>One entry per manifest that is not used, with the reason.</summary>
+	/// <summary>One entry per manifest that is not used and per folder that is not read, with the reason.</summary>
 	public IReadOnlyList<string> Warnings { get; init; } = [];
+
+	/// <summary>Whether a folder, a link or a manifest could not be read, so the workspace may have more manifests than these.</summary>
+	public bool HasUnreadPaths { get; init; }
 }

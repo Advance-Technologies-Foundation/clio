@@ -599,26 +599,37 @@
 				};
 				return false;
 			}
-			report = _customComponentChecker.CheckSave(new MobileCustomComponentSave(body,
-				() => ReadLayersOfPage(context).Select(schema => schema.Body).Prepend(readPersistedBody())) {
+			bool layersRead = true;
+			report = _customComponentChecker.CheckSave(new MobileCustomComponentSave(body, () => {
+				layersRead = TryReadLayersOfPage(context, out IReadOnlyList<PageDesignerHierarchySchema> layers);
+				return layers.Select(schema => schema.Body).Prepend(readPersistedBody());
+			}) {
 				WorkspacePath = options.WorkspacePath,
 				ConfirmedTypes = options.ConfirmCustomComponents?.ToList() ?? [],
 				CheckManifests = options.Validate
 			});
+			if (!layersRead) {
+				report = report with { Warnings = [LayersNotReadWarning, .. report.Warnings] };
+			}
 			if (report.WorkspaceError is null) return true;
 			response = new PageUpdateResponse { Success = false, SchemaName = options.SchemaName, Error = report.WorkspaceError };
 			return false;
 		}
 
+		private const string LayersNotReadWarning = "The parent layers of the page could not be read, so a custom component "
+			+ "that the page inherits counts as new.";
+
 		// A save by target-schema-uid resolves no hierarchy. When it cannot be read, the types of the parent layers count as new.
-		private IReadOnlyList<PageDesignerHierarchySchema> ReadLayersOfPage(EditableSchemaContext context) {
-			if (context.ResolutionHierarchy is not null) return context.ResolutionHierarchy;
-			if (_hierarchyClient is null) return [];
+		private bool TryReadLayersOfPage(EditableSchemaContext context, out IReadOnlyList<PageDesignerHierarchySchema> layers) {
+			layers = context.ResolutionHierarchy ?? [];
+			if (context.ResolutionHierarchy is not null) return true;
+			if (_hierarchyClient is null) return false;
 			try {
-				return ReadHierarchy(context);
+				layers = ReadHierarchy(context);
+				return true;
 			}
 			catch (Exception) {
-				return [];
+				return false;
 			}
 		}
 

@@ -150,6 +150,8 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 			reason = $"no clio workspace was found. {manifests.NoWorkspaceAdvice}".TrimEnd();
 		} else if (manifests.Manifests.Count == 0) {
 			reason = $"the workspace '{manifests.WorkspaceRoot}' has no usable module-manifest.json.";
+		} else if (manifests.HasUnreadPaths) {
+			reason = "a part of the workspace was not read, and a module there may declare it.";
 		} else {
 			reason = "a module manifest does not list its view elements: "
 				+ $"{string.Join(", ", manifests.Manifests.Where(manifest => manifest.ViewElements is null).Select(manifest => $"'{manifest.FilePath}'"))}.";
@@ -158,7 +160,7 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 	}
 
 	private static bool KnowsAllElements(MobileModuleManifestSet manifests) =>
-		manifests.Manifests.Count > 0 && manifests.Manifests.All(manifest => manifest.ViewElements is not null);
+		manifests.Manifests.Count > 0 && !manifests.HasUnreadPaths && manifests.Manifests.All(manifest => manifest.ViewElements is not null);
 
 	private static IEnumerable<CustomType> FindUndeclared(IEnumerable<CustomType> types, MobileModuleManifestSet manifests) {
 		HashSet<string> declared = manifests.Manifests.SelectMany(manifest => manifest.ViewElements ?? [])
