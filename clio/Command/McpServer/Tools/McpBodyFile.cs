@@ -94,13 +94,18 @@ internal static class McpBodyFile {
 		_ => null
 	};
 
-	// Windows reads any two leading separators ("\/server", "/\server") and the prefix "\??\" as a network or a raw path,
-	// so the normalized root decides: a drive, or the single root folder of Unix.
-	private static bool IsAbsoluteLocalPath(string bodyFile, IPath path) {
-		if (!path.IsPathFullyQualified(bodyFile) || bodyFile.StartsWith("//", StringComparison.Ordinal)) {
-			return false;
-		}
-		string root = path.GetPathRoot(path.GetFullPath(bodyFile)) ?? string.Empty;
+	private static bool IsAbsoluteLocalPath(string bodyFile, IPath path) =>
+		path.IsPathFullyQualified(bodyFile) && !bodyFile.StartsWith("//", StringComparison.Ordinal)
+			&& HasLocalRoot(path.GetFullPath(bodyFile), path);
+
+	/// <summary>
+	/// Whether a normalized full path is on a drive or under the root folder of Unix. Windows reads any two leading
+	/// separators ("\/server", "/\server") and the prefix "\??\" as a network or a raw path, so the root decides.
+	/// </summary>
+	/// <param name="fullPath">A result of <see cref="IPath.GetFullPath(string)"/>.</param>
+	/// <param name="path">Path rules of the file system.</param>
+	internal static bool HasLocalRoot(string fullPath, IPath path) {
+		string root = path.GetPathRoot(fullPath) ?? string.Empty;
 		return root == "/" || (root.Length == 3 && char.IsAsciiLetter(root[0]) && root[1] == ':');
 	}
 }

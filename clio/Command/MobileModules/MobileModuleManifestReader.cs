@@ -30,6 +30,7 @@ public sealed class MobileModuleManifestReader : IMobileModuleManifestReader {
 	internal const int SupportedManifestVersion = 1;
 	internal const string ManifestFileName = "module-manifest.json";
 	internal const string HttpMessage = "workspace-path is supported only by the local stdio MCP transport.";
+	internal const string NonLocalMessage = "workspace-path must be a local path, not a network or a device path.";
 	internal const string PassWorkspacePathAdvice = "Pass workspace-path with the root of the clio workspace.";
 
 	private const string PackagesFolderName = "packages";
@@ -56,7 +57,14 @@ public sealed class MobileModuleManifestReader : IMobileModuleManifestReader {
 			return isExplicit ? new MobileModuleManifestSet { Error = HttpMessage } : new MobileModuleManifestSet();
 		}
 		try {
-			string? root = FindRoot(isExplicit ? workspacePath : null);
+			string start = ResolveStart(isExplicit ? workspacePath : null);
+			// Opening a network path sends the credentials of this account to the server the path names.
+			if (isExplicit && !McpBodyFile.HasLocalRoot(start, _fileSystem.Path)) {
+				return new MobileModuleManifestSet { Error = NonLocalMessage };
+			}
+			string? root = _fileSystem.Directory.Exists(start)
+				? PageOutputDirectoryResolver.FindWorkspaceRoot(_fileSystem, start)
+				: null;
 			if (root is not null) {
 				return ReadManifests(root);
 			}
@@ -75,17 +83,13 @@ public sealed class MobileModuleManifestReader : IMobileModuleManifestReader {
 		Error = $"workspace-path '{workspacePath}' is not a clio workspace: no .clio/workspaceSettings.json there or above it."
 	};
 
-	private string? FindRoot(string? workspacePath) {
-		string start;
+	private string ResolveStart(string? workspacePath) {
 		// The MCP workspace tools change the current directory of the process under this lock.
 		lock (McpToolExecutionLock.CwdLock) {
-			start = workspacePath is null
+			return workspacePath is null
 				? _fileSystem.Directory.GetCurrentDirectory()
 				: _fileSystem.Path.GetFullPath(workspacePath);
 		}
-		return _fileSystem.Directory.Exists(start)
-			? PageOutputDirectoryResolver.FindWorkspaceRoot(_fileSystem, start)
-			: null;
 	}
 
 	private MobileModuleManifestSet ReadManifests(string root) {

@@ -74,6 +74,26 @@ public sealed class MobileModuleManifestReaderTests {
 		result.Manifests.Should().ContainSingle(because: "the other manifest is valid");
 	}
 
+	[TestCase(@"\\server\share\app")]
+	[TestCase("//server/share/app")]
+	[TestCase(@"\/server\share\app")]
+	[TestCase(@"\\?\UNC\server\share\app")]
+	[TestCase(@"\??\UNC\server\share\app")]
+	[TestCase(@"\\.\C:\work\app")]
+	[Description("A network or a device path is refused before the file system is asked about it.")]
+	public void Read_ShouldReturnError_WhenPathIsNotLocal(string workspacePath) {
+		// Arrange
+		MockFileSystem fileSystem = TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
+		fileSystem.AddFile(@"\\server\share\app\.clio\workspaceSettings.json", new MockFileData("{}"));
+
+		// Act
+		MobileModuleManifestSet result = TestMobileModules.Reader(fileSystem).Read(workspacePath);
+
+		// Assert
+		result.Error.Should().NotBeNull(because: "opening a network path sends the credentials of the account to its server");
+		result.WorkspaceRoot.Should().BeNull(because: "nothing was read from that path");
+	}
+
 	[Test]
 	[Description("Without a path the workspace is searched from the current directory upwards.")]
 	public void Read_ShouldFindWorkspaceAboveCurrentDirectory_WhenPathIsBlank() {
