@@ -169,6 +169,58 @@ public sealed class CreateRelatedPageAddonToolTests {
 		_service.DidNotReceive().Create(Arg.Any<RelatedPageAddonRequest>());
 	}
 
+	private static CreateRelatedPageAddonArgs ArgsWithEntry(string entryJson) =>
+		Args(pages: [System.Text.Json.JsonSerializer.Deserialize<RelatedPageArg>(entryJson)]);
+
+	[Test]
+	[Description("Accepts an entry exactly as get-related-page-addon serializes it: every field reaches the service.")]
+	public void CreateRelatedPageAddon_ShouldMapEveryField_WhenEntryComesFromGet() {
+		// Arrange
+		RelatedPageEntryDto entry = new() {
+			PageSchemaUId = "page-uid", PageSchemaName = "UsrPage", IsDefault = true, IsAdd = true, IsSspDefault = true,
+			Role = "role-uid", RoleName = "Sales", TypeColumnValue = "type-value"
+		};
+
+		// Act
+		CreateRelatedPageAddonResponse response =
+			_tool.CreateRelatedPageAddon(ArgsWithEntry(System.Text.Json.JsonSerializer.Serialize(entry)));
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the result of get must be accepted without changes");
+		_captured.Pages.Should().Equal([
+			new RelatedPageSpec("UsrPage", true, true, true, "role-uid", "type-value", "Sales", "page-uid")
+		], because: "a dropped field would bind the page to other users");
+	}
+
+	[Test]
+	[Description("Every key of a get-related-page-addon entry is accepted, so a new field cannot break sending the result back.")]
+	public void CreateRelatedPageAddon_ShouldAcceptEveryKey_WhenEntryDtoHasIt() {
+		// Arrange
+		IEnumerable<string> keys = typeof(RelatedPageEntryDto).GetProperties()
+			.Select(property => property.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name);
+
+		// Act
+		string[] refused = keys.Where(key =>
+			!_tool.CreateRelatedPageAddon(ArgsWithEntry($$"""{"{{key}}":null}""")).Success).ToArray();
+
+		// Assert
+		refused.Should().BeEmpty(because: "create has to know every key that get returns");
+	}
+
+	[TestCase("""{"page-schema-name":"UsrPage","is-default":true,"rolename":"Sales"}""", "'rolename'")]
+	[TestCase("""{"page-schema-name":"UsrPage","role-name":"Sales","roleName":"Partners"}""", "'role-name' and 'roleName'")]
+	[TestCase("""{"page-schema-name":"UsrPage","isDefault":"yes"}""", "isDefault")]
+	[Description("Refuses an entry with an unknown, repeated or wrongly typed key instead of dropping it.")]
+	public void CreateRelatedPageAddon_ShouldRefuseEntry_WhenKeyIsWrong(string entryJson, string expected) {
+		// Act
+		CreateRelatedPageAddonResponse response = _tool.CreateRelatedPageAddon(ArgsWithEntry(entryJson));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a dropped role would bind the page to all users");
+		response.Error.Should().Contain(expected, because: "the caller must see which key is wrong");
+		_service.DidNotReceive().Create(Arg.Any<RelatedPageAddonRequest>());
+	}
+
 	[TestCase(null)]
 	[TestCase(false)]
 	[Description("Sends no preview change when the preview arguments are omitted or clear-preview-page is false.")]

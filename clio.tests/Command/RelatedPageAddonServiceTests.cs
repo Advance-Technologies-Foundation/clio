@@ -59,7 +59,9 @@ public sealed class RelatedPageAddonServiceTests {
 		_service = new RelatedPageAddonService(
 			_applicationClient, _serviceUrlBuilder, _addonSchemaDesignerClient,
 			new EntityAddonTargetResolver(_applicationClient, _serviceUrlBuilder, _entitySchemaDesignerClient),
-			_pageSchemaResolver, _logger);
+			_pageSchemaResolver,
+			new RelatedPageRoleResolver(_applicationClient, _serviceUrlBuilder,
+				new RelatedPageRoleSupportProbe(_applicationClient, _serviceUrlBuilder)), _logger);
 	}
 
 	// Deterministic name -> UId used by the default resolver stub (matches the positional UIds the old lookup gave).
@@ -528,38 +530,6 @@ public sealed class RelatedPageAddonServiceTests {
 		// Assert
 		act.Should().Throw<ArgumentException>().WithMessage("*type-column-value*",
 			because: "a type-column-value must be the lookup record's GUID; a non-GUID can never match a record type at runtime");
-		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
-		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
-	}
-
-	[Test]
-	[Description("Rejects a custom role NAME (outside the two supported audiences) before any remote call: the designer produces no such audience and runtime support for it is unverified.")]
-	public void Create_ShouldRejectCustomRoleName_WhenNotAKnownAudience() {
-		// Act — a role-less base default keeps the base-default check happy so we reach the audience guard.
-		Action act = () => _service.Create(new RelatedPageAddonRequest("Custom", "UsrDeliveryItem", new[] {
-			new RelatedPageSpec("UsrDeliveryItemFormPage", IsDefault: true),
-			new RelatedPageSpec("UsrDeliveryItemRolePage", IsDefault: true, RoleName: "Sales Managers")
-		}, null));
-
-		// Assert
-		act.Should().Throw<ArgumentException>().WithMessage("*unsupported audience*",
-			because: "only the general and portal audiences are supported; a custom role name is rejected");
-		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
-		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
-	}
-
-	[Test]
-	[Description("Rejects a valid-but-unknown role UId (a custom role's GUID, not one of the two supported audiences) before any remote call.")]
-	public void Create_ShouldRejectUnknownRoleUid_WhenNotAKnownAudience() {
-		// Act — a well-formed GUID that is not the All-employees or All-external-users seeded Id.
-		Action act = () => _service.Create(new RelatedPageAddonRequest("Custom", "UsrDeliveryItem", new[] {
-			new RelatedPageSpec("UsrDeliveryItemFormPage", IsDefault: true),
-			new RelatedPageSpec("UsrDeliveryItemRolePage", IsDefault: true, Role: "11112222-3333-4444-5555-666677778888")
-		}, null));
-
-		// Assert
-		act.Should().Throw<ArgumentException>().WithMessage("*unsupported audience*",
-			because: "a custom role UId is not one of the two supported audiences and must be rejected");
 		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
 		_addonSchemaDesignerClient.DidNotReceiveWithAnyArgs().SaveSchema(default!);
 	}
@@ -1163,7 +1133,7 @@ public sealed class RelatedPageAddonServiceTests {
 	[Description("Get returns an entry with null names (best-effort) when a stored PageSchemaUId no longer resolves to a page and the stored Role UId is outside the known platform audiences — the read-modify-write safety guarantee, not a throw or a dropped entry.")]
 	public void Get_ShouldReturnEntryWithNullNames_WhenPageAndRoleDoNotResolve() {
 		// Arrange — an add-on (e.g. configured in the Interface Designer) whose page UId no longer resolves and whose
-		// role is a custom/since-changed UId outside KnownPlatformRoleNamesById. The raw UIds must survive for a safe
+		// role cannot be read. The raw UIds must survive for a safe
 		// round-trip; only the reverse-resolved names degrade to null.
 		StubAddonMetadata(
 			"""{"Pages":[{"UId":"u1","PageSchemaUId":"cc000000-0000-0000-0000-0000000000ff","IsDefault":true,"Actions":{"Add":false},"Role":"99998888-7777-6666-5555-444433332222"}],"TypeColumnUId":null}""");
@@ -1183,7 +1153,7 @@ public sealed class RelatedPageAddonServiceTests {
 		result.Pages[0].Role.Should().Be("99998888-7777-6666-5555-444433332222",
 			because: "the raw role UId is preserved for the round-trip");
 		result.Pages[0].RoleName.Should().BeNull(
-			because: "a role UId outside the known platform audiences degrades to a null name, not an error");
+			because: "a role that cannot be read degrades to a null name, not an error");
 	}
 
 	[Test]
