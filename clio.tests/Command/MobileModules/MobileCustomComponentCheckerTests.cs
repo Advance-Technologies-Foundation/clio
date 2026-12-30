@@ -49,6 +49,8 @@ public sealed class MobileCustomComponentCheckerTests {
 			.And.Contain("'usr.A' (viewConfigDiff[0].values)", because: "the agent has to name the element")
 			.And.Contain("'usr.C'", because: "all missing types are named at once")
 			.And.NotContain("'usr.B'", because: "the user already agreed to it")
+			.And.Contain("add 'usr.A', 'usr.C' to confirm-custom-components, next to the types it already has",
+				because: "a repeated call without 'usr.B' would be refused again")
 			.And.Contain("Ask the user", because: "the agent must not confirm on its own");
 	}
 
@@ -78,16 +80,32 @@ public sealed class MobileCustomComponentCheckerTests {
 			.And.Contain("'usr.DealSumary' (viewConfigDiff[0].values)", because: "the agent has to find the element");
 	}
 
+	[Test]
+	[Description("The user is not asked to agree to a type that the manifest check already refused.")]
+	public void CheckSave_ShouldNotAskForConfirmation_WhenNewTypeIsNotDeclared() {
+		// Act
+		MobileCustomComponentReport report = CheckSave([TestMobileModules.DealSummaryManifest],
+			TestMobileModules.Body("usr.DealSumary"), TestMobileModules.Body());
+
+		// Assert
+		report.Errors.Should().ContainSingle(because: "the type may be a typo, so there is nothing to agree to").Which.Should()
+			.StartWith("custom-component-not-declared", because: "that has to be solved first");
+	}
+
 	[TestCase(null)]
 	[TestCase("not json")]
 	[Description("When the stored version cannot be read, every type counts as new.")]
 	public void CheckSave_ShouldTreatTypesAsNew_WhenStoredBodyIsUnreadable(string storedBody) {
 		// Act
 		MobileCustomComponentReport report = CheckSave([TestMobileModules.DealSummaryManifest],
-			TestMobileModules.Body("usr.Old"), storedBody);
+			TestMobileModules.Body("usr.Old", "usr.DealSummary"), storedBody);
 
 		// Assert
-		report.Errors.Should().HaveCount(2, because: "the type is neither declared nor confirmed, and nothing shows it is old");
+		report.Errors.Should().HaveCount(2, because: "nothing shows that the types are old");
+		report.Errors[0].Should().Contain("custom-component-not-declared").And.Contain("usr.Old",
+			because: "no manifest declares it");
+		report.Errors[1].Should().Contain("custom-component-confirmation-required").And.Contain("usr.DealSummary",
+			because: "the user has not agreed to it");
 	}
 
 	[Test]

@@ -15,4 +15,4 @@ Jira: ENG-110971.
 - Manifest: version 1 with `module` and `viewElements` (`type`, `inputs`, `outputs`). Unknown fields are ignored, an absent
   field means "not known", another version is not used.
 - Out of scope: web pages, handlers, requests and converters of a module, whether the module is published on the site.
-- Proof: unit tests; MCP E2E without an environment for `validate-page` and `get-component-info`.
+- Proof: unit tests; MCP E2E for all four tools, the two page saves over a loopback Creatio stub.

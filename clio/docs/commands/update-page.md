@@ -84,6 +84,7 @@ validation. It does NOT skip the structural floor: JavaScript syntax, AST
 loadability, replace-mode marker integrity, the mobile JSON-object structure
 check, and the page baseline/conflict guard all still run - a body that fails
 any of them is one the tool could no longer read back, so it is never saved.
+A new custom mobile component still needs the confirmation too.
 It can be combined with `force: true` - the flags are orthogonal, one gating
 content checks and the other the baseline/conflict guard - and the response then
 carries a warning that both guards are down. `sync-pages` accepts the same pair
@@ -187,8 +188,8 @@ from the current directory upwards.
 - A type the page already has gives only a warning when no manifest declares it.
 - Without a workspace, without a usable manifest, or when a manifest does not list its
   components, clio cannot check the types: it warns and still asks for the confirmation.
-- A manifest with an unknown `manifestVersion` or invalid content is not used; a warning
-  names it.
+- A manifest with an unknown `manifestVersion` or invalid content, a manifest over 256 KB,
+  and a link below `packages` are not used; a warning names them.
 - A `--workspace-path` that is no clio workspace is an error.
 - A dry run reports the refusals as warnings. MCP `validate=false` skips the manifest
   check, not the confirmation.
@@ -233,7 +234,8 @@ checked.
   bindings the body does not declare itself.
 - **Mobile page rules.** These run only on the MCP `update-page` / `sync-pages` / `validate-page` tools.
   The CLI `update-page` verb does **not** run them — it validates a mobile body only for disallowed
-  sections — so a body rejected through MCP still saves from the command line.
+  sections and [custom components](#custom-components-of-a-mobile-page) — so a body rejected through MCP by
+  another rule still saves from the command line.
   - **Rejected — an authored component's `type` outside `values`.** In `viewConfigDiff`, an
     `operation:"insert"` or `operation:"set"` that supplies a `values` object carrying no usable `"type"`,
     while putting `"type"` on the operation object, is refused. (A type present in BOTH places is fine when the

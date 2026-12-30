@@ -1481,7 +1481,7 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 			{
 			  "viewConfigDiff": [
 			    { "operation": "insert", "name": "UsrProbeWidget", "parentName": "MainContainer", "propertyName": "items",
-			      "values": { "type": "usr.NotARealComponentType" } }
+			      "values": { "type": "abc.NotARealComponentType" } }
 			  ],
 			  "viewModelConfigDiff": [],
 			  "modelConfigDiff": []
@@ -1497,7 +1497,7 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 			because: "an unrecognised type may be a package-registered custom component, so it is advisory and must never refuse the write");
 		response.Validation.Should().NotBeNull(
 			because: "validation details are always included in the response");
-		response.Validation!.Warnings.Should().Contain(w => w.Contains("usr.NotARealComponentType"),
+		response.Validation!.Warnings.Should().Contain(w => w.Contains("abc.NotARealComponentType") && w.Contains("NEITHER"),
 			because: "the previously silent case has to name the type so a typo is distinguishable from a deliberate custom component");
 	}
 

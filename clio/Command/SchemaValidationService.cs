@@ -661,7 +661,8 @@ public static partial class SchemaValidationService
 	///   <item>Type in mobile registry → OK.</item>
 	///   <item>Type in web registry but not mobile → <b>warning</b> (web-only component;
 	///     may also be a custom mobile component with the same type string).</item>
-	///   <item>Type in neither registry → OK (assumed custom component).</item>
+	///   <item><c>usr.*</c> type in neither registry → OK, the module manifest check covers it.</item>
+	///   <item>Other type in neither registry → <b>warning</b>.</item>
 	/// </list>
 	/// </summary>
 	/// <param name="body">Plain-JSON mobile page body.</param>

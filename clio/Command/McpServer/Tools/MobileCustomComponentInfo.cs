@@ -24,8 +24,10 @@ internal static class MobileCustomComponentInfo {
 		ComponentInfoResponse response, IMobileModuleManifestReader manifestReader, MobileCustomComponentQuery query) {
 		string? type = query.ComponentType?.Trim();
 		bool isList = string.IsNullOrEmpty(type) || string.Equals(type, "list", StringComparison.OrdinalIgnoreCase);
+		// Only an answer of the catalog names where its version came from; a refused argument does not, and stays an error.
+		bool isNotInCatalog = !response.Success && response.ResolvedFrom is not null;
 		bool canHaveComponents = string.IsNullOrWhiteSpace(query.Composite)
-			&& (isList ? response.Success : !response.Success && MobileCustomElementScanner.IsCustomType(type));
+			&& (isList ? response.Success : isNotInCatalog && MobileCustomElementScanner.IsCustomType(type));
 		if (!canHaveComponents && string.IsNullOrWhiteSpace(query.WorkspacePath)) {
 			return response;
 		}

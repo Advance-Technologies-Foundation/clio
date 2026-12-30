@@ -41,7 +41,7 @@ public sealed class PageValidateTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Validates a Freedom UI page body without saving. " + PageBodyAstLinter.DesignerSafetySummary + "Checks insert/move propertyName slots, web parent references (known-containers), markers, JS syntax, field/column bindings, handlers, converters, and validators; mobile disallowed constructs, diff application, `type` placement, Scaffold slot merges, action-button placement, and metric-widget config. Never rejects a data-source binding: one the body leaves undeclared only warns; update-page and sync-pages check it. Accepts inline body or local-stdio get-page files.bodyFile via body-file; inline wins. Run before update-page. See get-guidance page-schema-converters, page-schema-handlers, page-schema-validators, or mobile-page-modification.")]
 	public async Task<PageValidateResponse> ValidatePage(
-		[Description("Parameters: body or body-file; optional resources and version")]
+		[Description("Parameters: body or body-file; optional resources, version and workspace-path")]
 		[Required] PageValidateArgs args,
 		CancellationToken cancellationToken = default) {
 		(string resolvedBody, PageValidateResponse? inputFailure) =

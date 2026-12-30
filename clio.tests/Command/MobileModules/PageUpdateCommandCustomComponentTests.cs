@@ -108,6 +108,63 @@ public sealed class PageUpdateCommandCustomComponentTests {
 		_harness.AssertSaved(false);
 	}
 
+	[TestCase("replace")]
+	[TestCase("append")]
+	[Description("A dry run reads the stored page, so a component that the page already has is not reported as a refusal.")]
+	public void TryUpdatePage_ShouldNotAnnounceRefusal_WhenDryRunKeepsStoredType(string mode) {
+		// Arrange
+		_harness.StubStoredBody(TestMobileModules.Body(DealSummary));
+		PageUpdateOptions options = Options(TestMobileModules.Body(DealSummary));
+		options.DryRun = true;
+		options.Mode = mode;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"a dry run writes nothing: {response.Error}");
+		(response.Warnings ?? []).Should().NotContain(w => w.Contains("would be refused"), because: "the save adds no component");
+	}
+
+	[Test]
+	[Description("An append is checked with the merged body, so the components of the stored page are checked too.")]
+	public void TryUpdatePage_ShouldCheckMergedBody_WhenModeIsAppend() {
+		// Arrange
+		_harness.StubStoredBody(TestMobileModules.Body("usr.Old"));
+		PageUpdateOptions options = Options(PagePlacementSlotValidationTests.MobileBody(
+			"""[{"operation":"insert","name":"Label","values":{"type":"crt.Label"}}]"""));
+		options.Mode = "append";
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the fragment adds no custom component: {response.Error}");
+		response.Warnings.Should().Contain(w => w.Contains("usr.Old") && w.Contains("already has it"),
+			because: "the saved page still has the undeclared component");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A save by schema UId reads the parent layers itself; when that fails, their components count as new.")]
+	public void TryUpdatePage_ShouldKnowInheritedTypes_WhenTargetSchemaIsGiven(bool canReadLayers) {
+		// Arrange
+		if (canReadLayers) {
+			_harness.StubHierarchy(TestMobileModules.Body(DealSummary));
+		} else {
+			_harness.StubHierarchyFailure();
+		}
+		PageUpdateOptions options = Options(TestMobileModules.Body(DealSummary));
+		options.TargetSchemaUId = CustomComponentPageHarness.SchemaUId;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().Be(canReadLayers, because: $"only a layer that was read shows that the component is not new: {response.Error}");
+		_harness.AssertSaved(canReadLayers);
+	}
+
 	[TestCase(true)]
 	[TestCase(false)]
 	[Description("A wrong workspace path stops a save and a dry run.")]
@@ -144,17 +201,16 @@ public sealed class PageUpdateCommandCustomComponentTests {
 	public void TryUpdatePage_ShouldIgnoreCustomComponents_WhenPageIsWeb() {
 		// Arrange
 		string body = PagePlacementSlotValidationTests.WebBody(
-			"""[{"operation":"insert","name":"A","parentName":"Main","propertyName":"items","index":0,"values":{"type":"usr.Web"}}]""");
+			"""[{"operation":"insert","name":"A","values":{"type":"usr.Web"}}]""");
 		PageUpdateOptions options = Options(body);
 		options.WorkspacePath = "missing";
 		options.DryRun = true;
 
 		// Act
-		_command.TryUpdatePage(options, out PageUpdateResponse response);
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
 
 		// Assert
-		(response.Error ?? string.Empty).Should().NotContain("custom-component", because: "the check is for mobile pages")
-			.And.NotContain("workspace", because: "a web page does not use the workspace path");
+		result.Should().BeTrue(because: $"a web page does not use the workspace path: {response.Error}");
 		(response.Warnings ?? []).Should().NotContain(w => w.Contains("usr.Web"), because: "web components are declared elsewhere");
 	}
 }

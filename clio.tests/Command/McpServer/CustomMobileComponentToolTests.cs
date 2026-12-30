@@ -153,6 +153,18 @@ public sealed class CustomMobileComponentToolTests {
 	}
 
 	[Test]
+	[Description("A refused argument stays an error, also for a type that a manifest declares.")]
+	public async Task GetComponentInfo_ShouldKeepArgumentError_WhenTypeIsDeclared() {
+		// Act
+		ComponentInfoResponse response = await GetInfo(new ComponentInfoArgs(ComponentType: DealSummary, SchemaType: "mobile",
+			Version: "not a version", WorkspacePath: TestMobileModules.WorkspaceRoot), Workspace());
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the caller has to correct the argument");
+		response.Error.Should().Contain("not a version", because: "the error names it");
+	}
+
+	[Test]
 	[Description("An unknown type stays not found, and a missing workspace is said so.")]
 	public async Task GetComponentInfo_ShouldExplain_WhenComponentsAreNotKnown() {
 		// Act

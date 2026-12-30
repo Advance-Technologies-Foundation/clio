@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Clio.Command;
 using Clio.Command.MobileModules;
@@ -16,7 +17,7 @@ internal sealed class CustomComponentPageHarness {
 	private const string SelectQueryUrl = "http://test/SelectQuery";
 	private const string GetSchemaUrl = "http://test/GetSchema";
 	private const string SaveSchemaUrl = "http://test/SaveSchema";
-	private const string SchemaUId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+	internal const string SchemaUId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
 	private readonly IApplicationClient _applicationClient = Substitute.For<IApplicationClient>();
 	private readonly IPageDesignerHierarchyClient _hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
@@ -59,6 +60,10 @@ internal sealed class CustomComponentPageHarness {
 		}
 		_hierarchyClient.GetParentSchemas(SchemaUId, "test-pkg-uid").Returns(layers);
 	}
+
+	internal void StubHierarchyFailure() =>
+		_hierarchyClient.GetParentSchemas(SchemaUId, "test-pkg-uid")
+			.Returns(_ => throw new InvalidOperationException("Failed to load page schema hierarchy"));
 
 	internal void AssertSaved(bool saved) =>
 		_applicationClient.Received(saved ? 1 : 0).ExecutePostRequest(

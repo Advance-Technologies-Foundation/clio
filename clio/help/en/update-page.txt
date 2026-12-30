@@ -43,7 +43,8 @@ DESCRIPTION
     to the requested edit. This skips client-side content and run-process
     validation. It does NOT skip the structural floor: JavaScript syntax, AST
     loadability, replace-mode marker integrity, the mobile JSON-object structure
-    check, and the page baseline/conflict guard all still run. It can be combined
+    check, the confirmation of new custom mobile components, and the page
+    baseline/conflict guard all still run. It can be combined
     with force=true - the flags are orthogonal - and the response then warns that
     both guards are down. The CLI command has no equivalent flag.
 
@@ -110,7 +111,7 @@ DESCRIPTION
       and warns about bindings the body does not declare itself.
     MOBILE RULES (MCP update-page / sync-pages / validate-page only --
     the CLI verb below does NOT run them; it checks a mobile body only
-    for disallowed sections):
+    for disallowed sections and custom components):
     - Rejected: an operation:"insert"/"set" whose values object carries no
       usable "type" while a "type" sits on the operation object (a type in
       both places is fine when they agree); and a flat "insert" (type
@@ -160,8 +161,7 @@ DESCRIPTION
       ignore it; it is equally what a typo looks like. Confirm with
       get-component-info using schema-type "mobile". Advisory because
       clio cannot tell the two apart, and refusing would block
-      legitimate packages. usr.* types are checked against the module
-      manifests of the workspace instead.
+      legitimate packages. For usr.* types see CUSTOM COMPONENTS below.
     - Warned: no type anywhere while values carries element properties;
       two DIFFERENT types (the element still renders, as the values
       copy); an operation whose letter case does not match the differ's
@@ -230,6 +230,15 @@ DESCRIPTION
       parentName the element goes to the root list and needs no slot. A page
       saved this way by an older clio still reads back: get-page resolves it
       without that operation and names it in "warnings".
+    CUSTOM COMPONENTS (MCP tools and the CLI verb): a usr.* type that is
+    new on a mobile page is refused, and nothing is saved:
+    - custom-component-not-declared: no module-manifest.json in the
+      packages of the workspace declares it. Without a workspace or a
+      usable manifest this is only a warning.
+    - custom-component-confirmation-required: the user has not agreed to
+      it. Ask the user, then pass the type in confirm-custom-components.
+    The workspace is the one of --workspace-path, else it is searched
+    from the current directory upwards.
     A malformed VendorPrefix.Name causes a Creatio runtime error:
       "Error when register X. Type property should have format VendorPrefix.TypeName"
     - Call the MCP `get-guidance` tool with `name=page-schema-converters` for converter details

@@ -108,6 +108,7 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 
 		List<string> errors = [];
 		List<string> warnings = [];
+		HashSet<CustomType> refused = [];
 		if (save.CheckManifests) {
 			warnings.AddRange(manifests.Warnings);
 			bool knowsAllElements = KnowsAllElements(manifests);
@@ -117,13 +118,15 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 				} else if (stored.Contains(type.Name)) {
 					warnings.Add($"{Describe(type)} was not found in the local module manifests. The page already has it, so it is kept.");
 				} else {
+					refused.Add(type);
 					errors.Add($"{NotDeclaredMarker}: {Describe(type)} is new on the page and no module manifest in the workspace "
 						+ "declares it, so the app would not render it. Check the type, or build the module and copy its "
 						+ "module-manifest.json to the package. confirm-custom-components does not lift this check.");
 				}
 			}
 		}
-		if (newTypes[false].ToList() is { Count: > 0 } unconfirmed) {
+		// The user is not asked about a type that the manifest check already refused: it may be a typo.
+		if (newTypes[false].Where(type => !refused.Contains(type)).ToList() is { Count: > 0 } unconfirmed) {
 			errors.Add(DescribeUnconfirmed(unconfirmed));
 		}
 		return new MobileCustomComponentReport {
@@ -137,7 +140,8 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 		$"{ConfirmationRequiredMarker}: the page adds custom components that the user has not confirmed: "
 		+ $"{string.Join("; ", types.Select(DescribeName))}. Ask the user: a custom component is code to build and maintain and "
 		+ "has no designer support, so name the built-in components you considered. Only after an explicit yes, repeat the call "
-		+ $"with confirm-custom-components: {string.Join(", ", types.Select(type => $"'{type.Name}'"))}. "
+		+ $"and add {string.Join(", ", types.Select(type => $"'{type.Name}'"))} to confirm-custom-components, next to the types "
+		+ "it already has. "
 		+ "If the user declines, offer a solution with built-in components.";
 
 	private static string DescribeUnchecked(CustomType type, MobileModuleManifestSet manifests) {

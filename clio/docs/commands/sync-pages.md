@@ -83,8 +83,8 @@ When `validate` is `true` (the default), the body is checked client-side before 
     `confirm-custom-components` for the page. See
     [`update-page`](update-page.md#custom-components-of-a-mobile-page).
   - **Not enforced** — the same type-placement and merge-slot defects break **web** pages identically and are not checked
-    there, and `validate: false` skips these checks along with every other one, re-opening the
-    silent-persist path; do not use it to get past a rejection.
+    there, and `validate: false` skips the mobile checks above, except the confirmation of custom components,
+    re-opening the silent-persist path; do not use it to get past a rejection.
   Call the MCP `get-guidance` tool with `name=mobile-page-modification` for details.
 - **User-visible text must be localizable.** Any `label`, `caption`, `title`, `tooltip`, or
   `placeholder` in `viewConfigDiff` (at any nesting depth) set to an inline string literal is
@@ -122,6 +122,7 @@ A malformed `VendorPrefix.Name` in any of these sections causes a Creatio runtim
 | `pages` | Yes | — | Array of page objects to update |
 | `validate` | No | `true` | Run client-side validation (markers + JS syntax) before saving |
 | `verify` | No | `false` | Read back each page after saving to confirm the update |
+| `workspace-path` | No | — | The clio workspace whose module manifests declare the custom (`usr.*`) mobile components. Without it the workspace is searched from the current directory upwards |
 
 ### Page Object
 
@@ -135,6 +136,7 @@ Each entry in the `pages` array must have:
 | `optional-properties` | No | JSON array of `{key, value}` objects merged into the schema's `optionalProperties` |
 | `checksum` | No | The `editable.checksum` from the `get-page` this page's edit is based on. Becomes the authoritative conflict baseline for **this page** |
 | `force` | No | Skip the external-modification (checksum) conflict check for this page and deliberately overwrite out-of-band changes. Default `false` |
+| `confirm-custom-components` | No | The new custom (`usr.*`) types of a mobile page that the user explicitly agreed to. After the save the page result repeats them in `confirmed-custom-components` |
 | `require-checksum` | No | Make the conflict check mandatory for this page: no baseline → `checksum-missing` conflict, blank server checksum → `checksum-unavailable` conflict, and the checksum is re-read right before the save. Not atomic. Cannot be combined with `force`. Default `false` |
 
 ## Example

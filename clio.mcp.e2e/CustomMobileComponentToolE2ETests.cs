@@ -1,7 +1,9 @@
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
+using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Mcp.E2E.Support;
+using Clio.Mcp.E2E.Support.Creatio;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
 using FluentAssertions;
@@ -102,10 +104,53 @@ public sealed class CustomMobileComponentToolE2ETests : McpContractFixtureBase {
 		response.Items.Should().NotBeNullOrEmpty(because: "the built-in components are still listed");
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("update-page and sync-pages save a new custom component of a mobile page only when the user agreed to it.")]
+	[AllureTag(PageUpdateTool.ToolName)]
+	[AllureName("update-page and sync-pages refuse an unconfirmed custom component")]
+	public async Task PageSaveTools_Should_Save_New_Component_Only_When_Confirmed(bool confirmed) {
+		const string schemaName = "UsrDeal_MobileFormPage";
+		const string body = """{"viewConfigDiff":[{"operation":"insert","name":"Summary","values":{"type":"usr.DealSummary"}}],"viewModelConfigDiff":[],"modelConfigDiff":[]}""";
+		await StubEnvironmentStand.RunAsync("clio-custom-components", new RuntimeDetectionStubServerConfiguration(
+			NetCoreHealthEnabled: true, NetFrameworkHealthEnabled: false, NetCoreServiceEnabled: true,
+			NetFrameworkServiceEnabled: false, NetCoreUiMarkerEnabled: true, MobilePageSchemaName: schemaName),
+			async (session, environmentName, stub, cancellationToken) => {
+				// Arrange
+				Dictionary<string, object?> page = new() { ["schema-name"] = schemaName, ["body"] = body };
+				if (confirmed) {
+					page["confirm-custom-components"] = new[] { DeclaredType };
+				}
+
+				// Act
+				PageUpdateResponse updated = await CallAsync<PageUpdateResponse>(session, PageUpdateTool.ToolName,
+					new(page) { ["environment-name"] = environmentName, ["workspace-path"] = _workspace }, cancellationToken);
+				PageSyncResponse synced = await CallAsync<PageSyncResponse>(session, PageSyncTool.ToolName, new() {
+					["environment-name"] = environmentName, ["workspace-path"] = _workspace, ["pages"] = new[] { page }
+				}, cancellationToken);
+
+				// Assert
+				updated.Success.Should().Be(confirmed, because: $"the user has to agree to the component: {updated.Error}");
+				PageSyncPageResult syncedPage = synced.Pages.Should().ContainSingle(because: "one page was sent").Subject;
+				syncedPage.Success.Should().Be(confirmed, because: $"the user has to agree to the component: {syncedPage.Error}");
+				if (!confirmed) {
+					updated.Error.Should().Contain("custom-component-confirmation-required", because: "skills look for this marker");
+					syncedPage.Error.Should().Contain("custom-component-confirmation-required", because: "skills look for this marker");
+				}
+				IReadOnlyList<RecordedStubRequest> requests = await stub.GetRecordedRequestsAsync(cancellationToken);
+				requests.Count(request => request.Url.EndsWith("/SaveSchema", StringComparison.Ordinal)).Should().Be(
+					confirmed ? 2 : 0, because: "a refused save writes nothing");
+			});
+	}
+
+	private static Task<TResponse> CallAsync<TResponse>(
+		ArrangeContext context, string toolName, Dictionary<string, object?> args) =>
+		CallAsync<TResponse>(context.Session, toolName, args, context.CancellationTokenSource.Token);
+
 	private static async Task<TResponse> CallAsync<TResponse>(
-		ArrangeContext context, string toolName, Dictionary<string, object?> args) {
-		CallToolResult result = await context.Session.CallToolAsync(
-			toolName, new Dictionary<string, object?> { ["args"] = args }, context.CancellationTokenSource.Token);
+		McpServerSession session, string toolName, Dictionary<string, object?> args, CancellationToken cancellationToken) {
+		CallToolResult result = await session.CallToolAsync(
+			toolName, new Dictionary<string, object?> { ["args"] = args }, cancellationToken);
 		result.IsError.Should().NotBeTrue(because: "the tool returns a structured result");
 		return EntitySchemaStructuredResultParser.Extract<TResponse>(result);
 	}
