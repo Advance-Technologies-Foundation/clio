@@ -169,6 +169,34 @@ back what the user entered.
 The response lists `addedPageParameters` and `updatedPageParameters`; a dry run lists
 what the save would do. A binding to a parameter the page does not have is a warning.
 
+### Custom components of a mobile page
+
+A mobile page can use custom components (`usr.*` types) that a remote module of the
+workspace registers. The build of the module writes `module-manifest.json`, which lists
+them. Before a save clio reads
+`packages/*/Files/src/mobile/*/module-manifest.json` of the workspace that
+`--workspace-path` (MCP `workspace-path`) names; without it the workspace is searched
+from the current directory upwards.
+
+- A type that the page does not have yet is new. A new type that no manifest declares
+  refuses the save (`custom-component-not-declared`) with the place of the element.
+- A new type also needs the agreement of the user. Without it in
+  `--confirm-custom-components` (MCP `confirm-custom-components`) the save is refused
+  (`custom-component-confirmation-required`). An agent must ask the user first and never
+  confirm on its own.
+- A type the page already has gives only a warning when no manifest declares it.
+- Without a workspace, without a usable manifest, or when a manifest does not list its
+  components, clio cannot check the types: it warns and still asks for the confirmation.
+- A manifest with an unknown `manifestVersion` or invalid content is not used; a warning
+  names it.
+- A `--workspace-path` that is no clio workspace is an error.
+- A dry run reports the refusals as warnings. MCP `validate=false` skips the manifest
+  check, not the confirmation.
+- Over `mcp-http` manifests are not read, and `workspace-path` is refused.
+
+After the save `confirmedCustomComponents` lists the new types. Web pages are not
+checked.
+
 ## Validation Rules
 
 **Before editing the body**, understand the validation rules:
@@ -844,6 +872,15 @@ replaced layer
 --parent-checksum                  Guarded create: SysSchema checksum the
 replaced layer must still have; a blank or
 unreadable checksum refuses the create
+
+--workspace-path                   Mobile pages: the clio workspace whose
+module-manifest.json files declare the custom
+(usr.*) components. Default: searched from the
+current directory upwards
+
+--confirm-custom-components        Mobile pages: comma-separated custom (usr.*)
+component types that you agree to add to the
+page. A new type that is not listed is not saved
 
 --target-package-uid               Explicit target package UId for the replacing
 schema (overrides automatic design-package

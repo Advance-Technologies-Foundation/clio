@@ -157,7 +157,7 @@ public sealed class ComponentInfoCommandTests {
 		RecordingCatalog catalog = new(SampleRegistry, echoRequestedVersion: true);
 		StubResolverFactory factory = new(new PlatformVersionResolution("8.3.4", VersionResolutionSource.Environment));
 		ISettingsRepository repository = StubSettingsRepository("dev");
-		ComponentInfoCommand command = new(catalog, StubMobileCatalog.Empty(), new FakeDocsClient(), factory, repository, logger);
+		ComponentInfoCommand command = new(catalog, StubMobileCatalog.Empty(), new FakeDocsClient(), factory, repository, logger, TestMobileModules.Reader());
 
 		int exit = await command.ExecuteAsync(
 			new ComponentInfoCommandOptions { Environment = "dev" }, CancellationToken.None);
@@ -178,7 +178,7 @@ public sealed class ComponentInfoCommandTests {
 			new PlatformVersionResolution("8.3.4", VersionResolutionSource.Environment));
 		ISettingsRepository repository = StubSettingsRepository("dev");
 		ComponentInfoCommand command = new(
-			catalog, StubMobileCatalog.Empty(), new FakeDocsClient(), factory, repository, logger);
+			catalog, StubMobileCatalog.Empty(), new FakeDocsClient(), factory, repository, logger, TestMobileModules.Reader());
 
 		// Act
 		int exit = await command.ExecuteAsync(
@@ -737,7 +737,8 @@ public sealed class ComponentInfoCommandTests {
 			docsClient ?? new FakeDocsClient(),
 			factory,
 			repository,
-			logger);
+			logger,
+			TestMobileModules.Reader());
 	}
 
 	private static ComponentInfoCommand CreateCommandWith(
@@ -753,7 +754,8 @@ public sealed class ComponentInfoCommandTests {
 			docsClient ?? new FakeDocsClient(),
 			factory,
 			repository,
-			logger);
+			logger,
+			TestMobileModules.Reader());
 	}
 
 	private static ComponentInfoResponse ParseJson(string output) {

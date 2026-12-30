@@ -1,0 +1,140 @@
+using System.IO.Abstractions.TestingHelpers;
+using System.Linq;
+using Clio.Command.McpServer;
+using Clio.Command.MobileModules;
+using FluentAssertions;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command;
+
+[TestFixture]
+[Category("Unit")]
+[Property("Module", "Command")]
+public sealed class MobileModuleManifestReaderTests {
+
+	[Test]
+	[Description("Reads the module and its view elements from a workspace package.")]
+	public void Read_ShouldReturnElements_WhenManifestIsValid() {
+		// Arrange
+		IMobileModuleManifestReader reader = TestMobileModules.Reader(TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest));
+
+		// Act
+		MobileModuleManifestSet result = reader.Read(TestMobileModules.WorkspaceRoot);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the path is a workspace");
+		result.Warnings.Should().BeEmpty(because: "the manifest is valid");
+		MobileModuleManifest manifest = result.Manifests.Should().ContainSingle(because: "the workspace has one module").Subject;
+		manifest.Module.Should().Be("UsrPackage.UsrDealModule", because: "the manifest names the module");
+		manifest.FilePath.Should().Be("packages/UsrPackage0/Files/src/mobile/UsrModule/module-manifest.json",
+			because: "messages show the path relative to the workspace");
+		MobileViewElementDeclaration element = manifest.ViewElements.Should().ContainSingle(because: "the manifest declares one element").Subject;
+		element.Type.Should().Be("usr.DealSummary", because: "that is the declared type");
+		element.Inputs.Should().Equal(["title", "progress"], because: "those are the declared inputs");
+		element.Outputs.Should().Equal(["openRecord"], because: "that is the declared output");
+	}
+
+	[Test]
+	[Description("An absent field means not known, an empty list means none.")]
+	public void Read_ShouldKeepAbsentFieldsUnknown_WhenManifestOmitsThem() {
+		// Arrange
+		IMobileModuleManifestReader reader = TestMobileModules.Reader(TestMobileModules.Workspace(
+			"""{"manifestVersion":1}""",
+			"""{"manifestVersion":1,"viewElements":[{"type":"usr.A","inputs":[]}],"handlers":[{"type":"later"}]}"""));
+
+		// Act
+		MobileModuleManifestSet result = reader.Read(TestMobileModules.WorkspaceRoot);
+
+		// Assert
+		result.Warnings.Should().BeEmpty(because: "absent and unknown fields are allowed");
+		result.Manifests[0].ViewElements.Should().BeNull(because: "the manifest does not say which elements the module has");
+		result.Manifests[1].ViewElements![0].Inputs.Should().BeEmpty(because: "the element has no inputs");
+		result.Manifests[1].ViewElements![0].Outputs.Should().BeNull(because: "the manifest does not say which outputs it has");
+	}
+
+	[TestCase("""{"manifestVersion":2,"viewElements":[]}""", "manifestVersion 2 is not supported")]
+	[TestCase("""{"viewElements":[]}""", "manifestVersion is not a whole number")]
+	[TestCase("""{"manifestVersion":1,"viewElements":{}}""", "viewElements is not a list")]
+	[TestCase("""{"manifestVersion":1,"viewElements":[{"inputs":[]}]}""", "has no type")]
+	[TestCase("""{"manifestVersion":1,"viewElements":[{"type":"usr.A","inputs":[1]}]}""", "inputs is not a list of names")]
+	[TestCase("[]", "not a JSON object")]
+	[TestCase("{", "module-manifest.json' is not used")]
+	[Description("A manifest that cannot be read is left out with a warning, and the others are still used.")]
+	public void Read_ShouldWarnAndSkip_WhenManifestIsUnusable(string manifest, string expected) {
+		// Arrange
+		IMobileModuleManifestReader reader = TestMobileModules.Reader(
+			TestMobileModules.Workspace(manifest, TestMobileModules.DealSummaryManifest));
+
+		// Act
+		MobileModuleManifestSet result = reader.Read(TestMobileModules.WorkspaceRoot);
+
+		// Assert
+		result.Warnings.Should().ContainSingle(because: "one manifest is unusable").Which.Should().Contain(expected,
+			because: "the caller has to know why the manifest is not used");
+		result.Manifests.Should().ContainSingle(because: "the other manifest is valid");
+	}
+
+	[Test]
+	[Description("Without a path the workspace is searched from the current directory upwards.")]
+	public void Read_ShouldFindWorkspaceAboveCurrentDirectory_WhenPathIsBlank() {
+		// Arrange
+		MockFileSystem fileSystem = TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
+		fileSystem.Directory.SetCurrentDirectory(fileSystem.Path.Combine(TestMobileModules.WorkspaceRoot, "packages", "UsrPackage0"));
+
+		// Act
+		MobileModuleManifestSet result = TestMobileModules.Reader(fileSystem).Read(null);
+
+		// Assert
+		result.WorkspaceRoot.Should().Be(TestMobileModules.WorkspaceRoot, because: "the workspace is above the current directory");
+		result.Manifests.Should().ContainSingle(because: "the workspace has one module");
+	}
+
+	[Test]
+	[Description("No workspace is no error when the caller did not name one; the advice names the argument.")]
+	public void Read_ShouldAdviseWorkspacePath_WhenNoWorkspaceIsFound() {
+		// Act
+		MobileModuleManifestSet result = TestMobileModules.Reader().Read(" ");
+
+		// Assert
+		result.Error.Should().BeNull(because: "the caller did not name a workspace");
+		result.WorkspaceRoot.Should().BeNull(because: "there is none");
+		result.NoWorkspaceAdvice.Should().Contain("workspace-path", because: "that argument solves it");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A path that is no workspace is an error, whether the folder exists or not.")]
+	public void Read_ShouldFail_WhenGivenPathIsNoWorkspace(bool folderExists) {
+		// Arrange
+		MockFileSystem fileSystem = TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
+		string path = MockUnixSupport.Path(@"C:\elsewhere\app");
+		if (folderExists) {
+			fileSystem.AddDirectory(path);
+		}
+
+		// Act
+		MobileModuleManifestSet result = TestMobileModules.Reader(fileSystem).Read(path);
+
+		// Assert
+		result.Error.Should().Contain(path, because: "a wrong path must not look like a workspace without modules");
+		result.Manifests.Should().BeEmpty(because: "nothing was read");
+	}
+
+	[Test]
+	[Description("Over HTTP the folders of the server are never read.")]
+	public void Read_ShouldNotTouchTheHost_WhenTransportIsHttp() {
+		// Arrange
+		MockFileSystem fileSystem = TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
+		fileSystem.Directory.SetCurrentDirectory(TestMobileModules.WorkspaceRoot);
+		IMobileModuleManifestReader reader = TestMobileModules.Reader(fileSystem, McpHostTransportKind.Http);
+
+		// Act
+		MobileModuleManifestSet named = reader.Read(TestMobileModules.WorkspaceRoot);
+		MobileModuleManifestSet searched = reader.Read(null);
+
+		// Assert
+		named.Error.Should().Contain("stdio", because: "the path would name a folder of the server, not of the caller");
+		searched.WorkspaceRoot.Should().BeNull(because: "the current directory of the server is not the caller's workspace");
+		searched.Manifests.Concat(named.Manifests).Should().BeEmpty(because: "nothing on the server is read");
+	}
+}

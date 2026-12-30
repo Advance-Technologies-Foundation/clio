@@ -96,6 +96,15 @@ rules, with a separate mobile cache and `MobileComponentRegistry.json` payload.
 Use `CLIO_MOBILE_COMPONENT_REGISTRY_LOCAL_FILE` for a local mobile registry
 and its `mobile-docs/` tree.
 
+With `--schema-type mobile` the response also has `customComponents`: the custom
+(`usr.*`) components that the `module-manifest.json` files of the local clio workspace
+declare, each with `componentType`, `module`, `inputs`, `outputs` and `manifest`. An
+absent field means "not known", an empty list means "none". `--workspace-path` (MCP
+`workspace-path`) names the workspace; without it the workspace is searched from the
+current directory upwards. `customComponentsWarnings` says when no workspace was found
+or a manifest is not used. `--search` filters the custom components too, and a declared
+`usr.*` type gives a detail response.
+
 Output defaults to JSON (identical to the MCP tool's response shape,
 including the long-form `documentation` field built from any
 `references.docs[]` markdown files) so the result pipes cleanly into `jq`
@@ -170,7 +179,7 @@ environment's real component set.
 ## Synopsis
 
 ```bash
-get-component-info [<component-type>] [--composite <caption>] [--search <keyword>] [--version <semver>] [--environment <name>] [--schema-type <web|mobile>] [--pretty]
+get-component-info [<component-type>] [--composite <caption>] [--search <keyword>] [--version <semver>] [--environment <name>] [--schema-type <web|mobile>] [--workspace-path <path>] [--pretty]
 ```
 
 ## Aliases
@@ -214,6 +223,12 @@ component-info
 --schema-type                      Component registry to query: 'web'
                                    (default) or 'mobile'. Both honor
                                    --version/--environment.
+
+--workspace-path                   With --schema-type mobile: the clio
+                                   workspace whose module-manifest.json
+                                   files declare the custom (usr.*)
+                                   components. Default: searched from the
+                                   current directory upwards.
 ```
 
 ## Examples
@@ -243,6 +258,7 @@ clio get-component-info --composite "Expanded list"
 # Mobile catalog
 clio get-component-info --schema-type mobile
 clio get-component-info crt.Toggle --schema-type mobile
+clio get-component-info usr.DealSummary --schema-type mobile --workspace-path C:/work/my-app
 
 # Pipe into jq
 clio get-component-info | jq '.groups[].items[].componentType'

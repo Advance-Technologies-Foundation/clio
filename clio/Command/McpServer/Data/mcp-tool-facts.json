@@ -189,9 +189,12 @@
       {"argument": "output-file", "kind": "file", "access": "write"}
   ]},
   "get-column-rights": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
-  "get-component-info": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "get-component-info": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "workspace-path", "kind": "folder", "access": "read"}
+  ]},
   "get-component-info-to-file": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
-      {"argument": "output-file", "kind": "file", "access": "write"}
+      {"argument": "output-file", "kind": "file", "access": "write"},
+      {"argument": "workspace-path", "kind": "folder", "access": "read"}
   ]},
   "get-email-template": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-entity-connections": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
@@ -503,7 +506,8 @@
   "stop-all-creatio": {"effect": "destroy", "rebuilds-environment": true, "scope": "machine", "connections": "none"},
   "stop-creatio": {"effect": "destroy", "rebuilds-environment": true, "scope": "machine", "connections": "none"},
   "sync-pages": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
-      {"argument": "output-directory", "kind": "folder", "access": "read-write"}
+      {"argument": "output-directory", "kind": "folder", "access": "read-write"},
+      {"argument": "workspace-path", "kind": "folder", "access": "read"}
   ]},
   "sync-schemas": {"effect": "destroy", "rebuilds-environment": true, "scope": "environment", "connections": "none"},
   "test-web-service-method": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
@@ -530,7 +534,8 @@
       {"argument": "dry-run", "value": "true", "effect": "read"}
   ], "host-paths": [
       {"argument": "body-file", "kind": "file", "access": "read"},
-      {"argument": "output-directory", "kind": "folder", "access": "read-write"}
+      {"argument": "output-directory", "kind": "folder", "access": "read-write"},
+      {"argument": "workspace-path", "kind": "folder", "access": "read"}
   ]},
   "update-page-business-rules": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "update-schema": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
@@ -564,7 +569,8 @@
   ]},
   "upsert-data-binding-row-db": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "validate-page": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none", "host-paths": [
-      {"argument": "body-file", "kind": "file", "access": "read"}
+      {"argument": "body-file", "kind": "file", "access": "read"},
+      {"argument": "workspace-path", "kind": "folder", "access": "read"}
   ]},
   "validate-process-graph": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "verify-oauth-app": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "read"},

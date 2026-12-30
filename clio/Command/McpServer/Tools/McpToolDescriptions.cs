@@ -43,6 +43,18 @@ internal static class McpToolDescriptions {
 	internal const string CorrelationIdOnEveryResponse =
 		"Every response - success or failure - carries a correlation-id, which matches this call to clio's own log lines. ";
 
+	/// <summary>
+	/// The <c>workspace-path</c> argument of the page tools and <c>get-component-info</c>: where the module manifests of
+	/// custom mobile components are.
+	/// </summary>
+	internal const string WorkspacePath =
+		"Mobile. Absolute path of the clio workspace whose module manifests declare custom (usr.*) components. "
+		+ "Always pass it in a workspace.";
+
+	/// <summary>The <c>confirm-custom-components</c> argument of the page write tools.</summary>
+	internal const string ConfirmCustomComponents =
+		"Mobile. New custom (usr.*) types to add. Do not pass a type until the user has explicitly agreed to it.";
+
 	/// <summary>Terse description for the <c>uri</c> direct-connection argument.</summary>
 	internal const string Uri = "Direct Creatio URL; emergency/bootstrap fallback. Prefer environment-name.";
 

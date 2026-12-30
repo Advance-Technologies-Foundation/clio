@@ -1209,6 +1209,16 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	public List<string> UpdatedPageParameters { get; set; }
 
 	/// <summary>
+	/// After a save that landed: the custom (<c>usr.*</c>) component types that the save added to the mobile page and
+	/// <c>confirm-custom-components</c> listed; <c>null</c> when none were.
+	/// </summary>
+	[DataMember(Name = "confirmedCustomComponents")]
+	[JsonProperty("confirmedCustomComponents", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("confirmedCustomComponents")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public List<string> ConfirmedCustomComponents { get; set; }
+
+	/// <summary>
 	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken ("Column
 	/// not found") or on the columns it replaced, until they restore the list's default settings (APD-21135).
 	/// Absent when nobody is affected.

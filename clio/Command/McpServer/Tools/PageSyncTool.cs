@@ -365,6 +365,7 @@ public sealed class PageSyncTool(
 					args.OutputDirectory,
 					prePass) {
 					EnvironmentName = args.EnvironmentName,
+					WorkspacePath = args.WorkspacePath,
 					MobileCatalogVersion = mobileCatalogVersion,
 					PreResolvedValidationBases = preResolvedValidationBases,
 					DegradedOracleBaseIndices = degradedOracleBaseIndices
@@ -624,6 +625,7 @@ public sealed class PageSyncTool(
 			ctx.OutputDirectory,
 			prePassEntry.LintFindings) {
 			EnvironmentName = ctx.EnvironmentName,
+			WorkspacePath = ctx.WorkspacePath,
 			MobileCatalogVersion = ctx.MobileCatalogVersion,
 			PreResolvedValidationBase = ctx.PreResolvedValidationBases.TryGetValue(index, out (string? Vmc, string? Mc) validationBase)
 				? validationBase
@@ -643,6 +645,9 @@ public sealed class PageSyncTool(
 		// Environment identity for the conflict-baseline guard. Init-only property (not a
 		// positional parameter) to keep the primary constructor under Sonar S107's limit.
 		public string? EnvironmentName { get; init; }
+
+		// The clio workspace whose module manifests declare the custom components of the mobile pages.
+		public string? WorkspacePath { get; init; }
 
 		// The mobile registry version resolved once per batch off the lock (latest when the stand's has no file).
 		public string? MobileCatalogVersion { get; init; }
@@ -683,6 +688,8 @@ public sealed class PageSyncTool(
 		IReadOnlyList<PageBodyLintFinding> LintFindings) {
 		// Environment identity for the conflict-baseline guard — see PageSyncBatchContext.
 		public string? EnvironmentName { get; init; }
+
+		public string? WorkspacePath { get; init; }
 
 		public string? MobileCatalogVersion { get; init; }
 
@@ -859,6 +866,7 @@ public sealed class PageSyncTool(
 				Validation = validationResult,
 				ResourcesRegistered = updateResponse.ResourcesRegistered,
 				ResourcesUpdated = updateResponse.ResourcesUpdated,
+				ConfirmedCustomComponents = updateResponse.ConfirmedCustomComponents,
 				ConflictCheck = updateResponse.ConflictCheck,
 				ConflictGuarantee = updateResponse.ConflictGuarantee,
 				// The body as SAVED - after the before-save preprocessing - which is what update-page digests too.
@@ -970,7 +978,9 @@ public sealed class PageSyncTool(
 			// trims, and collapses whitespace-only to "not supplied"), so trimming here too would be a
 			// second copy of a rule that must not be able to diverge from update-page's.
 			ExpectedChecksum = page.Checksum,
-			RequireChecksum = page.RequireChecksum ?? false
+			RequireChecksum = page.RequireChecksum ?? false,
+			WorkspacePath = opOptions.WorkspacePath,
+			ConfirmCustomComponents = page.ConfirmCustomComponents
 		};
 		(string metaFilePath, bool refreshBaseline, string baselineWarning) =
 			pageBaselineGuard.TryArm(updateOptions, opOptions.OutputDirectory);
@@ -992,6 +1002,7 @@ public sealed class PageSyncTool(
 				BodyLength = updateResponse.BodyLength,
 				Validation = validationResult,
 				Error = $"Page saved but verification failed: {getResponse.Error}",
+				ConfirmedCustomComponents = updateResponse.ConfirmedCustomComponents,
 				ConflictCheck = updateResponse.ConflictCheck,
 				ConflictGuarantee = updateResponse.ConflictGuarantee
 			};
@@ -1013,6 +1024,7 @@ public sealed class PageSyncTool(
 			Validation = validationResult,
 			ResourcesRegistered = updateResponse.ResourcesRegistered,
 			ResourcesUpdated = updateResponse.ResourcesUpdated,
+			ConfirmedCustomComponents = updateResponse.ConfirmedCustomComponents,
 			ConflictCheck = updateResponse.ConflictCheck,
 			ConflictGuarantee = updateResponse.ConflictGuarantee,
 			Page = getResponse.Page,
@@ -1430,7 +1442,11 @@ public sealed record PageSyncArgs(
 
 	[property: JsonPropertyName("output-directory")]
 	[property: Description("Optional. Directory to anchor verified-page .clio-pages output under — typically your project/workspace root. When omitted, the workspace root is auto-detected by walking up for .clio/workspaceSettings.json; if running from the home directory with no workspace found, output falls back to the clio home root rather than $HOME. Only relevant when verify=true.")]
-	string? OutputDirectory = null
+	string? OutputDirectory = null,
+
+	[property: JsonPropertyName("workspace-path")]
+	[property: Description(McpToolDescriptions.WorkspacePath)]
+	string? WorkspacePath = null
 );
 
 /// <summary>
@@ -1461,7 +1477,10 @@ public sealed record PageSyncPageInput(
 	string? Checksum = null,
 	[property: JsonPropertyName("require-checksum")]
 	[property: Description("Optional, default false. Make the conflict check mandatory: a save with no checksum baseline (no `checksum` and no applicable .clio-pages baseline) or a schema whose server checksum is blank is refused with `conflict: true` (`conflict-details.reason` `checksum-missing` / `checksum-unavailable`) instead of saving with `conflict-check: not-applied`, and the checksum is read again immediately before the save request. NOT atomic: Creatio's designer save takes no precondition, so an edit landing in the last round trip before the save is still overwritten. A saved page reports the guarantee it got in `conflict-guarantee` (`recheck-before-save`, or `absence-checked` when it created a new replacing schema). Cannot be combined with the per-page force=true.")]
-	bool? RequireChecksum = null
+	bool? RequireChecksum = null,
+	[property: JsonPropertyName("confirm-custom-components")]
+	[property: Description(McpToolDescriptions.ConfirmCustomComponents)]
+	IReadOnlyList<string>? ConfirmCustomComponents = null
 );
 
 /// <summary>
@@ -1525,6 +1544,14 @@ public sealed class PageSyncPageResult {
 	[JsonPropertyName("resources-updated")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public int ResourcesUpdated { get; init; }
+
+	/// <summary>
+	/// After a save that landed: the custom (<c>usr.*</c>) component types that the save added to the mobile page and
+	/// <c>confirm-custom-components</c> listed; omitted when none were.
+	/// </summary>
+	[JsonPropertyName("confirmed-custom-components")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string> ConfirmedCustomComponents { get; init; }
 
 	[JsonPropertyName("page")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

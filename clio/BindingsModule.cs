@@ -676,6 +676,8 @@ public class BindingsModule {
 		services.AddTransient<IClassicEnumVocabularyResolver, ClassicEnumVocabularyResolver>();
 		services.AddTransient<IPageSchemaBodyParser, PageSchemaBodyParser>();
 		services.AddTransient<IPageDataSourceReferenceValidator, PageDataSourceReferenceValidator>();
+		services.AddTransient<Command.MobileModules.IMobileModuleManifestReader, Command.MobileModules.MobileModuleManifestReader>();
+		services.AddTransient<Command.MobileModules.IMobileCustomComponentChecker, Command.MobileModules.MobileCustomComponentChecker>();
 		// The diff appliers retain per-chain alias state, so PageBundleBuilder needs a FRESH instance per diff
 		// chain (not one shared instance): inject the factory and call it per chain. Registered as Func<> here
 		// (and skipped in RegisterAssemblyInterfaceTypes) because the applier ctor takes a primitive bool arg DI

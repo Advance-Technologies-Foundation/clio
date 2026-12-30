@@ -7,6 +7,7 @@
 	using System.Linq;
 	using Clio.Command.Filters;
 	using Clio.Command.McpServer;
+	using Clio.Command.MobileModules;
 	using Clio.Common;
 	using CommandLine;
 	using Newtonsoft.Json;
@@ -167,6 +168,20 @@
 		/// </summary>
 		[Option("parent-checksum", Required = false, HelpText = "Guarded create: SysSchema checksum the replaced layer must still have; a blank or unreadable checksum refuses the create")]
 		public string? ParentChecksum { get; set; }
+
+		/// <summary>
+		/// Gets or sets the clio workspace whose module manifests declare the custom (<c>usr.*</c>) elements of a mobile
+		/// page. Blank searches from the current directory upwards.
+		/// </summary>
+		[Option("workspace-path", Required = false, HelpText = "Mobile pages: the clio workspace whose module-manifest.json files declare the custom (usr.*) components. Default: searched from the current directory upwards")]
+		public string? WorkspacePath { get; set; }
+
+		/// <summary>
+		/// Gets or sets the custom (<c>usr.*</c>) component types that the user agreed to add to the mobile page. A new
+		/// type that is not listed refuses the save.
+		/// </summary>
+		[Option("confirm-custom-components", Required = false, Separator = ',', HelpText = "Mobile pages: comma-separated custom (usr.*) component types that you agree to add to the page. A new type that is not listed is not saved")]
+		public IEnumerable<string>? ConfirmCustomComponents { get; set; }
 
 		/// <summary>Gets a value indicating whether the write is a guarded create (<see cref="ParentSchemaUId"/>).</summary>
 		internal bool HasParentGuard => ParentSchemaUId is not null || ParentPackageName is not null || ParentChecksum is not null;
@@ -349,6 +364,7 @@
 		private readonly IPageLayerInspector? _pageLayerInspector;
 		private readonly IWidgetFilterValidator? _widgetFilterValidator;
 		private readonly IPageReplacingParentGuard? _replacingParentGuard;
+		private readonly IMobileCustomComponentChecker? _customComponentChecker;
 
 		/// <summary>
 		/// Initializes a new instance of the <see cref="PageUpdateCommand"/> class.
@@ -381,6 +397,8 @@
 		/// <param name="widgetFilterValidator">Optional: without it the page's stored filters are not checked.</param>
 		/// <param name="replacingParentGuard">Checks the replaced layer of a guarded create (ENG-109662). DI always
 		/// supplies it; without it a guarded create is refused rather than let through unchecked.</param>
+		/// <param name="customComponentChecker">Checks the custom elements of a mobile page. DI always supplies it; without it
+		/// a mobile body with custom elements is refused rather than let through unchecked.</param>
 		[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 			Justification = "DI constructor: each collaborator owns a separate write concern. The factory creates a fresh stateful diff interpreter per hierarchy; bundling unrelated services would hide dependencies.")]
 		public PageUpdateCommand(
@@ -395,7 +413,8 @@
 			IPageUnresolvedMergeDetector? unresolvedMergeDetector = null,
 			IPageLayerInspector? pageLayerInspector = null,
 			IWidgetFilterValidator? widgetFilterValidator = null,
-			IPageReplacingParentGuard? replacingParentGuard = null) {
+			IPageReplacingParentGuard? replacingParentGuard = null,
+			IMobileCustomComponentChecker? customComponentChecker = null) {
 			_applicationClient = applicationClient;
 			_serviceUrlBuilder = serviceUrlBuilder;
 			_logger = logger;
@@ -408,6 +427,7 @@
 			_pageLayerInspector = pageLayerInspector;
 			_widgetFilterValidator = widgetFilterValidator;
 			_replacingParentGuard = replacingParentGuard;
+			_customComponentChecker = customComponentChecker;
 		}
 
 		/// <summary>
@@ -513,7 +533,8 @@
 			PageWidgetFilterReport WidgetFilterReport,
 			PageResourceRemovalResult ResourceRemoval,
 			PageParameterMergeResult PageParameters,
-			string UndeclaredPageParameterWarning);
+			string UndeclaredPageParameterWarning,
+			MobileCustomComponentReport CustomComponents);
 
 		/// <summary>
 		/// Resolves the write both paths would perform, WITHOUT saving anything. Read-only against the
@@ -536,12 +557,15 @@
 			if (!TryValidatePlacementSlots(bodyToWrite, IsAppendMode(options), out response)) return false;
 			if (!TryValidateParents(bodyToWrite, context, out response)) return false;
 			// Captured BEFORE UpdateSchemaBody overwrites `body` with the resolved one.
+			string? persistedBody = schemaToSave["body"]?.ToString();
+			if (!TryCheckCustomComponents(options, context, bodyToWrite, () => persistedBody,
+				out MobileCustomComponentReport customComponents, out response)) return false;
 			IReadOnlyList<string> downgradeWarnings =
-				PageInsertDowngradeDetector.Detect(schemaToSave["body"]?.ToString(), bodyToWrite);
+				PageInsertDowngradeDetector.Detect(persistedBody, bodyToWrite);
 			IReadOnlyList<string> inertWarnings = PageInertOperationDetector.Detect(bodyToWrite);
 			PageConfigMergeReport configMergeReport = DetectUnresolvedConfigMerges(bodyToWrite, context);
 			PageWidgetFilterReport widgetFilterReport = ValidateWidgetFilters(
-				options, context, bodyToWrite, schemaToSave["body"]?.ToString());
+				options, context, bodyToWrite, persistedBody);
 			(List<string> registeredKeys, List<string> updatedKeys) = UpdateSchemaBody(
 				schemaToSave, bodyToWrite, context.SchemaType, explicitResources, parsedOptionalProperties);
 			if (!TryRemoveResources(options, schemaToSave, bodyToWrite, explicitResources,
@@ -552,9 +576,42 @@
 				ValidateInsertedWidgetCaptionsResolve(options, schemaToSave, bodyToWrite, context);
 			prepared = new PreparedWrite(schemaToSave, bodyToWrite, projection, registeredKeys, updatedKeys,
 				downgradeWarnings, inertWarnings, configMergeReport, captionGateFailure, widgetFilterReport,
-				resourceRemoval, pageParameters, DescribeUndeclaredPageParameters(bodyToWrite, context, schemaToSave["parameters"] as JArray));
+				resourceRemoval, pageParameters, DescribeUndeclaredPageParameters(bodyToWrite, context, schemaToSave["parameters"] as JArray),
+				customComponents);
 			return true;
 		}
+
+		/// <summary>
+		/// Checks the custom (<c>usr.*</c>) elements of a mobile body. A type is new when neither the stored body nor a
+		/// layer the page is built from has it.
+		/// </summary>
+		/// <returns><c>false</c> with a failure response when the check cannot run as asked; findings go to the report.</returns>
+		private bool TryCheckCustomComponents(PageUpdateOptions options, EditableSchemaContext context, string body,
+				Func<string?> readPersistedBody, out MobileCustomComponentReport report, out PageUpdateResponse response) {
+			report = MobileCustomComponentReport.Empty;
+			response = null;
+			if (PageSchemaTypeExtensions.FromBody(body) != PageSchemaType.Mobile) return true;
+			if (_customComponentChecker is null) {
+				if (MobileCustomElementScanner.Find(body).Count == 0) return true;
+				response = new PageUpdateResponse {
+					Success = false, SchemaName = options.SchemaName,
+					Error = "The custom components of the page cannot be checked. Nothing was saved."
+				};
+				return false;
+			}
+			report = _customComponentChecker.CheckSave(new MobileCustomComponentSave(body,
+				() => (context.ResolutionHierarchy ?? []).Select(schema => schema.Body).Prepend(readPersistedBody())) {
+				WorkspacePath = options.WorkspacePath,
+				ConfirmedTypes = options.ConfirmCustomComponents?.ToList() ?? [],
+				CheckManifests = options.Validate
+			});
+			if (report.WorkspaceError is null) return true;
+			response = new PageUpdateResponse { Success = false, SchemaName = options.SchemaName, Error = report.WorkspaceError };
+			return false;
+		}
+
+		private static IReadOnlyList<string> CustomComponentWarningsForDryRun(MobileCustomComponentReport report) =>
+			[.. report.Errors.Select(error => $"The save would be refused: {error}"), .. report.Warnings];
 
 		/// <summary>
 		/// Merges <see cref="PageUpdateOptions.RequestedPageParameters"/> into the schema about to be saved.
@@ -767,6 +824,11 @@
 				&& options.RequestedPageParameters.Count == 0) {
 				if (!TryValidatePlacementSlots(options.Body, isAppend: false, out response)) return false;
 				if (!TryValidateParents(options.Body, context, out response)) return false;
+				if (!TryCheckCustomComponents(options, context, options.Body,
+					() => TryLoadSchemaForSave(options.SchemaName, context, out JObject stored, out _)
+						? stored["body"]?.ToString()
+						: null,
+					out MobileCustomComponentReport customComponents, out response)) return false;
 				// Parent references require the target hierarchy even during a dry run. No schema is saved.
 				// The caption check reads the schema's stored and inherited keys only for a binding the body
 				// and `resources` leave unresolved (issue #1740), through the same cached read as ValidateInput.
@@ -778,7 +840,8 @@
 					ConfigMergeWarningsForDryRun(DetectUnresolvedConfigMerges(options.Body, context)),
 					UndeclaredPageParameterWarnings(
 						DescribeUndeclaredPageParameters(options.Body, context, ownParameters: null)),
-					WidgetFilterWarningsForDryRun(ValidateWidgetFiltersForReplaceDryRun(options, context)));
+					WidgetFilterWarningsForDryRun(ValidateWidgetFiltersForReplaceDryRun(options, context)),
+					CustomComponentWarningsForDryRun(customComponents));
 				return true;
 			}
 			// ENG-96262 / GH-1150: append used to return before the merge, so a dry run reported `success`
@@ -808,7 +871,8 @@
 					prepared.ConfigMergeReport.Errors.Count > 0),
 				WidgetFilterWarningsForDryRun(prepared.WidgetFilterReport),
 				UndeclaredPageParameterWarnings(prepared.UndeclaredPageParameterWarning),
-				RemovalWarnings(prepared.ResourceRemoval));
+				RemovalWarnings(prepared.ResourceRemoval),
+				CustomComponentWarningsForDryRun(prepared.CustomComponents));
 			return true;
 		}
 
@@ -829,6 +893,15 @@
 			out PageUpdateResponse response) {
 			if (!TryPrepareWrite(options, context, explicitResources, parsedOptionalProperties,
 				out PreparedWrite prepared, out response)) return false;
+			if (prepared.CustomComponents.Errors.Count > 0) {
+				response = new PageUpdateResponse {
+					Success = false,
+					SchemaName = options.SchemaName,
+					Error = "Nothing was saved. " + string.Join(Environment.NewLine, prepared.CustomComponents.Errors),
+					Warnings = CombineWarnings(prepared.CustomComponents.Warnings)
+				};
+				return false;
+			}
 			if (prepared.CaptionGateFailure != null) { response = prepared.CaptionGateFailure; return false; }
 			if (prepared.ConfigMergeReport.Errors.Count > 0) {
 				// Nothing is written, but the other findings for this body still hold: keep them beside the error.
@@ -870,7 +943,11 @@
 					|| prepared.PageParameters.Added.Count + prepared.PageParameters.Updated.Count > 0
 					? new List<string> { ResourceWorkspaceCaptureWarning } : null,
 				UndeclaredPageParameterWarnings(prepared.UndeclaredPageParameterWarning),
-				RemovalWarnings(prepared.ResourceRemoval));
+				RemovalWarnings(prepared.ResourceRemoval),
+				prepared.CustomComponents.Warnings);
+			response.ConfirmedCustomComponents = prepared.CustomComponents.ConfirmedTypes is { Count: > 0 } confirmed
+				? confirmed.ToList()
+				: null;
 			PopulatePostSaveChecksum(options, context, response);
 			AppendDesignerPresenceWarning(options, response);
 			AppendBaselineWarning(response, convergenceWarning);

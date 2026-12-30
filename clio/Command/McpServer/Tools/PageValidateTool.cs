@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Acornima.Ast;
 using Clio.Command.Filters;
+using Clio.Command.MobileModules;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
 
@@ -22,6 +23,7 @@ public sealed class PageValidateTool(
 	IFileSystem fileSystem,
 	IPageDataSourceReferenceValidator dataSourceValidator,
 	IDocumentedRequestCatalog documentedRequests,
+	IMobileCustomComponentChecker customComponentChecker,
 	IHttpContextAccessor? httpContextAccessor = null) {
 
 	internal const string ToolName = "validate-page";
@@ -135,6 +137,17 @@ public sealed class PageValidateTool(
 		SchemaValidationResult mobileSlotResult = PagePlacementSlotValidation.Validate(body);
 		if (!mobileSlotResult.IsValid) {
 			mobileResult = FoldInContentErrors(mobileResult, mobileSlotResult);
+		}
+		MobileCustomComponentReport customComponents = customComponentChecker.CheckBody(body, args.WorkspacePath);
+		if (customComponents.WorkspaceError is not null) {
+			mobileResult = FoldInContentErrors(mobileResult,
+				new SchemaValidationResult { IsValid = false, Errors = { customComponents.WorkspaceError } });
+		}
+		if (customComponents.Warnings.Count > 0) {
+			mobileResult = new PageSyncValidationResult {
+				MarkersOk = mobileResult.MarkersOk, JsSyntaxOk = mobileResult.JsSyntaxOk, ContentOk = mobileResult.ContentOk,
+				Errors = mobileResult.Errors, Warnings = (mobileResult.Warnings ?? []).Concat(customComponents.Warnings).ToList()
+			};
 		}
 		return new PageValidateResponse {
 			Valid = mobileResult.ContentOk,
@@ -407,7 +420,10 @@ public sealed record PageValidateArgs(
 	string? BodyFile = null,
 	[property: JsonPropertyName("known-containers")]
 	[property: Description("Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail.")]
-	IReadOnlyList<string>? KnownContainers = null
+	IReadOnlyList<string>? KnownContainers = null,
+	[property: JsonPropertyName("workspace-path")]
+	[property: Description(McpToolDescriptions.WorkspacePath)]
+	string? WorkspacePath = null
 );
 
 public sealed class PageValidateResponse {

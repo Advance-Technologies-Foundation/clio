@@ -870,7 +870,7 @@ public sealed class ComponentInfoToolTests {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(new EnvironmentSettings { Uri = "http://prod-stand" });
-		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver);
+		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver, TestMobileModules.Reader());
 
 		// Act
 		ComponentInfoResponse response = await tool.GetComponentInfo(new ComponentInfoArgs(EnvironmentName: "prod-stand"));
@@ -897,7 +897,7 @@ public sealed class ComponentInfoToolTests {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(new EnvironmentSettings { Uri = "http://prod-stand" });
-		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver);
+		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver, TestMobileModules.Reader());
 
 		// Act
 		ComponentInfoResponse response = await tool.GetComponentInfo(new ComponentInfoArgs(EnvironmentName: "prod-stand"));
@@ -921,7 +921,7 @@ public sealed class ComponentInfoToolTests {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(new EnvironmentSettings { Uri = "http://explicit-uri" });
-		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver);
+		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver, TestMobileModules.Reader());
 
 		// Act
 		ComponentInfoResponse response = await tool.GetComponentInfo(new ComponentInfoArgs(Uri: "http://explicit-uri"));
@@ -952,7 +952,7 @@ public sealed class ComponentInfoToolTests {
 		commandResolver.Resolve<EnvironmentSettings>(
 				Arg.Is<EnvironmentOptions>(o => o.Environment == "other-registered-env"))
 			.Returns(_ => throw new EnvironmentResolutionException(rejectionMessage));
-		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver);
+		ComponentInfoTool tool = new(catalog, mobileCatalog, new FakeDocsClient(), factory, commandResolver, TestMobileModules.Reader());
 
 		// Act
 		ComponentInfoResponse response = await tool.GetComponentInfo(
@@ -1649,7 +1649,8 @@ public sealed class ComponentInfoToolTests {
 			mobileCatalog,
 			docsClient ?? new FakeDocsClient(),
 			factory,
-			toolCommandResolver);
+			toolCommandResolver,
+			TestMobileModules.Reader());
 	}
 
 	[Test]

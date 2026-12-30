@@ -300,7 +300,7 @@ public sealed class ValidatePageToolTests {
 		Substitute.For<IMobileComponentInfoCatalog>(),
 		Substitute.For<IComponentInfoCatalog>(),
 		fileSystem ?? new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
-		documented ?? TestDocumentedRequests.Unavailable());
+		documented ?? TestDocumentedRequests.Unavailable(), TestMobileModules.Checker());
 
 	private const string UndocumentedSend =
 		"await sdk.HandlerChainService.instance.process({ type: \"crt.SecretInternalRequest\", $context: request.$context });";
@@ -597,6 +597,7 @@ public sealed class ValidatePageToolTests {
 			fileSystem,
 			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
 			TestDocumentedRequests.Unavailable(),
+			TestMobileModules.Checker(),
 			httpContextAccessor);
 		PageValidateArgs args = new(BodyFile: BodyFilePath());
 
@@ -1022,7 +1023,7 @@ public sealed class ValidatePageToolTests {
 	public async System.Threading.Tasks.Task ValidatePage_WhenVersionProvided_ScopesChartCatalogToThatVersion() {
 		// Arrange
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
-		PageValidateTool tool = new(Substitute.For<IMobileComponentInfoCatalog>(), webCatalog, new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), TestDocumentedRequests.Unavailable());
+		PageValidateTool tool = new(Substitute.For<IMobileComponentInfoCatalog>(), webCatalog, new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), TestDocumentedRequests.Unavailable(), TestMobileModules.Checker());
 		string amdBody =
 			"define(\"UsrPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, " +
 			"function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/{ return { " +

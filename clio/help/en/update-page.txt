@@ -551,6 +551,17 @@ OPTIONS
                                        replaced layer must still have; a blank
                                        or unreadable checksum refuses the create
 
+    --workspace-path                   Mobile pages: the clio workspace whose
+                                       module-manifest.json files declare the
+                                       custom (usr.*) components. Default:
+                                       searched from the current directory
+                                       upwards
+
+    --confirm-custom-components        Mobile pages: comma-separated custom
+                                       (usr.*) component types that you agree to
+                                       add to the page. A new type that is not
+                                       listed is not saved
+
     --uri                    -u       Application uri
 
     --Password               -p       User password

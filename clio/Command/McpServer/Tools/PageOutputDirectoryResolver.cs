@@ -104,7 +104,7 @@ internal static class PageOutputDirectoryResolver {
 	/// bare <c>.clio</c> directory — so an orphaned <c>~/.clio</c> (e.g. a pre-consolidation cache
 	/// folder) above a plain project directory does not masquerade as a workspace root.
 	/// </summary>
-	private static string? FindWorkspaceRoot(IFileSystem fileSystem, string startDirectory) {
+	internal static string? FindWorkspaceRoot(IFileSystem fileSystem, string startDirectory) {
 		var directory = fileSystem.DirectoryInfo.New(startDirectory);
 		while (directory is not null) {
 			string marker = fileSystem.Path.Combine(directory.FullName, ClioDirectoryName, WorkspaceSettingsFileName);
