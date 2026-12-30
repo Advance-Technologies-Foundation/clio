@@ -41,7 +41,8 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 
 	/// <summary>Adds a schema; ids grow in the order of the calls, so that is the scan order.</summary>
 	internal Guid Add(string manager, string name, string metadata = "{}", string package = "Custom",
-		string maintainer = "Customer", bool? active = true, int version = 0, Guid? uId = null, string pageType = null) {
+		string maintainer = "Customer", bool? active = true, int version = 0, Guid? uId = null, string pageType = null,
+		bool enabled = true) {
 		Guid schemaUId = uId ?? Guid.NewGuid();
 		_schemas.Add(new Dictionary<string, string> {
 			["Id"] = IdOf(_nextId++).ToString(), ["UId"] = schemaUId.ToString(), ["Name"] = name,
@@ -52,7 +53,8 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 		if (view is not null && active is not null) {
 			_versions[view].Add(new Dictionary<string, string> {
 				["UId"] = schemaUId.ToString(), ["Version"] = version.ToString(),
-				["IsActiveVersion"] = active.Value ? "true" : "false"
+				["IsActiveVersion"] = active.Value ? "true" : "false",
+				[manager == Processes ? "Enabled" : "IsActive"] = enabled ? "true" : "false"
 			});
 		}
 		if (pageType is not null) {

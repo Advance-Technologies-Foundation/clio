@@ -29,12 +29,13 @@ DESCRIPTION
     its object decide which page opens. For a record page, give its object too.
 
     The output is JSON. Each version has its kind (process or case), code,
-    caption, uid, version, active-version (active, inactive, unknown), package
-    and writable. Each step has its name, uid, type, container (process,
-    event-sub-process, case-stage), page, page-ui-type (classic, freedom,
-    unknown), object, page-type-uid and has-result-branches (a conditional flow
-    selects a result of the step or reads its parameter). match is "possible"
-    when the page or object comes from a parameter or a formula.
+    caption, uid, version, active-version (active, inactive, unknown), enabled
+    (one switch for all versions of the process), package and writable. Each
+    step has its name, uid, type, container (process, event-sub-process,
+    case-stage), page, page-ui-type (classic, freedom, unknown), object,
+    page-type-uid and has-result-branches (a conditional flow selects a result
+    of the step or reads its parameter). match is "possible" when the page or
+    object comes from a parameter or a formula.
 
     step-totals counts the steps of the reply by page-ui-type and active-version.
     steps is the number of steps, versions the number of process and case versions

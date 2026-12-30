@@ -82,7 +82,8 @@ public sealed record ProcessPageStepTotal(
 
 /// <summary>One version of a process or a case with at least one matching step.</summary>
 /// <remarks>
-/// The MCP server leaves out null fields; <c>version</c> and <c>writable</c> stay, because their null means "not known".
+/// The MCP server leaves out null fields; <c>version</c>, <c>enabled</c> and <c>writable</c> stay, because their null means
+/// "not known".
 /// </remarks>
 /// <param name="Kind"><c>process</c> or <c>case</c>.</param>
 /// <param name="Code">The schema name; every version has its own.</param>
@@ -90,6 +91,10 @@ public sealed record ProcessPageStepTotal(
 /// <param name="UId">The schema UId.</param>
 /// <param name="Version">The version number, or <see langword="null"/> when the version list has no row for it.</param>
 /// <param name="ActiveVersion"><c>active</c>, <c>inactive</c>, or <c>unknown</c> when the version list has no row for it.</param>
+/// <param name="Enabled">
+/// Whether the process or case is switched on. The platform keeps one switch for all versions, so the active version of a
+/// disabled process does not start. <see langword="null"/> when the version list has no row for it.
+/// </param>
 /// <param name="Package">The package the version is stored in.</param>
 /// <param name="Writable">Whether the package accepts changes; <see langword="null"/> when that could not be checked.</param>
 /// <param name="Steps">The matching steps.</param>
@@ -101,6 +106,8 @@ public sealed record ProcessPageUsage(
 	[property: JsonPropertyName("version")] [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]
 	int? Version,
 	[property: JsonPropertyName("active-version")] string ActiveVersion,
+	[property: JsonPropertyName("enabled")] [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+	bool? Enabled,
 	[property: JsonPropertyName("package")] string Package,
 	[property: JsonPropertyName("writable")] [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]
 	bool? Writable,

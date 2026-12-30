@@ -80,9 +80,9 @@ public sealed class ProcessPageUsageFinder(
 		"EditControlsDetailViewModelSchema", "GridEditDetailViewModelSchema"
 	};
 
-	private static readonly (string Kind, string ManagerName, string VersionView)[] Sources = [
-		(ProcessKind, ProcessMetadataScan.ProcessManagerName, "VwProcessLib"),
-		(CaseKind, CaseManagerName, "VwSysDcmLib")
+	private static readonly (string Kind, string ManagerName, string VersionView, string EnabledColumn)[] Sources = [
+		(ProcessKind, ProcessMetadataScan.ProcessManagerName, "VwProcessLib", "Enabled"),
+		(CaseKind, CaseManagerName, "VwSysDcmLib", "IsActive")
 	];
 
 	private static readonly string[] ScanColumns = [
@@ -212,7 +212,7 @@ public sealed class ProcessPageUsageFinder(
 	/// </summary>
 	private List<ListedSchema> ListSchemas(RequestDeadline deadline) {
 		var listed = new List<ListedSchema>();
-		foreach ((string kind, string managerName, _) in Sources) {
+		foreach ((string kind, string managerName, _, _) in Sources) {
 			IReadOnlyList<JsonObject> rows = reader.Select("SysSchema", ["Id", "UId", "Name"],
 				new Dictionary<string, string> { ["ManagerName"] = managerName }, orderColumn: "Id",
 				options: new RowReadOptions(Deadline: deadline));
@@ -243,7 +243,7 @@ public sealed class ProcessPageUsageFinder(
 		var scan = new ScanState { Start = start, LastPosition = listed.Count - 1 };
 		var clock = new PageClock(time, deadline);
 		int firstOfKind = 0;
-		foreach ((string kind, string managerName, _) in Sources) {
+		foreach ((string kind, string managerName, _, _) in Sources) {
 			int count = listed.Count(schema => schema.Kind == kind);
 			int offset = Math.Max(0, start - firstOfKind);
 			if (offset < count) {
@@ -342,12 +342,14 @@ public sealed class ProcessPageUsageFinder(
 				lookups.PageTypes[DataServiceRow.Id(row, "SysSchema.UId")] = UiTypeOf(DataServiceRow.Text(row, "Value"));
 			}
 		});
-		foreach ((string kind, _, string view) in Sources) {
+		foreach ((string kind, _, string view, string enabledColumn) in Sources) {
 			List<string> uIds = found.Where(schema => schema.Kind == kind).Select(schema => schema.UId.ToString()).ToList();
-			Read(notices, $"{view} could not be read, so active-version is unknown", () => {
-				foreach (JsonObject row in SelectIn(view, ["UId", "Version", "IsActiveVersion"], "UId", uIds, deadline)) {
+			Read(notices, $"{view} could not be read, so active-version is unknown and enabled is null", () => {
+				foreach (JsonObject row in SelectIn(view, ["UId", "Version", "IsActiveVersion", enabledColumn], "UId", uIds,
+					deadline)) {
 					lookups.Versions[DataServiceRow.Id(row, "UId")] =
-						(DataServiceRow.Int(row, "Version"), DataServiceRow.Bool(row, "IsActiveVersion"));
+						(DataServiceRow.Int(row, "Version"), DataServiceRow.Bool(row, "IsActiveVersion"),
+							DataServiceRow.Bool(row, enabledColumn));
 				}
 			});
 		}
@@ -381,10 +383,11 @@ public sealed class ProcessPageUsageFinder(
 					lookups.SystemMaintainer).IsEditable
 				: null;
 		// The stored IsActiveVersion property can stay true on several versions, so only the platform's view answers.
-		lookups.Versions.TryGetValue(schema.UId, out (int? Number, bool? Active) version);
+		lookups.Versions.TryGetValue(schema.UId, out (int? Number, bool? Active, bool? Enabled) version);
 		return new ProcessPageUsage(schema.Kind, DataServiceRow.Text(schema.Row, "Name"),
 			DataServiceRow.Text(schema.Row, "Caption"), schema.UId, version.Number,
-			version.Active switch { true => ActiveVersion, false => InactiveVersion, null => Unknown }, package, writable,
+			version.Active switch { true => ActiveVersion, false => InactiveVersion, null => Unknown }, version.Enabled,
+			package, writable,
 			schema.Steps.Select(found => View(found.Step, found.Match, lookups)).ToList());
 	}
 
@@ -474,7 +477,7 @@ public sealed class ProcessPageUsageFinder(
 	private sealed class Lookups {
 		internal Dictionary<Guid, string> SchemaNames { get; } = [];
 		internal Dictionary<Guid, string> PageTypes { get; } = [];
-		internal Dictionary<Guid, (int? Version, bool? Active)> Versions { get; } = [];
+		internal Dictionary<Guid, (int? Version, bool? Active, bool? Enabled)> Versions { get; } = [];
 		internal string SystemMaintainer { get; set; }
 		internal string MaintainerFailure { get; set; }
 

@@ -90,6 +90,7 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
       "uid": "11111111-1111-4111-8111-111111111111",
       "version": 2,
       "active-version": "active",
+      "enabled": true,
       "package": "UsrOrders",
       "writable": true,
       "steps": [
@@ -119,6 +120,7 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
 | `step-totals` | The steps of this reply by `page-ui-type` and `active-version`. `steps` is the number of steps, `versions` the number of process and case versions with such a step; a version with steps of two page types counts in both. When the search takes several replies, add the numbers up. |
 | `unreadable-count`, `unreadable-schemas` | Schemas that could not be read. Each may have a matching step. |
 | `active-version` | `active`, `inactive`, or `unknown` when the version list of the site has no row for the schema. Do not treat `unknown` as inactive. |
+| `enabled` | Whether the process or case is switched on. All its versions share this switch, so the active version of a disabled process does not start. `null` when the version list of the site has no row for the schema. |
 | `writable` | Whether the package accepts changes; `null` when that could not be checked. |
 | `container`, `container-name` | `process`, `event-sub-process` or `case-stage`, with the name of the last two. |
 | `match` | `possible` when the page or object comes from a parameter or a formula, otherwise `exact`. |

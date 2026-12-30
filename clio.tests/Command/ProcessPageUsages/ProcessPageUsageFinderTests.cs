@@ -58,7 +58,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsage usage = result.Usages[0];
 		usage.Should().BeEquivalentTo(new {
 			Kind = "process", Code = "UsrProcess", Caption = "UsrProcess caption", UId = process, Version = 3,
-			ActiveVersion = "active", Package = "UsrPackage", Writable = true
+			ActiveVersion = "active", Enabled = (bool?)true, Package = "UsrPackage", Writable = true
 		}, because: "a later change needs the exact version and whether it can be edited");
 		usage.Steps.Should().ContainSingle(because: "it has one step").Which.Should().BeEquivalentTo(new {
 			Name = "Review", UId = step, Type = "preconfiguredPage", Container = "process", Match = "exact",
@@ -206,6 +206,26 @@ public sealed class ProcessPageUsageFinderTests {
 		usage.Steps.Single().ContainerName.Should().Be("Stage1", because: "the stage is named");
 	}
 
+	[TestCase(FakeSchemaSite.Processes)]
+	[TestCase(FakeSchemaSite.Cases)]
+	[Description("The active version of a disabled process or case says that it is disabled: it does not start, although it is the active one.")]
+	public void Find_ShouldSayDisabled_WhenTheProcessOrCaseIsSwitchedOff(string manager) {
+		// Arrange
+		string metadata = manager == FakeSchemaSite.Processes
+			? Process(PreconfiguredStep("Review", _page))
+			: Case("Stage1", PreconfiguredStep("Review", _page));
+		AddProcess("UsrOther");
+		_site.Add(manager, "UsrDisabled", metadata, enabled: false);
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage());
+
+		// Assert
+		ProcessPageUsage usage = result.Usages.Should().ContainSingle(because: "a disabled one still opens the page").Which;
+		(usage.ActiveVersion, usage.Enabled).Should().Be(("active", false),
+			because: "the active version alone would read as a process that runs");
+	}
+
 	[Test]
 	[Description("A version the version list has no row for is unknown, with a notice, and never inactive.")]
 	public void Find_ShouldReportUnknownVersion_WhenVersionListHasNoRow() {
@@ -216,7 +236,8 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult result = _sut.Find(ByPage());
 
 		// Assert
-		(result.Usages.Single().ActiveVersion, result.Usages.Single().Version).Should().Be(("unknown", null),
+		ProcessPageUsage usage = result.Usages.Single();
+		(usage.ActiveVersion, usage.Version, usage.Enabled).Should().Be(("unknown", null, null),
 			because: "the version that runs could be exactly this one");
 		result.Notices.Should().Contain(notice => notice.Contains("active-version is unknown"),
 			because: "a reader could otherwise skip the version");
@@ -427,7 +448,8 @@ public sealed class ProcessPageUsageFinderTests {
 
 		// Assert
 		ProcessPageUsage usage = result.Usages.Should().ContainSingle(because: "the scan itself succeeded").Which;
-		(usage.ActiveVersion, usage.Writable, usage.Steps.Single().PageUiType).Should().Be(("unknown", null, "unknown"),
+		(usage.ActiveVersion, usage.Enabled, usage.Writable, usage.Steps.Single().PageUiType).Should().Be(
+			("unknown", null, null, "unknown"),
 			because: "a fact that could not be read is not guessed");
 		result.Notices.Should().Contain(notice => notice.Contains("VwProcessLib"), because: "each lost fact is explained")
 			.And.Contain(notice => notice.Contains("page-ui-type"), because: "each lost fact is explained")

@@ -7,7 +7,7 @@ Jira: ENG-94586 (analysis). Task T1 of its plan; the implementation has no ticke
 - Outcome: a read-only CLI verb and a long-tail MCP tool, both `find-process-page-usages`. They find every process and
   case version with a step that opens a given page or works with a given object, with the facts a later change needs.
 - Input: `page-names`, `object-names`, `element-types` (at least one), `continue-from`; the CLI also has `max-seconds`.
-- Output per version: kind, code, caption, UId, version, active flag, package, writable, and the steps: name, UId, type,
+- Output per version: kind, code, caption, UId, version, active flag, enabled, package, writable, and the steps: name, UId, type,
   container, page, page UI type, object, record type, whether a branch depends on the step's result. For the whole
   reply: `complete`, the unreadable schemas, `continue-from`, a `summary` in words and `notices`.
 - Main rule: the reply never reads as "nothing uses this page" while the scan is incomplete, a schema is unreadable, or

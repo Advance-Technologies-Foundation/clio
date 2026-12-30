@@ -45,7 +45,7 @@ public sealed class FindProcessPageUsagesTool(
 		+ "or works with an object. "
 		+ "Give page-names, object-names or element-types. Page and object names are joined by OR; element-types narrows "
 		+ "them. For a record page give its object too: at run time an Open edit page step takes the page from the "
-		+ "object's page settings, not from the step. Each version has its package, writable and active-version, "
+		+ "object's page settings, not from the step. Each version has its package, writable, active-version and enabled, "
 		+ "and each step its container, page, page-ui-type (classic, freedom, unknown), object, record type and "
 		+ "has-result-branches; match=possible marks a page or object taken from a formula. "
 		+ "step-totals counts the steps of this reply by page-ui-type and active-version: add these numbers up over the "
