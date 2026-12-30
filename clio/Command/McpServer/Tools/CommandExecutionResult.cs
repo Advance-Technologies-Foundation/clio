@@ -56,6 +56,15 @@ public record CommandExecutionResult(
 	public const string CompileNotRequiredNote = "compile-creatio not required";
 
 	/// <summary>
+	/// Replaces <see cref="CompileNotRequiredNote"/> when the request itself put a user task into the process: the
+	/// process needs no compile, but a custom user task may, and clio cannot tell one from a platform one here.
+	/// </summary>
+	public const string UserTaskCompileNote = "the process itself needs no compile. A custom user task that it uses must "
+		+ "have been compiled after its last change: if you created or changed one and have not compiled it since, call "
+		+ "`compile-creatio package-name=<its package> changed-only=true` (" + UserTaskCompilation.OlderCoreAdvice
+		+ "); if you have, nothing is owed";
+
+	/// <summary>
 	/// Substring of the server's own "cannot execute until the configuration is compiled" warning. Matching on
 	/// it is how <see cref="WithCompileNotRequiredNote"/> avoids contradicting the environment.
 	/// </summary>
@@ -83,15 +92,17 @@ public record CommandExecutionResult(
 	/// round-trip and is never recomputed server-side, so a version taken from a non-interpretable source
 	/// reaches exactly that state.
 	/// </remarks>
-	public CommandExecutionResult WithCompileNotRequiredNote() {
+	/// <param name="addsUserTask">
+	/// Whether the request itself carries a <c>userTask</c> element; the note is then <see cref="UserTaskCompileNote"/>.
+	/// </param>
+	public CommandExecutionResult WithCompileNotRequiredNote(bool addsUserTask = false) {
 		if (MentionsCompileRequirement()) {
 			return this;
 		}
 
+		string note = addsUserTask ? UserTaskCompileNote : CompileNotRequiredNote;
 		return this with {
-			Note = string.IsNullOrWhiteSpace(Note)
-				? CompileNotRequiredNote
-				: Note + " " + CompileNotRequiredNote
+			Note = string.IsNullOrWhiteSpace(Note) ? note : Note + " " + note
 		};
 	}
 

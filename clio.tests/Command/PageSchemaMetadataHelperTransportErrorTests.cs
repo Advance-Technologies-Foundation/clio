@@ -238,4 +238,21 @@ public sealed class PageSchemaMetadataHelperTransportErrorTests
 		(_, string error) = PageSchemaMetadataHelper.QueryPackageUId(client, _serviceUrlBuilder, PackageName);
 		return error;
 	}
+
+	[Test]
+	[Description("A lookup that gets no answer from the real client, which wraps its failure, stops the page commands instead of answering that the schema does not exist.")]
+	public void SchemaLookups_ShouldThrow_WhenTheClientWrapsALostConnection() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Throws(new AggregateException(new HttpRequestException("reset")));
+
+		// Act
+		Action nameLookup = () => PageSchemaMetadataHelper.SchemaNameExists(_applicationClient, _serviceUrlBuilder, "UsrPage");
+		Action packageLookup = () => PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient, _serviceUrlBuilder,
+			"UsrPage", Guid.NewGuid().ToString());
+
+		// Assert
+		nameLookup.Should().Throw<AggregateException>(because: "'the name is free' would let create-page write");
+		packageLookup.Should().Throw<AggregateException>(because: "'no replacing schema' would let update-page create one");
+	}
 }

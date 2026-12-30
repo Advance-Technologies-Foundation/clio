@@ -111,7 +111,9 @@ public static class FsmAndCompilePrompt
 			  can be run later.
 			  Once confirmed, use clio mcp server `{Tools.CompileCreatioTool.CompileCreatioToolName}` to compile only package
 			  `{packageName}` for registered Creatio environment `{environmentName}`.
-			  Pass `package-name` exactly as provided to avoid switching to full compilation.
+			  Pass `package-name` exactly as provided to avoid switching to full compilation. When the compile is for a
+			  custom user task, add `{Tools.CompileCreatioTool.ChangedOnlyArgument}` = true: a .NET Framework site then runs the new code much
+			  sooner. A .NET host runs it only after a restart, for which you ask the user separately.
 			  If the tool returns exit-code 0 with an in-progress note, the compile has not finished —
 			  poll `{Tools.CompileStatusTool.CompileStatusToolName}` instead of retrying. The same holds if your client stops waiting first (for example `Request timed out`): never compile again to check.
 			  """;

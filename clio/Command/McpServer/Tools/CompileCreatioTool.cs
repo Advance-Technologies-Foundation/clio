@@ -33,6 +33,9 @@ public sealed class CompileCreatioTool(
 	/// <summary>The wire name of the business-process scope argument.</summary>
 	internal const string ProcessNameArgument = "process-name";
 
+	/// <summary>The wire name of the argument that builds only what has changed in one package.</summary>
+	internal const string ChangedOnlyArgument = "changed-only";
+
 	/// <summary>
 	/// Test seam overriding the MCP response deadline passed to
 	/// <see cref="McpProgressHeartbeat.RunWithProgressAndDeadlineAsync{TResult}(global::ModelContextProtocol.Server.McpServer, global::ModelContextProtocol.Protocol.ProgressToken?, string, System.Func{TResult}, System.TimeSpan?, CancellationToken, System.TimeSpan?)"/>.
@@ -51,7 +54,9 @@ public sealed class CompileCreatioTool(
 			["package"] = PackageNameArgument,
 			["processName"] = ProcessNameArgument,
 			["process_name"] = ProcessNameArgument,
-			["process"] = ProcessNameArgument
+			["process"] = ProcessNameArgument,
+			["changedOnly"] = ChangedOnlyArgument,
+			["changed_only"] = ChangedOnlyArgument
 		};
 
 	/// <summary>
@@ -66,7 +71,7 @@ public sealed class CompileCreatioTool(
 		RequiresClientRequests = McpToolClientRequests.Progress,
 		SharedFileResource = McpToolSharedFileResource.ConfigurationBuild,
 		StartsOperation = true)]
-	[Description("BEFORE CALLING: compilation is a HEAVY operation that forces a runtime reload affecting EVERY user connected to the environment. Every time (not once per session), first warn the user of that impact and ask whether to compile now or postpone; call this tool ONLY after the user confirms. A repeated or explicit request to compile is NOT itself that confirmation, and a prior in-session warning or answer is NOT standing consent — re-ask before every call, including an identical repeat. If the user postpones, do NOT call this tool — tell them it can be run later. Long-running, may take several minutes; recompiles a registered Creatio environment and forces a runtime reload. Omit both `package-name` and `process-name` to run a full compilation (`clio cc -e ENV_NAME --all`). Provide `package-name` to compile only one package; when that build ends within the MCP response deadline (45 s by default) the call returns its verdict and fails (exit-code 1) with the CSxxxx compiler diagnostics when the C# does not compile, the new code then not loaded. A package compile usually takes longer: the call then answers in-progress with exit-code 0, which is NOT a successful compile - poll compile-status for the exit code and the diagnostics. Provide `process-name` instead to compile the package a business process is in through CrtProcessBuilder 1.6.6.33+: that is the compile a Script Task or process methods saved by create/modify-business-process need, as does any edit of a process the runtime does not interpret, because on Creatio 10.x a `package-name` compile does not pick such a save up and a full one takes about 20 minutes; it answers with the compiler errors, the process's own first, and compiles nothing for an interpreted process without C#. On a .NET (Core) host a successful process-name compile WARNS that the process does not run the compiled code until the application restarts (the running application keeps the assembly it loaded at startup: until then the process runs its previous code, or - never loaded - refuses to start, a signal start left Running in the process log): ask the user - a restart reloads the application for every user - then call restart-by-environment-name, and only then verify on a run. Call only when: (1) C# schemas were added or modified - a business-process save or activation that warns the process cannot run \"until the configuration is compiled\" (C# it carries, or a version the runtime does not interpret) included, and then with `process-name` - (2) `set-fsm-mode` has just been toggled, (3) the runtime reports a missing-in-runtime/schema-not-found error, or (4) a culture was just activated in the Languages section (full compile: omit `package-name` and `process-name`). Do NOT call after `create-app`, `update-page`, `sync-pages`, `update-entity-schema`, `create-page`, or any Freedom UI page-body edit — those changes are AMD modules applied at runtime and DDL is handled by `update-entity-schema`. Do NOT decide to compile a business process from a raw status column: never read the raw process record (odata/esq — e.g. `VwSysProcess`) to judge readiness — use `describe-business-process`. A freshly-saved process shows `NeedInstall`, `NeedUpdateSourceCode` and `NeedUpdateStructure` all = true, and NONE of them is a compile trigger (`NeedInstall` is a DB-install marker); inferring `compile` from a column NAME is the trap here. Within a process, compile ONLY when that warning came back - it does for C# YOU authored: a Script Task, process methods, a user task carrying an after-activity-save script (case (1) above), and for any edit of a process the runtime does not interpret - and it speaks for its own call only; everything else in an interpreted process (add/read/modify data, formulas, connections, signals, using an already-compiled user task) runs with no compile. A CUSTOM user-task SCHEMA is a separate obligation: creating or changing one needs a compile. Long-running: streams notifications/progress while compiling. If the MCP response deadline is reached first, returns exit-code 0 with an in-progress note carrying an operation-id and started-utc — the compile has not finished, and the note does not say whether the environment has begun it; do NOT retry, poll compile-status instead. If YOUR client stops waiting first (for example 'Request timed out'), the compile may still be running too: do NOT call compile-creatio again — poll compile-status with the same environment-name. " + CompileStatusTool.HistoryAvailability + " If it answers not-found, it lists the environment's newest compilation-history rows with the time each finished - " + CompileStatusTool.HistoryRuleSummary)]
+	[Description("BEFORE CALLING: compilation is a HEAVY operation that forces a runtime reload affecting EVERY user connected to the environment. Every time (not once per session), first warn the user of that impact and ask whether to compile now or postpone; call this tool ONLY after the user confirms. A repeated or explicit request to compile is NOT itself that confirmation, and a prior in-session warning or answer is NOT standing consent — re-ask before every call, including an identical repeat. If the user postpones, do NOT call this tool — tell them it can be run later. Long-running, may take several minutes; recompiles a registered Creatio environment and forces a runtime reload. Omit both `package-name` and `process-name` to run a full compilation (`clio cc -e ENV_NAME --all`). Provide `package-name` to compile only one package; when that build ends within the MCP response deadline (45 s by default) the call returns its verdict and fails (exit-code 1) with the CSxxxx compiler diagnostics when the C# does not compile, the new code then not loaded. A package compile usually takes longer: the call then answers in-progress with exit-code 0, which is NOT a successful compile - poll compile-status for the exit code and the diagnostics. Provide `process-name` instead to compile the package a business process is in through CrtProcessBuilder 1.6.6.33+: that is the compile a Script Task or process methods saved by create/modify-business-process need, as does any edit of a process the runtime does not interpret, because on Creatio 10.x a `package-name` compile does not pick such a save up and a full one takes about 20 minutes; it answers with the compiler errors, the process's own first, and compiles nothing for an interpreted process without C#. On a .NET (Core) host a successful process-name compile WARNS that the process does not run the compiled code until the application restarts (the running application keeps the assembly it loaded at startup: until then the process runs its previous code, or - never loaded - refuses to start, a signal start left Running in the process log): ask the user - a restart reloads the application for every user - then call restart-by-environment-name, and only then verify on a run. Call only when: (1) C# schemas were added or modified - a business-process save or activation that warns the process cannot run \"until the configuration is compiled\" (C# it carries, or a version the runtime does not interpret) included, and then with `process-name` - (2) `set-fsm-mode` has just been toggled, (3) the runtime reports a missing-in-runtime/schema-not-found error, or (4) a culture was just activated in the Languages section (full compile: omit `package-name` and `process-name`). Do NOT call after `create-app`, `update-page`, `sync-pages`, `update-entity-schema`, `create-page`, or any Freedom UI page-body edit — those changes are AMD modules applied at runtime and DDL is handled by `update-entity-schema`. Do NOT decide to compile a business process from a raw status column: never read the raw process record (odata/esq — e.g. `VwSysProcess`) to judge readiness — use `describe-business-process`. A freshly-saved process shows `NeedInstall`, `NeedUpdateSourceCode` and `NeedUpdateStructure` all = true, and NONE of them is a compile trigger (`NeedInstall` is a DB-install marker); inferring `compile` from a column NAME is the trap here. Within a process, compile ONLY when that warning came back - it does for C# YOU authored: a Script Task, process methods, a user task carrying an after-activity-save script (case (1) above), and for any edit of a process the runtime does not interpret - and it speaks for its own call only; everything else in an interpreted process (add/read/modify data, formulas, connections, signals, using an already-compiled user task) runs with no compile. A CUSTOM user-task SCHEMA is a separate obligation: creating or changing one needs a compile, `package-name` with `changed-only`. Long-running: streams notifications/progress while compiling. If the MCP response deadline is reached first, returns exit-code 0 with an in-progress note carrying an operation-id and started-utc — the compile has not finished, and the note does not say whether the environment has begun it; do NOT retry, poll compile-status instead. If YOUR client stops waiting first (for example 'Request timed out'), the compile may still be running too: do NOT call compile-creatio again — poll compile-status with the same environment-name. " + CompileStatusTool.HistoryAvailability + " If it answers not-found, it lists the environment's newest compilation-history rows with the time each finished - " + CompileStatusTool.HistoryRuleSummary)]
 	public async Task<CommandExecutionResult> CompileCreatio(
 		[Description("Compilation parameters")] [Required] CompileCreatioArgs args,
 		global::ModelContextProtocol.Server.McpServer server = null,
@@ -123,7 +128,8 @@ public sealed class CompileCreatioTool(
 					// stuck Running forever for the single most common failure (a bad environment name).
 					CommandExecutionResult result;
 					try {
-						result = ExecuteScopedCompile(args.EnvironmentName, packageName, processName);
+						result = ExecuteScopedCompile(args.EnvironmentName, packageName, processName,
+							args.ChangedOnly == true);
 					} catch (EnvironmentResolutionException exception) {
 						result = CommandExecutionResult.FromResolverError(exception);
 					} catch (Exception exception) {
@@ -182,7 +188,7 @@ public sealed class CompileCreatioTool(
 		processName = null;
 		string? unboundError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
-			"Valid: environment-name, package-name, process-name; omit both scope arguments for a full compile.");
+			"Valid: environment-name, package-name, process-name, changed-only; omit both scope arguments for a full compile.");
 		if (unboundError is not null)
 		{
 			return new CommandExecutionResult(1, [
@@ -232,6 +238,14 @@ public sealed class CompileCreatioTool(
 			]);
 		}
 
+		if (args.ChangedOnly == true && packageName is null)
+		{
+			// Without this the flag would be ignored, and a call without a scope would run a FULL compile.
+			return new CommandExecutionResult(1, [
+				new ErrorMessage("`changed-only` works only with `package-name`. Nothing was compiled.")
+			]);
+		}
+
 		return null;
 	}
 
@@ -266,7 +280,8 @@ public sealed class CompileCreatioTool(
 		return null;
 	}
 
-	private CommandExecutionResult ExecuteScopedCompile(string environmentName, string? packageName, string? processName)
+	private CommandExecutionResult ExecuteScopedCompile(string environmentName, string? packageName, string? processName,
+		bool changedOnly)
 	{
 		if (processName is not null)
 		{
@@ -274,7 +289,7 @@ public sealed class CompileCreatioTool(
 		}
 		return packageName is null
 			? ExecuteFullCompile(environmentName)
-			: ExecutePackageCompile(environmentName, packageName);
+			: ExecutePackageCompile(environmentName, packageName, changedOnly);
 	}
 
 	/// <summary>
@@ -333,7 +348,7 @@ public sealed class CompileCreatioTool(
 		return Execute(command, options);
 	}
 
-	private CommandExecutionResult ExecutePackageCompile(string environmentName, string packageName)
+	private CommandExecutionResult ExecutePackageCompile(string environmentName, string packageName, bool changedOnly)
 	{
 		// Wait = true: without it the command returns when the environment's compilation activity first
 		// pauses, which can be before a later project - and its compile error - has been built (issue #1632).
@@ -342,6 +357,7 @@ public sealed class CompileCreatioTool(
 		{
 			Environment = environmentName,
 			PackageName = packageName,
+			ChangedOnly = changedOnly,
 			Wait = true
 		};
 		CompilePackageCommand command = commandResolver.Resolve<CompilePackageCommand>(options);
@@ -449,7 +465,11 @@ public sealed record CompileCreatioArgs(
 
 	[property: JsonPropertyName(CompileCreatioTool.ProcessNameArgument)]
 	[Description("Optional business process code. Compiles the package that process is in through the CrtProcessBuilder package - the compile a script task or process methods saved by create/modify-business-process need, as does any edit of a process the runtime does not interpret. Exclusive with package-name.")]
-	string? ProcessName = null) {
+	string? ProcessName = null,
+
+	[property: JsonPropertyName(CompileCreatioTool.ChangedOnlyArgument)]
+	[Description("Optional, only with package-name: builds only what has changed and regenerates only the changed client content, so a .NET Framework site runs the new code within minutes instead of 15 or more. Use it after a custom user task was created or changed (on a core older than 10.2.261 run a full compile instead). Leave it out to repair client content.")]
+	bool? ChangedOnly = null) {
 
 	/// <summary>Overflow bag for JSON fields that bind to no parameter; any entry refuses the call before it compiles.</summary>
 	[JsonExtensionData]

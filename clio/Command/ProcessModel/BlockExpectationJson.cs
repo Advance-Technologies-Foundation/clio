@@ -89,6 +89,21 @@ internal static class BlockExpectationJson {
 	}
 
 	/// <summary>
+	/// Whether a payload itself brings in an element of the given type: an entry of <c>elements[]</c> in a build
+	/// descriptor, or the <c>element</c> of an operation in a modify operations array. An operation that only names
+	/// an existing element does not count, because the payload does not say what that element is.
+	/// </summary>
+	internal static bool BringsElementOfType(string payloadJson, string elementType) {
+		IEnumerable<JsonNode?> elements = Parse(payloadJson) switch {
+			JsonObject descriptor => descriptor[ElementsKey] as JsonArray ?? [],
+			JsonArray operations => operations.Select(operation => (operation as JsonObject)?["element"]),
+			_ => []
+		};
+		return elements.Any(element => element is JsonObject candidate
+			&& string.Equals(ReadText(candidate["type"]), elementType, StringComparison.OrdinalIgnoreCase));
+	}
+
+	/// <summary>
 	/// The described element a caller's identifier refers to, matched on NAME OR UID: <c>setElement</c>
 	/// accepts either (the server's ResolveFlowElement canonicalizes both), so matching on name alone would
 	/// tell a caller who passed a UId that its configuration had been discarded when the edit applied

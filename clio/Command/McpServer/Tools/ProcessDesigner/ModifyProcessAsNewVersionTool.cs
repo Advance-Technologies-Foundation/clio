@@ -1,6 +1,7 @@
 ﻿using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using Clio.Command.ProcessModel;
 using Clio.Common;
 using ModelContextProtocol.Server;
 using System.Collections.Generic;
@@ -168,7 +169,8 @@ public class ModifyProcessAsNewVersionTool(
 			return ProcessToolArgumentAliases.WithWarnings(result, identity.Warnings);
 		}
 
-		return ProcessToolArgumentAliases.WithWarnings(result.WithCompileNotRequiredNote(), identity.Warnings);
+		return ProcessToolArgumentAliases.WithWarnings(result.WithCompileNotRequiredNote(
+				BlockExpectationJson.BringsElementOfType(operationsJson, "userTask")), identity.Warnings);
 	}
 }
 

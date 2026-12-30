@@ -3,10 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.IO.Abstractions;
 using System.Linq;
-using System.Text;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,13 +25,8 @@ public sealed class PageValidateTool(
 	IHttpContextAccessor? httpContextAccessor = null) {
 
 	internal const string ToolName = "validate-page";
-	internal const int MaxBodyFileBytes = 4 * 1024 * 1024;
+	internal const int MaxBodyFileBytes = McpBodyFile.MaxBytes;
 	private const string MissingBodyMessage = "Either 'body' or 'body-file' must provide page body content.";
-	private const string MissingBodyFileMessage = "body-file was not found.";
-	private const string EmptyBodyFileMessage = "body-file is empty.";
-	private const string UnreadableBodyFileMessage = "body-file could not be read.";
-	private const string NonLocalBodyFileMessage = "body-file must be an absolute local path.";
-	private const string HttpBodyFileMessage = "body-file is supported only by the local stdio MCP transport.";
 
 	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false,
 		Idempotent = true, OpenWorld = false)]
@@ -158,73 +151,10 @@ public sealed class PageValidateTool(
 		if (string.IsNullOrWhiteSpace(args.BodyFile)) {
 			return (string.Empty, InvalidBodySource(MissingBodyMessage));
 		}
-		if (httpContextAccessor?.HttpContext is not null) {
-			return (string.Empty, InvalidBodySource(HttpBodyFileMessage));
-		}
-		if (!IsAbsoluteLocalPath(args.BodyFile)) {
-			return (string.Empty, InvalidBodySource(NonLocalBodyFileMessage));
-		}
-		return await ReadBodyFileAsync(args.BodyFile, cancellationToken).ConfigureAwait(false);
+		(string body, string? problem) = await McpBodyFile
+			.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, cancellationToken).ConfigureAwait(false);
+		return problem is null ? (body, null) : (string.Empty, InvalidBodySource(problem));
 	}
-
-	private async Task<(string Body, PageValidateResponse? Failure)> ReadBodyFileAsync(
-		string bodyFilePath,
-		CancellationToken cancellationToken) {
-		try {
-			string bodyFile = fileSystem.Path.GetFullPath(bodyFilePath);
-			FileAttributes bodyFileAttributes = fileSystem.File.GetAttributes(bodyFile);
-			if ((bodyFileAttributes & (FileAttributes.Directory | FileAttributes.Device)) != 0) {
-				return (string.Empty, InvalidBodySource(UnreadableBodyFileMessage));
-			}
-			// This preflight is only a fast guard against directories and special zero-length files
-			// such as Unix FIFOs, whose synchronous open can block. The opened handle below remains
-			// authoritative for the size bound because the path may change between these operations.
-			IFileInfo fileInfo = fileSystem.FileInfo.New(bodyFile);
-			if (fileInfo.LinkTarget is not null) {
-				return (string.Empty, InvalidBodySource(UnreadableBodyFileMessage));
-			}
-			if (!fileInfo.Exists) {
-				return (string.Empty, InvalidBodySource(MissingBodyFileMessage));
-			}
-			if (fileInfo.Length == 0) {
-				return (string.Empty, InvalidBodySource(EmptyBodyFileMessage));
-			}
-			if (fileInfo.Length > MaxBodyFileBytes) {
-				return (string.Empty, InvalidBodySource(
-					$"body-file exceeds the {MaxBodyFileBytes}-byte limit."));
-			}
-			await using FileSystemStream stream = fileSystem.File.Open(
-				bodyFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-			long bodyFileLength = stream.Length;
-			if (bodyFileLength == 0) {
-				return (string.Empty, InvalidBodySource(EmptyBodyFileMessage));
-			}
-			if (bodyFileLength > MaxBodyFileBytes) {
-				return (string.Empty, InvalidBodySource(
-					$"body-file exceeds the {MaxBodyFileBytes}-byte limit."));
-			}
-			byte[] bytes = new byte[checked((int)bodyFileLength)];
-			await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-			using var memory = new MemoryStream(bytes, writable: false);
-			using var reader = new StreamReader(memory, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-			string body = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
-			return string.IsNullOrWhiteSpace(body)
-				? (string.Empty, InvalidBodySource(EmptyBodyFileMessage))
-				: (body, null);
-		} catch (FileNotFoundException) {
-			return (string.Empty, InvalidBodySource(MissingBodyFileMessage));
-		} catch (DirectoryNotFoundException) {
-			return (string.Empty, InvalidBodySource(MissingBodyFileMessage));
-		} catch (Exception exception) when (exception is IOException
-				or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
-			return (string.Empty, InvalidBodySource(UnreadableBodyFileMessage));
-		}
-	}
-
-	private bool IsAbsoluteLocalPath(string bodyFile) =>
-		fileSystem.Path.IsPathFullyQualified(bodyFile)
-		&& !bodyFile.StartsWith(@"\\", StringComparison.Ordinal)
-		&& !bodyFile.StartsWith("//", StringComparison.Ordinal);
 
 	private static PageValidateResponse InvalidBodySource(string error) => new() {
 		Valid = false,

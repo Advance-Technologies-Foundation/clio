@@ -262,6 +262,9 @@ public sealed class ToolContractPayloadBudgetTests {
 	// business process."), trigger-smoke ("Tests a record-triggered process."), get-process-page-facts ("Reads facts
 	// for a Pre-configured page.") and get-classic-page-sources ("Writes Classic page sources to a file."). Measured
 	// 18685, 3 under.
+	// create-user-task with its code, measured together with the line above: 18692, 4 over. Paid by two first sentences
+	// the cut truncated: update-schema ("Updates the C# code of a schema or a user task.") and get-schema ("Reads the C#
+	// code of a schema or a user task."). Measured 18685, 3 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

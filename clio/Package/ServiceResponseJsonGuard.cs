@@ -168,7 +168,7 @@ internal static class ServiceResponseJsonGuard
 
 		try
 		{
-			parsed = JObject.Parse(responseBody);
+			parsed = ParseKeepingText(responseBody);
 		}
 		catch (Newtonsoft.Json.JsonException parseException)
 		{
@@ -180,6 +180,25 @@ internal static class ServiceResponseJsonGuard
 
 		error = null;
 		return true;
+	}
+
+	/// <summary>
+	/// Parses a JSON object and leaves every string as it is. <see cref="JObject.Parse(string)"/> turns a string that
+	/// looks like a date into a date, and a schema that is loaded, changed and sent back would then return another
+	/// text than it received - for example in the default value of a parameter.
+	/// </summary>
+	private static JObject ParseKeepingText(string json)
+	{
+		using Newtonsoft.Json.JsonTextReader reader = new(new System.IO.StringReader(json))
+		{
+			DateParseHandling = Newtonsoft.Json.DateParseHandling.None
+		};
+		JObject result = JObject.Load(reader);
+		if (reader.Read())
+		{
+			throw new Newtonsoft.Json.JsonReaderException("Additional text found in JSON after the object.");
+		}
+		return result;
 	}
 
 	/// <summary>Appends a locally authored hint to a message when one was supplied.</summary>

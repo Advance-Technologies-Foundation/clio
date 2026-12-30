@@ -5781,3 +5781,70 @@ stories:
     depends_on:
       - story-eng-92720-message-start-element-1
     blocks: []
+  # --- eng-91847-user-task-code (ENG-91847 User task element (generic + custom): usability + end-to-end scenario) - added 2026-12-26 ---
+  - id: story-eng-91847-user-task-code-1
+    title: "User task code: designer service transport, writer, body rules, create-user-task body and body-file"
+    feature: "eng-91847-user-task-code"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-91847
+    file: spec/stories/story-eng-91847-user-task-code-1.md
+    prd: spec/prd/spec-eng-91847-user-task-code.md
+    adr: spec/adr/adr-eng-91847-user-task-code.md
+    test_plan: spec/test-plans/tp-eng-91847-user-task-code.md
+    depends_on: []
+    blocks:
+      - story-eng-91847-user-task-code-2
+      - story-eng-91847-user-task-code-3
+      - story-eng-91847-user-task-code-4
+    note: >-
+      Delivery 1 of two (owner decision 2026-12-26). One clio PR carries stories 1-4 and this BMAD set. The knowledge article is a
+      clio-knowledge PR that merges right after the clio PR, before the clio release. Delivery 2 (CrtProcessBuilder, task search,
+      get-user-task-signature, notices) is a follow-up. Plan: https://creatio.ghe.com/engineering/bpms-tools-research/pull/25
+  - id: story-eng-91847-user-task-code-2
+    title: "User task code: parameter fixes, directions, optional workspace, checked CLI build"
+    feature: "eng-91847-user-task-code"
+    repo: "clio"
+    size: L
+    status: review
+    jira: ENG-91847
+    file: spec/stories/story-eng-91847-user-task-code-2.md
+    prd: spec/prd/spec-eng-91847-user-task-code.md
+    adr: spec/adr/adr-eng-91847-user-task-code.md
+    test_plan: spec/test-plans/tp-eng-91847-user-task-code.md
+    depends_on:
+      - story-eng-91847-user-task-code-1
+    blocks:
+      - story-eng-91847-user-task-code-4
+  - id: story-eng-91847-user-task-code-3
+    title: "User task code: get-schema and update-schema for user tasks"
+    feature: "eng-91847-user-task-code"
+    repo: "clio"
+    size: S
+    status: review
+    jira: ENG-91847
+    file: spec/stories/story-eng-91847-user-task-code-3.md
+    prd: spec/prd/spec-eng-91847-user-task-code.md
+    adr: spec/adr/adr-eng-91847-user-task-code.md
+    test_plan: spec/test-plans/tp-eng-91847-user-task-code.md
+    depends_on:
+      - story-eng-91847-user-task-code-1
+    blocks:
+      - story-eng-91847-user-task-code-4
+  - id: story-eng-91847-user-task-code-4
+    title: "User task code: changed compile note, docs, MCP facts, e2e and stand gate"
+    feature: "eng-91847-user-task-code"
+    repo: "clio"
+    size: L
+    status: review
+    jira: ENG-91847
+    file: spec/stories/story-eng-91847-user-task-code-4.md
+    prd: spec/prd/spec-eng-91847-user-task-code.md
+    adr: spec/adr/adr-eng-91847-user-task-code.md
+    test_plan: spec/test-plans/tp-eng-91847-user-task-code.md
+    depends_on:
+      - story-eng-91847-user-task-code-1
+      - story-eng-91847-user-task-code-2
+      - story-eng-91847-user-task-code-3
+    blocks: []

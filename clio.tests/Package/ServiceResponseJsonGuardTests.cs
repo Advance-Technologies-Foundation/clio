@@ -124,6 +124,40 @@ public class ServiceResponseJsonGuardTests
 				"a non-object body is classified the same way any other unusable body is");
 	}
 
+	[TestCase("2026-01-02T03:04:05.000Z")]
+	[TestCase("2026-01-02T03:04:05.10+05:45")]
+	[TestCase("/Date(1767323045000)/")]
+	[Description("TryParseJObject keeps a string that looks like a date as it is, so a schema that is loaded and sent back returns the text it received.")]
+	public void TryParseJObject_ShouldKeepDateLikeText_WhenBodyIsSentBack(string text) {
+		// Arrange
+		string body = $$"""{"defValue":"{{text}}"}""";
+
+		// Act
+		ServiceResponseJsonGuard.TryParseJObject("SourceCodeSchemaDesignerService GetSchema", Url, body, null,
+			out Newtonsoft.Json.Linq.JObject result, out _);
+
+		// Assert
+		result.ToString(Newtonsoft.Json.Formatting.None).Should().Be(body,
+			because: "a date rewritten in another format changes the default value of a parameter");
+	}
+
+	[TestCase("""{"success":true}{"success":false}""")]
+	[TestCase("""{"success":true}<html></html>""")]
+	[Description("TryParseJObject refuses a body with more text after the JSON object instead of trusting its first part.")]
+	public void TryParseJObject_ShouldClassifyFailure_WhenTextFollowsTheObject(string body) {
+		// Arrange
+		const string operation = "ScriptSchemaDesignerService SaveSchema";
+
+		// Act
+		bool parsed = ServiceResponseJsonGuard.TryParseJObject(operation, Url, body, null,
+			out Newtonsoft.Json.Linq.JObject result, out string error);
+
+		// Assert
+		parsed.Should().BeFalse(because: "half of an answer is not an answer");
+		result.Should().BeNull(because: "the first object must not be used as the whole answer");
+		error.Should().StartWith(operation, because: "the failure is classified like any other unusable body");
+	}
+
 	[Test]
 	[Description("Deserialize returns the parsed response when the body is valid JSON.")]
 	public void Deserialize_ReturnsParsedResponse_WhenBodyIsValidJson() {

@@ -45,6 +45,9 @@ internal static class ProcessDesignerE2ESupport {
 			if (deleted.ExitCode != 0) {
 				await TestContext.Error.WriteLineAsync(
 					$"Could not delete '{processName}': {deleted.StandardOutput} {deleted.StandardError}");
+			} else if (deleted.StandardOutput.Contains("Remove these folders", StringComparison.Ordinal)) {
+				// A file of a deleted C# schema breaks the next build of the stand, so somebody has to see this.
+				await TestContext.Error.WriteLineAsync(deleted.StandardOutput);
 			}
 		} catch (OperationCanceledException) {
 			await TestContext.Error.WriteLineAsync($"Deleting '{processName}' timed out; it stays on the stand.");

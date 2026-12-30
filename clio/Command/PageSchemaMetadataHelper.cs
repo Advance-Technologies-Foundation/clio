@@ -6,6 +6,7 @@ namespace Clio.Command {
 	using System.Net;
 	using System.Net.Http;
 	using System.Net.Sockets;
+	using System.Threading;
 	using System.Threading.Tasks;
 	using Clio.Common;
 	using Clio.Package;
@@ -69,6 +70,8 @@ namespace Clio.Command {
 		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
 		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
 		/// <param name="query">DataService <c>SelectQuery</c> request body.</param>
+		/// <param name="requireRowsArray">Whether an answer without a rows array is an error.</param>
+		/// <param name="requestTimeout">Request timeout in milliseconds; no limit by default.</param>
 		/// <returns>The selected rows, whether the service answered successfully, and the transport/auth error when there is one.</returns>
 		/// <remarks>
 		/// The non-JSON body messages come from <see cref="ServiceResponseJsonGuard"/> — the same authority the
@@ -83,11 +86,12 @@ namespace Clio.Command {
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
 			JObject query,
-			bool requireRowsArray = false) {
+			bool requireRowsArray = false,
+			int requestTimeout = Timeout.Infinite) {
 			string url = serviceUrlBuilder.Build(SelectQueryUrl);
 			string responseJson;
 			try {
-				responseJson = applicationClient.ExecutePostRequest(url, query.ToString(Formatting.None));
+				responseJson = applicationClient.ExecutePostRequest(url, query.ToString(Formatting.None), requestTimeout);
 			} catch (Exception ex) when (IsTimeout(ex)) {
 				return (new JArray(), false, BuildTimeoutMessage(url, ex));
 			} catch (Exception ex) when (IsTransportFailure(ex)) {
@@ -340,14 +344,16 @@ namespace Clio.Command {
 		internal static (string uId, string error) QueryPackageUId(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
-			string packageName) {
+			string packageName,
+			int requestTimeout = Timeout.Infinite) {
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackage", [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup((ByNameFilterKey, BuildEqFilter("Name", 1, packageName))),
 				[ColumnsKey] = BuildUIdColumnSelection(),
 				[RowCountKey] = 1
 			};
-			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query,
+				requestTimeout: requestTimeout);
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
@@ -544,6 +550,14 @@ namespace Clio.Command {
 		/// <summary>The attempt count of every <see cref="PostDesignerRequest"/>: one, never retried.</summary>
 		internal const int DesignerRequestAttempts = 1;
 
+		// A designer service describes a broken reference as source, reference and package, without a message.
+		private static string DescribeValidationError(JToken error) {
+			string text = error["message"]?.ToString() ?? error["caption"]?.ToString();
+			return string.IsNullOrWhiteSpace(text) && error["source"] is not null
+				? $"{error["source"]} -> {error["reference"]} ({error["package"]})"
+				: text;
+		}
+
 		internal static string ParseSaveErrorMessage(JObject saveResponse, string defaultMessage) {
 			string errorMessage = defaultMessage;
 			if (saveResponse["errorInfo"] is JObject errorInfo) {
@@ -552,10 +566,11 @@ namespace Clio.Command {
 					errorMessage = infoMessage;
 			}
 			if (saveResponse["validationErrors"] is JArray validationErrors && validationErrors.Count > 0) {
-				System.Collections.Generic.IEnumerable<string> messages = validationErrors
-					.Select(e => e["message"]?.ToString() ?? e["caption"]?.ToString())
-					.Where(m => !string.IsNullOrWhiteSpace(m));
-				errorMessage = string.Join("; ", messages);
+				string messages = string.Join("; ", validationErrors
+					.Select(DescribeValidationError)
+					.Where(m => !string.IsNullOrWhiteSpace(m)));
+				if (messages.Length > 0)
+					errorMessage = messages;
 			}
 			if (saveResponse["addonsErrors"] is JArray addonsErrors && addonsErrors.Count > 0)
 				errorMessage = string.Join("; ", addonsErrors.Select(e => e.ToString()));

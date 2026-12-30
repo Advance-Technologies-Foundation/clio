@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using Clio.Command;
 using Clio.Command.EntitySchemaDesigner;
@@ -23,6 +24,29 @@ namespace Clio.Tests.Command;
 [Category("Unit")]
 [Property("Module", "Command")]
 public sealed class SchemaDesignerHelperTests {
+
+	private static IEnumerable<TestCaseData> TransportFailures() {
+		yield return new TestCaseData(new AggregateException(new System.Threading.Tasks.TaskCanceledException("late")), true)
+			.SetArgDisplayNames("wrapped timeout");
+		yield return new TestCaseData(
+			new AggregateException(new AggregateException(new System.Net.Http.HttpRequestException("reset"))), true)
+			.SetArgDisplayNames("connection reset, wrapped twice");
+		yield return new TestCaseData(new System.Net.Sockets.SocketException(), true).SetArgDisplayNames("socket error");
+		yield return new TestCaseData(new AggregateException(), false).SetArgDisplayNames("empty aggregate");
+		yield return new TestCaseData(
+			new AggregateException(new System.Net.Http.HttpRequestException("reset"), new ArgumentException("bug")), false)
+			.SetArgDisplayNames("aggregate with a programming error");
+	}
+
+	[TestCaseSource(nameof(TransportFailures))]
+	[Description("Recognizes a transport failure inside the aggregate that the client throws, and nothing that hides another error.")]
+	public void IsTransportFailure_ShouldLookInsideTheAggregate(Exception exception, bool expected) {
+		// Act
+		bool result = SchemaDesignerHelper.IsTransportFailure(exception);
+
+		// Assert
+		result.Should().Be(expected, because: "a lost answer after a write must be reported as unknown, and a bug must not");
+	}
 
 	[Test]
 	[Description("ApplySchemaMetadata rejects a Cyrillic caption under the Latin-script en-US culture.")]
@@ -507,6 +531,101 @@ public sealed class SchemaDesignerHelperTests {
 				"http://host/0/ServiceModel/ClientUnitSchemaDesignerService.svc/CreateNewSchema"
 			},
 			because: "the ClientUnit designer read, save and create must use the registered KnownRoutes, prefixed with 0/ exactly once on .NET Framework");
+	}
+
+	[TestCase(false, "http://host/0/")]
+	[TestCase(true, "http://host/")]
+	[Description("For the UserTask designer kind the read, save and create go to the registered user task routes of the host, and only the save is sent as a request that is never replayed.")]
+	public void UserTaskDesignerCalls_ShouldPostToKnownRouteUrls(bool isNetCore, string root) {
+		// Arrange
+		ServiceUrlBuilder urlBuilder = new(new EnvironmentSettings { Uri = "http://host", IsNetCore = isNetCore });
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		System.Collections.Generic.List<string> calls = [];
+		client.ExecutePostRequest(default, default).ReturnsForAnyArgs(call => Answer("post", call));
+		client.ExecuteNonReplayablePostRequest(default, default).ReturnsForAnyArgs(call => Answer("post once", call));
+
+		// Act
+		SchemaDesignerHelper.LoadSchema(client, urlBuilder, "task-uid", SchemaDesignerKind.UserTask, "UsrTask");
+		SchemaDesignerHelper.SaveSchema(client, urlBuilder, new JObject(), SchemaDesignerKind.UserTask, out _);
+		SchemaDesignerHelper.CreateNewSchema(client, urlBuilder, "package-uid", SchemaDesignerKind.UserTask);
+
+		// Assert
+		calls.Should().Equal([
+				$"post {root}ServiceModel/ProcessUserTaskSchemaDesignerService.svc/GetSchema",
+				$"post once {root}ServiceModel/ProcessUserTaskSchemaDesignerService.svc/SaveSchema",
+				$"post {root}ServiceModel/ProcessUserTaskSchemaDesignerService.svc/CreateNewSchema"
+			], because: "a replayed save would write a task twice, and a wrong route answers with an HTML page");
+
+		string Answer(string how, NSubstitute.Core.CallInfo call) {
+			calls.Add($"{how} {call.ArgAt<string>(0)}");
+			return """{"success": true, "schema": {"uId": "task-uid"}}""";
+		}
+	}
+
+	[Test]
+	[Description("CreateNewSchema returns its generic failure when the refusal carries a JSON null errorInfo, instead of throwing on it.")]
+	public void CreateNewSchema_ShouldReturnGenericError_WhenErrorInfoIsJsonNull() {
+		// Arrange
+		(IApplicationClient client, IServiceUrlBuilder urlBuilder) = MakeSelectQueryClient("""{"success": false, "errorInfo": null}""");
+
+		// Act
+		(JObject schema, string error) = SchemaDesignerHelper.CreateNewSchema(
+			client, urlBuilder, "package-uid", SchemaDesignerKind.SourceCode);
+
+		// Assert
+		schema.Should().BeNull(because: "the service refused to create a schema");
+		error.Should().Be("CreateNewSchema failed", because: "a refusal without a reason is still a refusal, not a crash");
+	}
+
+	[Test]
+	[Description("A first lookup without an answer stays an error of the source-code lookup: user tasks are not asked, because a source-code schema of that name may exist.")]
+	[TestCase("")]
+	[TestCase("""{"success": false, "errorInfo": {"message": "no access to SysSchema"}}""")]
+	public void ResolveSourceCodeOrUserTask_ShouldNotFallThrough_WhenFirstLookupIsUnanswered(string firstAnswer) {
+		// Arrange
+		(IApplicationClient client, IServiceUrlBuilder urlBuilder) = MakeSelectQueryClient(firstAnswer);
+
+		// Act
+		(SchemaResolveResult result, _) = SchemaDesignerHelper.ResolveSourceCodeOrUserTask(client, urlBuilder, "UsrTask");
+
+		// Assert
+		result.Error.Should().NotBeNullOrEmpty(because: "the question was not answered");
+		result.IsNotFound.Should().BeFalse(because: "a failed lookup does not prove that the schema is absent");
+		client.ReceivedWithAnyArgs(1).ExecutePostRequest(default, default);
+	}
+
+	[Test]
+	[Description("A name that neither manager has is reported as not found, and the text names both kinds that were searched.")]
+	public void ResolveSourceCodeOrUserTask_ShouldNameBothKinds_WhenNeitherHasTheName() {
+		// Arrange
+		(IApplicationClient client, IServiceUrlBuilder urlBuilder) = MakeSelectQueryClient(LayersResponse());
+
+		// Act
+		(SchemaResolveResult result, _) = SchemaDesignerHelper.ResolveSourceCodeOrUserTask(client, urlBuilder, "UsrTask");
+
+		// Assert
+		result.IsNotFound.Should().BeTrue(because: "both lookups were answered with no rows");
+		result.Error.Should().Contain("UsrTask").And.Contain("source-code schema").And.Contain("user task",
+			because: "the caller must see that a user task was looked for too");
+	}
+
+	[Test]
+	[Description("A user task name that more than one package has is refused instead of picking one of the tasks; the lookup asks for two rows to notice it.")]
+	public void ResolveSchemaUId_ShouldRejectAmbiguousName_WhenKindIsUserTask() {
+		// Arrange
+		(IApplicationClient client, IServiceUrlBuilder urlBuilder) = MakeSelectQueryClient(NamedLayersResponse(
+			("uid-first", "UsrTask", "UsrPkgA", 1), ("uid-second", "UsrTask", "UsrPkgB", 2)));
+
+		// Act
+		SchemaResolveResult result = SchemaDesignerHelper.ResolveSchemaUId(
+			client, urlBuilder, "UsrTask", SchemaDesignerKind.UserTask);
+
+		// Assert
+		result.UId.Should().BeNull(because: "an arbitrary task must not be overwritten");
+		result.Error.Should().Contain("'UsrTask' is ambiguous", because: "the caller has to know why nothing was chosen");
+		result.IsNotFound.Should().BeFalse(because: "a caller that reads it as absent would create a third task");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(),
+			Arg.Is<string>(query => (int)JObject.Parse(query)["rowCount"] == 2));
 	}
 
 	// Builds an IApplicationClient/IServiceUrlBuilder pair whose SelectQuery POST returns the given response JSON,

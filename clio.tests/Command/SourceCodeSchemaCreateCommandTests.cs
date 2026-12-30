@@ -125,6 +125,7 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	public void TryCreate_Happy_Path_Calls_CreateNewSchema_Then_SaveSchema() {
 		var selectResponses = new Queue<string>([
 			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}""",
 			"""{"success": true, "rows": []}"""
 		]);
 		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
@@ -157,6 +158,7 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	public void TryCreate_Uses_SchemaName_As_Caption_When_Caption_Omitted() {
 		var selectResponses = new Queue<string>([
 			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}""",
 			"""{"success": true, "rows": []}"""
 		]);
 		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
@@ -178,6 +180,7 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	public void TryCreate_Surfaces_SaveSchema_Error() {
 		var selectResponses = new Queue<string>([
 			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}""",
 			"""{"success": true, "rows": []}"""
 		]);
 		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
@@ -198,6 +201,7 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	public void TryCreate_Fails_When_CreateNewSchema_Returns_No_Schema() {
 		var selectResponses = new Queue<string>([
 			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}""",
 			"""{"success": true, "rows": []}"""
 		]);
 		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
@@ -217,6 +221,7 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	public void TryCreate_Sets_Description_When_Provided() {
 		var selectResponses = new Queue<string>([
 			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}""",
 			"""{"success": true, "rows": []}"""
 		]);
 		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
@@ -257,6 +262,28 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 		response.Error.Should().Contain("Could not check whether schema",
 				"the caller must be told the check failed rather than that the schema is absent")
 			.And.Contain("SelectQuery", "the caller must learn which request could not be answered");
+		_applicationClient.Received(0).ExecutePostRequest(CreateNewSchemaUrl, Arg.Any<string>());
+	}
+
+	[TestCase("""{"success": true, "rows": [{"UId": "11111111-2222-3333-4444-555555555555"}]}""", "process user task named 'UsrMyHelper' already exists")]
+	[TestCase("", "Could not check whether schema 'UsrMyHelper'")]
+	[Description("Create-schema creates nothing when a process user task has the name or the environment does not tell, because get-schema and update-schema would then no longer reach the task.")]
+	public void TryCreate_ShouldCreateNothing_WhenAUserTaskMayHaveTheName(string userTaskLookup, string expected) {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
+			.Returns($$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""");
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(query => query.Contains("\"SourceCodeSchemaManager\"")))
+			.Returns("""{"success": true, "rows": []}""");
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(query => query.Contains("\"ProcessUserTaskSchemaManager\"")))
+			.Returns(userTaskLookup);
+		var options = new SourceCodeSchemaCreateOptions { SchemaName = "UsrMyHelper", PackageName = "Custom" };
+
+		// Act
+		bool result = _command.TryCreate(options, out SourceCodeSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the new schema would hide the user task from clio");
+		response.Error.Should().Contain(expected, because: "the caller has to know why the name cannot be used");
 		_applicationClient.Received(0).ExecutePostRequest(CreateNewSchemaUrl, Arg.Any<string>());
 	}
 
@@ -343,6 +370,7 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	private void ArrangeSuccessfulCreate() {
 		var selectResponses = new Queue<string>([
 			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}""",
 			"""{"success": true, "rows": []}"""
 		]);
 		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(_ => selectResponses.Dequeue());

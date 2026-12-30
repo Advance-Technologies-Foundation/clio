@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 
 namespace Clio.Package
@@ -124,7 +126,11 @@ namespace Clio.Package
 		/// completed; otherwise the reason nothing was imported. The failure detail is written to the
 		/// error log by the implementation.
 		/// </returns>
-		FileDesignModeLoadResult LoadPackagesToDb();
+		/// <param name="packageNames">
+		/// Names of the packages to import; <see langword="null"/> or empty imports every package, which also
+		/// overwrites database-only changes of packages the caller never touched.
+		/// </param>
+		FileDesignModeLoadResult LoadPackagesToDb(IReadOnlyCollection<string> packageNames = null);
 
 		/// <summary>
 		/// Remotely toggles the <c>terrasoft/fileDesignMode</c> flag in the IIS host's
@@ -238,7 +244,8 @@ namespace Clio.Package
 			return true;
 		}
 
-		private FileDesignModeLoadResult LoadPackagesToStorage(string endpoint, string storageName){
+		private FileDesignModeLoadResult LoadPackagesToStorage(string endpoint, string storageName,
+			IReadOnlyCollection<string> packageNames = null){
 			if (!TryGetIsFileDesignMode(out bool isFileDesignMode)) {
 				PrintErrorOperationMessage(storageName, "file design mode state is unknown");
 				return FileDesignModeLoadResult.FileDesignModeUnknown;
@@ -250,8 +257,9 @@ namespace Clio.Package
 				// signals of the MCP command-execution-result contract and they must agree.
 				return FileDesignModeLoadResult.FileDesignModeDisabled;
 			}
+			string requestBody = packageNames is { Count: > 0 } ? JsonSerializer.Serialize(packageNames) : string.Empty;
 			_logger.WriteLine($"Start load packages to {storageName} on a web application");
-			string responseFormServer = _applicationClient.ExecutePostRequest(endpoint, string.Empty,Timeout.Infinite, maxRequestAttempts, delayBetweenRetryAttemptsSec);
+			string responseFormServer = _applicationClient.ExecutePostRequest(endpoint, requestBody, Timeout.Infinite, maxRequestAttempts, delayBetweenRetryAttemptsSec);
 			var response = _jsonConverter.DeserializeObject<PackageSynchronizationResponse>(responseFormServer);
 			if (response.Errors is { Length: > 0 }) {
 				if (!response.Success && response.ErrorInfo is not null) {
@@ -281,8 +289,8 @@ namespace Clio.Package
 			LoadPackagesToStorage(_loadPackagesToFileSystemUrl, "file system");
 
 		/// <inheritdoc />
-		public FileDesignModeLoadResult LoadPackagesToDb() =>
-			LoadPackagesToStorage(_loadPackagesToDbUrl, "database");
+		public FileDesignModeLoadResult LoadPackagesToDb(IReadOnlyCollection<string> packageNames = null) =>
+			LoadPackagesToStorage(_loadPackagesToDbUrl, "database", packageNames);
 
 		/// <inheritdoc />
 		public bool? GetIsFileDesignModeEnabled() {

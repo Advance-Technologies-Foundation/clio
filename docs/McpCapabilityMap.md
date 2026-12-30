@@ -504,7 +504,7 @@ Workspace-oriented tools validate local absolute paths and reject network paths.
 
 Implication for external AI:
 
-- `workspace-path` is not optional sugar
+- `workspace-path` is not optional sugar (the user task tools are the exception: they need it only to store parameter directions)
 - many local development flows are intentionally anchored to a real checked-out workspace on disk
 
 ## Capability Map By Domain
@@ -736,21 +736,50 @@ resubmitted after the fix.
 
 ### 4. User Task Engineering
 
-This is a focused but meaningful workspace-backed capability.
+This is a focused but meaningful capability: a process user task with its own C# code, from the first save to the
+compile. It works against the environment and needs no workspace, except to store parameter directions.
 
 - `create-user-task`
-  Create a user task in a workspace package and build the package.
+  Create a process user task in a package, with its C# code (`body` or `body-file`) and parameters, in one call. The body is
+  a `partial class <final task name>` in namespace `Terrasoft.Core.Process.Configuration` that overrides `InternalExecute`;
+  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read only over the local stdio transport, from a full
+  local path. Without a body the task does nothing when it runs.
 - `modify-user-task-parameters`
-  Add, remove, or update parameters on an existing user task.
+  Add or remove parameters of an existing user task, or set their direction. The code and everything the call does not name
+  are kept.
+- `get-schema`
+  Read the C# body and metadata of a source-code schema or of a process user task. A name that no source-code schema has is
+  looked up among user tasks; `schemaKind` in the answer is `source-code` or `user-task`.
+- `update-schema`
+  Replace the C# body of a source-code schema or of a process user task, found in the same way. For a user task the body rules
+  of `create-user-task` apply, `dry-run` included, and `note` names the compile call the task needs. A task that keeps
+  `InternalExecute` in the source-code schema `<task>Partial` is the exception: its body must not declare the method. For a partial task without the method and
+  without that schema the body is saved with a warning.
 
 What an external AI can practically do here:
 
-- create a new user task as part of solution delivery
+- create a new user task with working code as part of solution delivery
 - evolve the parameter contract after creation
+- read, change and repair the code of an existing user task
 
-Important constraint:
+Important constraints:
 
-- these tools are workspace-backed, not pure remote schema helpers
+- none of these tools compiles. The next call is `compile-creatio` with `package-name` and `changed-only`; on a core older than 10.2.261 without
+  both, because there the environment does not see a saved user task as a change; on a .NET host the application must
+  also be restarted after the compile
+- the code is server code: agree it with the user before the call. A body that does not compile blocks the build of the
+  configuration for everybody until it is fixed with `update-schema` and compiled again
+- `workspace-path` is optional. It is needed only to add a parameter with direction In or Out or to change a direction (also to
+  Variable), together with file system development mode on the environment. Without them a new parameter is saved as Variable,
+  an existing one keeps its direction, both with a warning, and a
+  `modify-user-task-parameters` call that only sets directions is refused. Storing a direction loads the package of the task,
+  and only it, from the workspace files into the database
+- the direction of a list item is never stored
+- `File` is accepted only for an item of a composite list; at the top level it is refused
+- both user task tools refuse an argument they do not know
+- a process that uses a task can be saved before the task is compiled, and only its run fails. When the request itself carries
+  a `userTask` element, the compile note of `create-business-process`, `modify-business-process` and
+  `modify-business-process-as-new-version` says that a custom user task must have been compiled after its last change
 
 ### 5. Data Binding And Seed Data
 
@@ -920,7 +949,7 @@ This is the ops-heavy part of the MCP surface.
 - `prune-db-templates`
 - `get-fsm-mode`
 - `set-fsm-mode`
-- `compile-creatio` (full, one `package-name`, or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task, process methods or any edit of a process the runtime does not interpret, saved by create/modify-business-process on Creatio 10.x)
+- `compile-creatio` (full, one `package-name` - with `changed-only` only what has changed, which a custom user task needs - or one `process-name`: the package a business process is in, compiled by CrtProcessBuilder 1.6.6.33+ - the only non-full route that picks up a script task, process methods or any edit of a process the runtime does not interpret, saved by create/modify-business-process on Creatio 10.x)
 - `last-compilation-log` (read-only, long-tail via `clio-run`; reads Creatio's persisted result and never starts a compile)
 - `uninstall-creatio`
 

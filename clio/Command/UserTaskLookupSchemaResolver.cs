@@ -17,8 +17,9 @@ public interface IUserTaskLookupSchemaResolver {
 	/// </summary>
 	/// <param name="packageUId">Package UId used by the designer lookup discovery service.</param>
 	/// <param name="lookupValue">Schema name or schema UId provided by the caller.</param>
+	/// <param name="requestTimeout">Request timeout in milliseconds.</param>
 	/// <returns>The resolved lookup schema descriptor.</returns>
-	UserTaskLookupSchema Resolve(Guid packageUId, string lookupValue);
+	UserTaskLookupSchema Resolve(Guid packageUId, string lookupValue, int requestTimeout);
 }
 
 /// <summary>
@@ -30,7 +31,7 @@ public class UserTaskLookupSchemaResolver(
 	: IUserTaskLookupSchemaResolver {
 
 	/// <inheritdoc />
-	public UserTaskLookupSchema Resolve(Guid packageUId, string lookupValue) {
+	public UserTaskLookupSchema Resolve(Guid packageUId, string lookupValue, int requestTimeout) {
 		string normalizedLookupValue = lookupValue?.Trim();
 		if (string.IsNullOrWhiteSpace(normalizedLookupValue)) {
 			throw new InvalidOperationException(
@@ -41,7 +42,7 @@ public class UserTaskLookupSchemaResolver(
 		string requestBody = JsonSerializer.Serialize(new GetAvailableEntitySchemasRequestDto {
 			PackageUId = packageUId
 		});
-		string responseJson = applicationClient.ExecutePostRequest(url, requestBody);
+		string responseJson = applicationClient.ExecutePostRequest(url, requestBody, requestTimeout);
 		GetAvailableEntitySchemasResponse response = UserTaskSchemaSupport
 			.Deserialize<GetAvailableEntitySchemasResponse>(responseJson, "GetAvailableEntitySchemas");
 
