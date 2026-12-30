@@ -16,8 +16,7 @@ and only honours a configured path when it is non-blank. Fixtures that assign
 `TestConfiguration.ResolveFreshClioProcessPath()` in their arrange override it per test; the many
 fixtures that do not are relying entirely on that blank-value fallback. The related resolution in
 `TestConfiguration` derives the target framework from the test assembly's own output directory and
-uses `net10.0` only as a last-resort default, because the suite is multi-targeted and CI does not
-necessarily run the newest TFM.
+uses `net10.0` only as a last-resort default.
 
 **Why it is this way** — the file is committed, so any absolute path in it is one developer's
 machine layout imposed on CI and on every other checkout. There is no way to express "the build

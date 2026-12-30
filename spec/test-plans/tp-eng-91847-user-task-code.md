@@ -107,10 +107,19 @@ Rules:
 | 2026-12-29 | G-3 (G-1 with G-4, FSM off) | the same stand, compiled with `changed-only` | passed, 12 min |
 | 2026-12-29 | G-6 | the same stand, compiled with `changed-only` | passed, 5 min |
 | 2026-12-29 | the ten business requests again, new AI agents, corrected guide | the same stand | passed, 10 of 10. Checked by runs, by the records the processes wrote and by the page button in a browser; one process with a custom task was opened in the Process Designer |
+| 2026-12-30 | ES-01, ES-03, ES-05 | .NET 10.0.16, core 10.3.1614.0, FSM off, ordinary package, CrtProcessBuilder 1.6.6.304 | passed, 3 of 3 on 4fc5fbd4b |
+| 2026-12-30 | G-3 (G-1 with G-4, FSM off) | the same stand, compiled with `changed-only`, restarted by the test | passed, 6 min |
+| 2026-12-30 | G-6 | the same stand, compiled with `changed-only`, restarted by the test | passed, 3 min |
+| 2026-12-30 | a parameter code that cannot name a property, by hand | the same stand | passed: `create-user-task` refuses a code with a dot, a reserved word of C# and the name of the task, `modify-user-task-parameters` refuses a code with a dot, and no task is created |
+| 2026-12-30 | the bank account request, a new AI agent without memory of earlier work, clio of the second delivery | the same stand | passed: the agent wrote the task, compiled the package, restarted the site and built the process; a valid number, a wrong control digit and an empty text gave the expected answers |
+| 2026-12-30 | G-1 with G-4 | the same .NET stand, **assembly package**, compiled with `changed-only`, restarted by the test | passed, 4 min; the history shows builds of the package's own project. The test changes the code of a task that is already loaded and runs the new code |
+| 2026-12-30 | G-6 | the same .NET stand, assembly package | passed, 2 min |
+| 2026-12-30 | G-6, a real file inside a list, by hand | the same .NET stand, ordinary package | passed: the Process file element reads two attachments of a contact, the task gets them as a list, reads name and content of both and returns the list, and a second element of the same task reads the same two files; a contact without files gives 0 |
+| 2026-12-30 | G-2, by hand | the same .NET stand, ordinary package | passed: an insert signal on Account starts the process; a wrong number writes the reason to the notes, a right number writes nothing; every element in the log is completed |
 
 ## Not verified and not covered
 
-- Not run on the final code: a .NET host, a real file inside a list, a second code change in an assembly package.
+- Run on .NET only: an assembly package on the final code (G-1) and a real file inside a list (G-6). On .NET Framework only the first load of a task from an assembly package was run, before the implementation.
 - A compile with `changed-only` on a stand with FSM on is not covered: the runs with FSM on compiled without it, and the runs with it had FSM off.
 - In G-1 the process was built in the package of the task; a process in another package is not covered.
 - A stored direction has no automated stand test: it was checked by hand, see the table.

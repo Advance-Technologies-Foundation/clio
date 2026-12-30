@@ -423,6 +423,8 @@ public sealed class SchemaSyncBatchJournalTests {
 		// Arrange
 		_liveness.IsAlive(Arg.Any<int>(), Arg.Any<DateTimeOffset?>()).Returns(true);
 		await Tool(Journal(FirstProcess), deadlineMs: 200).SchemaSync(SeedGenres());
+		SpinWait.SpinUntil(() => _seed.Invocations == 1, TimeSpan.FromSeconds(10)).Should().BeTrue(
+			because: "the first run outlives its 200 ms answer and must have reached the seed before the restart");
 
 		// Act
 		SchemaSyncResponse response = await Tool(Journal(FirstProcess), deadlineMs: 5000).SchemaSync(SeedGenres());

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 - `make` (macOS/Linux) — or run `dotnet` commands directly on Windows
 - PowerShell (`pwsh`) — required only for full release builds and `check-pr.ps1`
 - [gh CLI](https://cli.github.com/) — required only for `make check-pr`

@@ -1,5 +1,5 @@
 ---
-description: Team_Atf_ClioUnitTests is configured by hand in TeamCity (five dotnet steps with their framework and SDK, BranchNameClio root, Commit Status Publisher) and nothing in the repository reproduces it, so a TargetFramework change in any test project it runs must be mirrored there or the PR status CLIO Unit Tests (ATF) turns red on every PR
+description: Team_Atf_ClioUnitTests is configured by hand in TeamCity (four dotnet steps with their framework and SDK, BranchNameClio root, Commit Status Publisher) and nothing in the repository reproduces it, so a TargetFramework change in any test project it runs must be mirrored there or the PR status CLIO Unit Tests (ATF) turns red on every PR
 applies-to:
   - .github/workflows/teamcity-unit-tests.yml
   - .github/workflows/build.yml
@@ -14,16 +14,15 @@ date: 2026-09-16
 ---
 
 **What is true** — the TeamCity build configuration `Team_Atf_ClioUnitTests` (project `Team_Atf`,
-teamcity-rnd.bpmonline.com) mirrors every test lane of `build.yml` as five sequential `dotnet` steps
+teamcity-rnd.bpmonline.com) mirrors every test lane of `build.yml` as four sequential `dotnet` steps
 on a Windows agent, each set to run even when an earlier step failed:
 
 | Step | Command | Framework | Required SDK |
 |---|---|---|---|
 | `clio.tests (unit + integration)` | `test clio.tests/clio.tests.csproj` | `net10.0` | 10 |
 | `Analyzer tests` | `test Clio.Analyzers.Tests`, `-p:RunAnalyzers=false` | `net10.0` | 10 |
-| `ConflictResolver tests` | `test Creatio.ConflictResolver.Tests`, Release, `-p:RunAnalyzers=false` | `net8.0` | 8, 10 |
+| `ConflictResolver tests` | `test Creatio.ConflictResolver.Tests`, Release, `-p:RunAnalyzers=false` | project default (`net10.0`) | 10 |
 | `ClioGate tests (net472)` | `test cliogate.tests`, Release | project defaults (`net472` and `net10.0`) | 10, 4.7.2 |
-| `clio net8.0 product compatibility build` | `build clio/clio.csproj`, `-p:RunAnalyzers=false` | `net8.0` | 8, 10 |
 
 The ClioGate step name predates multi-targeting. A command without `-f` runs both targets. On Linux,
 use `-f net10.0` for native execution or make Mono available for `net472`. The three directory-junction
@@ -62,7 +61,7 @@ rather than recreated, and TeamCity's own pull-request discovery cannot reach pu
 the internal server, so the branch has to arrive as a parameter (same model as
 `Team_Atf_ClioMcpE2eTests`, see [mcp-e2e-teamcity-builds-all-report-branch-trunk](mcp-e2e-teamcity-builds-all-report-branch-trunk.md)).
 
-**What breaks if you ignore it** — a change to `<TargetFramework>` in any of the five projects above, a new
+**What breaks if you ignore it** — a change to `<TargetFramework>` in any of the test projects above, a new
 test project in `build.yml`, or a change to the SDK the tests need, is not visible to TeamCity. PR #1075 dropped `net8.0` on 2026-08-14 and the
 config kept asking for it; every build from 2026-08-17 to 2026-09-16 (219 of them) died on start with
 `NETSDK1005` on SDK 10 agents or a TargetFrameworkInference error on SDK 9 agents, and since nothing

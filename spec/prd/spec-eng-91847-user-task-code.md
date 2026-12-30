@@ -88,9 +88,9 @@ The plan marks these as not checked; the stand gate has to close the ones it cov
 
 | Point | Closed by |
 |---|---|
-| A .NET host: the restart after the compile | G-1 on .NET |
+| A .NET host: the restart after the compile | G-1 on .NET: passed on 2026-12-30 |
 | FSM off (source says that create and save use no files) | G-3 |
-| Values of a real file inside a composite list | G-6 |
-| A second code change in an assembly package (only the first load was run) | G-1 for the assembly package |
+| Values of a real file inside a composite list | G-6: passed on 2026-12-30 on .NET, by hand |
+| A second code change in an assembly package (only the first load was run) | G-1 for the assembly package: passed on 2026-12-30 on .NET |
 | A core before 10.2.261 (read in source, not run); whether the platform fix was ported to a 10.0 or 10.1 line | not covered |
 | A page button and the designer view of the task | manual cases TC-07 and TC-02 of the plan |
