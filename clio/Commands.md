@@ -495,6 +495,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`find-process-page-usages`](docs/commands/find-process-page-usages.md) - Find the business processes and cases whose steps open a page or work with an object
 <a id="set-business-process-enabled"></a>
 - [`set-business-process-enabled`](docs/commands/set-business-process-enabled.md) - Enable or disable a business process, with all its versions
+<a id="get-user-task-signature"></a>
+- [`get-user-task-signature`](docs/commands/get-user-task-signature.md) - Read the parameters of a process user task
 <a id="list-entity-client-schemas"></a>
 <a id="migration-unit-resolve"></a>
 - [`list-entity-client-schemas`](docs/commands/list-entity-client-schemas.md) - Resolve the Classic page-role graph (sections, edit pages, mini pages) of an entity, `migration-unit-resolve`

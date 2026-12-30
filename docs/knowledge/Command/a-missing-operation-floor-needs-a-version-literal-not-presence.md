@@ -9,6 +9,8 @@ applies-to:
   - clio/Command/ModifyDynamicCaseAsNewVersionCommand.cs
   - clio/Command/SetActiveDynamicCaseVersionCommand.cs
   - clio/Command/DynamicCaseChangeModels.cs
+  - clio/Command/GetUserTaskSignatureCommand.cs
+  - clio/Command/ListUserTasksCommand.cs
   - clio.tests/Command/ProcessDesignerRequiresPackageAttributeTests.cs
 ticket: ENG-94374
 date: 2026-09-06
@@ -26,7 +28,9 @@ shared floor, `DynamicCaseChangeRequirement.MinimumProcessBuilderVersion`. `Modi
 and `SetActiveDynamicCaseVersionOptions` are the same case for `ModifyCaseAsNewVersion` and `SetActiveCaseVersion`
 (ENG-106400), on that same shared floor; describe and modify moved with them because what they advertise moved
 (`versions`, an inactive member by name), and a floor below the archive that carries it would let an older package
-answer describe without `versions`, which reads as "this case has no versions". The column change of
+answer describe without `versions`, which reads as "this case has no versions". `GetUserTaskSignatureOptions` is the same case for
+`GetUserTaskSignature`, on `UserTaskLookupRequirement.MinimumProcessBuilderVersion`; a search in `list-user-tasks` has that
+floor too, for the first reason: an older server accepts the call, ignores `search` and answers with the whole palette. The column change of
 `modify-dynamic-case` has a floor of its own, on a property: see
 `column-change-floor-sits-on-a-property-and-is-proved-by-a-probe.md`.
 

@@ -225,6 +225,37 @@ namespace Clio.Tests
         }
 
         [Test]
+        [Description("get-user-task-signature and the search of list-user-tasks declare the version that first answers both with the member names clio reads, from one constant: an older package has no route for the first and no request argument for the second, or names the members differently, so presence alone would let both calls through. The palette list keeps its presence-only gate.")]
+        public void UserTaskLookup_ShouldDeclareTheVersionItFirstShipsIn_FromOneConstant()
+        {
+            // Arrange
+            PropertyInfo flag = typeof(ListUserTasksOptions).GetProperty(nameof(ListUserTasksOptions.IsSearch));
+
+            // Act
+            RequiresPackageAttribute[] requirements = [
+                GetProcessBuilderRequirement(typeof(GetUserTaskSignatureOptions)),
+                flag!.GetCustomAttributes<RequiresPackageAttribute>()
+                    .SingleOrDefault(attribute => attribute.Name == BundledPackages.ProcessBuilderPackageName)
+            ];
+
+            // Assert
+            foreach (RequiresPackageAttribute requirement in requirements)
+            {
+                requirement.Should().NotBeNull(because: "the call needs an operation or an argument of a recent package");
+                requirement!.Version.Should().Be("1.6.6.304",
+                    because: "1.6.6.304 is the first archive that answers both with the member names clio reads");
+                requirement.Version.Should().Be(UserTaskLookupRequirement.MinimumProcessBuilderVersion,
+                    because: "the floor is written in one place, so a new cut moves one constant");
+                requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
+                    because: "the install hint must be consistent across all process-designer gates");
+            }
+            new ListUserTasksOptions { Search = " " }.IsSearch.Should().BeFalse(
+                because: "a blank search is the palette list and must not raise the floor");
+            new ListUserTasksOptions { Search = "invoice" }.IsSearch.Should().BeTrue(
+                because: "words to look for make the call a search");
+        }
+
+        [Test]
         [Description("get-process-signature must NOT be gated on the process-builder package: it reads the built-in DataService (ProcessSchemaRequest / VwProcessLib), not ProcessDesignService, so gating its public CLI verb on the experimental package was a shipped-capability regression (PR #715).")]
         public void GetProcessSignatureOptions_ShouldNotDeclareProcessBuilderRequirement_BecauseItUsesTheBuiltInDataService()
         {

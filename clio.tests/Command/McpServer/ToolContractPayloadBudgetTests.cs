@@ -265,6 +265,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// create-user-task with its code, measured together with the line above: 18692, 4 over. Paid by two first sentences
 	// the cut truncated: update-schema ("Updates the C# code of a schema or a user task.") and get-schema ("Reads the C#
 	// code of a schema or a user task."). Measured 18685, 3 under.
+	// get-user-task-signature, one more line with the purpose "Reads the parameters of one user task.": measured 18751,
+	// 63 over. Paid by three first sentences the cut truncated, each now a short one:
+	// get-process-signature ("Reads process parameters."), create-user-task-page ("Creates a user task page.") and
+	// modify-user-task-parameters ("Changes user task parameters."). Measured 18674, 14 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
@@ -707,6 +711,12 @@ public sealed class ToolContractPayloadBudgetTests {
 	// ENG-92720 (2026-12-25): "messageStart" in the create call shape's block list (16 bytes) brought the bundle to
 	// 19005 bytes, 5 over. Paid by SWAP: set-active-business-process-version states the one-of rule once, on
 	// version-name, as modify does. Measured by lowering this guard: 18978 bytes on the wire - 22 under it.
+	//
+	// ENG-91847 delivery 2 (2026-12-29): the search argument of list-user-tasks (a field is never cut) and the sentence
+	// that sends a caller to it brought the bundle to 19284 bytes, 284 over. Paid by SWAP: the details of the search
+	// moved behind the lead of list-user-tasks, its lead says the rest in fewer words, and
+	// set-active-business-process-version and modify-business-process-as-new-version lost words that said the same
+	// twice. Measured by lowering this guard: 18984 bytes on the wire - 16 under it.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]

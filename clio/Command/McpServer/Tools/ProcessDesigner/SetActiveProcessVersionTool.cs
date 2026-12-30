@@ -157,7 +157,7 @@ public sealed record SetActiveProcessVersionArgs(
 
 	[property: JsonPropertyName("version-uid")]
 	[property: Description(
-		"Schema UId of the family member to make actual, the root included, instead of version-name.")]
+		"Schema UId of that member, the root included, instead of version-name.")]
 	string? VersionUid = null) {
 
 	/// <summary>

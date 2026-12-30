@@ -5848,3 +5848,36 @@ stories:
       - story-eng-91847-user-task-code-2
       - story-eng-91847-user-task-code-3
     blocks: []
+  # --- eng-91847-user-task-signature (ENG-91847 User task element (generic + custom): usability + end-to-end scenario) - added 2026-12-29 ---
+  - id: story-eng-91847-user-task-signature-1
+    title: "Find a user task and read its parameters: list-user-tasks search, get-user-task-signature, compile-creatio texts"
+    feature: "eng-91847-user-task-signature"
+    repo: "clio"
+    size: L
+    status: review
+    jira: ENG-91847
+    file: spec/stories/story-eng-91847-user-task-signature-1.md
+    prd: spec/prd/spec-eng-91847-user-task-signature.md
+    adr: spec/adr/adr-eng-91847-user-task-signature.md
+    test_plan: spec/test-plans/tp-eng-91847-user-task-signature.md
+    depends_on:
+      - story-eng-91847-user-task-code-4
+    blocks:
+      - story-eng-91847-user-task-signature-2
+    note: >-
+      Delivery 2, clio part. Stacked on delivery 1. The package half is https://creatio.ghe.com/engineering/crt-process-builder/pull/180;
+      the bundled archive is cut again after it is merged.
+  - id: story-eng-91847-user-task-signature-2
+    title: "Find a user task and read its parameters: bundled CrtProcessBuilder"
+    feature: "eng-91847-user-task-signature"
+    repo: "clio"
+    size: S
+    status: review
+    jira: ENG-91847
+    file: spec/stories/story-eng-91847-user-task-signature-2.md
+    prd: spec/prd/spec-eng-91847-user-task-signature.md
+    adr: spec/adr/adr-eng-91847-user-task-signature.md
+    test_plan: spec/test-plans/tp-eng-91847-user-task-signature.md
+    depends_on:
+      - story-eng-91847-user-task-signature-1
+    blocks: []

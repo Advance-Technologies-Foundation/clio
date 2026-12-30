@@ -58,8 +58,8 @@ public class ModifyProcessAsNewVersionTool(
 	// consent for a run that happens only when the save fails.
 	[McpServerTool(Name = ModifyProcessAsNewVersionToolName, ReadOnly = false, Destructive = false,
 		 Idempotent = false, OpenWorld = false),
-	 Description("Saves a process edit as a NEW VERSION. It edits an existing Creatio business process and saves the "
-		 + "result as a new version of it, leaving "
+	 Description("Saves a process edit as a NEW VERSION. It edits an existing business process and saves the "
+		 + "result as a new version, leaving "
 		 + "the current one untouched and still running. This is what the product's designer calls "
 		 + "\"Save new version\" (Ctrl+Alt+N), as opposed to \"Save current version\" - which is what "
 		 + "modify-business-process does. Identify the SOURCE process by name (schema code) or uid; the "
@@ -104,8 +104,8 @@ public class ModifyProcessAsNewVersionTool(
 		 + "runs as-is once activated, so compile-creatio is not needed - UNLESS the response warns that the "
 		 + "version cannot execute until the configuration is compiled, which happens when the source process "
 		 + "was itself not interpretable, or when the process carries a script task or process methods (a version "
-		 + "is a new process name, whose generated code does not exist until compiled). Heed the warning over this "
-		 + "sentence: in either case, ask the user and run compile-creatio with process-name set to the NEW version. "
+		 + "is a new process name, whose generated code does not exist until compiled), or when the edit adds or changes an element on a user task whose class is not loaded (an untouched one gives no warning: check classLoaded with get-user-task-signature). Heed the warning over this "
+		 + "sentence: in each case, ask the user and run the compile-creatio call the warning names. "
 		 + "Either signal speaks for THIS call only: a compile an earlier save made owed is still owed. "
 		 + "Use describe-business-process to inspect the family." + McpToolDescriptions.ProcessWriteDigest)]
 	public CommandExecutionResult ModifyProcessAsNewVersion(

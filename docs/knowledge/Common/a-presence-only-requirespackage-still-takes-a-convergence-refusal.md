@@ -9,6 +9,7 @@ applies-to:
   - clio/Command/SetActiveProcessVersionCommand.cs
   - clio/Command/DescribeProcessCommand.cs
   - clio/Command/ListUserTasksCommand.cs
+  - clio/Command/GetUserTaskSignatureCommand.cs
   - clio/Command/McpServer/Tools/ProcessDesigner/ValidateProcessGraphTool.cs
 ticket: ENG-91853
 date: 2026-09-08
@@ -36,7 +37,8 @@ ones carrying a literal:
 | `ModifyProcessAsNewVersionOptions` (ModifyProcessAsNewVersionCommand.cs) | a version literal (read the attribute) | yes |
 | `SetActiveProcessVersionOptions` (SetActiveProcessVersionCommand.cs) | `1.6.1.0` | yes |
 | `DescribeProcessOptions` (DescribeProcessCommand.cs) | none — `Hint` only | **yes** |
-| `ListUserTasksOptions` (ListUserTasksCommand.cs) | none — `Hint` only | **yes** |
+| `ListUserTasksOptions` (ListUserTasksCommand.cs) | none — `Hint` only; a version literal on the flag `IsSearch`, for a call with `search` | **yes** |
+| `GetUserTaskSignatureOptions` (GetUserTaskSignatureCommand.cs) | a version literal (read the attribute) | yes |
 | `ValidateProcessGraphArgs` (ValidateProcessGraphTool.cs) | none — `Hint` only | **yes** |
 
 The literals move with every rebundle that changes what a command ADVERTISES, so read them from the

@@ -82,6 +82,7 @@ Commands:
   find-entity-schema                          Find entity schemas in a Creatio environment by name, pattern, or UId
   find-process-page-usages                    Find the business processes and cases whose steps open a page or work with an object
   set-business-process-enabled                Enable or disable a business process, with all its versions
+  get-user-task-signature                     Read the parameters of a process user task
   generate-pkg-zip                            Prepare an archive of creatio package, comp-pkg, compress
   generate-process-model                      Generate process model for ATF.Repository, gpm
   generate-source-code                        Generate source code for schemas in Creatio, gsc

@@ -398,6 +398,13 @@ internal class ServiceUrlBuilderCommandTests
 			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
 				ServiceUrlBuilder.KnownRoute.BuildCase,
 				"http://localhost/rest/ProcessDesignService/BuildCase");
+			// get-user-task-signature posts here.
+			yield return new TestCaseDataWithKnownRoutes(false, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.GetUserTaskSignature,
+				"http://localhost/0/rest/ProcessDesignService/GetUserTaskSignature");
+			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.GetUserTaskSignature,
+				"http://localhost/rest/ProcessDesignService/GetUserTaskSignature");
 			// describe-dynamic-case and modify-dynamic-case post here; a wrong path answers 404 and reads as a package
 			// that predates the operations.
 			yield return new TestCaseDataWithKnownRoutes(false, "http://localhost",
