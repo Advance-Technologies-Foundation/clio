@@ -40,7 +40,7 @@ public static class UserTaskPrompt {
 		 use that name when calling `modify-user-task-parameters` afterwards. If the call is refused
 		 because that setting cannot begin a schema code, the environment is misconfigured - report it
 		 and stop, rather than retrying with a different code.
-		 The code of the task is server C#. Agree the code with the user, and send it as `body` or `body-file` in the same call; without it the task does nothing.
+		 Read `get-guidance name=process-custom-user-task` first. The code of the task is server C#. Agree the code with the user, and send it as `body` or `body-file` in the same call; without it the task does nothing.
 		 The tool does not compile. After it, and after every later change of the task, make the `compile-creatio`
 		 call that its answer names. To change the code later use `get-schema` and `update-schema`.
 		 Do not add the task to the process designer palette unless the user asks for it.

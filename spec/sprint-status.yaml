@@ -5787,7 +5787,8 @@ stories:
     feature: "eng-91847-user-task-code"
     repo: "clio"
     size: M
-    status: review
+    # done: the clio PR (#2234) merged to master on 2026-12-30.
+    status: done
     jira: ENG-91847
     file: spec/stories/story-eng-91847-user-task-code-1.md
     prd: spec/prd/spec-eng-91847-user-task-code.md
@@ -5807,7 +5808,8 @@ stories:
     feature: "eng-91847-user-task-code"
     repo: "clio"
     size: L
-    status: review
+    # done: the clio PR (#2234) merged to master on 2026-12-30.
+    status: done
     jira: ENG-91847
     file: spec/stories/story-eng-91847-user-task-code-2.md
     prd: spec/prd/spec-eng-91847-user-task-code.md
@@ -5822,7 +5824,8 @@ stories:
     feature: "eng-91847-user-task-code"
     repo: "clio"
     size: S
-    status: review
+    # done: the clio PR (#2234) merged to master on 2026-12-30.
+    status: done
     jira: ENG-91847
     file: spec/stories/story-eng-91847-user-task-code-3.md
     prd: spec/prd/spec-eng-91847-user-task-code.md
@@ -5837,6 +5840,7 @@ stories:
     feature: "eng-91847-user-task-code"
     repo: "clio"
     size: L
+    # review: the clio PR (#2234) merged to master on 2026-12-30; two Definition of Done items are open (see the story file).
     status: review
     jira: ENG-91847
     file: spec/stories/story-eng-91847-user-task-code-4.md
@@ -5854,7 +5858,8 @@ stories:
     feature: "eng-91847-user-task-signature"
     repo: "clio"
     size: L
-    status: review
+    # done: the clio PR (#2241) merged to master on 2026-12-30.
+    status: done
     jira: ENG-91847
     file: spec/stories/story-eng-91847-user-task-signature-1.md
     prd: spec/prd/spec-eng-91847-user-task-signature.md
@@ -5866,13 +5871,14 @@ stories:
       - story-eng-91847-user-task-signature-2
     note: >-
       Delivery 2, clio part. Stacked on delivery 1. The package half is https://creatio.ghe.com/engineering/crt-process-builder/pull/180;
-      the bundled archive is cut again after it is merged.
+      it is merged and equals the bundled archive, so no second cut was needed.
   - id: story-eng-91847-user-task-signature-2
     title: "Find a user task and read its parameters: bundled CrtProcessBuilder"
     feature: "eng-91847-user-task-signature"
     repo: "clio"
     size: S
-    status: review
+    # done: the clio PR (#2241) merged to master on 2026-12-30.
+    status: done
     jira: ENG-91847
     file: spec/stories/story-eng-91847-user-task-signature-2.md
     prd: spec/prd/spec-eng-91847-user-task-signature.md

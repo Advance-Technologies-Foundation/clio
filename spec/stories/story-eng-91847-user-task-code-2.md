@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-91847-user-task-code.md](../prd/spec-eng-91847-user-task-code.md) - R4-R9
 **ADR**: [adr-eng-91847-user-task-code.md](../adr/adr-eng-91847-user-task-code.md) - D2, D5-D7, D11
 **Test plan**: [tp-eng-91847-user-task-code.md](../test-plans/tp-eng-91847-user-task-code.md)
-**Status**: review
+**Status**: done
 **Depends on**: [story 1](story-eng-91847-user-task-code-1.md)
 
 ---

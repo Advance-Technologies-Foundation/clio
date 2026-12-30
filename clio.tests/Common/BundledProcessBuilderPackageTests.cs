@@ -187,8 +187,8 @@ public class BundledProcessBuilderPackageTests {
 	/// signature moves to 1.6.6.304 with it. The notice about a required input without a value no longer speaks about a
 	/// Boolean, and the build and the signature now ask one owner whether a task is on the palette and whether it can be
 	/// built. No refusal text, operation or guard moves, so the two security counts stay. It is a script cut at
-	/// <c>c208e428</c>, the head of the still open package pull request, so it has to be cut again after that pull request is
-	/// merged, with the marker restamped in a commit of its own before that cut.</para>
+	/// <c>c208e428</c>, the last commit of the package pull request, which is merged: <c>main</c> has the same files, except the
+	/// version and the stamp in <c>descriptor.json</c>.</para>
 	/// <para>What 1.6.6.303 carries over 1.6.6.302 is silence of that notice when the process holds code that the scan of
 	/// Get and Set calls does not read: a script task of the compiled variant, compiled methods, the older method list or an
 	/// after-save script. The compile marker is restamped again; 1.6.6.300 to 1.6.6.302 carried the stamp of 1.6.6.299. No
