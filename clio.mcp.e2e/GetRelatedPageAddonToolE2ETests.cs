@@ -74,6 +74,35 @@ public sealed class GetRelatedPageAddonToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("Refuses a mistyped argument through the real MCP server before the environment is resolved.")]
+	[AllureTag(ToolName)]
+	[AllureName("get-related-page-addon MCP tool refuses an unknown argument")]
+	[AllureDescription("Starts the real clio MCP server, calls get-related-page-addon with a mistyped schema-type key and an intentionally missing environment, and verifies the structured error names the key.")]
+	public async Task GetRelatedPageAddon_ShouldRefuseUnknownArgument() {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(TimeSpan.FromMinutes(3));
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = $"missing-get-related-page-key-env-{Guid.NewGuid():N}",
+					["package-name"] = "Custom",
+					["entity-schema-name"] = "UsrOrder",
+					["shema-type"] = "mobile"
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		GetRelatedPageAddonResponse response =
+			EntitySchemaStructuredResultParser.Extract<GetRelatedPageAddonResponse>(callResult);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a dropped schema-type would read the other add-on");
+		response.Error.Should().Contain("shema-type", because: "the caller must see which argument is wrong");
+	}
+
+	[Test]
 	[Description("Binds schema-type=mobile through the real MCP server and reports an invalid environment inside the structured response, proving the mobile MobileRelatedPage read path is on the tool contract.")]
 	[AllureTag(ToolName)]
 	[AllureName("get-related-page-addon MCP tool binds schema-type=mobile")]
