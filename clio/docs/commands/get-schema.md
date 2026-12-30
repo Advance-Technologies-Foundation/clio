@@ -6,18 +6,27 @@
 
 ## Name
 
-get-schema - Read body and metadata of a C# source-code schema on a remote Creatio environment
+get-schema - Read the C# body and metadata of a source-code schema or a process user task on a remote Creatio environment
 
 **Aliases:** `schema-get`
 
 ## Description
 
-The get-schema command reads the body and metadata of an existing C# source-code schema on a
-remote Creatio environment via SourceCodeSchemaDesignerService. The schema is resolved by name
+The get-schema command reads the C# body and metadata of an existing source-code schema or
+process user task on a remote Creatio environment.
+
+A source-code schema is read via SourceCodeSchemaDesignerService. The schema is resolved by name
 (ManagerName=SourceCodeSchemaManager) and the full schema descriptor (UId, name, caption,
 package, body, etc.) is returned. No local workspace files are created or modified.
 `caption` is in the connected user's profile culture, else `en-US`, else the first culture the
 designer service returned.
+
+A name that no source-code schema has is looked up among process user tasks
+(ManagerName=ProcessUserTaskSchemaManager, read via ProcessUserTaskSchemaDesignerService). When
+both exist, the source-code schema is returned; `schemaKind` in the response says which one it is,
+`source-code` or `user-task`. When the first lookup gives no answer, the command
+fails and does not try the user tasks. A user task name that more than one package has is refused.
+The body of a user task is its whole C# file.
 
 When `--output-file` is set, the schema body is written to the specified file and the body
 field is omitted from the response JSON printed to stdout. This keeps the terminal output
@@ -35,7 +44,8 @@ clio get-schema [options]
 ## Options
 
 ```bash
---schema-name                      C# source-code schema name (required)
+--schema-name                      Name of the C# source-code schema or process user
+                                   task (required)
 
 --output-file                      Optional absolute path. When set, the schema body is
                                    written to this file and the body field is omitted
@@ -61,6 +71,9 @@ clio get-schema --schema-name UsrMyHelper -e dev
 
 clio get-schema --schema-name UsrMyHelper --output-file /tmp/UsrMyHelper.cs -e dev
 # Save the body to /tmp/UsrMyHelper.cs; response JSON omits the body
+
+clio get-schema --schema-name UsrCalcDiscount -e dev
+# Print the code of the process user task UsrCalcDiscount
 
 clio schema-get --schema-name UsrMyHelper -e dev
 # Same as the first example using the alias

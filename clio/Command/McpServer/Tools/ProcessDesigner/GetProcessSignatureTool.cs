@@ -45,7 +45,7 @@ public sealed class GetProcessSignatureTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Resolve a Creatio business process by its code (schema Name) OR its display caption. " +
+		"Reads process parameters. Resolves a business process by its code (schema Name) OR its display caption. " +
 		"A caption is shared by every version of a process — each version is a "
 		+ "separate schema with its own code but the same caption — so a caption resolves to the ACTIVE "
 		+ "version, the one the runtime executes; a caption matching several distinct processes, or one "

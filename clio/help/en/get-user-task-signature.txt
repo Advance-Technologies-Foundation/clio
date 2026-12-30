@@ -1,0 +1,63 @@
+COMMAND TYPE
+    Development commands
+
+NAME
+    get-user-task-signature - Read the parameters of a process user task
+
+SYNOPSIS
+    clio get-user-task-signature [OPTIONS]
+
+DESCRIPTION
+    Reads one user task of a Creatio environment, also a custom one that has no
+    documentation, and prints what a process needs to know before it uses the
+    task: the names, types and directions of the parameters, the package the
+    task is in, and whether its class is loaded.
+
+    The output is one line of JSON: name, uid, caption, description,
+    packageName, onPalette, deprecated, useInstead, cannotBuildReason,
+    classLoaded, guidance and parameters. A member that has nothing to say is
+    left out. A stored value is never printed, because a parameter can hold a
+    credential.
+
+    With "classLoaded": false a process that uses the task fails. If the package
+    was never compiled, compile it (compile-package --changed-only --wait). If it
+    was, do not compile again: a .NET application needs a restart, a .NET
+    Framework site reloads by itself within minutes. "classLoaded": true does not
+    say that the class is up to date.
+
+    Direction "Variable" means that the direction is not declared. "isRequired"
+    is not checked when the process runs.
+
+    The environment needs the CrtProcessBuilder package 1.6.6.304 or newer (see
+    install-process-builder), and the user needs the "Can manage process design"
+    permission. The command changes and compiles nothing.
+
+OPTIONS
+    --user-task-name                   Required. User task code (schema name) or
+                                       schema UId, not the caption
+
+    --uri                    -u       Application uri
+
+    --Password               -p       User password
+
+    --Login                  -l       User login (administrator permission required)
+
+    --Environment            -e       Environment name
+
+    --Maintainer             -m       Maintainer name
+
+EXAMPLES
+    clio get-user-task-signature --user-task-name UsrRegisterInvoice -e dev
+        Read the parameters of a custom user task
+
+EXIT CODES
+    0    The task was read
+    1    No task was named, the task was not found, the package is missing or
+         too old, or the environment refused
+
+REPORTING BUGS
+    https://github.com/Advance-Technologies-Foundation/clio
+
+SEE ALSO
+    install-process-builder - Install the package that the command needs
+    get-process-signature - Read the parameters of a business process

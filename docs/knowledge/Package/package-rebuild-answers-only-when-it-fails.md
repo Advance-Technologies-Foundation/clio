@@ -1,9 +1,9 @@
 ---
-description: RebuildPackage answers with a success:false/CSxxxx body when the C# does not compile, but drops the connection without an answer when it succeeds; the 5 s history settle returns before the build ends
+description: RebuildPackage answers with a success:false/CSxxxx body when the C# does not compile, but drops the connection without an answer when it succeeds; the 5 s history settle returns before the build ends; buildResult 2 (NoChanges) is a success answer that compiled nothing and writes no history row
 applies-to:
   - clio/Package/PackageBuilder.cs
 ticket: 1633
-date: 2026-09-26
+date: 2026-12-26
 ---
 
 **What is true** — measured on a live stand (Creatio core 10.2.254, .NET Framework, MSSQL) with a
@@ -29,6 +29,10 @@ C# schema in `Custom`:
   `Terrasoft.Configuration.ODataEntities.csproj`) arrived 8 s apart, and the default
   `compile-package` settled 5 s after the first one - before the second was written.
 
+Read from the core source, not measured: `buildResult` 2 is `BuildResultType.NoChanges`
+(`Terrasoft.Core/Packages/WorkspaceBuilder.cs`). The environment answers it with `success: true` when it found no
+project to compile, so no build runs and no history row is expected.
+
 **Why it is this way** — a successful build reloads the runtime, which tears down the connection its
 answer would travel on; a failed build does not reload, so the server stays up and answers.
 
@@ -36,12 +40,16 @@ answer would travel on; a failed build does not reload, so the server stays up a
 issue #1633) turns a C# compile error into `Done` and exit 0 whenever the answer arrives before the
 history settles. Treating the dropped connection as a failure breaks every successful `--wait`
 build. And a 5 s settle cannot mean "built": a probe or restart run right after it can still hit
-the previous assembly (issue #1632). That is why `--wait` ends at once only on a FAILURE answer, and
-after a success answer or a dropped request keeps observing until history has been quiet for the
-45 s window: the reporter's .NET 8 host appears to answer before its build is done, which this stand
+the previous assembly (issue #1632). That is why a waiting build ends at once only on a FAILURE answer or on
+build result 2, and after another success answer or a dropped request keeps observing until history has
+been quiet for the 45 s window: the reporter's .NET 8 host appears to answer before its build is done, which this stand
 could not show. The window starts only after the first history row: the .NET 8 host in issue #1632 answers
 success on acceptance and writes its first `CompilationHistory` row 60-120 s later, so a 45 s window
 counted from the answer would end the wait before the build has written anything. With no row at all
 the wait ends in a timeout, not an inferred success. The window is not shortened to fit the remaining `--wait-timeout`:
 a finished build whose quiet window runs past the deadline also times out, and the timeout then says
 that only successful rows were seen and which `--wait-timeout` would cover the window.
+Without the exception for build result 2 a waiting build would run into that timeout every time nothing
+changed. What the answer means depends on the caller: `Build` with wait options is called right after a
+save, so there it is a failure (the environment did not see the change; cores older than 10.2.261 do not
+mark a saved user task). For the other overloads it also means "already compiled", so they only warn.

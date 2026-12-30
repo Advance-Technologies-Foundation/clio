@@ -19,7 +19,7 @@ namespace Clio.Mcp.E2E;
 /// <remarks>
 /// The fixture runs against an isolated <c>CLIO_HOME</c> whose <c>Features</c> map is EMPTY — the shipping
 /// default of every fresh install. That is not incidental setup: it is the whole point of this fixture.
-/// Since go-live (ENG-96132) the five process-designer tools ship gate-free, so on exactly this server
+/// Since go-live (ENG-96132) the six process-designer tools ship gate-free, so on exactly this server
 /// they must all be reachable through the long-tail surface, alongside <c>install-process-builder</c>,
 /// the remediation their package refusals point at. Asserting that with the feature state pinned by
 /// construction (rather than read from whatever the developer's own appsettings happens to say) is what
@@ -41,7 +41,7 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 	private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
 
 	/// <summary>
-	/// The five process-designer MCP tools whose refusals name <c>install-process-builder</c> as the fix.
+	/// The six process-designer MCP tools whose refusals name <c>install-process-builder</c> as the fix.
 	/// Gate-free since go-live (ENG-96132): reachable by default, non-resident by design.
 	/// </summary>
 	private static readonly string[] ProcessDesignerToolNames = [
@@ -49,6 +49,7 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 		ModifyBusinessProcessTool.ModifyBusinessProcessToolName,
 		DescribeProcessTool.ToolName,
 		ListUserTasksTool.ListUserTasksToolName,
+		GetUserTaskSignatureTool.ToolName,
 		ValidateProcessGraphTool.ToolName
 	];
 
@@ -76,10 +77,10 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 	}
 
 	[Test]
-	[Description("With the shipping-default empty Features map, the real MCP server reaches install-process-builder AND all five process-designer tools through the long-tail surface, none of them resident.")]
+	[Description("With the shipping-default empty Features map, the real MCP server reaches install-process-builder AND all six process-designer tools through the long-tail surface, none of them resident.")]
 	[AllureTag(ToolName)]
 	[AllureName("the process-designer surface is reachable by default alongside its remediation")]
-	[AllureDescription("Starts the real clio MCP server with an isolated CLIO_HOME whose Features map is empty — the shipping default — and verifies that install-process-builder and the five process-designer tools are all reachable (go-live, ENG-96132) while none of them is resident in tools/list.")]
+	[AllureDescription("Starts the real clio MCP server with an isolated CLIO_HOME whose Features map is empty — the shipping default — and verifies that install-process-builder and the six process-designer tools are all reachable (go-live, ENG-96132) while none of them is resident in tools/list.")]
 	public async Task ProcessDesignerSurface_Should_BeReachable_OnShippingDefaultSettings() {
 		// Arrange
 		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
@@ -104,7 +105,7 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 				+ "non-residency here means a residency change has to come past a red test");
 		toolNames.Should().Contain(ProcessDesignerToolNames,
 			because: "the process-designer feature toggle was removed at go-live (ENG-96132), so on this "
-				+ "fixture's empty Features map — the shipping default — all five tools must be reachable "
+				+ "fixture's empty Features map — the shipping default — all six tools must be reachable "
 				+ "without any flag; a tool missing here is the pre-go-live behavior regressing");
 		foreach (string processDesignerToolName in ProcessDesignerToolNames) {
 			bool residentInToolsList = await context.Session.IsToolAdvertisedAsync(
@@ -256,12 +257,13 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 	[Description("ENG-102116: every gated process tool's advertised full contract ties each install-process-builder remedy to the user's approval, so no description reached through get-tool-contract tells an agent to install unconditionally.")]
 	[AllureTag(ToolName)]
 	[AllureName("process-tool contracts name the approval next to every install remedy")]
-	[AllureDescription("Reads the full get-tool-contract description of the seven process tools gated on CrtProcessBuilder over the real MCP path and verifies that every mention of install-process-builder is followed by the approval clause.")]
+	[AllureDescription("Reads the full get-tool-contract description of the eight process tools gated on CrtProcessBuilder over the real MCP path and verifies that every mention of install-process-builder is followed by the approval clause.")]
 	public async Task ProcessToolContracts_Should_TieEveryInstallRemedyToTheUsersApproval() {
 		// Arrange
 		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
 		string[] gatedTools = [
 			ListUserTasksTool.ListUserTasksToolName,
+			GetUserTaskSignatureTool.ToolName,
 			CreateBusinessProcessTool.CreateBusinessProcessToolName,
 			ModifyBusinessProcessTool.ModifyBusinessProcessToolName,
 			DescribeProcessTool.ToolName,

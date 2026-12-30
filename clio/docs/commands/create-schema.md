@@ -31,7 +31,7 @@ field is omitted when there are none. When the prefix cannot be read in 15 secon
 empty, `csharp-schema-prefix` is skipped and one more warning says why.
 
 The schema-name must start with a letter and contain only letters, digits, or underscores.
-The name must be unique within the environment.
+The name must be unique within the environment, process user tasks included.
 
 Missing schema-name/package-name and invalid schema-name errors are returned together by the command validator.
 MCP validates these arguments before resolving the environment and includes a valid-argument hint; use `schema-name` and `package-name`, not `name` and `package`.

@@ -71,6 +71,7 @@ public sealed class ProcessDesignerUnknownArgumentE2ETests : McpContractFixtureB
 		yield return Case(RunProcessTool.ToolName, ("process-name", "UsrOrder_Handle"));
 		yield return Case(ValidateProcessGraphTool.ToolName);
 		yield return Case(ListUserTasksTool.ListUserTasksToolName);
+		yield return Case(GetUserTaskSignatureTool.ToolName);
 	}
 
 	private static TestCaseData Case(string toolName, params (string Key, string Value)[] extraArgs) =>

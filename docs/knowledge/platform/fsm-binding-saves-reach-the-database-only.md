@@ -4,11 +4,12 @@ applies-to:
   - clio/Command/PackageDataBindingWriter.cs
   - clio/Command/ObjectRights/ObjectRightsPackageBinder.cs
   - clio/Package/FileDesignModePackages.cs
+  - clio/Command/UserTaskMetadataDirectionApplier.cs
   - clio/Command/McpServer/Prompts/DataBindingDbPrompt.cs
   - clio/Command/ApplicationSectionLocalization.cs
   - clio/Command/SectionLocalizationPlanner.cs
 ticket: ENG-102507
-date: 2026-10-07
+date: 2026-12-26
 ---
 
 **What is true** — read from the Creatio core source (`creatio-core`, October 2026) and checked on a
@@ -28,9 +29,11 @@ selected packages that makes the disk match the database: an on-disk item missin
 marked deleted (`PackageStorageComposer.ShouldItemBeMarkedAsDeleted`). Only `ClientUnitSchemaManager` and
 `SourceCodeSchemaManager` schemas are skipped. `LoadPackagesToDB` (`pkg-to-db`) is the same overwrite in
 the other direction. By that logic, a binding that exists only in the database would be deleted from it
-by the next `pkg-to-db`, including the automatic one that `create-user-task` and
-`modify-user-task-parameters` run when they write parameter directions. That deletion follows from the code and has not been reproduced
-on a stand. It concerns the binding registration (`SysPackageSchemaData`), not the bound rows in the
+by the next `pkg-to-db`. `clio pkg-to-db` also sends an empty body and loads every package. The automatic load of
+`create-user-task` and `modify-user-task-parameters` (and of the CLI verb `add-user-task`) is narrower: it runs only when
+the call stores a parameter direction, and it names only the package of the task (`LoadPackagesToDb([packageName])`), so
+it puts only the database-only bindings of that one package at risk. That deletion follows from the code and has not been
+reproduced on a stand. It concerns the binding registration (`SysPackageSchemaData`), not the bound rows in the
 target table: `pkg-to-db` never installs those rows
 ([`Command/load-packages-to-db-registers-definitions-not-package-data.md`](../Command/load-packages-to-db-registers-definitions-not-package-data.md)),
 which is what the workspace template means by "leaves package data alone".

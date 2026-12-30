@@ -56,6 +56,15 @@ public record CommandExecutionResult(
 	public const string CompileNotRequiredNote = "compile-creatio not required";
 
 	/// <summary>
+	/// Replaces <see cref="CompileNotRequiredNote"/> when the request itself put a user task into the process: the
+	/// process needs no compile, but a custom user task may, and clio cannot tell one from a platform one here.
+	/// </summary>
+	public const string UserTaskCompileNote = "the process itself needs no compile. A custom user task that it uses must "
+		+ "have been compiled after its last change: if you created or changed one and have not compiled it since, call "
+		+ "`compile-creatio package-name=<its package> changed-only=true` (" + UserTaskCompilation.OlderCoreAdvice
+		+ "); if you have, nothing is owed";
+
+	/// <summary>
 	/// Substring of the server's own "cannot execute until the configuration is compiled" warning. Matching on
 	/// it is how <see cref="WithCompileNotRequiredNote"/> avoids contradicting the environment.
 	/// </summary>
@@ -63,7 +72,8 @@ public record CommandExecutionResult(
 	/// A wire-text match, which is worth being explicit about: it mirrors
 	/// <c>ProcessVersionSaveHandler.NotInterpretableWarning</c> and <c>ScriptTaskNotices.CompileRequiredMarker</c>
 	/// (the Script task's compile demand on create and modify, from CrtProcessBuilder 1.6.6.30, and the demand for any
-	/// edit of a process the runtime does not interpret, from 1.6.6.298) and can only be kept in step by hand. It is
+	/// edit of a process the runtime does not interpret, from 1.6.6.298) and <c>GenericUserTaskNotices.Uncompiled</c> (a
+	/// user task whose class is not loaded, from 1.6.6.300), and can only be kept in step by hand. It is
 	/// a substring rather than the whole sentence so a reworded warning that keeps the clause still suppresses the
 	/// note, because the failure that matters is asserting the OPPOSITE of what the server said. The cleaner shape is
 	/// for the server to report <c>isInterpretable</c> as a field and for this to gate on that; until the contract
@@ -83,15 +93,17 @@ public record CommandExecutionResult(
 	/// round-trip and is never recomputed server-side, so a version taken from a non-interpretable source
 	/// reaches exactly that state.
 	/// </remarks>
-	public CommandExecutionResult WithCompileNotRequiredNote() {
+	/// <param name="addsUserTask">
+	/// Whether the request itself carries a <c>userTask</c> element; the note is then <see cref="UserTaskCompileNote"/>.
+	/// </param>
+	public CommandExecutionResult WithCompileNotRequiredNote(bool addsUserTask = false) {
 		if (MentionsCompileRequirement()) {
 			return this;
 		}
 
+		string note = addsUserTask ? UserTaskCompileNote : CompileNotRequiredNote;
 		return this with {
-			Note = string.IsNullOrWhiteSpace(Note)
-				? CompileNotRequiredNote
-				: Note + " " + CompileNotRequiredNote
+			Note = string.IsNullOrWhiteSpace(Note) ? note : Note + " " + note
 		};
 	}
 
