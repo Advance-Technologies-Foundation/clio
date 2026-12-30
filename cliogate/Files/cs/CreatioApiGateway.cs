@@ -83,6 +83,12 @@ namespace cliogate.Files.cs
 		private const int PackageDescriptionMaxLength = 250;
 
 		/// <summary>
+		/// The session data key under which the platform keeps whether each package is editable
+		/// (<c>Terrasoft.Core.Packages.Editability.PackageEditabilityCache</c>, an internal type).
+		/// </summary>
+		internal const string PackageEditabilityCacheKey = "PackageEditabilityCache";
+
+		/// <summary>
 		/// The <c>ExistingSchemaPackageAction</c> passed to cores whose importer declares it (ENG-106408).
 		/// </summary>
 		/// <remarks>
@@ -249,6 +255,19 @@ namespace cliogate.Files.cs
 		/// </summary>
 		internal static string[] SplitLockDescription(string originalDescription, string splitMarker){
 			return (originalDescription ?? string.Empty).Split(new[] {splitMarker}, StringSplitOptions.None);
+		}
+
+		/// <summary>
+		/// Makes the platform read again whether packages are editable, after a direct <c>SysPackage</c> update.
+		/// </summary>
+		/// <remarks>
+		/// The platform caches the answer per session, and a direct update does not touch that cache. The caller's
+		/// session and the system connection are the only ones reachable here: any other session that already read
+		/// the package keeps its old answer until it ends.
+		/// </remarks>
+		private void ResetPackageEditabilityCache(){
+			UserConnection.SessionData.Remove(PackageEditabilityCacheKey);
+			UserConnection.AppConnection?.SystemUserConnection?.SessionData?.Remove(PackageEditabilityCacheKey);
 		}
 
 		/// <summary>
@@ -1131,6 +1150,7 @@ namespace cliogate.Files.cs
 						_log.WarnFormat("Could not lock package {0}.", packageNameForLog);
 						return false;
 					}
+					ResetPackageEditabilityCache();
 				}
 			} else {
 				Query query = new Update(UserConnection, "SysPackage")
@@ -1139,6 +1159,7 @@ namespace cliogate.Files.cs
 					.And("Name").IsNotEqual(Column.Parameter("Custom")) as Update;
 				Update update = query as Update;
 				update.Execute();
+				ResetPackageEditabilityCache();
 			}
 			return true;
 		}
@@ -1204,6 +1225,7 @@ namespace cliogate.Files.cs
 					if (isSuccess != 1) {
 						return false;
 					}
+					ResetPackageEditabilityCache();
 				}
 			} else {
 				_log.WarnFormat($"Start UnlockPackages, packages: all with maintainer code {maintainerCode}");
@@ -1212,7 +1234,7 @@ namespace cliogate.Files.cs
 					.Where("Maintainer").IsEqual(Column.Parameter(maintainerCode));
 				Update update = query as Update;
 				int isSuccess = update.Execute();
-				
+				ResetPackageEditabilityCache();
 				_log.WarnFormat(isSuccess == 1
 					? $"Successfully unlocked package by maintainer code {maintainerCode}"
 					: $"Could not unlock packages by maintainer code {maintainerCode}");

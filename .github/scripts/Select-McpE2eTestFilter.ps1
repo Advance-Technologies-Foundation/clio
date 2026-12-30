@@ -8,8 +8,8 @@
 #                        touches is reachable from an MCP entry point, or every selected fixture is
 #                        NoEnvironment-only and that tier runs on GitHub. Do not queue a build.
 #   filter  - the exact `dotnet test --filter` expression to hand TeamCity as McpE2eTestFilter.
-#             Empty when -IncludeNoEnvironment is set and mode is "full", meaning the TeamCity
-#             default (baseFilter) applies unchanged.
+#             Empty only when mode is "none". A full run with -IncludeNoEnvironment sends baseFilter,
+#             because the TeamCity default leaves the NoEnvironment tier out.
 #   decisions - one line per changed file: the rule that classified it and the fixtures it
 #             selected, so the choice is auditable from the workflow log.
 #   pdMode, pdFilter, pdFixtures - the same three for the process-designer lane
@@ -1455,10 +1455,6 @@ elseif ($mode -eq 'subset') {
     $names = @($sortedFixtures | ForEach-Object { "FullyQualifiedName~$($manifest.fixtureNamespace).$_" })
     $filter = '(' + ($names -join '|') + ')&' + $base
 }
-elseif ($IncludeNoEnvironment) {
-    $filter = ''   # TeamCity default applies unchanged.
-    $sortedFixtures = @()
-}
 else {
     $filter = $base
     $sortedFixtures = @()
@@ -1491,8 +1487,8 @@ else {
     }
 }
 
-# A full run sends the lane's base filter, as the existing lane does unless -IncludeNoEnvironment is set. That
-# switch has no counterpart here, so pdFilter is empty only when pdMode is "none", and what a pull request runs
+# A full run sends the lane's base filter, as the existing lane does. -IncludeNoEnvironment has no
+# counterpart here. pdFilter is empty only when pdMode is "none", and what a pull request runs
 # on this lane is decided by this repository and not by whatever the TeamCity default says at the time. A manual
 # run (workflow_dispatch) never reaches this script; the workflow's select step sends the same base filter for
 # this lane itself, read from the manifest, so a manual run is pinned the same way.

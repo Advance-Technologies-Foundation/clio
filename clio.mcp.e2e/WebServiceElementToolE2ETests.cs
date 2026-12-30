@@ -24,8 +24,7 @@ namespace Clio.Mcp.E2E;
 
 /// <summary>
 /// End-to-end coverage for the Call web service element (<c>type:"webService"</c>, the <c>webService</c> block) over
-/// the real MCP path. NOT in CI - run manually against stand <c>Creatio</c>, one framework at a time
-/// (<c>-f net10.0</c>, then <c>-f net8.0</c>).
+/// the real MCP path. NOT in CI - run manually against stand <c>Creatio</c>.
 /// <para>What only this level can show is the wire and the platform: the block travels as JSON members the server
 /// contract must declare, the service and method resolve against the stand's registered services, the element is
 /// stored in the designer's shape with its result-mapping rows, and describe reads the stored tree back from a real

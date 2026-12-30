@@ -249,8 +249,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 	}
 
 	/// <summary>
-	/// Reads the stored fixture through the designer. A failed read is retried: when two runs reach a fresh stand at
-	/// once (dotnet test runs every target framework in parallel), one can read a Sub-agent the other is still saving,
+	/// Reads the stored fixture through the designer. A failed read is retried: when two test runs reach a fresh stand at
+	/// once, one can read a Sub-agent the other is still saving,
 	/// and GetSchema then answers a NullReferenceException. The read changes nothing, so replaying it is safe. Only an
 	/// answer from the designer is retried: a call that got none (a failed login or the client timeout) fails at once.
 	/// </summary>

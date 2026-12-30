@@ -9,8 +9,10 @@ using NSubstitute;
 using NUnit.Framework;
 using Terrasoft.Configuration.Tests;
 using Terrasoft.Core;
+using Terrasoft.Core.DB;
 using Terrasoft.Core.Entities;
 using Terrasoft.Core.Factories;
+using Terrasoft.Core.Store;
 using Terrasoft.TestFramework;
 using Terrasoft.Web.Http.Abstractions;
 
@@ -215,6 +217,45 @@ namespace cliogate.tests
 			//Assert
 			actual.Should().BeFalse(
 				because: "a requested package that was not updated must not be reported as successfully locked");
+		}
+
+		[Category("Unit")]
+		[TestCase(true, false)]
+		[TestCase(false, false)]
+		[TestCase(true, true)]
+		[TestCase(false, true)]
+		[Description("LockPackages and UnlockPackages drop the platform's cached package editability from the caller's session and the system connection, for a named package and for all packages of the maintainer.")]
+		public void LockAndUnlock_ShouldResetEditabilityCache_WhenInstallTypeChanged(bool isLock, bool isNamedPackage){
+			//Arrange
+			const string unrelatedKey = "UnrelatedKey";
+			UserConnection.DBSecurityEngine.GetCanExecuteOperation("CanManageSolution")
+				.Returns(true);
+			MockSysSetting("Maintainer", "CustomMaintainer");
+			UserConnection.DBExecutor
+				.Execute(Arg.Any<string>(), Arg.Any<QueryParameterCollection>())
+				.Returns(1);
+			SystemUserConnection systemConnection = Substitute.For<SystemUserConnection>(UserConnection.AppConnection);
+			systemConnection.SessionData.Returns(new ConcurrentDictionaryAdapter());
+			UserConnection.AppConnection.SystemUserConnection.Returns(systemConnection);
+			foreach (UserConnection connection in new UserConnection[] {UserConnection, systemConnection}) {
+				connection.SessionData[CreatioApiGateway.PackageEditabilityCacheKey] =
+					new Dictionary<Guid, bool> {{Guid.NewGuid(), isLock}};
+				connection.SessionData[unrelatedKey] = "kept";
+			}
+			string[] packages = isNamedPackage ? new[] {"UsrPackage"} : null;
+			CreatioApiGateway sut = CreateGatewayWithHttpContext();
+
+			//Act
+			bool actual = isLock ? sut.LockPackages(packages) : sut.UnlockPackages(packages);
+
+			//Assert
+			actual.Should().BeTrue(because: "the package row was updated");
+			UserConnection.SessionData[CreatioApiGateway.PackageEditabilityCacheKey].Should().BeNull(
+				because: "the caller's next write must read the new install type instead of the cached answer");
+			systemConnection.SessionData[CreatioApiGateway.PackageEditabilityCacheKey].Should().BeNull(
+				because: "the system connection lives until the site restarts, so its cached answer would never expire");
+			UserConnection.SessionData[unrelatedKey].Should().Be("kept",
+				because: "only the package editability entry may be dropped from the session");
 		}
 
 		[Test]

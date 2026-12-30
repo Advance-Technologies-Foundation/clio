@@ -1,9 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
-		<!-- net10.0 is only restored/built when the SDK supports it; SDK 9.x agents (CI) restore net8.0 only. -->
-		<TargetFrameworks>net8.0</TargetFrameworks>
-		<TargetFrameworks Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '10.0'))">net10.0;net8.0</TargetFrameworks>
+		<TargetFramework>net10.0</TargetFramework>
 		<PackAsTool>true</PackAsTool>
 		<!-- One use: McpResultJsonEncoder overrides JavaScriptEncoder, whose abstract members take char*. -->
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -98,8 +96,8 @@
 		     as <ExecutingDirectory>/CrtProcessBuilder/CrtProcessBuilder.gz. CopyToOutputDirectory places it
 		     in tools/{tfm}/any/ of the packed dotnet tool, which is where ExecutingDirectory points at
 		     runtime. Pack="false" suppresses the additional content/ and contentFiles/ copies that default
-		     Content packing would add — measured: without it the payload lands in five places instead of
-		     the two tools/ copies the install code actually reads. -->
+		     Content packing would add — measured: without it the payload is also packed under content/
+		     and contentFiles/, besides the one tools/ copy the install code actually reads. -->
 		<None Include="CrtProcessBuilder\**"/>
 		<Content Include="CrtProcessBuilder\**" Pack="false">
 			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
@@ -130,19 +128,6 @@
 
 	</ItemGroup>
 
-	<Choose>
-		<When Condition="'$(TargetFramework)' == 'net8.0'">
-			<ItemGroup>
-				<PackageReference Include="Microsoft.PowerShell.SDK" VersionOverride="[$(PowerShell74Version),7.5.0)"/>
-			</ItemGroup>
-		</When>
-		<Otherwise>
-			<ItemGroup>
-				<PackageReference Include="Microsoft.PowerShell.SDK"/>
-			</ItemGroup>
-		</Otherwise>
-	</Choose>
-
 	<ItemGroup>
 		<ProjectReference Include="..\Creatio.ConflictResolver\Creatio.ConflictResolver.csproj" />
 		<ProjectReference Condition="'$(Configuration)|$(Platform)'!='Release|AnyCPU'"
@@ -160,14 +145,15 @@
 
 	<ItemGroup Label="Centrally Managed Package Versions">
 		<PackageReference Include="creatio.client" />
+		<PackageReference Include="Microsoft.PowerShell.SDK" />
 		<PackageReference Include="ATF.Repository" />
 		<PackageReference Include="DocumentFormat.OpenXmlSDK" />
 		<PackageReference Include="Microsoft.Web.Administration" />
 		<PackageReference Include="Microsoft.Dism" />
 		<!-- NU1903 / GHSA-23rf-6693-g89p family: keep this DIRECT reference. Transitive pinning (Directory.Packages.props)
 		     only lifts packages that are already in the graph, and in this project NuGet pruning against the
-		     ASP.NET Core shared framework removes Xml from the graph. Without this reference the patched
-		     System.Security.Cryptography.Xml.dll is no longer copied to the net8.0 output (verified by build). -->
+		     ASP.NET Core shared framework removes Xml from the graph. The net10.0 output carries no copy of the
+		     assembly: at run time it comes from the installed ASP.NET Core shared runtime. -->
 		<PackageReference Include="System.Security.Cryptography.Xml" />
 		<PackageReference Include="CommandLineSDK" />
 		<PackageReference Include="KubernetesClient" />
