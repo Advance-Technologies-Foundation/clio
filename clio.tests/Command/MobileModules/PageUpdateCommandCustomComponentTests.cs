@@ -1,5 +1,6 @@
 using System.Linq;
 using Clio.Command;
+using CommandLine;
 using FluentAssertions;
 using NUnit.Framework;
 
@@ -166,6 +167,19 @@ public sealed class PageUpdateCommandCustomComponentTests {
 		(response.Warnings ?? []).Any(w => w.Contains("parent layers")).Should().Be(!canReadLayers,
 			because: "the refusal alone would say that the save adds a component the page inherits");
 		_harness.AssertSaved(canReadLayers);
+	}
+
+	[Test]
+	[Description("The command line options reach the check: the confirmed types are separated by commas.")]
+	public void Parse_ShouldBindCustomComponentOptions_WhenTheyArePassed() {
+		// Act
+		ParserResult<PageUpdateOptions> result = Parser.Default.ParseArguments<PageUpdateOptions>(
+			["--schema-name", "UsrPage", "--workspace-path", "C:/ws", "--confirm-custom-components", "usr.A,usr.B"]);
+
+		// Assert
+		PageUpdateOptions options = result.Should().BeOfType<Parsed<PageUpdateOptions>>(because: "both options exist").Subject.Value;
+		options.WorkspacePath.Should().Be("C:/ws", because: "the manifests are read from there");
+		options.ConfirmCustomComponents.Should().Equal(["usr.A", "usr.B"], because: "each type is checked on its own");
 	}
 
 	[TestCase(true)]

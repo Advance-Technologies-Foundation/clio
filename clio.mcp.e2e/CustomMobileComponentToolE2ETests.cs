@@ -104,6 +104,30 @@ public sealed class CustomMobileComponentToolE2ETests : McpContractFixtureBase {
 		response.Items.Should().NotBeNullOrEmpty(because: "the built-in components are still listed");
 	}
 
+	[Test]
+	[Description("get-component-info-to-file passes the workspace on, so its response has the custom component too.")]
+	[AllureTag(ComponentInfoToFileTool.ToolName)]
+	[AllureName("get-component-info-to-file returns a custom mobile component")]
+	public async Task ComponentInfoToFileTool_Should_Return_Custom_Component() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		string outputFile = Path.Combine(_workspace, "component.md");
+
+		// Act
+		ComponentInfoResponse response = await CallAsync<ComponentInfoResponse>(context, ComponentInfoToFileTool.ToolName, new() {
+			["component-type"] = DeclaredType,
+			["schema-type"] = "mobile",
+			["workspace-path"] = _workspace,
+			["output-file"] = outputFile
+		});
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"a manifest of the workspace declares the type: {response.Error}");
+		response.CustomComponents.Should().ContainSingle(because: "one type was asked for").Which.ComponentType.Should().Be(DeclaredType,
+			because: "that is the declared type");
+		File.Exists(outputFile).Should().BeFalse(because: "a manifest has no documentation to write");
+	}
+
 	[TestCase(false)]
 	[TestCase(true)]
 	[Description("update-page and sync-pages save a new custom component of a mobile page only when the user agreed to it.")]
@@ -133,7 +157,10 @@ public sealed class CustomMobileComponentToolE2ETests : McpContractFixtureBase {
 				updated.Success.Should().Be(confirmed, because: $"the user has to agree to the component: {updated.Error}");
 				PageSyncPageResult syncedPage = synced.Pages.Should().ContainSingle(because: "one page was sent").Subject;
 				syncedPage.Success.Should().Be(confirmed, because: $"the user has to agree to the component: {syncedPage.Error}");
-				if (!confirmed) {
+				if (confirmed) {
+					updated.ConfirmedCustomComponents.Should().Equal([DeclaredType], because: "the summary for the user names it");
+					syncedPage.ConfirmedCustomComponents.Should().Equal([DeclaredType], because: "the summary for the user names it");
+				} else {
 					updated.Error.Should().Contain("custom-component-confirmation-required", because: "skills look for this marker");
 					syncedPage.Error.Should().Contain("custom-component-confirmation-required", because: "skills look for this marker");
 				}

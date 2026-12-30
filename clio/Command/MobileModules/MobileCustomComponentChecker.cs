@@ -138,8 +138,9 @@ public sealed class MobileCustomComponentChecker(IMobileModuleManifestReader man
 
 	private static string DescribeUnconfirmed(IReadOnlyCollection<CustomType> types) =>
 		$"{ConfirmationRequiredMarker}: the page adds custom components that the user has not confirmed: "
-		+ $"{string.Join("; ", types.Select(DescribeName))}. Ask the user: a custom component is code to build and maintain and "
-		+ "has no designer support, so name the built-in components you considered. Only after an explicit yes, repeat the call "
+		+ $"{string.Join("; ", types.Select(DescribeName))}. Ask the user: a custom component is code to build and maintain, and "
+		+ "its properties cannot be edited in Mobile Designer, so name the built-in components you considered. "
+		+ "Only after an explicit yes, repeat the call "
 		+ $"and add {string.Join(", ", types.Select(type => $"'{type.Name}'"))} to confirm-custom-components, next to the types "
 		+ "it already has. "
 		+ "If the user declines, offer a solution with built-in components.";
