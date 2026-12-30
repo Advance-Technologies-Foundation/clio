@@ -286,10 +286,11 @@ checked.
     renders, as the `values` copy. Two identical types are accepted silently.
   - **Warned — an operation whose letter case does not match** the differ's exact-case dispatch
     (`"Insert"`): the whole operation is discarded, so it authors nothing.
-  - **Warned — a component type in NEITHER the mobile nor the web registry.** The type may be a custom
-    mobile component registered in your own package, in which case ignore it; it is equally what a typo
-    looks like. Confirm with `get-component-info` using `schema-type: "mobile"`. Advisory because clio
-    cannot tell a custom registration from a mistake, and refusing would block legitimate packages.
+  - **Warned — a component type in NEITHER the mobile nor the web registry.** The type may be a component
+    of an installed app, in which case ignore it; it is equally what a typo looks like. Confirm with
+    `get-component-info` using `schema-type: "mobile"`. Advisory because clio cannot tell the two apart, and
+    refusing would block legitimate packages. `usr.*` types have their own check, see
+    [Custom components of a mobile page](#custom-components-of-a-mobile-page).
   - **Warned — a `crt.Button` inserted into the Scaffold `actions` slot** (`parentName: "Scaffold"`,
     `propertyName: "actions"`). ENG-95429: the save succeeds, but a button placed there does not appear on the
     Freedom UI mobile designer canvas, so nobody can see or edit it there. Place it as an item of a page

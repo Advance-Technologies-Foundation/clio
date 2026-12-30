@@ -76,8 +76,12 @@ When `validate` is `true` (the default), the body is checked client-side before 
     differ's exact-case dispatch; and a `crt.Button` inserted into `parentName: "Scaffold"`,
     `propertyName: "actions"`, which saves but does not appear on the mobile designer canvas (ENG-95429) —
     place it in a page container's `items` with a `layoutConfig` instead; and a component type in NEITHER
-    the mobile nor the web registry, which is either a custom component registered in your package or a
+    the mobile nor the web registry, which is either a component of an installed app or a
     typo — confirm with `get-component-info` and `schema-type: "mobile"`.
+  - **Custom components** — a new `usr.*` type is refused when no module manifest of the workspace declares it, and,
+    also with `validate: false`, when the user has not agreed to it. Pass `workspace-path` for the call and
+    `confirm-custom-components` for the page. See
+    [`update-page`](update-page.md#custom-components-of-a-mobile-page).
   - **Not enforced** — the same type-placement and merge-slot defects break **web** pages identically and are not checked
     there, and `validate: false` skips these checks along with every other one, re-opening the
     silent-persist path; do not use it to get past a rejection.

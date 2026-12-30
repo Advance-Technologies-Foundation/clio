@@ -156,12 +156,12 @@ DESCRIPTION
       the designer canvas does not build. A widget with its own "data" binding is exempt from the
       providing checks.
     - Warned: a component type in NEITHER the mobile nor the web
-      registry. It may be a custom mobile component registered in your
-      own package, in which case ignore it; it is equally what a typo
-      looks like. Confirm with get-component-info using
-      schema-type "mobile". Advisory because clio cannot tell a custom
-      registration from a mistake, and refusing would block legitimate
-      packages.
+      registry. It may be a component of an installed app, in which case
+      ignore it; it is equally what a typo looks like. Confirm with
+      get-component-info using schema-type "mobile". Advisory because
+      clio cannot tell the two apart, and refusing would block
+      legitimate packages. usr.* types are checked against the module
+      manifests of the workspace instead.
     - Warned: no type anywhere while values carries element properties;
       two DIFFERENT types (the element still renders, as the values
       copy); an operation whose letter case does not match the differ's
