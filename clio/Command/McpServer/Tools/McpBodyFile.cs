@@ -95,13 +95,21 @@ internal static class McpBodyFile {
 	};
 
 	private static bool IsAbsoluteLocalPath(string bodyFile, IPath path) =>
-		path.IsPathFullyQualified(bodyFile) && !bodyFile.StartsWith("//", StringComparison.Ordinal)
+		path.IsPathFullyQualified(bodyFile) && !IsNetworkOrDevicePath(bodyFile)
 			&& HasLocalRoot(path.GetFullPath(bodyFile), path);
 
 	/// <summary>
-	/// Whether a normalized full path is on a drive or under the root folder of Unix. Windows reads any two leading
-	/// separators ("\/server", "/\server") and the prefix "\??\" as a network or a raw path, so the root decides.
+	/// Whether Windows reads the path as a network or a raw path: any two leading separators ("\/server", "/\server") or
+	/// the prefix "\??\". Ask before <see cref="IPath.GetFullPath(string)"/>: it opens a path that has a "~" to expand
+	/// short names, so normalizing a network path already contacts its server.
 	/// </summary>
+	/// <param name="path">The path as the caller gave it.</param>
+	internal static bool IsNetworkOrDevicePath(string path) {
+		string start = path.TrimStart().Replace('/', '\\');
+		return start.StartsWith(@"\\", StringComparison.Ordinal) || start.StartsWith(@"\??\", StringComparison.Ordinal);
+	}
+
+	/// <summary>Whether a normalized full path is on a drive or under the root folder of Unix.</summary>
 	/// <param name="fullPath">A result of <see cref="IPath.GetFullPath(string)"/>.</param>
 	/// <param name="path">Path rules of the file system.</param>
 	internal static bool HasLocalRoot(string fullPath, IPath path) {

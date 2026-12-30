@@ -56,9 +56,12 @@ public sealed class MobileModuleManifestReader : IMobileModuleManifestReader {
 		if (_transportReader() == McpHostTransportKind.Http) {
 			return isExplicit ? new MobileModuleManifestSet { Error = HttpMessage } : new MobileModuleManifestSet();
 		}
+		// Opening a network path sends the credentials of this account to the server the path names.
+		if (isExplicit && McpBodyFile.IsNetworkOrDevicePath(workspacePath!)) {
+			return new MobileModuleManifestSet { Error = NonLocalMessage };
+		}
 		try {
 			string start = ResolveStart(isExplicit ? workspacePath : null);
-			// Opening a network path sends the credentials of this account to the server the path names.
 			if (isExplicit && !McpBodyFile.HasLocalRoot(start, _fileSystem.Path)) {
 				return new MobileModuleManifestSet { Error = NonLocalMessage };
 			}

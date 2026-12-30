@@ -1,8 +1,10 @@
+using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
 using Clio.Command.McpServer;
 using Clio.Command.MobileModules;
 using FluentAssertions;
+using NSubstitute;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -80,18 +82,21 @@ public sealed class MobileModuleManifestReaderTests {
 	[TestCase(@"\\?\UNC\server\share\app")]
 	[TestCase(@"\??\UNC\server\share\app")]
 	[TestCase(@"\\.\C:\work\app")]
+	[TestCase(@"\\server\share~1\app")]
+	[TestCase(@" \\server\share\app")]
 	[Description("A network or a device path is refused before the file system is asked about it.")]
 	public void Read_ShouldReturnError_WhenPathIsNotLocal(string workspacePath) {
 		// Arrange
-		MockFileSystem fileSystem = TestMobileModules.Workspace(TestMobileModules.DealSummaryManifest);
-		fileSystem.AddFile(@"\\server\share\app\.clio\workspaceSettings.json", new MockFileData("{}"));
+		IFileSystem fileSystem = Substitute.For<IFileSystem>();
+		IMobileModuleManifestReader reader = new MobileModuleManifestReader(fileSystem, () => McpHostTransportKind.Stdio);
 
 		// Act
-		MobileModuleManifestSet result = TestMobileModules.Reader(fileSystem).Read(workspacePath);
+		MobileModuleManifestSet result = reader.Read(workspacePath);
 
 		// Assert
-		result.Error.Should().NotBeNull(because: "opening a network path sends the credentials of the account to its server");
-		result.WorkspaceRoot.Should().BeNull(because: "nothing was read from that path");
+		result.Error.Should().Be(MobileModuleManifestReader.NonLocalMessage, because: "the path is not on this machine");
+		fileSystem.ReceivedCalls().Should().BeEmpty(
+			because: "even normalizing a network path can contact its server and send it the credentials of the account");
 	}
 
 	[Test]
