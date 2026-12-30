@@ -20,8 +20,10 @@ write digest (`BuildSummary`) is unchanged.
 In `mode=versions` the `checksum` still comes from the graph that was read, so for a process read from its class it does
 not move after an uncompiled edit, and that view says nothing about why.
 
-The checksum is not built member by member: it hashes the whole result, so `warnings` is part of it, as it was
-while the member travelled in the bag.
+The checksum is not built member by member: it hashes the whole result except the members it names, so a new root
+member changes it until it is added to that list. `warnings` is on the list (`ReadNoticeMembers`): it says how the
+process was read, so a reworded notice must not change the checksum of an unchanged process. The summary's 3072-byte
+budget does not count `warnings` either, so a notice pushes no element, flow or parameter out.
 
 **Why it is this way** — the compact replies exist to stay small (ENG-103023), so they list what they carry instead
 of copying the root.

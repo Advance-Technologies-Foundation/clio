@@ -638,7 +638,8 @@ public sealed class ToolContractPayloadBudgetTests {
 	// to do about them. Paid by SWAP: describe lost the quotes of selection, Column from this selection, not written, off,
 	// off by default, Log activity, show page automatically, Create a list of results by column, Connected to and the two
 	// inSync readings (twelve bytes a pair) and a doubled space. Measured by lowering the ceiling: modify 35070, describe
-	// 35061, create 35048 - 2, 11 and 24 bytes of headroom.
+	// 35061, create 35048 - 2, 11 and 24 bytes of headroom. The review made that sentence conditional ("If the reply has
+	// warnings, read them first: ..."): describe 35056 - 16 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result

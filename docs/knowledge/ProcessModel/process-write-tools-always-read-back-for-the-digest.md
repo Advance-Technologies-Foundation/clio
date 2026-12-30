@@ -46,12 +46,12 @@ modify-as-new-version and set-active still read back every version they write.
 `describe-business-process` without `mode` returns the full graph prefixed with `"mode":"full"` when that
 reply - the serialized command result, the text the agent reads (`McpResultSize.OfCommandReply`, the same
 layer `McpResultSize.Of` measures for every tool) - is at most 18000 bytes; otherwise the summary, held to
-3072 UTF-8 bytes with its `mode`/`warnings`/`fullChars`/`more` envelope. The graph is an escaped string inside that
+3072 UTF-8 bytes with its `mode`/`fullChars`/`more` envelope; the server's `warnings` come on top of that. The graph is an escaped string inside that
 result, so each quote and backslash costs two bytes and a graph's character count understates the reply
 (the old 15000-character rule let a quote-heavy graph spill). An explicit `mode=full` is the old reply
 plus additive members; `ReviewChain.full-reply.pre-ENG-103023.json` is that old reply, committed as a baseline.
 
-The checksum leaves out the culture-resolved members clio reports: captions, descriptions, flow labels,
+The checksum leaves out the server's `warnings`, which say how the process was read, and the culture-resolved members clio reports: captions, descriptions, flow labels,
 display values, branch result captions (`results`), page and email texts (`recommendation`, `hint`,
 `subject`) and every member named `...Caption` or `...Display`. The post-write reads use the profile culture
 (the flow-label guard needs it), a describe defaults to en-US, and hashing that text made the two disagree on

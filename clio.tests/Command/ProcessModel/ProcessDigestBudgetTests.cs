@@ -160,7 +160,7 @@ public sealed class ProcessDigestBudgetTests {
 	}
 
 	[Test]
-	[Description("The server's notices count towards the summary reply's budget but are never shortened: their point can sit at the end (do not repeat a saved edit), so the lists and the header give way instead.")]
+	[Description("The server's notices are never shortened, whatever the rest of the summary loses: their point can sit at the end (do not repeat a saved edit). The rest keeps to the budget, and the notices come on top of it.")]
 	public void SummaryReply_ShouldKeepTheServerWarningsWhole_WhenTheRestIsCut() {
 		// Arrange
 		string notice = new string('N', 700) + " do not repeat the edit.";
@@ -175,16 +175,39 @@ public sealed class ProcessDigestBudgetTests {
 
 		// Assert
 		reply["omitted"]!["elements"]!.GetValue<int>().Should().BeGreaterThan(0,
-			because: "anti-vacuity: the lists must have given way for the notice to stay");
+			because: "anti-vacuity: the summary really was cut");
 		reply["warnings"].Should().NotBeNull(because: "the notice outlives every cut");
 		reply["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()).Should().Equal([notice],
 			because: "a shortened notice can lose the one instruction it carries");
+		reply.Remove("warnings");
 		ProcessDigest.Size(reply).Should().BeLessThanOrEqualTo(ProcessDigest.SummaryBudgetBytes,
-			because: "the notice is part of the reply the budget covers");
+			because: "only the notice comes on top of the budget");
+	}
+
+	[TestCase(582)]
+	[TestCase(ProcessDigest.SummaryBudgetBytes)]
+	[Description("A server notice pushes nothing of the graph out of the summary: the reply with a notice is the reply without one plus the warnings member, for a process that fits the budget and for one that is cut.")]
+	public void SummaryReply_ShouldKeepTheSameGraphContent_WhenTheServerGivesAWarning(int noticeChars) {
+		// Arrange
+		foreach (Func<DescribeProcessResult> load in new Func<DescribeProcessResult>[] {
+			() => ProcessDigestTests.LoadFixture(ProcessDigestTests.LargeFixture), () => Grown(150)
+		}) {
+			DescribeProcessResult warned = load();
+			warned.Warnings = [new string('N', noticeChars)];
+
+			// Act
+			JsonObject plain = ProcessDigest.BuildSummaryReply(load(), "abc123", 99_999);
+			JsonObject reply = ProcessDigest.BuildSummaryReply(warned, "abc123", 99_999);
+
+			// Assert
+			reply.Remove("warnings").Should().BeTrue(because: "anti-vacuity: the notice is in the reply");
+			ProcessDigest.Write(reply).Should().Be(ProcessDigest.Write(plain),
+				because: "the agent must not need one more call to see what the notice pushed out");
+		}
 	}
 
 	[Test]
-	[Description("A server notice that is over the summary budget on its own still arrives whole: the reply goes over the budget rather than lose what the notice tells the caller to do.")]
+	[Description("A server notice that is over the summary budget on its own still arrives whole: it comes on top of the budget rather than lose what it tells the caller to do.")]
 	public void SummaryReply_ShouldKeepAServerWarningWhole_WhenItAloneIsOverTheBudget() {
 		// Arrange
 		string notice = new string('N', ProcessDigest.SummaryBudgetBytes) + " do not repeat the edit.";

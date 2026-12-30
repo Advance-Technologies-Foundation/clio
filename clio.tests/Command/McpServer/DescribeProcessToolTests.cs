@@ -547,8 +547,8 @@ public sealed class DescribeProcessToolTests {
 
 		// Assert
 		toolText.Should().Contain("version, checksum, warnings)", because: "the contract lists what the summary carries");
-		toolText.Should().Contain("Read warnings first in any mode but versions",
-			because: "a notice about the whole answer is worth nothing to a caller who reads the values first");
+		toolText.Should().Contain("If the reply has warnings, read them first",
+			because: "a notice is worth nothing to a caller who reads the values first, and without one a missing edit really is missing");
 		toolText.Should().Contain("do not repeat a saved edit",
 			because: "repeating a saved edit is the mistake the notice exists to prevent");
 		prompt.Should().Contain("When the reply carries `warnings`", because: "the prompt walks through the same reply");
