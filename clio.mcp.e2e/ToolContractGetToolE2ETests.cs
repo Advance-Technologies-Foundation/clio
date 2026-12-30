@@ -746,6 +746,41 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[AllureTag(ToolContractGetTool.ToolName)]
+	[AllureName("get-tool-contract settles the create-app template before the call")]
+	[Description("Verifies over the real MCP transport that create-app, read together with the tools of the same flow, still says what each template creates and when to use EmptyApp.")]
+	public async Task ToolContractGet_Should_Carry_TemplateChoice_For_ApplicationCreate() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		ToolContractGetResponse response = await CallAsync(
+			context.Session,
+			context.CancellationTokenSource.Token,
+			new Dictionary<string, object?> {
+				["tool-names"] = new[] {
+					ApplicationCreateTool.ApplicationCreateToolName,
+					SchemaSyncTool.ToolName,
+					PageSyncTool.ToolName
+				}
+			});
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the contracts of the new-app flow are served together");
+		ToolContractDefinition contract = response.Tools!
+			.Single(tool => tool.Name == ApplicationCreateTool.ApplicationCreateToolName);
+		contract.InputSchema.Properties.Single(field => field.Name == "template-code").Description
+			.Should().Contain("EmptyApp only the app and its package",
+				because: "the template outcomes must survive the wire in whatever form the lookup returns");
+		contract.Preconditions!.Should().Contain(
+			precondition => precondition.Contains("template-code EmptyApp", StringComparison.Ordinal),
+			because: "an agent decides the template before its first create-app call");
+		contract.AntiPatterns!.Should().Contain(
+			pattern => pattern.Pattern.Contains("to get an app without a section", StringComparison.Ordinal),
+			because: "creating a section only to delete it must reach the agent as a named anti-pattern");
+	}
+
+	[Test]
+	[AllureTag(ToolContractGetTool.ToolName)]
 	[AllureName("get-tool-contract advertises check-settings-health bootstrap diagnostics contract")]
 	public async Task ToolContractGet_Should_Advertise_Settings_Health_Contract() {
 		// Arrange

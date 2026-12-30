@@ -2226,7 +2226,7 @@ internal static class ToolContractCatalog {
 						+ PassthroughEnvironmentNameSuffix),
 					Field("name", StringType, "Application display name, 3 to 100 characters after trimming; any other length is refused before any site call."),
 					Field("code", StringType, "Application code (business-meaningful part; SchemaNamePrefix is auto-applied by clio)."),
-					Field(TemplateCodeFieldName, StringType, "Optional technical template code; it decides what is created. AppFreedomUI (the default) and AppFreedomUIv2: a starter section with its entity and pages. AppWithHomePage: a home page, no section and no entity. EmptyApp: only the app and its package, with no schemas and no package dependencies."),
+					Field(TemplateCodeFieldName, StringType, "Optional template; decides what is created: AppFreedomUI (default) and AppFreedomUIv2 a section with its entity and pages; AppWithHomePage only a home page; EmptyApp only the app and its package. EmptyApp has no schemas and no package dependencies."),
 					Field(IconBackgroundFieldName, StringType, "Optional hex color in #RRGGBB format from the Freedom UI palette. A random palette color is assigned when omitted."),
 					Field(DescriptionFieldName, StringType, "Optional application description."),
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
