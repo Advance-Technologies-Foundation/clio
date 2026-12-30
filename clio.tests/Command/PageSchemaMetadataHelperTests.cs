@@ -272,4 +272,24 @@ public sealed class PageSchemaMetadataHelperTests
 		reach.Should().HaveCount(4, because: "the diamond's shared base package counts once");
 		reach.Should().Contain("CRTBASE", because: "the reach is compared without case");
 	}
+
+	[TestCase("""[{"source":"UsrTask","reference":"UsrOrder","package":"UsrPkg"}]""", "UsrTask -> UsrOrder (UsrPkg)",
+		TestName = "ParseSaveErrorMessage_ShouldNameSourceReferenceAndPackage_WhenErrorHasNoMessage")]
+	[TestCase("""[{"message":"Code is empty","source":"UsrTask"},{"caption":"Bad title"}]""", "Code is empty; Bad title",
+		TestName = "ParseSaveErrorMessage_ShouldPreferMessageOrCaption_WhenErrorHasOne")]
+	[TestCase("""[{"severity":1}]""", "Save refused",
+		TestName = "ParseSaveErrorMessage_ShouldKeepErrorInfo_WhenNoValidationErrorIsReadable")]
+	[Description("Validation errors become readable text: the message or caption when there is one, else the broken reference; errors that say nothing do not erase the reason in errorInfo.")]
+	public void ParseSaveErrorMessage_ShouldDescribeValidationErrors(string validationErrors, string expected) {
+		// Arrange
+		JObject answer = JObject.Parse($$"""
+			{"success":false,"errorInfo":{"message":"Save refused"},"validationErrors":{{validationErrors}}}
+			""");
+
+		// Act
+		string error = PageSchemaMetadataHelper.ParseSaveErrorMessage(answer, "Failed to save schema");
+
+		// Assert
+		error.Should().Be(expected, because: "an empty or generic text leaves the caller without the cause of the refusal");
+	}
 }

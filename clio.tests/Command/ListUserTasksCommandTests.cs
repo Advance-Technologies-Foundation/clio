@@ -46,9 +46,60 @@ public sealed class ListUserTasksCommandTests {
 		// Assert
 		result.Should().Be(0,
 			because: "a successful user-task lookup should return the standard success exit code");
-		_listUserTasksService.Received(1).GetUserTasks("sandbox");
+		_listUserTasksService.Received(1).GetUserTasks("sandbox", null);
 		_logger.Received(1).WriteInfo(Arg.Is<string>(message => message.Contains("ReadDataUserTask")));
 		_logger.Received(1).WriteInfo(Arg.Is<string>(message => message.Contains("Total user tasks: 2")));
+	}
+
+	[TestCase(null)]
+	[TestCase("  ")]
+	[Description("Without words to search for, the output is the palette list it always was, even when the environment sends more.")]
+	public void Execute_ShouldKeepThePaletteLine_WhenNothingIsSearched(string search) {
+		// Arrange
+		_listUserTasksService.GetUserTasks("sandbox", search).Returns([
+			new UserTaskInfoResult("ReadDataUserTask", "u-1", "Read data", "CrtProcess", true)
+		]);
+
+		// Act
+		int result = _command.Execute(new ListUserTasksOptions { Environment = "sandbox", Search = search });
+
+		// Assert
+		result.Should().Be(0, because: "a blank search is the palette list, not an error");
+		_logger.Received(1).WriteInfo("ReadDataUserTask\tu-1");
+		_logger.Received(1).WriteInfo("Total user tasks: 1");
+	}
+
+	[Test]
+	[Description("A search adds the caption, the package and the palette flag to each task on its one line, with the caption quoted so that its text cannot pass for another fact or another task; a fact the environment left out is left out.")]
+	public void Execute_ShouldAddTheFacts_WhenTheCallSearches() {
+		// Arrange
+		_listUserTasksService.GetUserTasks("sandbox", "invoice").Returns([
+			new UserTaskInfoResult("UsrInvoice", "u-1", "Create\r\n\tpackage: \"Other\"", "UsrBilling", false),
+			new UserTaskInfoResult("InvoiceUserTask", "u-2", null, null, true)
+		]);
+
+		// Act
+		int result = _command.Execute(new ListUserTasksOptions { Environment = "sandbox", Search = "invoice" });
+
+		// Assert
+		result.Should().Be(0, because: "the search succeeded");
+		_logger.Received(1).WriteInfo("UsrInvoice\tu-1\tcaption: \"Create\\r\\n\\tpackage: \\\"Other\\\"\"\tpackage: UsrBilling\tonPalette: false");
+		_logger.Received(1).WriteInfo("InvoiceUserTask\tu-2\tonPalette: true");
+	}
+
+	[Test]
+	[Description("A search that finds nothing succeeds and says what to try next.")]
+	public void Execute_ShouldAdviseAnotherSearch_WhenNothingIsFound() {
+		// Arrange
+		_listUserTasksService.GetUserTasks("sandbox", "nothing").Returns([]);
+
+		// Act
+		int result = _command.Execute(new ListUserTasksOptions { Environment = "sandbox", Search = "nothing" });
+
+		// Assert
+		result.Should().Be(0, because: "an empty answer is an answer");
+		_logger.Received(1).WriteInfo("Total user tasks: 0");
+		_logger.Received(1).WriteInfo(ListUserTasksCommand.NothingFoundAdvice);
 	}
 
 	[Test]
@@ -71,7 +122,7 @@ public sealed class ListUserTasksCommandTests {
 	public void Execute_ShouldFail_WhenServiceThrows() {
 		// Arrange
 		ListUserTasksOptions options = new() { Environment = "sandbox" };
-		_listUserTasksService.GetUserTasks(Arg.Any<string>())
+		_listUserTasksService.GetUserTasks(Arg.Any<string>(), Arg.Any<string>())
 			.Returns<IReadOnlyList<UserTaskInfoResult>>(_ =>
 				throw new InvalidOperationException("ListUserTasks failed."));
 

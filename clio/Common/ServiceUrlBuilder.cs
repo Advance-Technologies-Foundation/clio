@@ -165,7 +165,7 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		BuildProcess = 49,
 
 		/// <summary>
-		///     Lists the available user-facing user tasks (designer palette) via the ProcessDesignService package.
+		///     Lists the user tasks via the ProcessDesignService package: the designer palette, or what a search finds.
 		/// </summary>
 		ListUserTasks = 50,
 
@@ -647,7 +647,12 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     (<c>ProcessEngineService.DisableProcess</c>). Running instances are not cancelled. Same request, answer
 		///     and permission as <see cref="EnableProcess"/>.
 		/// </summary>
-		DisableProcess = 154
+		DisableProcess = 154,
+
+		/// <summary>
+		///     Reads the identity and the parameters of one user task via the ProcessDesignService package.
+		/// </summary>
+		GetUserTaskSignature = 155
 
 	}
 
@@ -815,6 +820,7 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.CopilotIntentGetActiveApiSchemas, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas"},
 		{KnownRoute.EnableProcess, "ServiceModel/ProcessEngineService.svc/EnableProcess"},
 		{KnownRoute.DisableProcess, "ServiceModel/ProcessEngineService.svc/DisableProcess"},
+		{KnownRoute.GetUserTaskSignature, "/rest/ProcessDesignService/GetUserTaskSignature"},
 	};
 
 	private EnvironmentSettings _environmentSettings;

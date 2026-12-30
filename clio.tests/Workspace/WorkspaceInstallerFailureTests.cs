@@ -25,6 +25,9 @@ public sealed class WorkspaceInstallerFailureTests : BaseClioModuleTests {
 
 	private IPackageInstaller _packageInstaller;
 	private IApplicationInstaller _applicationInstaller;
+	private IOSPlatformChecker _osPlatformChecker;
+	private IPackageBuilder _packageBuilder;
+	private IStandalonePackageFileManager _standalonePackageFileManager;
 	private ILogger _logger;
 
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
@@ -34,21 +37,26 @@ public sealed class WorkspaceInstallerFailureTests : BaseClioModuleTests {
 		IApplicationClientFactory applicationClientFactory = Substitute.For<IApplicationClientFactory>();
 		IWorkspacePathBuilder workspacePathBuilder = Substitute.For<IWorkspacePathBuilder>();
 		workspacePathBuilder.PackagesFolderPath.Returns(PackagesPath);
-		IOSPlatformChecker osPlatformChecker = Substitute.For<IOSPlatformChecker>();
-		osPlatformChecker.IsWindowsEnvironment.Returns(true);
+		_osPlatformChecker = Substitute.For<IOSPlatformChecker>();
+		_osPlatformChecker.IsWindowsEnvironment.Returns(true);
+		_packageBuilder = Substitute.For<IPackageBuilder>();
+		_standalonePackageFileManager = Substitute.For<IStandalonePackageFileManager>();
 		_logger = Substitute.For<ILogger>();
 		containerBuilder.AddSingleton(Substitute.For<IPackageArchiver>());
 		containerBuilder.AddSingleton(_packageInstaller);
 		containerBuilder.AddSingleton(_applicationInstaller);
 		containerBuilder.AddSingleton(applicationClientFactory);
 		containerBuilder.AddSingleton(workspacePathBuilder);
-		containerBuilder.AddSingleton(osPlatformChecker);
+		containerBuilder.AddSingleton(_osPlatformChecker);
+		containerBuilder.AddSingleton(_packageBuilder);
+		containerBuilder.AddSingleton(_standalonePackageFileManager);
 		containerBuilder.AddSingleton(_logger);
 	}
 
 	public override void TearDown() {
 		_packageInstaller.ClearReceivedCalls();
 		_applicationInstaller.ClearReceivedCalls();
+		_packageBuilder.ClearReceivedCalls();
 		_logger.ClearReceivedCalls();
 		base.TearDown();
 	}
@@ -117,5 +125,24 @@ public sealed class WorkspaceInstallerFailureTests : BaseClioModuleTests {
 		// Assert
 		act.Should().NotThrow(because: "the installer reported success");
 		_logger.Received(1).WriteInfo("Installation completed successfully.");
+	}
+
+	[Test]
+	[Description("Standalone packages are built for a .NET Framework environment from a non-Windows host without wait options: the overload with them fails on an unchanged package, which would break a repeated push-workspace.")]
+	public void Install_ShouldBuildStandalonePackagesWithoutWaitOptions_WhenHostIsNotWindows() {
+		// Arrange
+		_osPlatformChecker.IsWindowsEnvironment.Returns(false);
+		_standalonePackageFileManager.FindStandalonePackagesNames(PackagesPath).Returns(["UsrStandalone"]);
+		_applicationInstaller.Install(Arg.Any<string>(), Arg.Any<EnvironmentSettings>(), Arg.Any<string>(),
+			Arg.Any<bool?>(), Arg.Any<bool>()).Returns(true);
+		IWorkspaceInstaller sut = Container.GetRequiredService<IWorkspaceInstaller>();
+
+		// Act
+		Action act = () => sut.Install(["UsrStandalone"], useApplicationInstaller: true);
+
+		// Assert
+		act.Should().NotThrow(because: "the installer reported success and an unchanged package is not a failure");
+		_packageBuilder.Received(1).Build(Arg.Is<System.Collections.Generic.IEnumerable<string>>(names => names.Single() == "UsrStandalone"));
+		_packageBuilder.DidNotReceiveWithAnyArgs().Build(default, default);
 	}
 }

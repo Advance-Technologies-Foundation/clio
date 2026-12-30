@@ -15,6 +15,7 @@ public sealed class GetSourceCodeSchemaCommandTests {
 	private const string TestBase = "http://test";
 	private const string SelectQueryUrl = TestBase + "/DataService/json/SyncReply/SelectQuery";
 	private const string GetSchemaUrl = TestBase + "/ServiceModel/SourceCodeSchemaDesignerService.svc/GetSchema";
+	private const string UserTaskGetSchemaUrl = TestBase + "/ServiceModel/ProcessUserTaskSchemaDesignerService.svc/GetSchema";
 	private const string SchemaUId = "aa000000-0000-0000-0000-000000000001";
 
 	private static string SchemaFoundJson =>
@@ -49,6 +50,7 @@ public sealed class GetSourceCodeSchemaCommandTests {
 		_captionCultureResolver = Substitute.For<ICaptionCultureResolver>();
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/GetSchema").Returns(GetSchemaUrl);
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetUserTaskSchema).Returns(UserTaskGetSchemaUrl);
 		_environmentSettings = new EnvironmentSettings();
 		_command = new GetSourceCodeSchemaCommand(
 			_applicationClient, _serviceUrlBuilder, new System.IO.Abstractions.FileSystem(), _logger,
@@ -203,4 +205,52 @@ public sealed class GetSourceCodeSchemaCommandTests {
 			because: "without environment settings there is no profile culture, so the en-US caption is returned");
 		_captionCultureResolver.DidNotReceiveWithAnyArgs().Resolve(default(EnvironmentSettings)!, default(string)!);
 	}
+
+	[Test]
+	[Description("TryGetSchema looks up a name that no source-code schema has among process user tasks and returns the task's C# body and metadata.")]
+	public void TryGetSchema_ShouldReturnUserTaskBody_WhenNoSourceCodeSchemaHasTheName() {
+		// Arrange
+		ArrangeLookup("SourceCodeSchemaManager", """{"success": true, "rows": []}""");
+		ArrangeLookup("ProcessUserTaskSchemaManager", SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(UserTaskGetSchemaUrl, Arg.Is<string>(body => body.Contains(SchemaUId)))
+			.Returns("""
+				{"success": true, "schema": {"name": "UsrCheckTask", "body": "partial class UsrCheckTask {}",
+					"caption": [{"cultureName": "en-US", "value": "Check"}], "package": {"name": "UsrPkg"}}}
+				""");
+		GetSourceCodeSchemaOptions options = new() { SchemaName = "UsrCheckTask" };
+
+		// Act
+		bool result = _command.TryGetSchema(options, out GetSourceCodeSchemaResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "a user task has a C# body that this command can read");
+		response.Should().BeEquivalentTo(new {
+			SchemaName = "UsrCheckTask", SchemaKind = "user-task", SchemaUId, PackageName = "UsrPkg", Caption = "Check",
+			Body = "partial class UsrCheckTask {}"
+		}, because: "the caller needs the task's code, and its package to compile it later");
+		_applicationClient.DidNotReceive().ExecutePostRequest(GetSchemaUrl, Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("TryGetSchema reads the source-code schema and sends one lookup only when a user task has the same name.")]
+	public void TryGetSchema_ShouldPreferSourceCode_WhenBothManagersHaveTheName() {
+		// Arrange
+		ArrangeLookup("SourceCodeSchemaManager", SchemaFoundJson);
+		ArrangeLookup("ProcessUserTaskSchemaManager", """{"success": true, "rows": [{"UId": "bb000000-0000-0000-0000-000000000002"}]}""");
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		GetSourceCodeSchemaOptions options = new() { SchemaName = "UsrHelper" };
+
+		// Act
+		_command.TryGetSchema(options, out GetSourceCodeSchemaResponse response);
+
+		// Assert
+		response.Body.Should().Be("namespace Terrasoft {}", because: "the source-code schema wins, as before user tasks were supported");
+		response.SchemaKind.Should().Be("source-code", because: "the caller may have meant the user task of the same name");
+		_applicationClient.Received(1).ExecutePostRequest(SelectQueryUrl, Arg.Any<string>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(UserTaskGetSchemaUrl, Arg.Any<string>());
+	}
+
+	private void ArrangeLookup(string managerName, string response) =>
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Is<string>(query => query.Contains($"\"{managerName}\"")))
+			.Returns(response);
 }

@@ -41,6 +41,55 @@ public class ListUserTasksToolTests {
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
+	[TestCase("""{ "environment-name": "dev", "search": "create invoice" }""", "create invoice", true)]
+	[TestCase("""{ "environment-name": "dev" }""", null, false)]
+	[TestCase("""{ "environment-name": "dev", "search": " " }""", " ", false)]
+	[Description("search binds from its wire key and reaches the command; only a call that really searches raises the package floor.")]
+	[Category("Unit")]
+	public void ListUserTasks_ShouldForwardTheSearch_WhenItIsGiven(string json, string expected, bool searches) {
+		// Arrange
+		FakeListUserTasksCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ListUserTasksCommand>(Arg.Any<ListUserTasksOptions>()).Returns(resolvedCommand);
+		ListUserTasksTool tool = new(new FakeListUserTasksCommand(), ConsoleLogger.Instance, commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.ListUserTasks(
+			System.Text.Json.JsonSerializer.Deserialize<ListUserTasksArgs>(json)!);
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "search is a declared, optional argument");
+		resolvedCommand.CapturedOptions!.Search.Should().Be(expected, because: "the words must reach the request");
+		resolvedCommand.CapturedOptions.IsSearch.Should().Be(searches,
+			because: "a call for the palette must keep working on an older package");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Description("The description and the prompt say that a custom task is normally not on the palette and how to find it: an agent that takes the palette for the whole list builds a second copy of an existing task.")]
+	[Category("Unit")]
+	public void ListUserTasks_ShouldSendTheCallerToTheSearch_ForACustomTask() {
+		// Arrange
+		string description = typeof(ListUserTasksTool).GetMethod(nameof(ListUserTasksTool.ListUserTasks))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Act
+		string prompt = Clio.Command.McpServer.Prompts.ListUserTasksPrompt.PromptByEnvironmentName("sandbox");
+
+		// Assert
+		description.Should().Contain("A CUSTOM task is normally NOT on the palette",
+			because: "the palette holds only registered tasks");
+		description.Should().Contain("CrtProcessBuilder " + UserTaskLookupRequirement.MinimumProcessBuilderVersion,
+			because: "the search has a floor of its own");
+		prompt.Should().Contain("`search` set to words of its name or caption", because: "the prompt has to match its tool");
+		foreach (string text in new[] { description, prompt }) {
+			text.Should().NotContain("including custom", because: "the palette does not list them");
+			text.Should().MatchRegex(@"language of the\s+connection and in the default one",
+				because: "a search in a third language finds nothing, and that must not read as a task that does not exist");
+			text.Should().Contain("get-user-task-signature", because: "the parameters are the next thing to read");
+		}
+	}
+
 	[Test]
 	[Description("Returns a failed result without resolving any command when the environment name is empty.")]
 	[Category("Unit")]

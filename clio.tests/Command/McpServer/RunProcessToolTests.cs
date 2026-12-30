@@ -978,6 +978,95 @@ public sealed class RunProcessToolTests {
 		reader.DidNotReceive().ReadErrorSummary(Arg.Any<Guid>(), Arg.Any<int>());
 	}
 
+	[TestCase("TypeLoadException", "Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask' from assembly 'Terrasoft.Configuration'.", false, "wait and run again, do not compile or restart")]
+	[TestCase("ArgumentException", "Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask'.", false, "wait and run again, do not compile or restart")]
+	[TestCase("TypeLoadException", "Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask' from assembly 'Terrasoft.Configuration'.", true, "then run restart-by-environment-name")]
+	[TestCase("TypeLoadException", "Could not load type 'Acme.Billing.Client' from assembly 'Acme.Billing'.", false, null)]
+	[TestCase("NullReferenceException", "UsrCheckUserTask in Terrasoft.Core.Process.Configuration. failed.", false, null)]
+	[Category("Unit")]
+	[Description("A run that cannot load the class of a custom user task says to wait for the reload on .NET Framework and to restart on .NET, because the reload comes long after the compile has answered; another failure gets no such hint.")]
+	public void TryRun_Should_Explain_A_User_Task_Class_That_Is_Not_Loaded(string errorCode, string message,
+		bool isNetCore, string expected) {
+		// Arrange
+		Harness harness = BuildHarness(MigratorSignature(), $$$"""{"processId":"0f5e3a2a-2c8f-4f1e-9d0b-6d4b2f1a7c31","processStatus":3,"success":false,"errorInfo":{"errorCode":"{{{errorCode}}}","message":"{{{message}}}"}}""", isNetCore: isNetCore);
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode }, out RunProcessResponse response);
+
+		// Assert
+		if (expected is null) {
+			response.Error.Should().NotContain("custom user task", because: "the failure is not a missing task class");
+		} else {
+			response.Error.Should().Contain(expected, because: "the next step depends on how the host loads new code")
+				.And.Contain("compile-creatio with package-name", because: "a task that was never compiled needs that first")
+				.And.Contain("on a core older than 10.2.261 call `compile-creatio` without `package-name` and `changed-only`",
+					because: "an older core does not see a saved task as a change")
+				.And.Contain("the elements before it may already have run",
+					because: "a repeated run repeats what those elements did");
+		}
+	}
+
+	private const string MissingTaskClass = "System.TypeLoadException: Could not load type 'Terrasoft.Core.Process.Configuration.UsrCheckUserTask' from assembly 'Terrasoft.Configuration'.";
+
+	[TestCase(false, "wait and run again, do not compile or restart")]
+	[TestCase(true, "then run restart-by-environment-name")]
+	[Category("Unit")]
+	[Description("A run that fails while clio waits for it gets the hint about a user task class that is not loaded, for the host the environment really has.")]
+	public void TryRun_Should_Explain_A_Missing_User_Task_Class_When_The_Run_Fails_Later(bool isNetCore, string expected) {
+		// Arrange
+		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
+		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(3, MissingTaskClass));
+		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor, isNetCore: isNetCore);
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode }, out RunProcessResponse response);
+
+		// Assert
+		response.Error.Should().Contain(expected, because: "a .NET host never reloads by itself, a .NET Framework one does");
+	}
+
+	[TestCase(false, "wait and run again, do not compile or restart")]
+	[TestCase(true, "then run restart-by-environment-name")]
+	[Category("Unit")]
+	[Description("The hint about a user task class that is not loaded is given also when only the process log names the class.")]
+	public void TryRun_Should_Explain_A_Missing_User_Task_Class_When_Only_The_Log_Names_It(bool isNetCore, string expected) {
+		// Arrange
+		IProcessRunLogReader reader = Substitute.For<IProcessRunLogReader>();
+		reader.ReadErrorSummary(Arg.Any<Guid>(), Arg.Any<int>()).Returns(MissingTaskClass);
+		Harness harness = BuildHarness(MigratorSignature(), """{"processId":"0f5e3a2a-2c8f-4f1e-9d0b-6d4b2f1a7c31","processStatus":3,"success":false,"errorInfo":{"message":"Please check the process log for details"}}""", reader, isNetCore: isNetCore);
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode }, out RunProcessResponse response);
+
+		// Assert
+		response.Error.Should().Contain(expected, because: "the platform's own answer does not name the missing class");
+	}
+
+	[TestCase("TypeLoadException", MissingTaskClass, false, "wait and run again, do not compile or restart")]
+	[TestCase("TypeLoadException", MissingTaskClass, true, "then run restart-by-environment-name")]
+	[TestCase("SecurityException", "No rights.", false, null)]
+	[Category("Unit")]
+	[Description("An answer without a run id that names a user task class that is not loaded is a failed run with the hint for the host of the environment, because the elements before the task may have run; another refusal stays a start that did not happen.")]
+	public void TryRun_Should_Report_A_Failed_Run_When_The_Missing_User_Task_Class_Comes_Without_A_Run_Id(string errorCode, string message,
+		bool isNetCore, string expected) {
+		// Arrange
+		Harness harness = BuildHarness(MigratorSignature(), $$$"""{"processId":"00000000-0000-0000-0000-000000000000","processStatus":0,"success":false,"errorInfo":{"errorCode":"{{{errorCode}}}","message":"{{{message}}}"}}""", isNetCore: isNetCore);
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode }, out RunProcessResponse response);
+
+		// Assert
+		if (expected is null) {
+			response.Status.Should().Be("not-started", because: "the platform refused the start and gave no run id");
+			response.Error.Should().NotContain("custom user task", because: "another refusal has another cause");
+		} else {
+			response.Status.Should().Be("error", because: "an agent repeats a start that did not happen, and the elements before the task would run twice");
+			response.Error.Should().Contain(expected, because: "the next step depends on how the host loads new code")
+				.And.Contain("the elements before it may already have run", because: "the caller has to check what they changed")
+				.And.NotContain("was not started", because: "the two statements exclude each other");
+		}
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("On an environment registered as .NET (Core) the missing-compiled-method hint sends the agent to a restart when a compile already succeeded with no restart since, and to a compile followed by a restart otherwise - never to the two-minute wait, which only a host that reloads on a compile can use.")]
@@ -1941,8 +2030,8 @@ public sealed class RunProcessToolTests {
 		RunProcessResponse full = new() { ProcessId = RunningProcessId.ToString("D") };
 
 		// Act
-		RunProcessCommand.ApplyRunState(cut, RunState(1), 42, 300);
-		RunProcessCommand.ApplyRunState(full, RunState(1), 20, null);
+		RunProcessCommand.ApplyRunState(cut, RunState(1), 42, 300, isNetCore: false);
+		RunProcessCommand.ApplyRunState(full, RunState(1), 20, null, isNetCore: false);
 
 		// Assert
 		cut.Warnings.Should().Contain(warning => warning.Contains("clio waited 42 s")

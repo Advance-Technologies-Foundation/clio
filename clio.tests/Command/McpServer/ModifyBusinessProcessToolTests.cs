@@ -270,6 +270,28 @@ public class ModifyBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("modify-business-process replaces the compile-not-required note when the request itself adds an element of type userTask: the task behind it may be a custom one that still needs a compile.")]
+	public void ModifyBusinessProcess_Should_Emit_UserTaskCompileNote_When_The_Request_Adds_A_User_Task() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ModifyBusinessProcessCommand>(Arg.Any<ModifyBusinessProcessOptions>()).Returns(new FakeModifyBusinessProcessCommand());
+		ModifyBusinessProcessTool tool = new(new FakeModifyBusinessProcessCommand(), ConsoleLogger.Instance, commandResolver);
+		const string payload = """[{"op":"addElement","element":{"name":"Check1","type":"userTask","userTaskName":"UsrCheckTask"}}]""";
+
+		// Act
+		CommandExecutionResult result = tool.ModifyBusinessProcess(
+			new ModifyBusinessProcessArgs("docker_fix2", JsonArgument.Text(payload), "UsrSampleProcess", null));
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "the fake command reports success");
+		result.Note.Should().Be(CommandExecutionResult.UserTaskCompileNote,
+			because: "a flat 'not required' would let the agent run a process whose task was never compiled");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("modify-business-process suppresses the compile-not-required note when the edit FAILS — a failed mutation must not be told 'no compile needed' (ENG-95706).")]
 	public void ModifyBusinessProcess_Should_Not_Emit_CompileNotRequiredNote_On_Failure() {
 		// Arrange

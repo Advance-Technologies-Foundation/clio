@@ -557,9 +557,63 @@ public sealed class CompileCreatioToolTests
 		commandResolver.DidNotReceive().Resolve<CompileBusinessProcessCommand>(Arg.Any<CompileBusinessProcessOptions>());
 	}
 
+	[TestCase(null)]
+	[TestCase("UsrProc")]
+	[Category("Unit")]
+	[Description("changed-only without package-name is refused, so a call that asked for a small build never becomes a FULL compile.")]
+	public async Task CompileCreatio_Should_Refuse_Changed_Only_Without_A_Package(string processName)
+	{
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		CompileCreatioTool tool = new(ConsoleLogger.Instance, commandResolver, new CompileOperationRegistry());
+
+		// Act
+		CommandExecutionResult result = await tool.CompileCreatio(
+			new CompileCreatioArgs("sandbox", ProcessName: processName, ChangedOnly: true));
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "the argument has no meaning for this scope");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("`changed-only` works only with `package-name`"),
+			because: "the refusal names the missing argument");
+		commandResolver.ReceivedCalls().Should().BeEmpty(because: "nothing may be compiled or reserved");
+	}
+
+	[TestCase(true, true)]
+	[TestCase(false, false)]
+	[TestCase(null, false)]
+	[Category("Unit")]
+	[Description("changed-only reaches the package compile, and a call without it keeps the rebuild.")]
+	public async Task CompileCreatio_Should_Pass_Changed_Only_To_The_Package_Compile(bool? changedOnly, bool expected)
+	{
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("sandbox-tenant");
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns("sandbox-target-changed-only");
+		FakeCompilePackageCommand resolvedCommand = new();
+		commandResolver.Resolve<CompilePackageCommand>(Arg.Any<CompilePackageOptions>()).Returns(resolvedCommand);
+		CompileCreatioTool tool = new(ConsoleLogger.Instance, commandResolver, new CompileOperationRegistry());
+
+		try
+		{
+			// Act
+			await tool.CompileCreatio(new CompileCreatioArgs("sandbox", "MyPackage", ChangedOnly: changedOnly));
+
+			// Assert
+			resolvedCommand.CapturedOptions!.ChangedOnly.Should().Be(expected,
+				because: "only the caller decides that unchanged client content may stay as it is");
+			resolvedCommand.CapturedOptions.Wait.Should().BeTrue(because: "the answer must be the verdict of the finished build");
+		}
+		finally
+		{
+			ConsoleLogger.Instance.ClearMessages();
+		}
+	}
+
 	[TestCase("processName", "'processName' -> 'process-name'")]
 	[TestCase("ProcessName", "'ProcessName' -> 'process-name'")]
 	[TestCase("package_name", "'package_name' -> 'package-name'")]
+	[TestCase("changedOnly", "'changedOnly' -> 'changed-only'")]
 	[TestCase("environment", "'environment' -> 'environment-name'")]
 	[TestCase("timeout", "Unknown args: 'timeout'")]
 	[Category("Unit")]
@@ -608,11 +662,14 @@ public sealed class CompileCreatioToolTests
 			"""{"environment-name":"sandbox","process-name":"UsrProc"}""", options)!;
 		CompileCreatioArgs camel = JsonSerializer.Deserialize<CompileCreatioArgs>(
 			"""{"environment-name":"sandbox","processName":"UsrProc"}""", options)!;
+		CompileCreatioArgs changedOnly = JsonSerializer.Deserialize<CompileCreatioArgs>(
+			"""{"environment-name":"sandbox","package-name":"UsrPkg","changed-only":true}""", options)!;
 
 		// Assert
 		kebab.ProcessName.Should().Be("UsrProc", because: "the advertised process-name field must bind");
 		(kebab.ExtensionData is null || kebab.ExtensionData.Count == 0).Should().BeTrue(
 			because: "every advertised key binds to a parameter, so nothing overflows");
+		changedOnly.ChangedOnly.Should().BeTrue(because: "the advertised changed-only field must bind");
 		camel.ProcessName.Should().BeNull(because: "the camelCase spelling misses the hyphen and binds to nothing");
 		camel.ExtensionData.Should().ContainKey("processName",
 			because: "the unbound key must be kept where the tool can refuse it");
@@ -1028,6 +1085,51 @@ public sealed class CompileCreatioToolTests
 
 	[Test]
 	[Category("Unit")]
+	[Description("A warning about the class of a user task carries the same marker as one about the C# of the process, but asks for the package of the task. The tool description, the process-name argument, the flow, the preconditions and the anti-pattern name that exception and no wider one, because the after-save script of a user task is C# of the process. The description says that a changed task and an untouched element give no warning.")]
+	public void CompileCreatio_ShouldSendOnlyTheNotLoadedClassToPackageName_WhereverItNamesTheTrigger()
+	{
+		// Arrange
+		string description = ((System.ComponentModel.DescriptionAttribute)typeof(CompileCreatioTool)
+			.GetMethod(nameof(CompileCreatioTool.CompileCreatio))!
+			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+			.Single()).Description;
+
+		// Act
+		ToolContractDefinition contract = new ToolContractGetTool()
+			.GetToolContracts(new ToolContractGetArgs([CompileCreatioTool.CompileCreatioToolName]))
+			.Tools!.Single();
+		string[] triggers = [.. contract.Preconditions!
+			.Append(contract.PreferredFlow!.Notes)
+			.Where(text => text.Contains(CommandExecutionResult.CompileRequiredWarningMarker, StringComparison.Ordinal))];
+
+		// Assert
+		description.Should().Contain("except that a warning that the CLASS of a user task is not loaded asks for `package-name` with the package it names",
+			because: "process-name compiles the package of the process and leaves the task as it was");
+		description.Should().Contain("the after-save script of a user task is C# of the process: `process-name`",
+			because: "that warning names a user task too, and a compile of the task's package does not build the script");
+		description.Should().Contain("an element it did not touch does not (check `classLoaded` with `get-user-task-signature`)",
+			because: "the package judges only what the request added or changed");
+		description.Should().Contain("a process on a CHANGED task runs its previous code without a warning",
+			because: "the class of a changed task is still loaded, so a missing warning does not mean that nothing is owed");
+		typeof(CompileCreatioArgs).GetConstructors().SelectMany(constructor => constructor.GetParameters())
+			.Single(parameter => parameter.Name == nameof(CompileCreatioArgs.ProcessName))
+			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+			.Cast<System.ComponentModel.DescriptionAttribute>().Single().Description
+			.Should().Contain("Not for a warning that the class of a user task is not loaded",
+				because: "an agent that fills the argument reads its own description");
+		contract.AntiPatterns!.Should().Contain(
+			pattern => pattern.Why.Contains("for a user task whose class is not loaded", StringComparison.Ordinal)
+				&& pattern.Why.Contains("an element that the call did not add or change", StringComparison.Ordinal),
+			because: "the anti-pattern lists when a process owes a compile, and a list without this case forbids it");
+		triggers.Should().HaveCount(3, because: "anti-vacuity: the flow and two preconditions name the trigger");
+		triggers.Should().OnlyContain(
+			text => text.Contains("the class of a user task is not loaded", StringComparison.OrdinalIgnoreCase)
+				&& text.Contains("`package-name` it names", StringComparison.Ordinal),
+			because: "an agent may read any one of them");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("An edit of a process the runtime does not interpret owes a compile although it changes no C#. Every text an agent reads names that case: the modify-business-process description, which lists when no compile is needed, the compile-creatio contract, which lists when the warning comes, and the compile-creatio description and prompt, which say what a process-name compile is for.")]
 	public void CompileTrigger_Should_Name_An_Edit_Of_A_Process_The_Runtime_Does_Not_Interpret()
 	{
@@ -1318,11 +1420,11 @@ public sealed class CompileCreatioToolTests
 
 	[Test]
 	[Category("Unit")]
-	[Description("The three process save tools route a compile-required warning to compile-creatio process-name, asked for first: on Creatio 10.x a package-name compile misses a server-side save, and a description that sent agents there would reproduce the stale-body trap.")]
+	[Description("The three process save tools route a compile-required warning to the compile-creatio call the warning names, asked for first. A warning about the C# of the process names process-name and one that the class of a user task is not loaded names package-name, so a description that fixed either argument would send the agent to the wrong package for the other.")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool), "CreateBusinessProcess")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyBusinessProcessTool), "ModifyBusinessProcess")]
 	[TestCase(typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ModifyProcessAsNewVersionTool), "ModifyProcessAsNewVersion")]
-	public void ProcessSaveTools_Should_RouteTheCompileToProcessName(Type toolType, string methodName)
+	public void ProcessSaveTools_Should_RouteTheCompileToTheCallTheWarningNames(Type toolType, string methodName)
 	{
 		// Arrange
 		System.Reflection.MethodInfo method = toolType.GetMethod(methodName)!;
@@ -1332,8 +1434,16 @@ public sealed class CompileCreatioToolTests
 			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false).Single()).Description;
 
 		// Assert
-		description.Should().Contain("compile-creatio with process-name",
-			because: "the save's compile demand is answered by the process-name mode");
+		description.Should().MatchRegex("the compile-creatio call (it|the warning) names",
+			because: "only the warning knows whether the process or a user task has to be compiled");
+		description.Should().Contain("user task whose class is not loaded",
+			because: "the text lists the saves that owe a compile, and a process without C# owes one for such a task");
+		if (toolType != typeof(Clio.Command.McpServer.Tools.ProcessDesigner.CreateBusinessProcessTool)) {
+			description.Should().Contain("an untouched one gives no warning: check classLoaded with get-user-task-signature",
+				because: "an edit is judged by the elements it adds or changes, so a missing warning does not clear the others");
+		}
+		description.Should().NotContain("compile-creatio with process-name",
+			because: "that compiles the package of the process, which leaves a user task of another package as it was");
 		description.Should().MatchRegex(@"\bask(ing)? the user\b",
 			because: "a compile reloads the runtime for every user, so it is asked for");
 		description.Should().NotMatchRegex(@"(?i)\bfull compile-creatio\b|--all",

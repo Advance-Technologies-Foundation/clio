@@ -253,6 +253,34 @@ public class RunProcessCommand(
 		string.Equals(errorCode, MissingCompiledMethodCode, StringComparison.Ordinal)
 		|| (errorCode?.EndsWith("." + MissingCompiledMethodCode, StringComparison.Ordinal) ?? false);
 
+	// The class of a custom user task lives in this namespace, and the runtime names the class it cannot find. The type
+	// name of the exception is not enough: any code of a process can fail to load another type.
+	private const string UserTaskNamespace = "Terrasoft.Core.Process.Configuration.";
+
+	private static bool IsMissingUserTaskType(string errorCode, string message) =>
+		(message?.Contains(UserTaskNamespace, StringComparison.Ordinal) ?? false)
+		&& ((errorCode?.EndsWith("TypeLoadException", StringComparison.Ordinal) ?? false)
+			|| message.Contains("Could not load type", StringComparison.Ordinal));
+
+	// A package compile ends with the rebuild of the client content, and only then does a .NET Framework site reload
+	// (measured: 12 minutes after the build, under a minute with changed-only). The compile has already answered by
+	// then, so an agent restarts the site for nothing unless the failed run itself says to wait.
+	internal static string BuildMissingUserTaskTypeHint(bool isNetCore) {
+		const string cause = " The running code does not have this class: it is most often a custom user task whose "
+			+ "package is not compiled yet, or whose new code is not loaded yet. The run stops when it reaches that "
+			+ "element, and the elements before it may already have run: check what they changed before you run again.";
+		const string neverCompiled = " If it was never compiled, ask the user, then run compile-creatio with package-name "
+			+ "set to the package of the task and changed-only=true; " + UserTaskCompilation.OlderCoreAdvice + ".";
+		return isNetCore
+			? cause + " If the package compiled successfully and no restart followed, do not compile again: ask the user, "
+				+ "then run restart-by-environment-name. If a restart followed too, stop and tell the user."
+				+ neverCompiled
+			: cause + " If the package compiled successfully less than 30 minutes ago, wait and run again, do not compile "
+				+ "or restart: the site reloads by itself, within a few minutes after a compile with changed-only, "
+				+ "after another one only when all client content is rebuilt. If it is longer "
+				+ "ago, ask the user before a restart." + neverCompiled;
+	}
+
 	// The read of a failed run's log gets what is left of the MCP response deadline, less this margin for building
 	// and sending the answer, and is skipped when less than the minimum would be left.
 	private const int LogReadMarginMs = 3_000;
@@ -692,7 +720,8 @@ public class RunProcessCommand(
 		}
 		int waitedSeconds = (int)Math.Round((UtcNow() - started).TotalSeconds);
 		state = AddParkedMessageWaits(options, processId, state, messageWaits);
-		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null);
+		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null,
+			environmentSettings.IsNetCore);
 	}
 
 	// The platform logs no row for a message wait (nor for a message throw or a start event), so the running elements
@@ -1015,7 +1044,7 @@ public class RunProcessCommand(
 	// waitedSeconds is how long the wait really lasted; requestedSeconds is set when the response deadline cut the
 	// requested wait short, so the answer never claims a wait that did not happen.
 	internal static void ApplyRunState(RunProcessResponse response, ProcessRunState state, int waitedSeconds,
-		int? requestedSeconds) {
+		int? requestedSeconds, bool isNetCore) {
 		if (state is null || !state.Found || state.StatusValue is null) {
 			(response.Warnings ??= []).Add($"The run answered `running`, but its SysProcessLog row "
 				+ $"{response.ProcessId} could not be read while waiting, so no later status is known. Read that row "
@@ -1028,8 +1057,8 @@ public class RunProcessCommand(
 		response.Status = ResolveStatusName(state.StatusValue.Value);
 		DropStaleResultValues(response, state.IsTerminal);
 		if (state.StatusValue == ErrorStatus) {
-			// No errorCode, so no missing-compiled-method hint: the host does not change this answer.
-			response.Error = DescribeFailure(null, state.ErrorSummary, response.VersionName, isNetCore: false);
+			// No errorCode, so no missing-compiled-method hint; a user task class that is not loaded shows in the text.
+			response.Error = DescribeFailure(null, state.ErrorSummary, response.VersionName, isNetCore);
 			return;
 		}
 		if (state.StatusValue == CancelledStatus) {
@@ -1416,7 +1445,10 @@ public class RunProcessCommand(
 		}
 		string fenced = UntrustedText.Fenced(logged);
 		if (fenced is not null) {
-			response.Error += $" The process log of this run reports: {fenced}";
+			response.Error += $" The process log of this run reports: {fenced}"
+				+ (IsMissingUserTaskType(null, logged)
+					? $".{BuildMissingUserTaskTypeHint(environmentSettings.IsNetCore)}"
+					: string.Empty);
 		}
 	}
 
@@ -1447,10 +1479,11 @@ public class RunProcessCommand(
 			&& platformResponse.ProcessStatus == InactiveStatus;
 
 		// With UseOldStartupExceptionHandling on, the platform rethrows a run's exception and returns no id, which
-		// reads as a refusal - but the missing compiled method is thrown when the flow REACHES the script task, so
-		// the elements before it ran. Reported as a failed run, so a caller does not re-run them as not-started.
+		// reads as a refusal - but the missing compiled method and the missing class of a user task are thrown when the
+		// flow REACHES that element, so the elements before it ran. Reported as a failed run, so a caller does not
+		// re-run them as not-started.
 		if (noHandle && !platformResponse.Success
-				&& IsMissingCompiledMethod(errorCode)) {
+				&& (IsMissingCompiledMethod(errorCode) || IsMissingUserTaskType(errorCode, errorMessage))) {
 			return new RunProcessResponse {
 				Status = StatusNames[ErrorStatus],
 				Error = DescribeFailure(errorCode, errorMessage, processCode, isNetCore)
@@ -1504,9 +1537,14 @@ public class RunProcessCommand(
 		string detail = UntrustedText.Fenced(message) ?? "the platform returned no error details";
 		return $"The process run failed: {detail}."
 			+ DescribeErrorCode(errorCode)
-			+ (IsMissingCompiledMethod(errorCode)
-				? BuildMissingCompiledMethodHint(processCode, isNetCore)
-				: string.Empty);
+			+ BuildFailureHint(errorCode, message, processCode, isNetCore);
+	}
+
+	private static string BuildFailureHint(string errorCode, string message, string processCode, bool isNetCore) {
+		if (IsMissingCompiledMethod(errorCode)) {
+			return BuildMissingCompiledMethodHint(processCode, isNetCore);
+		}
+		return IsMissingUserTaskType(errorCode, message) ? BuildMissingUserTaskTypeHint(isNetCore) : string.Empty;
 	}
 
 	// The platform fills errorCode with the exception's type name (ResponseUtils.CreateErrorInfo), so an identifier

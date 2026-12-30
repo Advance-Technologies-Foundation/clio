@@ -10,7 +10,8 @@ ALIASES
 DESCRIPTION
     The compile-package command recompiles one or more packages in a Creatio
     environment. It invokes the remote package rebuild endpoint for each package
-    name provided and prints start/end progress messages for every package.
+    name provided and prints start/end progress messages for every package. With
+    --changed-only it invokes the package build endpoint instead.
 
     The build result Creatio returns is read. When a package does not compile,
     the command prints the compiler diagnostics (CSxxxx code, file, line,
@@ -32,6 +33,11 @@ ARGUMENTS
         Required. Package name or comma-separated package names to compile.
 
 OPTIONS
+    --changed-only                      Build only what has changed since the last build
+                                        and regenerate only the changed client content,
+                                        so a .NET Framework environment reloads sooner.
+                                        Default: false
+
     --wait                              Block until the environment reports that
                                         the build finished (its build result, or
                                         compilation activity that has stopped),
@@ -67,9 +73,13 @@ EXAMPLES
     clio compile-package PkgOne,PkgTwo -e production
         Rebuilds two packages sequentially in the production environment
 
+    clio compile-package MyPackage -e dev --changed-only --wait
+        Builds only what has changed, for example a custom user task, and returns
+        after the build has finished
+
     clio compile-package MyPackage -e dev --wait
         Rebuilds MyPackage and returns only after the build has finished, so a
-        probe or restart run next sees the new assembly
+        restart run next loads the new assembly
 
 OUTPUT
     For each package the command prints:
@@ -79,6 +89,8 @@ OUTPUT
       same environment can write one too)
     - End rebuild packages (<PACKAGE_NAME>)
     - Done
+
+    With --changed-only the start and end lines say "build" instead of "rebuild".
 
     On a compile error it prints instead, and exits with code 1:
     - (CSxxxx) in <FILE> at (<LINE>,<COLUMN>): <MESSAGE>, one line per error
@@ -90,6 +102,8 @@ OUTPUT
     paused, a warning says the result was not reported yet and suggests --wait.
     When the environment returns no build result at all (older hosts), a
     warning says so and the outcome is taken from the compilation history.
+    When the environment answers that nothing had to be built, a warning says that
+    nothing was compiled, and the exit code stays 0.
 
 PREREQUISITES
     - Valid Creatio environment configured with -e or direct connection options
@@ -102,7 +116,16 @@ NOTES
       and asks whether to compile now or postpone. Declining postpones the
       compilation (nothing is compiled, exit code 2) and prints how to run it later.
       Non-interactive hosts (scripts, CI, redirected stdin) and --silent proceed without asking.
-    - The command performs rebuild, not incremental build
+    - Without --changed-only the command performs a rebuild, not an incremental build
+    - After a rebuild a .NET Framework environment regenerates all of its client
+      content and only then reloads, so it can run its previous code for 15 minutes or
+      more after this command has finished, also with --wait. With --changed-only it
+      usually reloads within a few minutes. A .NET environment runs the new code only
+      after a restart
+    - --changed-only is the fast way to load a custom user task that was created or
+      changed. It does not regenerate client content that has not changed: leave it
+      out to repair such content. On a core older than 10.2.261 the environment does
+      not see a saved user task as a change: run clio compile-configuration --all there
     - Package names are split by comma before execution
     - When one package compilation fails, the command exits with code 1
     - A failed build does not load the new code: the environment keeps serving the

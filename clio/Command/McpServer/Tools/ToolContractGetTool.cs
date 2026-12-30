@@ -2226,7 +2226,7 @@ internal static class ToolContractCatalog {
 						+ PassthroughEnvironmentNameSuffix),
 					Field("name", StringType, "Application display name, 3 to 100 characters after trimming; any other length is refused before any site call."),
 					Field("code", StringType, "Application code (business-meaningful part; SchemaNamePrefix is auto-applied by clio)."),
-					Field(TemplateCodeFieldName, StringType, "Optional technical template code: AppFreedomUI, AppFreedomUIv2, AppWithHomePage or EmptyApp. Defaults to AppFreedomUI when omitted."),
+					Field(TemplateCodeFieldName, StringType, "Optional template; decides what is created: AppFreedomUI (default) and AppFreedomUIv2 a section with its entity and pages; AppWithHomePage only a home page; EmptyApp only the app and its package. EmptyApp has no schemas and no package dependencies."),
 					Field(IconBackgroundFieldName, StringType, "Optional hex color in #RRGGBB format from the Freedom UI palette. A random palette color is assigned when omitted."),
 					Field(DescriptionFieldName, StringType, "Optional application description."),
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
@@ -2266,7 +2266,7 @@ internal static class ToolContractCatalog {
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
 				Field(PackageUIdFieldName, StringType, PrimaryPackageIdentifierDescription),
 				Field(PackageNameFieldName, StringType, PrimaryPackageNameDescription),
-				Field("canonical-main-entity-name", StringType, "Canonical main entity name created by the app template. Pass directly to sync-schemas as the mutation target. Do not create a new entity via create-app-section unless a second independent section is required."),
+				Field("canonical-main-entity-name", StringType, "Canonical main entity name created by the app template; absent when the template creates no entity (EmptyApp, AppWithHomePage). Pass directly to sync-schemas as the mutation target. Do not create a new entity via create-app-section unless a second independent section is required."),
 				Field(ApplicationIdFieldName, StringType, InstalledApplicationIdentifierDescription),
 				Field(ApplicationNameFieldName, StringType, InstalledApplicationDisplayNameDescription),
 				Field(ApplicationCodeFieldName, StringType, InstalledApplicationCodeDescription),
@@ -2314,19 +2314,30 @@ internal static class ToolContractCatalog {
 						ApplicationGetListTool.ApplicationGetListToolName,
 						ApplicationGetInfoTool.ApplicationGetInfoToolName
 					],
-					"Fallback when the app already exists and the flow must switch to existing-app discovery.")
+					"Fallback when the app already exists and the flow must switch to existing-app discovery."),
+				Flow(
+					[
+						ApplicationCreateTool.ApplicationCreateToolName,
+						AddPackageDependencyTool.AddPackageDependencyToolName,
+						SchemaSyncTool.ToolName
+					],
+					"With template-code EmptyApp the package depends on nothing: before its first schema add the packages it builds on - at least CrtCore, without which even BaseEntity is not available as a parent.")
 			],
 			[],
 			[
 				new ToolAntiPattern(
+					"create-app with AppFreedomUI → delete-app-section, to get an app without a section",
+					"Removing the starter section takes separate destructive calls for the section, a leftover schema and each data binding, and the entity's table stays in the database. Create the app with template-code EmptyApp instead."),
+				new ToolAntiPattern(
 					"create-app → create-app-section → delete-app-section",
-					"create-app always creates a starter section with canonical-main-entity-name. Calling create-app-section immediately after wastes two round-trips and requires a cleanup delete. Use sync-schemas on canonical-main-entity-name instead."),
+					"The AppFreedomUI and AppFreedomUIv2 templates create a starter section with canonical-main-entity-name. Calling create-app-section immediately after wastes two round-trips and requires a cleanup delete. Use sync-schemas on canonical-main-entity-name instead."),
 				new ToolAntiPattern(
 					"create-app, build the pages, THEN ask which workplace the app belongs to",
 					"Asking after the build makes the user re-decide finished work, and until they answer only System administrators can open the app. Settle the placement and its audience in the same turn you confirm the environment, before this call.")
 			],
 			Preconditions: [
-				"Navigation placement and audience are settled BEFORE this call. This tool puts the new section in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
+				"Whether the app needs a section of its own is settled BEFORE this call. Records for users to manage: keep AppFreedomUI. Only a home page: AppWithHomePage. Neither (shared schemas, a library, an integration package): template-code EmptyApp. When the request leaves it unclear, ask the user; when you cannot ask, use EmptyApp and say so in the final summary - create-app-section can add a section later.",
+				"Navigation placement and audience are settled BEFORE this call, except for EmptyApp, which adds nothing to navigation. This tool puts the section or home page the template creates in the `My applications` workplace, which is granted to `System administrators` only, so an app created without that decision is unreachable for ordinary users. When the request does not name a target workplace, ask it together with the environment confirmation - which workplace the section AND its home page belong to (offer a NEW workplace named for the app and recommend it when scaffolding), and which roles should see it. Read `get-guidance name=workplaces` for the option set and the write recipes; apply the navigation writes after the app exists, but take the DECISION first."
 			]);
 	}
 
@@ -2421,7 +2432,7 @@ internal static class ToolContractCatalog {
 					ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
 					ApplicationGetInfoTool.ApplicationGetInfoToolName
 				],
-				"Use application discovery and inspection first, then create the section, then refresh app context once for verification. Do NOT use immediately after create-app for the primary section — that entity already exists under canonical-main-entity-name. Use only when adding a second or subsequent section to an existing app."),
+				"Use application discovery and inspection first, then create the section, then refresh app context once for verification. Do NOT use immediately after create-app for the primary section — that entity already exists under canonical-main-entity-name. Use only when adding a second or subsequent section to an existing app, or the first section to an app that has none (EmptyApp, AppWithHomePage)."),
 			[
 				Flow(
 					[
@@ -7397,7 +7408,8 @@ internal static class ToolContractCatalog {
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Optional package name. When omitted (and process-name is omitted too), runs a full compilation (`clio cc -e ENV_NAME --all`). When provided, recompiles only that single package and waits for the finished build: a C# compile error fails the call (exit-code 1) with the CSxxxx compiler diagnostics, and the new code is not loaded. If the MCP response deadline is reached before the build finishes, the call returns exit-code 0 with an in-progress note and an operation-id instead; the compile has not finished, and `compile-status` then reports its verdict, including a compile failure. A blank value is refused rather than read as omitted. Comma-separated lists are not supported."),
-					Field(CompileProcessNameFieldName, StringType, "Optional business process code. Compiles the package that process is in through CrtProcessBuilder 1.6.6.33+ and answers with the compiler errors, the process's own first - the compile a Script Task or process methods saved by create/modify-business-process need, as does any edit of a process the runtime does not interpret: on Creatio 10.x a package-name compile does not pick such a save up, and a full one takes about 20 minutes. An interpreted process without C# is answered without a compile. On a .NET (Core) host a successful compile WARNS that the process runs the compiled code only after the application restarts (until then it runs its previous code or, never loaded, refuses to start) - ask the user, since a restart reloads the application for every user, then call restart-by-environment-name, and verify on a run after it. Exclusive with package-name.")
+					Field(CompileProcessNameFieldName, StringType, "Optional business process code. Compiles the package that process is in through CrtProcessBuilder 1.6.6.33+ and answers with the compiler errors, the process's own first - the compile a Script Task or process methods saved by create/modify-business-process need, as does any edit of a process the runtime does not interpret: on Creatio 10.x a package-name compile does not pick such a save up, and a full one takes about 20 minutes. An interpreted process without C# is answered without a compile. On a .NET (Core) host a successful compile WARNS that the process runs the compiled code only after the application restarts (until then it runs its previous code or, never loaded, refuses to start) - ask the user, since a restart reloads the application for every user, then call restart-by-environment-name, and verify on a run after it. Exclusive with package-name."),
+					Field(CompileCreatioTool.ChangedOnlyArgument, BooleanType, "Optional, only with package-name. Builds only what has changed and regenerates only the changed client content, so a .NET Framework site runs the new code within minutes instead of 15 or more. Use it after a custom user task was created or changed (on a core older than 10.2.261 run a full compile instead). Leave it out to repair client content.")
 				]),
 			CommandExecutionOutput(),
 			CommonErrorContract,
@@ -7421,7 +7433,7 @@ internal static class ToolContractCatalog {
 					FsmModeTool.SetFsmModeToolName,
 					CompileCreatioTool.CompileCreatioToolName
 				],
-				"Call only after C# schema work - a business-process save or activation that warns the process cannot run \"until the configuration is compiled\" included, and then with `process-name` - after `set-fsm-mode`, in response to a runtime schema-missing error, or after a culture was activated in the Languages section. Skip this tool entirely when the work touches only Freedom UI page bodies or DDL changes routed through `update-entity-schema`."),
+				"Call only after C# schema work - a business-process save or activation that warns the process cannot run \"until the configuration is compiled\" included, and then with `process-name` (with the `package-name` it names and `changed-only` when the warning says that the class of a user task is not loaded) - after `set-fsm-mode`, in response to a runtime schema-missing error, or after a culture was activated in the Languages section. Skip this tool entirely when the work touches only Freedom UI page bodies or DDL changes routed through `update-entity-schema`."),
 			[],
 			[],
 			AntiPatterns: [
@@ -7436,7 +7448,7 @@ internal static class ToolContractCatalog {
 					"`update-entity-schema` applies DDL changes directly. No compilation is required as a follow-up."),
 				new ToolAntiPattern(
 					$"{ApplicationCreateTool.ApplicationCreateToolName} → {CompileCreatioTool.CompileCreatioToolName}",
-					"`create-app` provisions a starter section, entity, and pages without any compilation step. Calling `compile-creatio` afterward serves no purpose and forces a runtime reload."),
+					"`create-app` provisions everything its template creates without any compilation step. Calling `compile-creatio` afterward serves no purpose and forces a runtime reload."),
 				new ToolAntiPattern(
 					$"{PageCreateTool.ToolName} → {CompileCreatioTool.CompileCreatioToolName}",
 					"`create-page` writes a page schema into the runtime catalog directly. The new page becomes available without compilation."),
@@ -7445,16 +7457,16 @@ internal static class ToolContractCatalog {
 					"Business-rule creation writes add-on metadata directly. Successful rule creation does not need compilation as a routine post-step."),
 				new ToolAntiPattern(
 					$"{ProcessDesigner.CreateBusinessProcessTool.CreateBusinessProcessToolName} → {CompileCreatioTool.CompileCreatioToolName}",
-					"Do not decide to compile from a raw status column read off the process (odata/esq — e.g. `VwSysProcess`) — use `describe-business-process`. A freshly-saved process shows `NeedInstall`, `NeedUpdateSourceCode` and `NeedUpdateStructure` all true; none is a compile trigger (`NeedInstall` is a DB-install marker), and inferring `compile` from a column name is the trap. Within a process, compile only for C# you authored — a Script Task, process methods, or a user task with an after-activity-save script — or for any edit of a process the runtime does not interpret; the response warns in each case, and everything else runs with no compile.")
+					"Do not decide to compile from a raw status column read off the process (odata/esq — e.g. `VwSysProcess`) — use `describe-business-process`. A freshly-saved process shows `NeedInstall`, `NeedUpdateSourceCode` and `NeedUpdateStructure` all true; none is a compile trigger (`NeedInstall` is a DB-install marker), and inferring `compile` from a column name is the trap. Within a process, compile only for C# you authored — a Script Task, process methods, or a user task with an after-activity-save script — for a user task whose class is not loaded, or for any edit of a process the runtime does not interpret; the response warns in each case, and everything else runs with no compile. One case has no warning: an element that the call did not add or change, on a user task whose class is not loaded - check `classLoaded` with `get-user-task-signature`.")
 			],
 			Preconditions: [
 				"The user was warned that compilation is a heavy operation forcing a runtime reload that affects every connected user, and explicitly confirmed to compile now rather than postpone. Ask every time (not once per session) — a repeated or explicit compile request is not itself the confirmation and a prior in-session warning/answer is not standing consent; if the user postpones, do NOT call this tool.",
 				"`set-fsm-mode` was just toggled (full compilation only).",
-				"C# schemas were added or modified in the targeted package, or a business-process call answered that the process cannot run \"until the configuration is compiled\" (then pass `process-name`).",
+				"C# schemas were added or modified in the targeted package, or a business-process call answered that the process cannot run \"until the configuration is compiled\" (then pass `process-name`; when the warning says that the class of a user task is not loaded, pass the `package-name` it names and `changed-only` instead: `process-name` compiles the package of the process, not of the task).",
 				"The runtime reported a missing-in-runtime or schema-not-found error that maps to a compilation gap.",
 				"A culture was activated in the Languages section and no full compilation has run since (full compilation only): until then the UI does not load in that culture.",
 				"Caller must NOT call this tool after `create-app`, `update-page`, `sync-pages`, `update-entity-schema`, `create-page`, `create-entity-business-rules`, or `create-page-business-rules`.",
-				"After `create-business-process`, `modify-business-process`, `modify-business-process-as-new-version` or `set-active-business-process-version`, compile ONLY when the response warns that the process cannot run \"until the configuration is compiled\" — which it does for C# you authored (a Script Task, process methods, a user task with an after-activity-save script, or a changed using such code compiles under), for a new or activated version that carries such C#, and for any edit of a process the runtime does not interpret — and then pass `process-name` (the NEW version's name for a version) rather than `package-name`. That warning, and the `compile-creatio not required` note, speak for that call only: a compile an earlier save made owed is still owed. Otherwise the process runs with no compile. A raw process read (e.g. `VwSysProcess`) shows `NeedInstall`, `NeedUpdateSourceCode` and `NeedUpdateStructure` all true on a fresh process; none is a compile trigger — read status with `describe-business-process`, not a raw process read. (A CUSTOM user-task SCHEMA is separate: creating/changing one needs a compile.)"
+				"After `create-business-process`, `modify-business-process`, `modify-business-process-as-new-version` or `set-active-business-process-version`, compile ONLY when the response warns that the process cannot run \"until the configuration is compiled\" — which it does for C# you authored (a Script Task, process methods, a user task with an after-activity-save script, or a changed using such code compiles under), for a new or activated version that carries such C#, and for any edit of a process the runtime does not interpret — and then pass `process-name` (the NEW version's name for a version) rather than `package-name`. The one exception is a warning that the CLASS of a user task is not loaded: pass the `package-name` it names and `changed-only`. That warning, and the `compile-creatio not required` note, speak for that call only: a compile an earlier save made owed is still owed. Otherwise the process runs with no compile. A raw process read (e.g. `VwSysProcess`) shows `NeedInstall`, `NeedUpdateSourceCode` and `NeedUpdateStructure` all true on a fresh process; none is a compile trigger — read status with `describe-business-process`, not a raw process read. (A CUSTOM user-task SCHEMA is separate: creating/changing one needs a compile, and a process on a CHANGED one does not warn.)"
 			]);
 	}
 
@@ -7514,13 +7526,13 @@ internal static class ToolContractCatalog {
 				[
 					InstallProcessBuilderTool.InstallProcessBuilderToolName
 				],
-				"Once the user approves, install the package, then retry whichever process-designer tool sent you here - that retry IS the verification, because its package gate re-checks the environment and refuses again if the install did not take. The flow cannot name the follow-up tool: any gated process tool (create-business-process, modify-business-process, describe-business-process, list-user-tasks, validate-process-graph, modify-business-process-as-new-version, set-active-business-process-version, create-dynamic-case, describe-dynamic-case, modify-dynamic-case, modify-dynamic-case-as-new-version, set-active-dynamic-case-version, and compile-creatio with process-name) may have sent the caller here, and only the caller knows which call to retry. The install's own success proves the package is COMPILED and serving - it asks the package's ungated Ping and fails unless it answers, which is the one question no database read can answer. It does NOT prove WHICH build is serving: on an upgrade a stale assembly that still answers passes, so treat a new version as verified only once the functionality works."),
+				"Once the user approves, install the package, then retry whichever process-designer tool sent you here - that retry IS the verification, because its package gate re-checks the environment and refuses again if the install did not take. The flow cannot name the follow-up tool: any gated process tool (create-business-process, modify-business-process, describe-business-process, list-user-tasks, get-user-task-signature, validate-process-graph, modify-business-process-as-new-version, set-active-business-process-version, create-dynamic-case, describe-dynamic-case, modify-dynamic-case, modify-dynamic-case-as-new-version, set-active-dynamic-case-version, and compile-creatio with process-name) may have sent the caller here, and only the caller knows which call to retry. The install's own success proves the package is COMPILED and serving - it asks the package's ungated Ping and fails unless it answers, which is the one question no database read can answer. It does NOT prove WHICH build is serving: on an upgrade a stale assembly that still answers passes, so treat a new version as verified only once the functionality works."),
 			[],
 			[],
 			Preconditions: [
 				"The target environment is registered (see list-environments / reg-web-app).",
 				"The user approved this install on this environment after you warned them it builds the configuration and restarts the site for every connected user. A refusal, its hint, or an approval given earlier in the session is not that approval.",
-				"A process tool reported that the CrtProcessBuilder package is missing or older than required. Those tools (create-business-process, modify-business-process, describe-business-process, list-user-tasks, validate-process-graph, modify-business-process-as-new-version, set-active-business-process-version, create-dynamic-case, describe-dynamic-case, modify-dynamic-case, modify-dynamic-case-as-new-version, set-active-dynamic-case-version, and compile-creatio with process-name) are long-tail like this one: absent from tools/list, discoverable through the get-tool-contract index, reachable through clio-run / clio-run-destructive.",
+				"A process tool reported that the CrtProcessBuilder package is missing or older than required. Those tools (create-business-process, modify-business-process, describe-business-process, list-user-tasks, get-user-task-signature, validate-process-graph, modify-business-process-as-new-version, set-active-business-process-version, create-dynamic-case, describe-dynamic-case, modify-dynamic-case, modify-dynamic-case-as-new-version, set-active-dynamic-case-version, and compile-creatio with process-name) are long-tail like this one: absent from tools/list, discoverable through the get-tool-contract index, reachable through clio-run / clio-run-destructive.",
 				"The caller can install a package on the target environment, With DataService read access to SysPackage the downgrade check runs; WITHOUT it the install proceeds and says so, so a missing read permission is not a reason to decline this call.",
 				"NOTE for the follow-up call, not for this one: the process-designer tools additionally need the CanManageProcessDesign operation and a General (non-portal) user, which is the gate ProcessDesignService enforces. cliogate's broader CanManageSolution does NOT grant it. The dynamic-case tools (create-dynamic-case, describe-dynamic-case, modify-dynamic-case, modify-dynamic-case-as-new-version, set-active-dynamic-case-version) are gated differently: a General user with CanManageDcm, CanManageSolution and the right to add SysDcmSettings and SysDcmSchemaInSettings records (and to edit SysDcmSettings for a create-dynamic-case or modify-dynamic-case call with a filter or a column change); they do not need CanManageProcessDesign."
 			]);

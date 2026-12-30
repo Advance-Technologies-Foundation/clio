@@ -122,6 +122,8 @@ public sealed class DurableInvocationGateCompletenessTests {
 		"get-telemetry-consent",
 		"get-tool-contract",
 		"get-user-culture",
+		// Reads one user task schema through CrtProcessBuilder and withholds every stored value.
+		"get-user-task-signature",
 		"info-knowledge",
 		"list-app-sections",
 		"list-apps",

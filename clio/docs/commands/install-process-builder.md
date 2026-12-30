@@ -19,8 +19,8 @@ ships inside clio and serves ProcessDesignService, the backend endpoint that
 builds and edits business processes from a declarative descriptor.
 
 The package is required by the process-designer capability, which is exposed as **MCP
-tools with no CLI verbs** — `clio list-user-tasks` is not a command and will report an
-unrecognised verb:
+tools**. Of these only `get-user-task-signature` is also a CLI verb — `clio list-user-tasks`
+is not a command and will report an unrecognised verb:
 - create-business-process / modify-business-process
 - modify-business-process-as-new-version
 - set-active-business-process-version
@@ -35,7 +35,9 @@ unrecognised verb:
   active version (they need a CrtProcessBuilder that carries the
   ModifyCaseAsNewVersion and SetActiveCaseVersion operations)
 - describe-business-process
-- list-user-tasks
+- list-user-tasks (its `search` needs CrtProcessBuilder 1.6.6.304 or later)
+- get-user-task-signature, which reads the parameters of one user task
+  (CrtProcessBuilder 1.6.6.304 or later)
 - validate-process-graph
 - compile-creatio in its `process-name` mode, the compile a script task or process
   methods need (CrtProcessBuilder 1.6.6.33 or later). On a .NET (Core) host the

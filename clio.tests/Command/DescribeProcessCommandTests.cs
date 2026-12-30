@@ -243,6 +243,31 @@ public sealed class DescribeProcessCommandTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The package sends source and value as null for a parameter of a user task that the process does not set. The output leaves both members out and keeps the parameter, as the tool description promises.")]
+	public void Execute_ShouldLeaveOutSourceAndValue_WhenTheServerSendsThemAsNull() {
+		// Arrange
+		DescribedElement element = System.Text.Json.JsonSerializer.Deserialize<DescribedElement>(
+			"""{"name":"Check","parameters":[{"name":"Iban","type":"Text","source":null,"value":null}]}""");
+		_describer.Describe(Arg.Any<ProcessIdentity>(), Arg.Any<string>())
+			.Returns(new DescribeProcessResult {
+				Name = "UsrTaskProcess", SchemaUId = "uid", Elements = [element], Flows = [], Parameters = []
+			});
+		string written = null;
+		_logger.WriteInfo(Arg.Do<string>(value => written = value));
+
+		// Act
+		int result = _command.Execute(new DescribeProcessOptions { Environment = "dev", ProcessName = "UsrTaskProcess" });
+
+		// Assert
+		result.Should().Be(0, because: "a found process is described successfully");
+		JsonObject parameter = JsonNode.Parse(written)!["elements"]![0]!["parameters"]![0]!.AsObject();
+		parameter["name"]!.GetValue<string>().Should().Be("Iban", because: "the parameter itself must stay visible");
+		parameter.ContainsKey("source").Should().BeFalse(because: "an unset parameter has no source member, not a null one");
+		parameter.ContainsKey("value").Should().BeFalse(because: "an unset parameter has no value member, not a null one");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Writes a record-column source's sourceElement / sourceElementParameter / sourceColumn into the graph JSON and omits all three for a value without one - the re-serialization half of the round trip; the DTO has dropped server fields here before (ENG-91844).")]
 	public void Execute_ShouldWriteTheRecordColumnSource_OnlyWhenPresent() {
 		// Arrange

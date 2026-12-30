@@ -92,7 +92,7 @@ public sealed class InstallProcessBuilderTool(
 
 	             This install is needed when a process-designer tool (for example `create-business-process`,
 	             `modify-business-process`, `describe-business-process`, `list-user-tasks`,
-	             `validate-process-graph`) refuses because of the CrtProcessBuilder package. There are two such
+	             `get-user-task-signature`, `validate-process-graph`) refuses because of the CrtProcessBuilder package. There are two such
 	             refusals and both are fixed by this tool: the package is missing entirely ("you need to install
 	             the CrtProcessBuilder package"), or the environment carries an older version than this clio
 	             ships ("This clio carries CrtProcessBuilder X, but the target environment has Y"). Both name
