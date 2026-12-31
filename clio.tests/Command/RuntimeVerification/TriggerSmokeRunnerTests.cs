@@ -114,10 +114,17 @@ public sealed class TriggerSmokeRunnerTests {
 	private static void SetProcessLog(IApplicationClient client, string holder, params ProcessLogTable.Run[] rows) =>
 		SetProcessLog(client, new ProcessLogTable(rows) { Elements = new Dictionary<string, string> { [ElementId] = holder } });
 
-	private static void SetProcessLog(IApplicationClient client, ProcessLogTable table) {
+	// A run of the named process that started before the trigger record, and the sub-process it calls.
+	private static void SetOlderRunWithSubProcess(IApplicationClient client) => SetProcessLog(client, RunId,
+		new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: BeforeTheTrigger),
+		new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
+
+	private static void SetProcessLog(IApplicationClient client, ProcessLogTable table) => SetProcessLog(client, () => table);
+
+	private static void SetProcessLog(IApplicationClient client, Func<ProcessLogTable> table) {
 		client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"SysProcessLog\"")
 				|| body.Contains("\"SysProcessElementData\"")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(call => table.Answer(JObject.Parse(call.ArgAt<string>(1))));
+			.Returns(call => table().Answer(JObject.Parse(call.ArgAt<string>(1))));
 	}
 
 	private static TriggerSmokeRequest Request(bool cleanup = true, string process = null, int timeout = 5) =>
@@ -346,9 +353,7 @@ public sealed class TriggerSmokeRunnerTests {
 	public void Run_Should_Not_Count_A_Sub_Process_Of_A_Run_Started_Before_The_Trigger(string process) {
 		// Arrange
 		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()], new ProcessRunState(true, 2, null, []));
-		SetProcessLog(harness.Client, RunId,
-			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: BeforeTheTrigger),
-			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
+		SetOlderRunWithSubProcess(harness.Client);
 
 		// Act
 		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: process));
@@ -378,10 +383,7 @@ public sealed class TriggerSmokeRunnerTests {
 		harness.Watcher.When(watcher => watcher.Collect(Arg.Is<WatchBaseline>(baseline =>
 				baseline.Entities[0].Entity == "SysProcessLog"), Arg.Any<int>(), Arg.Any<DateTimeOffset?>()))
 			.Do(_ => polls++);
-		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"SysProcessLog\"")),
-				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(call => (polls < 3 ? new ProcessLogTable(subProcess) : new ProcessLogTable(root, subProcess))
-				.Answer(JObject.Parse(call.ArgAt<string>(1))));
+		SetProcessLog(harness.Client, () => polls < 3 ? new ProcessLogTable(subProcess) : new ProcessLogTable(root, subProcess));
 
 		// Act
 		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
@@ -401,9 +403,7 @@ public sealed class TriggerSmokeRunnerTests {
 		// Arrange
 		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run(), SubRun()], [Trigger()],
 			new ProcessRunState(true, 2, null, []));
-		SetProcessLog(harness.Client, RunId,
-			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: BeforeTheTrigger),
-			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
+		SetOlderRunWithSubProcess(harness.Client);
 
 		// Act
 		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
@@ -425,9 +425,7 @@ public sealed class TriggerSmokeRunnerTests {
 		// Arrange
 		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", rootInWindow ? [Run(), SubRun()] : [SubRun()], [Trigger()],
 			new ProcessRunState(true, 2, null, []));
-		SetProcessLog(harness.Client, RunId,
-			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: BeforeTheTrigger),
-			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
+		SetOlderRunWithSubProcess(harness.Client);
 		TriggerSmokeRequest request = Request(cleanup: false, process: "UsrRequestHandling") with {
 			Values = new Dictionary<string, JsonElement> {
 				["CreatedOn"] = JsonSerializer.SerializeToElement("2030-01-01T00:00:00Z")
@@ -442,6 +440,24 @@ public sealed class TriggerSmokeRunnerTests {
 		result.Processes.Should().HaveCount(rootInWindow ? 2 : 0, because: "the runs count together or not at all");
 		result.Unrelated.Should().HaveCount(rootInWindow ? 0 : 1, because: "a run that does not count is reported apart");
 		result.Warnings.Should().ContainSingle(warning => warning.Contains("`values` sets CreatedOn"),
+			because: "a verdict without the comparison must say so");
+	}
+
+	[Test]
+	[Description("A run whose own start is not in the log cannot be compared with the trigger. It counts, and a warning says "
+		+ "that it was not checked.")]
+	public void Run_Should_Say_That_A_Run_Without_A_Start_Was_Not_Checked() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: null));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the run is new and of the named process");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("the start of a run could not be read"),
 			because: "a verdict without the comparison must say so");
 	}
 
@@ -461,6 +477,8 @@ public sealed class TriggerSmokeRunnerTests {
 		result.Success.Should().BeTrue(because: "the run is new and of the named process");
 		result.Warnings.Should().ContainSingle(warning => warning.Contains("denied"),
 			because: "the failure is explained once, not on every poll");
+		harness.Client.Received(1).ExecutePostRequest(SelectUrl,
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"UsrRequest\"")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]

@@ -55,7 +55,6 @@ internal sealed class RunRecordProvenance(
 	IRuntimeEntitySchemaReader schemaReader)
 	: IRunRecordProvenance {
 
-	private const int GuidDataValueType = 0;
 	internal const string ProcessElementColumn = "ProcessElementId";
 	// Every row has them, and they point at the user, never at what the action created.
 	private static readonly HashSet<string> AuditColumns = new(StringComparer.Ordinal) { "CreatedBy", "ModifiedBy" };
@@ -170,18 +169,9 @@ internal sealed class RunRecordProvenance(
 
 	private JArray SelectByIds(string entity, IEnumerable<(string Alias, string Path)> columns, IReadOnlyCollection<string> ids,
 		int timeoutMs, DateTimeOffset? stopAt, params string[] optionalColumns) {
-		JObject selected = new() { ["Id"] = ClassicEntitySchemaQuery.Column("Id") };
-		foreach ((string alias, string path) in columns) {
-			selected[alias] = ClassicEntitySchemaQuery.Column(path);
-		}
-		return Select(ClassicEntitySchemaQuery.Query(entity, selected,
-			ClassicEntitySchemaQuery.Group(("ids", ClassicEntitySchemaQuery.InFilter("Id", ids, GuidDataValueType))),
-			ids.Count), timeoutMs, stopAt, optionalColumns);
-	}
-
-	private JArray Select(JObject query, int timeoutMs, DateTimeOffset? stopAt, string[] optionalColumns) {
 		string json = applicationClient.ExecutePostRequest(serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select),
-			query.ToString(Formatting.None), CreatedRecordWatcher.Budget(timeoutMs, stopAt), maxAttempts: 1);
+			ClassicEntitySchemaQuery.QueryByIds(entity, columns, ids).ToString(Formatting.None),
+			CreatedRecordWatcher.Budget(timeoutMs, stopAt), maxAttempts: 1);
 		return DataServiceSelectResponse.ReadRows(json, optionalColumns);
 	}
 

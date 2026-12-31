@@ -49,7 +49,7 @@ internal sealed class CreatedRecordWatcher(
 	// because a pre-existing row past the cap would be reported as created - and a cleanup would delete it.
 	private const int MaxKnownIds = 500;
 
-	private const string CreatedOnColumn = "CreatedOn";
+	internal const string CreatedOnColumn = "CreatedOn";
 	private const string ExpressionTypeKey = "expressionType";
 	private const string ColumnPathKey = "columnPath";
 	private const string FilterTypeKey = "filterType";
