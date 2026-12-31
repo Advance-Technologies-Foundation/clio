@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using System.Text.Json.Nodes;
+using Clio.Common;
 
 namespace Clio.Command.McpServer.Tools.MobilePageConverter;
 
@@ -36,7 +38,7 @@ internal static class RelatedPageAddonMetadata {
 	/// "default" this looks for is the entry with <c>IsDefault</c> true AND a blank <c>TypeColumnValue</c> — a
 	/// typed or audience-scoped entry can still be WRITTEN into this add-on (the same spec builder serves the
 	/// web <c>RelatedPage</c> add-on, where those fields are real) but is not what the mobile UI would produce,
-	/// so it is ignored here. Never throws.
+	/// so a typed one is ignored here, and among several untyped ones the entry for all employees wins. Never throws.
 	/// </summary>
 	internal static Result TryFindUntypedDefault(string metaData) {
 		if (string.IsNullOrWhiteSpace(metaData)) {
@@ -49,16 +51,24 @@ internal static class RelatedPageAddonMetadata {
 			if (obj["Pages"] is not JsonArray pages) {
 				return new Result(Status.NoDefault, null);
 			}
-			foreach (JsonNode page in pages) {
-				if (page is JsonObject entry && Bool(entry, "IsDefault")
-					&& string.IsNullOrWhiteSpace(Str(entry, "TypeColumnValue"))) {
-					return new Result(Status.DefaultFound, Str(entry, "PageSchemaUId"));
-				}
-			}
-			return new Result(Status.NoDefault, null);
+			JsonObject[] defaults = pages.OfType<JsonObject>()
+				.Where(entry => Bool(entry, "IsDefault") && string.IsNullOrWhiteSpace(Str(entry, "TypeColumnValue")))
+				.ToArray();
+			// A web page set lists the pages of single roles first, because the order is their priority; the page of the
+			// object itself is the one for all employees.
+			JsonObject found = defaults.FirstOrDefault(IsForAllEmployees) ?? defaults.FirstOrDefault();
+			return found is null
+				? new Result(Status.NoDefault, null)
+				: new Result(Status.DefaultFound, Str(found, "PageSchemaUId"));
 		} catch (Exception) {
 			return new Result(Status.Unparseable, null);
 		}
+	}
+
+	private static bool IsForAllEmployees(JsonObject entry) {
+		string role = Str(entry, "Role");
+		return string.IsNullOrWhiteSpace(role)
+			|| Guid.TryParse(role, out Guid roleId) && roleId == SysAdminUnitIds.AllEmployees;
 	}
 
 	/// <summary>

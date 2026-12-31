@@ -326,6 +326,66 @@ public sealed class CreateRelatedPageAddonToolE2ETests : McpContractFixtureBase 
 			because: "the argument is refused before the environment is resolved");
 	}
 
+	[TestCase("{\"pageSchemaUId\":\"cc000000-0000-0000-0000-00000000000a\",\"pageSchemaName\":\"UsrOrderFormPage\",\"isDefault\":true,\"isAdd\":false,\"isSspDefault\":false,\"role\":\"10000000-0000-0000-0000-000000000001\",\"roleName\":\"Sales\"}")]
+	[TestCase("{\"page-schema-name\":\"UsrOrderFormPage\",\"is-default\":true,\"role-name\":\"Sales\"}")]
+	[Description("Binds an entry for any user role through the real MCP server, with the documented keys and exactly as get-related-page-addon returns it: the call fails only on the unresolved environment.")]
+	[AllureTag(ToolName)]
+	[AllureName("create-related-page-addon MCP tool binds an entry for any role, also as returned by get-related-page-addon")]
+	[AllureDescription("Starts the real clio MCP server, calls create-related-page-addon with an entry for a custom role and an intentionally missing environment, and verifies the structured response reports the unresolved environment.")]
+	public async Task CreateRelatedPageAddon_Should_Bind_Entry_For_Any_Role(string entryJson) {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(TimeSpan.FromMinutes(3));
+		string invalidEnvironmentName = $"missing-role-page-env-{Guid.NewGuid():N}";
+
+		// Act
+		CreateRelatedPageAddonResponse response = await CallWithEntryAsync(arrangeContext, invalidEnvironmentName, entryJson);
+
+		// Assert
+		response.Success.Should().BeFalse(
+			because: "the intentionally missing environment should fail before the add-on round-trip");
+		response.Error.Should().MatchRegex(
+			$"(?is)({Regex.Escape(invalidEnvironmentName)}|environment.*not.*found|not found)",
+			because: "the failure should come from resolving the environment, not from the keys or the role of the entry");
+	}
+
+	[Test]
+	[Description("Refuses a mistyped key of a pages entry through the real MCP server instead of dropping it silently.")]
+	[AllureTag(ToolName)]
+	[AllureName("create-related-page-addon MCP tool refuses an unknown key of a pages entry")]
+	[AllureDescription("Starts the real clio MCP server, calls create-related-page-addon with a mistyped role key in an entry and an intentionally missing environment, and verifies the structured error names the key, not the environment.")]
+	public async Task CreateRelatedPageAddon_Should_Refuse_Unknown_Key_Of_Pages_Entry() {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(TimeSpan.FromMinutes(3));
+		string invalidEnvironmentName = $"missing-entry-key-env-{Guid.NewGuid():N}";
+
+		// Act
+		CreateRelatedPageAddonResponse response = await CallWithEntryAsync(arrangeContext, invalidEnvironmentName,
+			"{\"page-schema-name\":\"UsrOrderFormPage\",\"is-default\":true,\"rolename\":\"Sales\"}");
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a dropped role would bind the page to all users");
+		response.Error.Should().Contain("'rolename'", because: "the caller must see which key is wrong");
+		response.Error.Should().NotContain(invalidEnvironmentName,
+			because: "the entry is refused before the environment is resolved");
+	}
+
+	private static async Task<CreateRelatedPageAddonResponse> CallWithEntryAsync(
+		ArrangeContext arrangeContext, string environmentName, string entryJson) {
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["package-name"] = "Custom",
+					["entity-schema-name"] = "UsrOrder",
+					["pages"] = new object[] { System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(entryJson) }
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		callResult.IsError.Should().NotBeTrue(because: "the answer has to stay inside the structured tool response");
+		return EntitySchemaStructuredResultParser.Extract<CreateRelatedPageAddonResponse>(callResult);
+	}
+
 	[Test]
 	[Description("Rejects a pages array containing a null entry via create-related-page-addon before any remote calls.")]
 	[AllureTag(ToolName)]

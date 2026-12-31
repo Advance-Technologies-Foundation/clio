@@ -12,8 +12,8 @@ create-related-page-addon - Bind Freedom UI pages to an object: which page opens
 
 Configures the `RelatedPage` add-on attached to an object (entity schema), controlling which Freedom UI
 page opens when a record is opened (the default page) and when a record is added (the add page).
-Optionally binds a separate page set per audience - internal `All employees` versus portal
-`All external users` - and per record type.
+Optionally binds a separate page set per user role - internal `All employees`, portal `All external users`
+or, through the MCP tool, any other role - and per record type.
 
 The command performs the same round-trip the Interface Designer does when you save related pages: it
 reads the (server auto-provisioned) `RelatedPage` add-on for the object, replaces its page list, saves
@@ -71,13 +71,19 @@ clio create-related-page-addon -e dev --entity-schema-name UsrRequest --package-
 
 - Aliases: `related-page-addon`, `set-related-pages`.
 - The page list **fully replaces** the object's current related-page configuration; it is not a merge. Settings of
-  a page row that clio does not know are kept on the new row with the same audience, record type and default flag.
+  a page row that clio does not know are kept on the new row with the same role, record type and default flag.
 - The richer per-role and per-type page matrix is available through the `create-related-page-addon` MCP
   tool's `pages` array. For the full binding flow (audiences, typed page sets, name discovery) read the
   `related-page-binding` guidance article (`get-guidance name=related-page-binding`).
-- Only the two audiences the Interface Designer produces are supported: internal `All employees` and portal
-  `All external users`. A custom role (via the MCP `pages` array's `role` / `role-name`) is rejected — the
-  platform's runtime resolution of an arbitrary role in a related-page set is unverified.
+- A role (via the MCP `pages` array's `role-name`, or `role` with its UId) can be any organizational or functional
+  role, of employees or of external users; never a single user. When no role or several roles have the name, the
+  command fails and writes nothing. Roles are for the web add-on only.
+- The order of the entries is their priority. For each record type and action the first entry with a role of the
+  user wins. Entries for `All employees`, for `All external users` and without a role are the fallback wherever they
+  stand. The order and the UId of the entries that stay are kept.
+- Roles other than `All employees` and `All external users` need a Creatio version that chooses pages by user role,
+  with the feature `RelatedPagesByUserRole` turned on for `All employees` (roles of employees) or for
+  `All external users` (roles of external users). Otherwise the command refuses the role, says why, and writes nothing.
 - Sending an **empty** `pages` array through the MCP tool clears all page bindings (reset to inline) — the
   effective delete, since the platform has no add-on delete. The scalar CLI cannot express this: a
   no-option invocation is rejected rather than silently wiping the configuration.
@@ -85,8 +91,8 @@ clio create-related-page-addon -e dev --entity-schema-name UsrRequest --package-
   `page-schema-uid` is the UId of the replacing schema. Creatio does not find a page by the UId of its replacing
   schema. If an earlier clio version bound such a page, bind it again to repair it.
   A page whose original schema is missing is rejected and nothing is saved.
-- For a safe read-modify-write, `get-related-page-addon` output can be replayed into the MCP `pages` array
-  verbatim: an entry may carry both `role` and `role-name` (reconciled when they agree), and each entry's
+- For a safe read-modify-write, the `pages` array returned by `get-related-page-addon` can be sent as the MCP `pages`
+  array without changes, also with its camelCase keys: an entry may carry both `role` and `role-name` (reconciled when they agree), and each entry's
   `page-schema-uid` is accepted. A UId that no page schema has is stored as passed — so a page whose name no longer
   reverse-resolves still round-trips instead of being silently dropped. `page-schema-uid` wins over `page-schema-name` when both
   are present. (`page-schema-uid` is an MCP-only field; the scalar CLI resolves by page name.)
