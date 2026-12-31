@@ -18,6 +18,10 @@ for such a request, and passes `ICredentialPassthroughToolGuard` to `BaseTool`; 
 keeps refusing. A service that takes a name and builds its own client asks `ITargetEnvironmentResolver`,
 because a second name check behind the tool refuses the call just the same.
 
+A tool that reads or writes a file of the clio host is the exception: it asks `FindHostFileError(ToolName)` first, or
+`FindHostArgumentError` for single arguments, and refuses the request. The blank-name refusal used to keep such a tool
+out of reach of a passthrough caller by accident, so opening it for the header's site also opens the host's files.
+
 **Why it is this way** — silently ignoring a named environment would let a caller believe it took
 effect, so the resolver refuses the mixed input instead. The refusal is correct; the ungated
 pre-check in front of it is not.
@@ -26,4 +30,6 @@ pre-check in front of it is not.
 `environment-name is required and cannot be empty`, which reads as a caller mistake rather than a
 tool defect: the caller did supply the environment, through the only channel that mode accepts. No
 unit test on the default path catches it, because stdio and default HTTP keep honouring the
-argument. `PassthroughSiteReachTests` calls every tool both ways and catches it.
+argument. `PassthroughSiteReachTests` calls every tool both ways and catches it. It cannot see the opposite mistake: a
+tool that sends a host file to the request's site passes as a tool that reached the right site. Look at the
+`host-paths` of the tool in `Data/mcp-tool-facts.json` before you give it a `RequestSite` row.

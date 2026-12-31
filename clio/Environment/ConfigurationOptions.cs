@@ -1508,28 +1508,31 @@ namespace Clio
 				envSettings = FindEnvironment(null);
 			}
 			if (envSettings == null) {
-				var envName = options.Environment ?? GetDefaultEnvironmentName();
+				string envName = options.Environment ?? GetDefaultEnvironmentName();
 				if (!IsEnvironmentExists(envName) && !hasDirectUri) {
-					if (string.IsNullOrWhiteSpace(envName)) {
-						var allEnvs = GetAllEnvironments();
-						if (allEnvs.Count > 0) {
-							string envList = string.Join(", ", allEnvs.Keys);
-							throw new Exception(
-								$"No active environment configured. Run 'clio set-active-environment <name>' to activate one of the registered environments ({envList}), or pass --environment <name>.");
-						}
-						throw new Exception(
-							$"No environments are registered. Run 'clio reg-web-app --name <name> --url <url>' to register an environment first.");
-					}
-					throw new Exception(
-						$"Active environment '{envName}' is not found in the registered environments. " +
-						$"Run 'clio set-active-environment <name>' to fix this, or pass --environment <name>.");
-				} else {
-					envSettings = new EnvironmentSettings();
+					throw NoSuchEnvironment(envName);
 				}
+				envSettings = new EnvironmentSettings();
 			}
 			EnvironmentSettings result = envSettings.Fill(options, _interactiveConsole ?? RealInteractiveConsole.Shared);
 			result.EnvironmentName = options.Environment ?? GetDefaultEnvironmentName();
 			return result;
+		}
+
+		private Exception NoSuchEnvironment(string name) {
+			if (!string.IsNullOrWhiteSpace(name)) {
+				return new Exception(
+					$"Active environment '{name}' is not found in the registered environments. " +
+					$"Run 'clio set-active-environment <name>' to fix this, or pass --environment <name>.");
+			}
+			var allEnvs = GetAllEnvironments();
+			if (allEnvs.Count == 0) {
+				return new Exception(
+					"No environments are registered. Run 'clio reg-web-app --name <name> --url <url>' to register an environment first.");
+			}
+			string envList = string.Join(", ", allEnvs.Keys);
+			return new Exception(
+				$"No active environment configured. Run 'clio set-active-environment <name>' to activate one of the registered environments ({envList}), or pass --environment <name>.");
 		}
 
 		public string GetDefaultEnvironmentName() {

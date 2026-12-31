@@ -207,11 +207,13 @@ public sealed class InstallProcessBuilderTool(
 		// principals too — and it must use the SAME key the worker-routed path reserves under, or the two
 		// stop excluding each other the moment one of them is routed to a worker and the other is not.
 		string buildKey = ResolveTargetResourceKey(options);
+		// Named now: past the response deadline the request's credentials, which say what the site is, are gone.
+		string site = DescribeSite(options);
 		if (!McpToolExecutionLock.TryReserveConfigurationBuild(buildKey, out McpToolExecutionLock.BuildReservation reservation)) {
 			// Caller-actionable refusal (exit 1), not a clio failure: waiting fixes it. Deliberately fails
 			// fast — a second install would rebuild and restart an instance that is already being rebuilt.
 			return CommandExecutionResult.FromValidationError(
-				$"A configuration build is already running on '{DescribeSite(options)}' — either an earlier "
+				$"A configuration build is already running on '{site}' — either an earlier "
 				+ $"{InstallProcessBuilderToolName} that is still working server-side, or a compile. Wait for "
 				+ "it to finish, then retry the process-designer tool you were using; it refuses again if the "
 				+ $"package is still missing, and only then call {InstallProcessBuilderToolName}.");
@@ -219,7 +221,7 @@ public sealed class InstallProcessBuilderTool(
 		try {
 			CommandExecutionResult result = InternalExecuteWithoutTenantLock<InstallProcessBuilderCommand>(options);
 			if (result.ExitCode != 0 && callerAlreadyAnswered.Value) {
-				ReportPostDeadlineFailure(DescribeSite(options), result.ExitCode);
+				ReportPostDeadlineFailure(site, result.ExitCode);
 			}
 			return result;
 		}

@@ -429,6 +429,42 @@ public sealed class InstallProcessBuilderToolTests {
 		}
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Names the site of a request that brought its own credentials in the post-deadline failure, although the credentials are gone by then.")]
+	public async Task InstallProcessBuilder_Should_NameTheSiteOfTheRequest_When_TheInstallFailsPastTheDeadline() {
+		// Arrange
+		TextWriter originalError = Console.Error;
+		SignallingStringWriter capturedError = new();
+		Console.SetError(capturedError);
+		string site = "https://request.example";
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns(_ => site);
+		ManualResetEventSlim executeGate = new(false);
+		commandResolver.Resolve<InstallProcessBuilderCommand>(Arg.Any<EnvironmentOptions>())
+			.Returns(new FakeInstallProcessBuilderCommand(exitCode: 1) { ExecuteGate = executeGate });
+		InstallProcessBuilderTool tool = new(ConsoleLogger.Instance, commandResolver) {
+			ResponseDeadlineOverride = TimeSpan.FromMilliseconds(50)
+		};
+
+		try {
+			// Act
+			await tool.InstallProcessBuilder(new InstallProcessBuilderArgs(null));
+			site = "unresolved:default";
+			executeGate.Set();
+			capturedError.LineWritten.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+				because: "the detached continuation reports the failure");
+
+			// Assert
+			capturedError.Snapshot().Should().Contain("'https://request.example' FAILED",
+				because: "an operator has to see which site the install failed on");
+		} finally {
+			executeGate.Set();
+			Console.SetError(originalError);
+			ConsoleLogger.Instance.ClearMessages();
+		}
+	}
+
 	[TearDown]
 	public void ClearConfigurationBuildReservations() {
 		// The reservation is released on the DETACHED continuation, which can outlive a deadline test, so a
@@ -474,7 +510,7 @@ public sealed class InstallProcessBuilderToolTests {
 	/// <see cref="LineWritten"/> replaces the polling so the wait is deterministic (the same pattern as
 	/// <c>McpReadResponseDeadlineTests</c>).
 	/// </summary>
-	private sealed class SignallingStringWriter : StringWriter {
+	internal sealed class SignallingStringWriter : StringWriter {
 		private readonly object _sync = new();
 
 		/// <summary>Set once the reporter has written its line.</summary>

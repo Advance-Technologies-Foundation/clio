@@ -49,6 +49,13 @@ public abstract class BaseTool<T>(
 	private protected bool IsTargetSiteMissing(string? environmentName) =>
 		passthroughGuard.IsTargetSiteMissing(environmentName);
 
+	/// <inheritdoc cref="CredentialPassthroughToolGuardExtensions.FindHostFileError" />
+	private protected string? FindHostFileError(string toolName) => passthroughGuard.FindHostFileError(toolName);
+
+	/// <inheritdoc cref="CredentialPassthroughToolGuardExtensions.FindHostArgumentError" />
+	private protected string? FindHostArgumentError(string toolName, params (string Name, string? Value)[] hostArguments) =>
+		passthroughGuard.FindHostArgumentError(toolName, hostArguments);
+
 	// A request that brought its own credentials leaves the environment's name out because it may not give one, not
 	// because it wants to work offline, so a tool that wires the guard gets the request's site for it.
 	private bool UsesEnvironmentlessResolution(EnvironmentOptions options) =>

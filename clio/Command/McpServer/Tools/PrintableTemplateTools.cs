@@ -27,6 +27,9 @@ public sealed class UploadPrintableTemplateTool(ILogger logger, IToolCommandReso
 		"Returns file-name, byte-count, format and sha256, never content. Find printable-id with list-printables (its templateId). " +
 		"For MS Word printables, read get-guidance name=word-printable.")]
 	public PrintableFileResult Upload([Required] UploadPrintableTemplateArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return PrintableFileResult.Failure(refusal);
+		}
 		if (args is null) {
 			return PrintableFileResult.Failure("Arguments are required.");
 		}
@@ -69,6 +72,9 @@ public sealed class DownloadPrintableTemplateTool(ILogger logger, IToolCommandRe
 		"Returns file-name, byte-count, format and sha256, never content. Find printable-id with list-printables (its templateId). " +
 		"For MS Word printables, read get-guidance name=word-printable.")]
 	public PrintableFileResult Download([Required] DownloadPrintableTemplateArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return PrintableFileResult.Failure(refusal);
+		}
 		if (args is null) {
 			return PrintableFileResult.Failure("Arguments are required.");
 		}
@@ -111,6 +117,9 @@ public sealed class GeneratePrintableTool(ILogger logger, IToolCommandResolver c
 		"Returns file-name, byte-count, format and sha256, never content. Find printable-id with list-printables (its templateId). " +
 		"For MS Word printables, read get-guidance name=word-printable.")]
 	public PrintableFileResult Generate([Required] GeneratePrintableArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return PrintableFileResult.Failure(refusal);
+		}
 		if (args is null) {
 			return PrintableFileResult.Failure("Arguments are required.");
 		}

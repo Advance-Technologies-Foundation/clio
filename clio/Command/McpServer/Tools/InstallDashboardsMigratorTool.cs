@@ -138,16 +138,18 @@ public sealed class InstallDashboardsMigratorTool(
 	private CommandExecutionResult RunInstall(
 		InstallDashboardsMigratorOptions options, StrongBox<bool> callerAlreadyAnswered) {
 		string buildKey = ResolveTargetResourceKey(options);
+		// Named now: past the response deadline the request's credentials, which say what the site is, are gone.
+		string site = DescribeSite(options);
 		if (!McpToolExecutionLock.TryReserveConfigurationBuild(buildKey, out McpToolExecutionLock.BuildReservation reservation)) {
 			return CommandExecutionResult.FromValidationError(
-				$"A configuration build is already running on '{DescribeSite(options)}' — either an earlier "
+				$"A configuration build is already running on '{site}' — either an earlier "
 				+ $"{InstallDashboardsMigratorToolName} that is still working server-side, or a compile. Wait for "
 				+ $"it to finish, then check list-packages before calling {InstallDashboardsMigratorToolName} again.");
 		}
 		try {
 			CommandExecutionResult result = InternalExecuteWithoutTenantLock<InstallDashboardsMigratorCommand>(options);
 			if (result.ExitCode != 0 && callerAlreadyAnswered.Value) {
-				ReportPostDeadlineFailure(DescribeSite(options), result.ExitCode);
+				ReportPostDeadlineFailure(site, result.ExitCode);
 			}
 			return result;
 		}

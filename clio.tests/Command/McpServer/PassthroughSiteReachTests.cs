@@ -25,7 +25,7 @@ namespace Clio.Tests.Command.McpServer;
 /// tool signed in to; see <see cref="PassthroughHost"/>.
 /// </summary>
 [TestFixture]
-[Category("Unit")]
+[Category("Integration")] // listens on loopback and works on real folders
 [Property("Module", "McpServer")]
 [NonParallelizable] // PassthroughHost and the working directory are process-wide
 public sealed class PassthroughSiteReachTests {
@@ -138,10 +138,36 @@ public sealed class PassthroughSiteReachTests {
 			answer.Should().ContainAny([ResolverRefusal, GuardRefusal],
 				because: "a host tells a tool that cannot serve it from a failed one by the uniform refusal");
 		}
-		if (environmentArgument is not null && row.Reach != PassthroughReach.NoSite && row.RefusesName) {
+		if (row.Reach == PassthroughReach.NoSite) {
+			answer.Should().NotContain("environment-name is required",
+				because: "the request may not name an environment, so its absence is no mistake of the caller");
+		}
+		if (environmentArgument is not null && row.RefusesName) {
 			answerWithName.Should().ContainAny([ResolverRefusal, GuardRefusal],
 				because: "naming an environment besides the credentials gets the one uniform refusal");
 		}
+	}
+
+	[TestCase(ExecuteSqlScriptTool.ToolName, "file", """{"file":"$DIR/probe.txt"}""")]
+	[TestCase(ExecuteSqlScriptTool.ToolName, "destination-path", """{"script":"SELECT 1","view":"csv","destination-path":"$DIR/result.csv"}""")]
+	[TestCase(SetBackgroundImageTool.ToolName, "file", """{"file":"$DIR/image.png"}""")]
+	[TestCase(PageSmokeTool.ToolName, "browser", """{"page":"UsrProbe","browser":"download"}""")]
+	[TestCase(PageSmokeTool.ToolName, "browser-path", """{"page":"UsrProbe","browser-path":"$DIR/probe.txt"}""")]
+	[Description("A tool that serves a request with its own credentials refuses the arguments that name a file or a program of the clio host, before it contacts any site: the caller owns a site, not that host.")]
+	public async Task Call_ShouldRefuseTheArgument_WhenItIsAboutTheHostOfClio(string toolName, string argument, string arguments) {
+		// Arrange
+		const string User = "user-of-a-host-argument";
+		const string Site = "/host-argument/";
+		_host.ReceiveCredentials(User, Site);
+
+		// Act
+		string answer = await CallAsync(toolName, arguments, User);
+		(CreatioSiteRequest[] calls, CreatioSiteRequest[] strays) = TakeRequests(Site);
+
+		// Assert
+		answer.Should().Contain($"Argument '{argument}' of tool '{toolName}' {GuardRefusal}",
+			because: "the caller has to learn which argument to leave out");
+		calls.Concat(strays).Should().BeEmpty(because: "the call is refused before any work starts");
 	}
 
 	private (CreatioSiteRequest[] Calls, CreatioSiteRequest[] Strays) TakeRequests(string site) => (
