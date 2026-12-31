@@ -10,7 +10,7 @@
         <When Condition="'$(CoreTargetFramework)' == 'netstandard2.0'">
             <PropertyGroup>
                 <TestCoreLibPath Condition="'$(TestCoreLibPath)' == ''">../../.application/net-core/core-bin</TestCoreLibPath>
-                <TargetFramework>net8.0</TargetFramework>
+                <TargetFramework>net10.0</TargetFramework>
             </PropertyGroup>
         </When>
     </Choose>
@@ -48,7 +48,7 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
         <PackageReference Include="Castle.Core" version="5.2.1" />
         <PackageReference Include="Ninject" Version="3.3.6" />
-        <PackageReference Condition="'$(TargetFramework)' == 'net8.0'" Include="System.Net.Http.Json" Version="8.0.1" />
+        <PackageReference Condition="'$(TargetFramework)' == 'net10.0'" Include="System.Net.Http.Json" Version="10.0.0" />
         <Reference Condition="'$(TargetFramework)' == 'net472'" Include="System.Net.Http.Json" Version="8.0.1">
             <HintPath>$(TestCoreLibPath)/System.Net.Http.Json.dll</HintPath>
         </Reference>
@@ -70,7 +70,7 @@
             <HintPath>$(TestCoreLibPath)/Creatio.FeatureToggling.TestKit.dll</HintPath>
         </Reference>
         
-        <!-- NOT Included in NET8 Build -->
+        <!-- NOT Included in .NET Build -->
         <Reference Condition="'$(TargetFramework)' != 'net472'" Include="Creatio.FeatureToggling.TestKit">
             <HintPath>.\Libs\Creatio.FeatureToggling.TestKit.dll</HintPath>
         </Reference>
@@ -79,7 +79,7 @@
         <Reference Condition="'$(TargetFramework)' == 'net472'" Include="Creatio.FeatureToggling.TestKit.NUnit">
             <HintPath>$(TestCoreLibPath)/Creatio.FeatureToggling.TestKit.NUnit.dll</HintPath>
         </Reference>
-        <!-- NOT Included in NET8 Build -->
+        <!-- NOT Included in .NET Build -->
         <Reference Condition="'$(TargetFramework)' != 'net472'" Include="Creatio.FeatureToggling.TestKit.NUnit">
             <HintPath>.\Libs\Creatio.FeatureToggling.TestKit.NUnit.dll</HintPath>
         </Reference>
