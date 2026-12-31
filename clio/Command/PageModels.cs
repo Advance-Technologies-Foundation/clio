@@ -1497,6 +1497,15 @@ public sealed class PageBaselineInfo {
 	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string EnvironmentUri { get; init; }
 
+	/// <summary>
+	/// Gets or sets the mark of the site and the person when the call brought its own credentials
+	/// (see <see cref="IPageBaselineRequestIdentity"/>). <c>null</c> for a registered environment or a direct URI.
+	/// </summary>
+	[JsonProperty("requestIdentity", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("requestIdentity")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string RequestIdentity { get; init; }
+
 	/// <summary>Gets or sets a value indicating whether the editable schema existed at capture time.</summary>
 	[JsonProperty("editableSchemaExists")]
 	[JsonPropertyName("editableSchemaExists")]

@@ -228,6 +228,8 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
     Nothing is persisted: clio builds an ephemeral, in-memory container per
     tenant (never written to settings/disk), pooled with idle-TTL / LRU
     eviction (--session-idle-ttl / --max-sessions).
+    get-page marks the conflict baseline in .clio-pages with a digest of the
+    site and the person; it holds no address, login or credential.
 
     While passthrough is active for a request, supplying uri/login/password/
     client-id/client-secret or an environment name as tool ARGS is rejected —

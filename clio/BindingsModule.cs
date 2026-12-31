@@ -620,6 +620,7 @@ public class BindingsModule {
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
 		services.AddTransient<IPageBaselineGuard, PageBaselineGuard>();
+		services.AddTransient<IPageBaselineRequestIdentity, PageBaselineRequestIdentity>();
 		services.AddTransient<IPageLayerInspector, PageLayerInspector>();
 		services.AddTransient<IPageReplacingParentGuard, PageReplacingParentGuard>();
 		// Owns the persisted-resource-key read for one logical page write. Transient is deliberate: the

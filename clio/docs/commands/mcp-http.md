@@ -273,6 +273,12 @@ stays memory-bounded. This cache is process-scoped and does not depend on an MCP
 session. The bounded cache also auto-recovers stale containers: an evicted
 container is transparently rebuilt from the request on the next call after the idle window.
 
+`get-page` writes the page to `.clio-pages` and marks its conflict baseline with a digest of the site's address
+and the person: the login, or the account an access token names. The digest lets a later `update-page` or
+`sync-pages` of the same person on the same site find the baseline. The file holds no address, login or credential,
+and the password is not part of the digest. There is one baseline per page and output directory, so give each chat
+an `output-directory` of its own.
+
 ### Arg policy (mode-gated)
 
 While passthrough is active for a request, supplying `uri` / `login` / `password` /

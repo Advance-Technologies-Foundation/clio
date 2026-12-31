@@ -54,6 +54,9 @@ internal sealed class CreatioSiteStub : IDisposable {
 	/// <summary>The site's address, without a trailing slash.</summary>
 	public string Url { get; }
 
+	/// <summary>A page the site has, for tests that read and save one; without it no page is found.</summary>
+	public FreedomPageStub? Page { get; set; }
+
 	/// <summary>Takes the requests answered since the last call, in the order they came.</summary>
 	/// <returns>The requests; empty when nobody called.</returns>
 	public IReadOnlyList<CreatioSiteRequest> TakeRequests() {
@@ -142,8 +145,9 @@ internal sealed class CreatioSiteStub : IDisposable {
 		}
 	}
 
-	private static string AnswerTo(string path, string body) =>
-		path.EndsWith(VersionPath, StringComparison.OrdinalIgnoreCase) ? VersionAnswer
+	private string AnswerTo(string path, string body) =>
+		Page?.AnswerTo(path, body) is { } pageAnswer ? pageAnswer
+		: path.EndsWith(VersionPath, StringComparison.OrdinalIgnoreCase) ? VersionAnswer
 		: path.EndsWith("/SelectQuery", StringComparison.OrdinalIgnoreCase)
 			&& body.Contains("\"rootSchemaName\":\"SysPackage\"", StringComparison.Ordinal) ? PackagesAnswer
 		: EmptyAnswer;
