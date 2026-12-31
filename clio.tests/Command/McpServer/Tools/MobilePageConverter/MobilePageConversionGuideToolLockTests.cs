@@ -4,7 +4,6 @@ using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.MobilePageConverter;
 using Clio.Common;
-using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
@@ -57,8 +56,7 @@ public sealed class MobilePageConversionGuideToolLockTests {
 			Substitute.For<IComponentInfoCatalog>(),
 			Substitute.For<IMobileRequestInfoCatalog>(),
 			Substitute.For<IWebToMobilePageConversionRulesCatalog>(),
-			Substitute.For<IPlatformVersionResolverFactory>(),
-			Substitute.For<ISettingsRepository>());
+			Substitute.For<IPlatformVersionResolverFactory>());
 	}
 
 	[TearDown]
