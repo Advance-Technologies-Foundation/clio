@@ -43,6 +43,13 @@ public class CreateDataBindingDbOptions : EnvironmentOptions {
 	/// nothing is written. An argument of the MCP tool, not a command-line option.
 	/// </summary>
 	public bool ResolveOnly { get; set; }
+
+	/// <summary>
+	/// Gets or sets whether an earlier run may have written these rows already. A row that cannot be recognised in the
+	/// table is then left out and named in <see cref="DataBindingDbOutcome.RowsLeftOut"/> instead of being inserted,
+	/// maybe for the second time. Set by <c>sync-schemas</c>, not a command-line option.
+	/// </summary>
+	public bool MayBeRepeated { get; set; }
 }
 
 /// <summary>
@@ -137,7 +144,8 @@ public class CreateDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 				BindingUId = result.BindingUId,
 				Columns = result.Columns,
 				RowsCreated = result.CreatedRows,
-				RowsSkipped = result.SkippedRows
+				RowsSkipped = result.SkippedRows,
+				RowsLeftOut = result.LeftOutRows
 			};
 			foreach (DataBindingCreatedRow row in result.CreatedRows) {
 				string valuesPreview = string.Join(", ",
@@ -684,18 +692,25 @@ internal sealed class DataBindingDbService(
 
 		BindingCreatePlan plan = PrepareCreate(
 			options, rowInputs, packageRef, bindingName, requestedMarks, resolveOnly: false);
+		IReadOnlyList<int> leftOutRows = options.MayBeRepeated ? FindUnrecognisableRows(plan) : [];
+		if (leftOutRows.Count > 0 && leftOutRows.Count == plan.Rows.Count) {
+			return new DataBindingResult(bindingName, [], [], []) {
+				SchemaName = plan.Schema.SchemaName, BindingUId = plan.ExistingBindingUId, LeftOutRows = leftOutRows
+			};
+		}
 		DataBindingDbSchema schema = plan.Schema;
 		DataBindingDbSchema bindingSchema = plan.BindingSchema;
 		List<string> boundRecordIds = plan.BoundRecordIds;
 		(List<DataBindingCreatedRow> createdRows, List<DataBindingCreatedRow> skippedRows, List<string> rowIds) =
-			ProcessRows(options.SchemaName, plan.Rows, schema, plan.SiteNames, boundRecordIds);
+			ProcessRows(options.SchemaName, plan.Rows, schema, plan.SiteNames, boundRecordIds, leftOutRows);
 		// Written before the binding is saved: the save takes the per-culture snapshot the package ships.
 		IReadOnlyList<DataBindingLocalizationWrite> localizationWrites = [];
 		Exception? localizationFailure = null;
 		if (plan.LocalizationPlan is not null) {
 			try {
 				localizationWrites = localizer.Write(
-					plan.LocalizationPlan, options.SchemaName, PairRowIds(rowIds, plan.Localizations));
+					plan.LocalizationPlan, options.SchemaName,
+					PairRowIds(rowIds, [.. plan.Localizations.Where((_, index) => !leftOutRows.Contains(index))]));
 			}
 			catch (Exception exception) when (exception is not OperationCanceledException) {
 				// The rows are already in the table. Saving the binding anyway keeps them in the package, so a
@@ -740,8 +755,28 @@ internal sealed class DataBindingDbService(
 		return new DataBindingResult(bindingName, createdRows, skippedRows, localizationWrites) {
 			SchemaName = savedSchema.SchemaName,
 			BindingUId = savedBindingUId,
-			Columns = savedSchema.ColumnNames
+			Columns = savedSchema.ColumnNames,
+			LeftOutRows = leftOutRows
 		};
+	}
+
+	/// <summary>
+	/// The positions of the rows an earlier run may have written without a trace. A row is recognised in the table by its
+	/// <c>Id</c>, or by its <c>Name</c> when the object has one and the read of the names was not cut at its limit.
+	/// </summary>
+	private static List<int> FindUnrecognisableRows(BindingCreatePlan plan) {
+		bool hasName = plan.Schema.SchemaColumns
+			.Any(column => string.Equals(column.Name, "Name", StringComparison.OrdinalIgnoreCase));
+		return [.. Enumerable.Range(0, plan.Rows.Count).Where(index => !IsRecognisable(plan.Rows[index]))];
+
+		bool IsRecognisable(Dictionary<string, JsonNode?> row) {
+			if (Guid.TryParse(ReadSentRowId(row), out _)) {
+				return true;
+			}
+			string? name = ReadRowName(row);
+			return hasName && !string.IsNullOrWhiteSpace(name)
+				&& (!plan.SiteNames.Incomplete || plan.SiteNames.IdsByName.ContainsKey(name));
+		}
 	}
 
 	/// <inheritdoc />
@@ -1232,18 +1267,22 @@ internal sealed class DataBindingDbService(
 			: null;
 	}
 
-	/// <returns>The created and the skipped rows, and the record identifier of every requested row, in request
-	/// order.</returns>
+	/// <returns>The created and the skipped rows, and the record identifier of every requested row that is not in
+	/// <paramref name="leftOutRows"/>, in request order.</returns>
 	private (List<DataBindingCreatedRow> CreatedRows, List<DataBindingCreatedRow> SkippedRows, List<string> RowIds) ProcessRows(
 		string schemaName,
 		List<Dictionary<string, JsonNode?>> rows,
 		DataBindingDbSchema schema,
 		SiteNames siteNames,
-		List<string> boundRecordIds) {
+		List<string> boundRecordIds,
+		IReadOnlyList<int> leftOutRows) {
 		List<DataBindingCreatedRow> createdRows = [];
 		List<DataBindingCreatedRow> skippedRows = [];
 		List<string> rowIds = [];
 		foreach (RowDecision decision in DecideRows(schemaName, rows, siteNames, EnsureRowId, earlierRowsAreInserted: true)) {
+			if (leftOutRows.Contains(decision.Index)) {
+				continue;
+			}
 			Dictionary<string, JsonNode?> row = rows[decision.Index];
 			string rowId = decision.Id;
 			if (decision.MatchedBy is null) {
@@ -2333,6 +2372,10 @@ public sealed record DataBindingDbOutcome {
 	/// <summary>The rows the call bound to existing records without writing them (create).</summary>
 	public IReadOnlyList<DataBindingCreatedRow>? RowsSkipped { get; init; }
 
+	/// <summary>The positions of the rows the call did not write, because nothing tells whether an earlier run already
+	/// did (create with <see cref="CreateDataBindingDbOptions.MayBeRepeated"/>).</summary>
+	public IReadOnlyList<int> RowsLeftOut { get; init; } = [];
+
 	/// <summary>On a failed create, the ids of the rows it inserted before it failed.</summary>
 	public IReadOnlyList<string>? CreatedRowIds { get; init; }
 
@@ -2383,6 +2426,10 @@ public sealed record DataBindingResult(
 
 	/// <summary>The columns the save sent; the read after the save found each of them stored.</summary>
 	public IReadOnlyList<string>? Columns { get; init; }
+
+	/// <summary>The positions of the requested rows that were not written, because nothing tells whether an earlier run
+	/// already did.</summary>
+	public IReadOnlyList<int> LeftOutRows { get; init; } = [];
 }
 
 /// <summary>

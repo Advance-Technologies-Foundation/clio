@@ -38,6 +38,7 @@ public sealed class SchemaSyncContractShortFormTests {
 	[TestCase("results", "A `modify` the backend rejects is NOT a collision")]
 	[TestCase("results", "a `create-entity` with `extend-parent: true` replaces another package's schema: `created`, NOT a collision")]
 	[TestCase("results", "`operation-index` `-1`")]
+	[TestCase("not-done", "`success` is then false")]
 	[TestCase("resume-plan", "`failed-operation`")]
 	[TestCase("resume-plan", "ready to resubmit as a new sync-schemas call")]
 	[TestCase("resume-plan", "not replay-safe")]

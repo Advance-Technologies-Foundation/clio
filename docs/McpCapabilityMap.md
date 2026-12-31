@@ -688,7 +688,7 @@ add-only-missing-columns, per-column add/modify/remove; unlisted columns untouch
 the identical batch after an ambiguous failure is safe. Details an external AI relies on:
 
 - **`outcome` discriminator** on each per-operation result: `created` | `reconciled` |
-  `already-satisfied` | `collision` (additive; omitted for `seed-data`). `reconciled` and
+  `already-satisfied` | `collision` (additive; for `seed-data` only on rows of a schema that was already there). `reconciled` and
   `already-satisfied` are successes, not failures.
 - **Collision failure** is pre-emptive: a same-name schema in a DIFFERENT package (or a same-package
   schema whose parent/kind is incompatible with the request) fails that op with `success: false`,
@@ -701,7 +701,10 @@ the identical batch after an ambiguous failure is safe. Details an external AI r
 - **Seed-data replay contract**: a row is bound to the existing record instead of inserted again when
   the target schema has a `Name` column and a record with the row's `Name` exists, or when the row's
   `Id` is already in the table; a row with neither a `Name` nor an `Id` gets a new `Id` and is
-  inserted again on every run.
+  inserted again on every run of a `seed-data` operation.
+- **Inline `seed-rows` of a create whose schema was already there** (the batch was cut off and is sent
+  again) are finished: missing rows are written, and none twice. A row with neither key is left out; the
+  answer is then `success: false` and starts with `not-done`, which names the rows and the next call.
 
 **Per-operation `status`, transient retry, and resume-plan.** Each entry in `results` carries a
 machine-readable `status` (`completed` | `failed`), an `operation-index` (zero-based index into the
