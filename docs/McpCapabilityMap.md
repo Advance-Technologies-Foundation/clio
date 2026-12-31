@@ -205,7 +205,8 @@ required means "from a caller without its own credentials". A few answers differ
 - `build-theme` falls back **soft** on mixed input (a header plus an explicit `environment-name`): it builds
   against the newest bundled template, contacts no site, and says so in a `warnings` entry.
 - `restart-status` and `compile-status` find an operation by the credentials it was started with, so poll with the
-  same ones.
+  same ones. The same holds for the stored result of a `sync-schemas` batch.
+- Work that goes on after an "in progress" answer stays signed in with the credentials of its request until it ends.
 
 **Passthrough-unsupported** — fails fast with one uniform error naming the tool and the
 alternative (register the target environment and use the stdio path, or a non-passthrough

@@ -14,7 +14,8 @@ public interface ICredentialContextAccessor
 	/// <summary>
 	/// Gets or sets the credential context for the current request. The getter
 	/// returns <see langword="null"/> when there is no active <c>HttpContext</c>
-	/// (stdio / no request); the setter is a no-op in that case.
+	/// (stdio / no request); the setter is a no-op in that case. Work that goes on after its request was answered
+	/// reads the credentials of that request until it ends; see <see cref="DetachedWorkCredentials"/>.
 	/// </summary>
 	CredentialContext Current { get; set; }
 }
@@ -27,6 +28,9 @@ public sealed class CredentialContextAccessor : ICredentialContextAccessor
 {
 	internal const string ItemsKey = "clio.mcp.credential-context";
 
+	// HttpContextAccessor has no state of its own: every instance reads the HttpContext of the current flow.
+	private static readonly HttpContextAccessor CurrentRequest = new();
+
 	private readonly IHttpContextAccessor _httpContextAccessor;
 
 	/// <summary>
@@ -37,17 +41,16 @@ public sealed class CredentialContextAccessor : ICredentialContextAccessor
 		_httpContextAccessor = httpContextAccessor;
 	}
 
+	/// <summary>
+	/// Takes the credentials of the current request for work that may outlive it. Call it before the request is
+	/// answered.
+	/// </summary>
+	/// <returns>A copy of its own for that work; empty when the request brought no credentials.</returns>
+	internal static DetachedWorkCredentials TakeForDetachedWork() => new(Read(CurrentRequest));
+
 	/// <inheritdoc />
 	public CredentialContext Current {
-		get {
-			HttpContext httpContext = _httpContextAccessor.HttpContext;
-			if (httpContext is null) {
-				return null;
-			}
-			return httpContext.Items.TryGetValue(ItemsKey, out object value)
-				? value as CredentialContext
-				: null;
-		}
+		get => Read(_httpContextAccessor);
 		set {
 			HttpContext httpContext = _httpContextAccessor.HttpContext;
 			if (httpContext is null) {
@@ -55,5 +58,15 @@ public sealed class CredentialContextAccessor : ICredentialContextAccessor
 			}
 			httpContext.Items[ItemsKey] = value;
 		}
+	}
+
+	private static CredentialContext Read(IHttpContextAccessor request) {
+		if (DetachedWorkCredentials.OfCurrentWork is { } work) {
+			// Never the HttpContext: it may serve the next request by now.
+			return work.Context;
+		}
+		return request.HttpContext is { } httpContext && httpContext.Items.TryGetValue(ItemsKey, out object value)
+			? value as CredentialContext
+			: null;
 	}
 }

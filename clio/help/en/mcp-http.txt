@@ -230,6 +230,9 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
     eviction (--session-idle-ttl / --max-sessions).
     get-page marks the conflict baseline in .clio-pages with a digest of the
     site and the person; it holds no address, login or credential.
+    A long call answers "in progress" at the response deadline (45 s by
+    default) and its work goes on with the credentials of its request, kept
+    in memory until the work ends. Ask for the outcome with the same ones.
 
     While passthrough is active for a request, supplying uri/login/password/
     client-id/client-secret or an environment name as tool ARGS is rejected —

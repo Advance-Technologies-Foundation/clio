@@ -227,6 +227,43 @@ public sealed class McpProgressHeartbeatTests {
 			because: "a work exception thrown before the deadline must propagate unchanged, not be masked as a deadline").ConfigureAwait(false);
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Category("Unit")]
+	[Description("A cancel stops the work while its call is open. Once the call was answered at the deadline, the end of the request does not reach the work any more, and the work can still wait on its token.")]
+	public async Task RunWithProgressAndDeadlineAsync_ShouldPassACancelOnToTheWork_OnlyUntilTheCallIsAnswered(bool answersFirst) {
+		// Arrange
+		using CancellationTokenSource request = new();
+		using ManualResetEventSlim read = new();
+		TaskCompletionSource<CancellationToken> given = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		Task<int> call = McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+			(McpProgressHeartbeat.ProgressChannel)null,
+			"slow-op",
+			(_, token) => {
+				given.SetResult(token);
+				read.Wait(StopGuard);
+				return 1;
+			},
+			deadline: answersFirst ? TimeSpan.FromMilliseconds(60) : TimeSpan.FromSeconds(30),
+			cancellationToken: request.Token);
+		CancellationToken workToken = await given.Task;
+		if (answersFirst) {
+			await call.Invoking(running => running).Should().ThrowAsync<McpResponseDeadlineExceededException>(
+				because: "the work is still running at the deadline");
+		}
+
+		// Act
+		await request.CancelAsync();
+		bool isStopped = workToken.WaitHandle.WaitOne(TimeSpan.Zero);
+		read.Set();
+
+		// Assert
+		isStopped.Should().Be(!answersFirst, because: "an answer that calls the work still running must stay true");
+		if (!answersFirst) {
+			await call.Invoking(cancelled => cancelled).Should().ThrowAsync<OperationCanceledException>(because: "nobody waits any more");
+		}
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Propagates an OperationCanceledException instead of a fabricated deadline when the request is cancelled before the work completes, because the detached work does not survive server shutdown.")]
@@ -294,7 +331,7 @@ public sealed class McpProgressHeartbeatTests {
 		try {
 			Func<int> work = () => {
 				releaseWork.Wait(StopGuard);
-				throw new InvalidOperationException("late boom");
+				throw new InvalidOperationException("late boom, password=late-secret, http://late-user:late-secret@late-host/x");
 			};
 
 			// Act
@@ -318,6 +355,8 @@ public sealed class McpProgressHeartbeatTests {
 				because: "the diagnostic must name the operation so the failure can be correlated");
 			captured.ToString().Should().Contain("late boom",
 				because: "the original fault detail must reach the stderr diagnostic trail");
+			captured.ToString().Should().NotContainAny(["late-secret", "late-user", "late-host"],
+				because: "the text of a site's or a client's error can carry credentials, and stderr is kept in logs");
 		}
 		finally {
 			Console.SetError(originalError);
@@ -532,7 +571,7 @@ public sealed class McpProgressHeartbeatTests {
 	[Description("Returns the work result for the deadline-bounded reporter overload when it completes within the deadline on the no-progress path.")]
 	public async Task RunWithProgressAndDeadlineAsync_WithReporter_ShouldReturnResult_WhenWorkCompletes() {
 		// Arrange
-		Func<Action<string>, int> work = reportStage => {
+		Func<Action<string>, CancellationToken, int> work = (reportStage, _) => {
 			reportStage("creating section");
 			return 42;
 		};

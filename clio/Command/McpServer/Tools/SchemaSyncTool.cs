@@ -272,25 +272,16 @@ public sealed class SchemaSyncTool(
 
 	private TimeSpan ResponseDeadline => ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline;
 
-	// The work goes on after the call answered IN PROGRESS, and the MCP SDK disposes the source of the request's token
-	// as soon as the call answers: a wait on that token then throws ObjectDisposedException (APD-20112). So the work
-	// gets a token of its own source, still cancelled with the request, that lives until the work ends.
 	private Task<SchemaSyncResponse> RunWithDeadline(SchemaSyncArgs args,
 		global::ModelContextProtocol.Server.McpServer server, RequestContext<CallToolRequestParams> requestContext,
-		Func<Action<string>, CancellationToken, SchemaSyncResponse> work, CancellationToken cancellationToken) {
-		CancellationTokenSource workSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		return McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+		Func<Action<string>, CancellationToken, SchemaSyncResponse> work, CancellationToken cancellationToken) =>
+		McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
 			server,
 			requestContext?.Params?.ProgressToken,
 			ToolName,
-			(Action<string> reportStage) => {
-				using (workSource) {
-					return work(reportStage, workSource.Token);
-				}
-			},
+			work,
 			deadline: ResponseDeadlineOverride,
 			cancellationToken: cancellationToken);
-	}
 
 	private SchemaSyncResponse InProgressResponse(SchemaSyncArgs args, bool journaled = true) =>
 		new() { Success = false, InProgress = BuildInProgressNote(args, ResponseDeadline, journaled) };

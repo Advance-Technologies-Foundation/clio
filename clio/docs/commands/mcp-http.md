@@ -279,6 +279,12 @@ and the person: the login, or the account an access token names. The digest lets
 and the password is not part of the digest. There is one baseline per page and output directory, so give each chat
 an `output-directory` of its own.
 
+A long call answers "in progress" at the response deadline (45 s by default, `CLIO_MCP_RESPONSE_DEADLINE_SECONDS`) and
+its work goes on. The credentials of the request stay in memory with that work until it ends; no other request can use
+them, and no log or record holds them. Ask for the outcome with the same credentials: other ones do not find it. A call
+that is cancelled before its answer takes the credentials away from its work, and a `sync-schemas` batch stops before its
+next operation. After the answer nothing cancels the work.
+
 ### Arg policy (mode-gated)
 
 While passthrough is active for a request, supplying `uri` / `login` / `password` /

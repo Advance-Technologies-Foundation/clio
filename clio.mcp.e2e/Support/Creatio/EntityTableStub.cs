@@ -23,12 +23,13 @@ internal sealed class EntityTableStub(string name) : IDisposable {
 	private readonly List<(string Id, string? Name)> _rows = [];
 	private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private readonly ManualResetEventSlim _released = new();
+	private volatile bool _goesOn;
 	private string? _design;
 	private (string UId, string Name)? _binding;
 	private string _boundIds = "[]";
 	private string _boundColumns = "[]";
 
-	/// <summary>The Name of the row whose insert gets no answer, and is not stored, while the test runs.</summary>
+	/// <summary>The Name of the row whose insert gets no answer, and is not stored, until <see cref="LetGo"/>.</summary>
 	public string? StopsAt { get; set; }
 
 	/// <summary>Ends when the insert of <see cref="StopsAt"/> has come.</summary>
@@ -95,6 +96,12 @@ internal sealed class EntityTableStub(string name) : IDisposable {
 		}
 	}
 
+	/// <summary>Stores the row at <see cref="StopsAt"/> and answers its insert, so its caller goes on.</summary>
+	public void LetGo() {
+		_goesOn = true;
+		_released.Set();
+	}
+
 	/// <inheritdoc />
 	public void Dispose() => _released.Set();
 
@@ -133,7 +140,9 @@ internal sealed class EntityTableStub(string name) : IDisposable {
 		if (rowName is not null && rowName == StopsAt) {
 			_stopped.TrySetResult();
 			_released.Wait();
-			return """{"success":false}""";
+			if (!_goesOn) {
+				return """{"success":false}""";
+			}
 		}
 		lock (_lock) {
 			_rows.Add((Read(values, "Id")!, rowName));
