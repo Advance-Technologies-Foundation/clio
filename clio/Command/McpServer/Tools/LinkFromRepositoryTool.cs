@@ -45,7 +45,7 @@ public class LinkFromRepositoryTool(
 	public CommandExecutionResult LinkFromRepositoryByEnvironment(
 		[Description("Path to the package repository folder")] [Required] string repoPath,
 		[Description("Packages to link: `*` for all packages or a comma-separated package list")] [Required] string packages,
-		[Description(McpToolDescriptions.EnvironmentName + " Required outside credential passthrough.")] string environmentName = null,
+		[Description(McpToolDescriptions.EnvironmentName + " Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[Description("Print a summary of what would happen without executing any mutations")] bool? dryRun = null,
 		[Description("Skip the automatic preparation step (Maintainer check, unlock, 2fs)")] bool? skipPreparation = null
 	) {
@@ -136,7 +136,7 @@ public class LinkFromRepositoryTool(
 		"Not supported under credential passthrough.")]
 	public CommandExecutionResult LinkFromRepositoryUnlocked(
 		[Description("Path to the package repository folder")] [Required] string repoPath,
-		[Description("Registered clio environment name (required for API connection to query unlocked packages). Required outside credential passthrough.")] string environmentName = null,
+		[Description("Registered clio environment name (required for API connection to query unlocked packages). Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[Description("Print a summary of what would happen without executing any mutations")] bool? dryRun = null
 	) {
 		// Guard FIRST (AC-01/AC-02): the unlocked variant always queries the Creatio site, so it is

@@ -730,8 +730,8 @@ public sealed class ToolContractGetToolTests {
 		ToolContractDefinition entry = result.Tools!.Single();
 		entry.InputSchema.Properties.Select(property => property.Name).Should().Contain("environmentName",
 			because: "the contract must derive from the real dispatched MCP schema, which carries the environmentName argument clio-run binds");
-		entry.InputSchema.Required.Should().Contain("environmentName",
-			because: "environmentName is marked [Required] on the tool method, so the derived contract must mark it required");
+		entry.InputSchema.Required.Should().NotContain("environmentName",
+			because: "a request that brings its own credentials names no environment and must reach the tool's own refusal, so the derived contract must not mark it required");
 	}
 
 	// Pins the issue #952 secondary defect: a registry-derived (uncurated, hidden) tool that returns a
