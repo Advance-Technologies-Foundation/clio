@@ -1222,6 +1222,39 @@ public sealed class ModifyBusinessProcessCommandTests {
 		_logger.Received(1).WriteInfo(ProcessWriteDigest.CallerNotReadBack);
 	}
 
+	[Test]
+	[Description("An edit of a compiled process whose reads both show its old class reports an empty change list together with the server's notice, so the saved edit does not read as a lost one; the compile-required warning of the edit is still written on its own.")]
+	public void Execute_ShouldPutTheServerNoticeIntoTheDigest_WhenTheProcessIsReadFromItsClass() {
+		// Arrange
+		const string compileRequired = "The process runs compiled: compile it before the edit takes effect.";
+		const string readFromClass = "This process was read from its generated class: do not repeat the edit.";
+		_modifyBusinessProcessService.ModifyProcess("sandbox", Arg.Any<ModifyBusinessProcessRequest>())
+			.Returns(new ModifyBusinessProcessResult("UsrSampleProcess", "5c58c4c4-134b-4744-9c67-96d9c69c9d55", 1,
+				new[] { compileRequired }));
+		DescribeProcessResult FromClass() {
+			DescribeProcessResult process = DigestProcess("Start", "End");
+			process.Warnings = [readFromClass];
+			return process;
+		}
+		_processDescriber.Describe(Arg.Any<ProcessIdentity>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>())
+			.Returns(FromClass(), FromClass());
+
+		// Act
+		int result = _command.Execute(new ModifyBusinessProcessOptions {
+			Environment = "sandbox", ProcessName = "UsrSampleProcess", OperationsJson = SampleOperations
+		});
+
+		// Assert
+		result.Should().Be(0, because: "the edit succeeded");
+		JsonObject digest = JsonNode.Parse(DigestLine())!.AsObject();
+		digest["changes"]!.AsObject().Should().BeEmpty(because: "anti-vacuity: both reads show the same old class");
+		digest["warnings"].Should().NotBeNull(because: "nothing else in the digest says why the change list is empty");
+		digest["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()).Should().Equal([readFromClass],
+			because: "the digest passes on the notice of the read, not the warning of the edit");
+		_logger.Received(1).WriteWarning(compileRequired);
+		_logger.DidNotReceive().WriteWarning(readFromClass);
+	}
+
 	private static DescribeProcessResult DigestProcess(params string[] elements) => new() {
 		Name = "UsrSampleProcess", SchemaUId = "uid",
 		Elements = [.. elements.Select(name => new DescribedElement { Name = name, BuildType = "formulatask" })],

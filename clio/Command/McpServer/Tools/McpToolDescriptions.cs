@@ -33,8 +33,8 @@ internal static class McpToolDescriptions {
 	/// The post-write digest sentence of the four process write tools (ENG-103023), so each says the same thing.
 	/// </summary>
 	internal const string ProcessWriteDigest =
-		" Success also returns a digest {summary, changes}: the saved version's mode=summary and what changed - "
-		+ "confirm the write from it.";
+		" Success returns a digest {summary, warnings?, changes}: the saved mode=summary and what changed. "
+		+ "Read warnings, then confirm from it.";
 
 	/// <summary>
 	/// The correlation-id promise, stated identically by every odata-* tool so the three

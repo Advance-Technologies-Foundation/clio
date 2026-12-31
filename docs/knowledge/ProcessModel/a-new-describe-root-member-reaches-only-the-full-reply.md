@@ -1,5 +1,5 @@
 ---
-description: a root member the server adds to DescribeProcess passes through mode=full by itself (the overflow bag), and is dropped in silence by mode=summary, the size-picked summary, element=<name>, mode=versions and the write digest, because ProcessDigest builds those member by member - warnings is passed on by summary and element since 2026-12-30
+description: a root member the server adds to DescribeProcess passes through mode=full by itself (the overflow bag), and is dropped in silence by mode=summary, the size-picked summary, element=<name>, mode=versions and the write digest, because ProcessDigest builds those member by member - warnings is passed on by summary and element since 2026-12-30 and by the write digest since 2026-12-31
 applies-to:
   - clio/Command/ProcessModel/IProcessDescriber.cs
   - clio/Command/ProcessModel/ProcessDigest.cs
@@ -13,9 +13,9 @@ date: 2026-12-30
 `ProcessDigest` fills member by member, so the same member is missing there until someone adds it to
 `BuildSummaryReply` and `BuildElement`. `warnings` is added to both, and to the refusal of an element the answer
 does not hold (`DescribeProcessCommand.ElementNotFound`): an element added to a compiled process is missing from its
-older class. Two views leave it out on purpose or for now:
-`mode=versions` answers from the process library, which the notices do not speak about, and the `summary` of a
-write digest (`BuildSummary`) is unchanged.
+older class. The write digest carries it beside its `summary` (`ProcessWriteDigest.Report`), from the read AFTER the write
+only: a notice about the version that `changes` is compared with is not passed on. `mode=versions` leaves it out on
+purpose: it answers from the process library, which the notices do not speak about.
 
 In `mode=versions` the `checksum` still comes from the graph that was read, so for a process read from its class it does
 not move after an uncompiled edit, and that view says nothing about why.

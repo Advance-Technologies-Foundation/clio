@@ -467,14 +467,19 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 
 		// Readback: describe the edited process and confirm the signal start really replaced the simple start —
 		// a server that returned success but applied nothing would be caught here, unlike the success echo above.
-		string describeJson = JsonSerializer.Serialize(await CallToolAsync(context, DescribeProcessTool.ToolName,
+		CallToolResult describeResult = await CallToolAsync(context, DescribeProcessTool.ToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
 				["mode"] = "full",
 				["process-name"] = processName
-			}));
-		describeJson.Should().Contain("signalstart",
+			});
+		JsonSerializer.Serialize(describeResult).Should().Contain("signalstart",
 			because: "the edit added a signalStart element, which must appear in the read-back structured graph");
+		// Compared with describe rather than expected outright: whether the server gives a notice depends on its
+		// CrtProcessBuilder and on how it read this process.
+		(digest["warnings"]?.ToJsonString()).Should().Be(
+			DescribedProcessGraph.Read(describeResult)["warnings"]?.ToJsonString(),
+			because: "the write digest carries the notices a describe of the same process gives");
 	}
 
 	[Test]

@@ -252,6 +252,55 @@ public sealed class ProcessDigestBudgetTests {
 			because: "the write reply must not spill by itself");
 	}
 
+	[TestCase(582)]
+	[TestCase(ProcessDigest.SummaryBudgetBytes + 24)]
+	[Description("A write digest carries the server's notices whole, and they cost it nothing: without the warnings member it is the digest of the same write with no notice, checksum and change list included, for a process that fits the summary budget and for one that is cut.")]
+	public void WriteDigest_ShouldCarryTheServerWarningsWhole_AndKeepTheRest(int noticeChars) {
+		// Arrange
+		string[] notices = [new string('N', noticeChars) + " do not repeat the edit.", "Second notice."];
+		foreach (int extraElements in new[] { 0, 150 }) {
+			DescribeProcessResult warned = Grown(extraElements);
+			warned.Warnings = [.. notices];
+
+			// Act
+			JsonObject plain = ReportedDigest(Grown(extraElements), Grown(extraElements + 1));
+			JsonObject digest = ReportedDigest(warned, Grown(extraElements + 1));
+
+			// Assert
+			digest["warnings"].Should().NotBeNull(because: "an old read after a saved edit must say that it is old");
+			digest["warnings"]!.AsArray().Select(warning => warning!.GetValue<string>()).Should().Equal(notices,
+				because: "a shortened notice can lose the one instruction it carries");
+			digest.Remove("warnings");
+			ProcessDigest.Write(digest).Should().Be(ProcessDigest.Write(plain),
+				because: "a notice pushes nothing of the graph out and moves neither the checksum nor the change list");
+		}
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("A write digest has no warnings key when the read-back gave no notice, whether the server left the member out or sent an empty list.")]
+	public void WriteDigest_ShouldOmitTheWarningsKey_WhenTheServerGivesNone(bool emptyList) {
+		// Arrange
+		DescribeProcessResult saved = Small();
+		saved.Warnings = emptyList ? [] : null;
+
+		// Act
+		JsonObject digest = ReportedDigest(saved, Small());
+
+		// Assert
+		digest["summary"].Should().NotBeNull(because: "anti-vacuity: the digest was reported");
+		digest.ContainsKey("warnings").Should().BeFalse(
+			because: "an empty key would tell the caller that there is something to read");
+	}
+
+	private static JsonObject ReportedDigest(DescribeProcessResult after, DescribeProcessResult before) {
+		ILogger logger = Substitute.For<ILogger>();
+		List<string> infos = [];
+		logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => infos.Add(call.Arg<string>()));
+		ProcessWriteDigest.Report(logger, after, before, versionFactsRead: true);
+		return JsonNode.Parse(infos.Single())!.AsObject();
+	}
+
 	[Test]
 	[Description("Review ENG-103023 #3: the checksum ignores culture-resolved text (captions, descriptions, flow labels, display values), so a write digest read in the profile culture and a default en-US describe agree on an unchanged process; a structural change still moves it.")]
 	public void Checksum_ShouldIgnoreLocalizedText_ButNotStructure() {

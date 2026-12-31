@@ -161,7 +161,9 @@ internal static class ProcessWriteDigest {
 	/// <summary>
 	/// Writes the digest line: <c>{"summary":{...},"changes":{...}}</c>. <paramref name="before"/> null leaves
 	/// <c>changes</c> out (a create has nothing to compare with); a failed before-read says so in
-	/// <c>changesUnavailable</c> instead of reporting an empty change list.
+	/// <c>changesUnavailable</c> instead of reporting an empty change list. The server's <c>warnings</c> about the
+	/// read after the write stand between the two when it gave any: a process read from its generated class shows a
+	/// saved edit only after a compile, so an empty change list alone would read as a lost edit.
 	/// </summary>
 	/// <param name="logger">Where the digest goes.</param>
 	/// <param name="after">The read taken after the write.</param>
@@ -206,6 +208,8 @@ internal static class ProcessWriteDigest {
 			JsonObject digest = new() {
 				["summary"] = ProcessDigest.BuildSummary(saved, ProcessDigest.Checksum(saved))
 			};
+			// Beside the summary, not in it: the summary is cut to a budget, and a notice must not push the graph out.
+			ProcessDigest.AddWarnings(digest, saved);
 			if (before is { } previous) {
 				if (!string.IsNullOrWhiteSpace(changesAgainst)) {
 					digest["changesAgainst"] = changesAgainst;
