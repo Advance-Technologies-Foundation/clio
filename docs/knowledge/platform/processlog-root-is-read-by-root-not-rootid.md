@@ -4,6 +4,7 @@ applies-to:
   - clio/Command/RuntimeVerification/TriggerSmokeRunner.cs
   - clio/Command/RuntimeVerification/ProcessRunMonitor.cs
   - clio/Command/RuntimeVerification/RunRecordProvenance.cs
+  - clio/Command/DataServiceSelectResponse.cs
   - clio.tests/Command/RuntimeVerification/ProcessLogTable.cs
 ticket: APD-21431
 date: 2026-12-29
@@ -20,7 +21,9 @@ nothing called names itself. Through `SelectQuery` the column path is `Root`, re
 
 Older platforms do not have the lookup, and a select drops it there in the same silent way. By the package store,
 `SysProcessLog.Root` is absent in 8.0.0 and present in 8.0.5; `SysProcessData.Root` is absent in 7.18.5 and present in
-8.0.0. Both readers therefore warn when a row comes back without the column.
+8.0.0. Both readers therefore mark `Root` as optional and warn when a row comes back without the column.
+`DataServiceSelectResponse` turns every other dropped column into an error that names its alias; a select that does not
+go through it is still silent.
 
 A failed sub-process on that stand left the same `ErrorDescription` on its own row and on the root's.
 

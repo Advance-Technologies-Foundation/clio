@@ -164,4 +164,64 @@ public class DataServiceSelectResponseTests {
 		act.Should().Throw<InvalidOperationException>(
 			because: "a JSON null rows token is not a trustworthy empty result and must not be read as an empty array");
 	}
+
+	[Test]
+	[Description("A selected column the server dropped is an error that names it: the rows come back without it while the answer stays success:true, so it would read as an empty value.")]
+	public void ReadRows_Should_Throw_When_A_Required_Column_Was_Dropped() {
+		// Arrange
+		string json = """{"success":true,"rows":[{"Id":"1"}],"notFoundColumns":["RootId","Code"]}""";
+
+		// Act
+		Action act = () => DataServiceSelectResponse.ReadRows(json, "Code");
+		Action verbatim = () => DataServiceSelectResponse.ReadRowsVerbatim(json, "Code");
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the caller did not expect the column to be absent")
+			.WithMessage("*'RootId'*").Which.Message.Should().NotContain("Code", because: "that column is optional");
+		verbatim.Should().Throw<InvalidOperationException>(because: "both readers follow the same rule")
+			.WithMessage("*'RootId'*");
+	}
+
+	[Test]
+	[Description("A dropped column is an error even when no row matched: the wrong path is in the query, not in the data.")]
+	public void ReadRows_Should_Throw_When_A_Column_Was_Dropped_And_No_Row_Matched() {
+		// Arrange
+		string json = """{"success":true,"rows":[],"notFoundColumns":["RootId"]}""";
+
+		// Act
+		Action act = () => DataServiceSelectResponse.ReadRows(json);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "an empty result must not hide a wrong column path")
+			.WithMessage("*'RootId'*");
+	}
+
+	[Test]
+	[Description("A dropped column the caller marked as optional leaves the rows readable: an older platform does not have it.")]
+	public void ReadRows_Should_Return_Rows_When_An_Optional_Column_Was_Dropped() {
+		// Arrange
+		string json = """{"success":true,"rows":[{"Id":"1"}],"notFoundColumns":["Root"]}""";
+
+		// Act
+		JArray rows = DataServiceSelectResponse.ReadRows(json, "Root");
+		JArray verbatim = DataServiceSelectResponse.ReadRowsVerbatim(json, "Root");
+
+		// Assert
+		rows.Should().ContainSingle(because: "the caller can do without the column");
+		verbatim.Should().ContainSingle(because: "both readers follow the same rule");
+	}
+
+	[TestCase("""{"success":true,"rows":[{"Id":"1"}]}""")]
+	[TestCase("""{"success":true,"rows":[{"Id":"1"}],"notFoundColumns":null}""")]
+	[TestCase("""{"success":true,"rows":[{"Id":"1"}],"notFoundColumns":[]}""")]
+	[Description("A reply that names no dropped column returns its rows, whether the field is absent, null or empty.")]
+	public void ReadRows_Should_Return_Rows_When_No_Column_Was_Dropped(string json) {
+		// Arrange
+
+		// Act
+		JArray rows = DataServiceSelectResponse.ReadRows(json);
+
+		// Assert
+		rows.Should().ContainSingle(because: "every selected column is in the rows");
+	}
 }

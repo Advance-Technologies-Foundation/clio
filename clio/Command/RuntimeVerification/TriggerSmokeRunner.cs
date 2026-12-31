@@ -324,7 +324,7 @@ internal sealed class TriggerSmokeRunner(
 			for (int round = 0; round < 2 && unread.Count > 0; round++) {
 				foreach (JToken row in SelectByIds(ProcessLogEntity, [("Code", "SysSchema.Name"),
 						("FamilyCode", "SysSchema.Parent.Name"), ("Root", ProcessRunMonitor.ProcessLogRootColumn), ("StartedOn", "StartDate")],
-						unread, stopAt)) {
+						unread, stopAt, "Root")) {
 					if (attribution.Process is not null && !attribution.RootsUnknown && ProcessRunMonitor.LacksRoot(row)) {
 						attribution.RootsUnknown = true;
 						result.Warnings.Add("This platform version does not name the root run of a sub-process, so the "
@@ -696,7 +696,7 @@ internal sealed class TriggerSmokeRunner(
 	}
 
 	private JArray SelectByIds(string entity, IEnumerable<(string Alias, string Path)> columns, IReadOnlyCollection<string> ids,
-		DateTimeOffset stopAt) {
+		DateTimeOffset stopAt, params string[] optionalColumns) {
 		JObject selected = new() { ["Id"] = ClassicEntitySchemaQuery.Column("Id") };
 		foreach ((string alias, string path) in columns) {
 			selected[alias] = ClassicEntitySchemaQuery.Column(path);
@@ -706,7 +706,7 @@ internal sealed class TriggerSmokeRunner(
 			ids.Count);
 		string json = applicationClient.ExecutePostRequest(serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select),
 			query.ToString(Formatting.None), Budget(stopAt, RequestMs), maxAttempts: 1);
-		return DataServiceSelectResponse.ReadRows(json);
+		return DataServiceSelectResponse.ReadRows(json, optionalColumns);
 	}
 
 	private bool CancelAndWait(Guid processId, DateTimeOffset stopAt, TriggerSmokeResult result) {

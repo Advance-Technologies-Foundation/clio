@@ -363,6 +363,7 @@ internal sealed class CreatedRecordWatcher(
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select);
 		string json = applicationClient.ExecutePostRequest(url, query.ToString(Formatting.None),
 			Math.Max(1, timeoutMs), maxAttempts: 1);
-		return DataServiceSelectResponse.ReadRowsVerbatim(json);
+		// An entity can have CreatedOn and no CreatedBy; its records then have no author, and a cleanup leaves them.
+		return DataServiceSelectResponse.ReadRowsVerbatim(json, CreatedByAlias);
 	}
 }
