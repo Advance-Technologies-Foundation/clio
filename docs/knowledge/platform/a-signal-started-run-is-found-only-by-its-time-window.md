@@ -21,7 +21,9 @@ scheduled job, and a scheduled job runs as Supervisor - the usual clio login - s
 not mean "started by this call" either. trigger-smoke therefore bases `success` only on attributable runs - the
 caller's own, and with `process` only runs whose caption, code (`SysProcessLog.SysSchema.Name`) or version family
 root's code (`SysProcessLog.SysSchema.Parent.Name`, empty for a root) is that process, plus their sub-processes by
-the lookup `Root` (see `processlog-root-is-read-by-root-not-rootid.md`) - and lists every other run of the window
+the lookup `Root` (see `processlog-root-is-read-by-root-not-rootid.md`), and with `process` only when the root run's
+`StartDate` is not earlier than the trigger's `CreatedOn`: an older run that was parked can call a sub-process inside
+the window. Both times are read through DataService, because OData can answer in another time zone - and lists every other run of the window
 under `unrelated`. It deletes only the trigger and the caller's new records whose lookup points at it (or at another
 such record), and cancels a run only when it, or a sub-process of it, holds one of those records: the record's
 `ProcessElementId` is a `SysProcessElementData` row whose `SysProcess` is the run's `SysProcessLog` id (checked on the

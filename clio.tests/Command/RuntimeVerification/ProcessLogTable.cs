@@ -14,9 +14,12 @@ namespace Clio.Tests.Command.RuntimeVerification;
 /// </summary>
 internal sealed class ProcessLogTable(params ProcessLogTable.Run[] runs) {
 
+	/// <summary>A run's default start, as the server writes it: session time zone, no offset.</summary>
+	internal const string DefaultStart = "2026-12-29T10:00:01.250";
+
 	/// <summary>One run; <paramref name="RootId"/> is the run itself for a run nothing called.</summary>
 	internal sealed record Run(string Id, string RootId, string Caption = "", string Code = "", string FamilyCode = "",
-		int Status = 2, string Error = "");
+		int Status = 2, string Error = "", string Started = DefaultStart);
 
 	/// <summary>True for a platform older than the <c>Root</c> lookups (both are there since 8.0.5).</summary>
 	internal bool WithoutRoot { get; init; }
@@ -71,6 +74,7 @@ internal sealed class ProcessLogTable(params ProcessLogTable.Run[] runs) {
 		["Id"] = run.Id,
 		["Root"] = Lookup(run.RootId, runs.FirstOrDefault(root => root.Id == run.RootId)?.Caption),
 		["ErrorDescription"] = run.Error,
+		["StartDate"] = run.Started,
 		["Status.Value"] = run.Status,
 		["SysSchema.Name"] = run.Code,
 		["SysSchema.Parent.Name"] = run.FamilyCode
