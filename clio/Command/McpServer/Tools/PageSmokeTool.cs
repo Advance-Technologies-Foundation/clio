@@ -23,7 +23,8 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class PageSmokeTool(
 	IToolCommandResolver commandResolver,
 	IOperationCorrelationIdProvider correlationIds,
-	IPageSmokeBrowserResolver browserResolver) {
+	IPageSmokeBrowserResolver browserResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "page-smoke";
 
@@ -96,7 +97,9 @@ public sealed class PageSmokeTool(
 		string argumentError = McpToolArgumentSupport.BuildLegacyAliasError(args.ExtensionData, ArgumentAliases, ".",
 			ValidArgsHint);
 		if (string.IsNullOrWhiteSpace(argumentError)) {
-			argumentError = Validate(args);
+			argumentError = passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)
+				? "environment-name is required."
+				: Validate(args);
 		}
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return PageSmokeResponse.Failure(argumentError);
@@ -186,9 +189,6 @@ public sealed class PageSmokeTool(
 	}
 
 	internal static string Validate(PageSmokeArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return "environment-name is required.";
-		}
 		if (!CreatedRecordWatcher.IsValidEntityName(args.Page?.Trim())) {
 			return "page must be a Freedom UI page schema name (letters, digits, underscore), for example "
 				+ "UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them.";
@@ -255,11 +255,11 @@ public sealed record PageSmokeArgs {
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Form page schema name.</summary>
 	[JsonPropertyName("page")]

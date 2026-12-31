@@ -17,7 +17,9 @@ namespace Clio.Command.McpServer.Tools;
 public class UploadFileTool(
 	UploadFileCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<UploadFileOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<UploadFileOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "upload-file";
 
@@ -53,8 +55,10 @@ public class UploadFileTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return UploadFileResult.Failure(aliasError);
 		}
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
+			return UploadFileResult.Failure("environment-name is required and cannot be empty.");
+		}
 		(string? Value, string Name)[] requiredArguments = [
-			(args.EnvironmentName, "environment-name"),
 			(args.File, "file"),
 			(args.Entity, "entity"),
 			(args.ParentColumn, "parent-column"),

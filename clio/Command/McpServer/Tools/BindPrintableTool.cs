@@ -11,8 +11,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Long-tail MCP adapter of <c>bind-printable</c>.</summary>
 [McpServerToolType]
-public sealed class BindPrintableTool(ILogger logger, IToolCommandResolver commandResolver)
-	: BaseTool<BindPrintableOptions>(null, logger, commandResolver) {
+public sealed class BindPrintableTool(ILogger logger, IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<BindPrintableOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "bind-printable";
 
@@ -38,7 +38,7 @@ public sealed class BindPrintableTool(ILogger logger, IToolCommandResolver comma
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return BindPrintableResult.Failure(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PackageName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PackageName)) {
 			return BindPrintableResult.Failure("environment-name and package-name are required.");
 		}
 		bool hasIds = args.PrintableIds is { Count: > 0 };

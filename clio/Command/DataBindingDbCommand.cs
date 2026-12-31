@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using Clio.Package;
@@ -649,6 +650,7 @@ internal sealed class DataBindingDbService(
 	IDataBindingDbLocalizer localizer,
 	IBindingBinaryColumnTypeResolver binaryColumnTypeResolver,
 	IDataBindingSnapshotReader snapshotReader,
+	ICredentialPassthroughToolGuard passthroughGuard,
 	ILogger logger) : IDataBindingDbService {
 
 	/// <summary>Creatio runtime <c>dataValueType</c> of a native Color column.</summary>
@@ -1519,8 +1521,8 @@ internal sealed class DataBindingDbService(
 		return boundRowCount;
 	}
 
-	private static void ValidateEnvironment(EnvironmentOptions options) {
-		if (string.IsNullOrWhiteSpace(options.Environment) && string.IsNullOrWhiteSpace(options.Uri)) {
+	private void ValidateEnvironment(EnvironmentOptions options) {
+		if (passthroughGuard.IsTargetSiteMissing(options)) {
 			throw new InvalidOperationException("--environment or --uri is required.");
 		}
 	}

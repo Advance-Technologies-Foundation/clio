@@ -10,8 +10,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Long-tail MCP adapter of <c>upload-printable-template</c>.</summary>
 [McpServerToolType]
-public sealed class UploadPrintableTemplateTool(ILogger logger, IToolCommandResolver commandResolver)
-	: BaseTool<UploadPrintableTemplateOptions>(null, logger, commandResolver) {
+public sealed class UploadPrintableTemplateTool(ILogger logger, IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<UploadPrintableTemplateOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "upload-printable-template";
 
@@ -38,7 +38,7 @@ public sealed class UploadPrintableTemplateTool(ILogger logger, IToolCommandReso
 		if (!PrintableToolPaths.IsLocalAbsolutePath(args.FileName)) {
 			return PrintableFileResult.Failure("file-name must be the local absolute path of an existing .docx file; a network share or device path is refused.");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)) {
+		if (IsTargetSiteMissing(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)) {
 			return PrintableFileResult.Failure("environment-name and printable-id are required.");
 		}
 		UploadPrintableTemplateOptions options = new() {
@@ -52,8 +52,8 @@ public sealed class UploadPrintableTemplateTool(ILogger logger, IToolCommandReso
 
 /// <summary>Long-tail MCP adapter of <c>download-printable-template</c>.</summary>
 [McpServerToolType]
-public sealed class DownloadPrintableTemplateTool(ILogger logger, IToolCommandResolver commandResolver)
-	: BaseTool<DownloadPrintableTemplateOptions>(null, logger, commandResolver) {
+public sealed class DownloadPrintableTemplateTool(ILogger logger, IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<DownloadPrintableTemplateOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "download-printable-template";
 
@@ -80,7 +80,7 @@ public sealed class DownloadPrintableTemplateTool(ILogger logger, IToolCommandRe
 		if (!PrintableToolPaths.IsLocalAbsolutePath(args.FileName)) {
 			return PrintableFileResult.Failure("file-name must be a local absolute path including the destination filename; a network share or device path is refused.");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)) {
+		if (IsTargetSiteMissing(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)) {
 			return PrintableFileResult.Failure("environment-name and printable-id are required.");
 		}
 		DownloadPrintableTemplateOptions options = new() {
@@ -94,8 +94,8 @@ public sealed class DownloadPrintableTemplateTool(ILogger logger, IToolCommandRe
 
 /// <summary>Long-tail MCP adapter of <c>generate-printable</c>.</summary>
 [McpServerToolType]
-public sealed class GeneratePrintableTool(ILogger logger, IToolCommandResolver commandResolver)
-	: BaseTool<GeneratePrintableOptions>(null, logger, commandResolver) {
+public sealed class GeneratePrintableTool(ILogger logger, IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<GeneratePrintableOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "generate-printable";
 
@@ -122,7 +122,7 @@ public sealed class GeneratePrintableTool(ILogger logger, IToolCommandResolver c
 		if (!PrintableToolPaths.IsLocalAbsolutePath(args.FileName)) {
 			return PrintableFileResult.Failure("file-name must be a local absolute path including the destination filename; a network share or device path is refused.");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)
+		if (IsTargetSiteMissing(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)
 			|| string.IsNullOrWhiteSpace(args.RecordId)) {
 			return PrintableFileResult.Failure("environment-name, printable-id and record-id are required.");
 		}

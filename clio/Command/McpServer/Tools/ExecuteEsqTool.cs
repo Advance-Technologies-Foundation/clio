@@ -17,7 +17,8 @@ namespace Clio.Command.McpServer.Tools;
 /// ESQ query and also confirm that an ESQ filter is valid before saving it into a page.
 /// </summary>
 [McpServerToolType]
-public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
+public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "execute-esq";
 
@@ -61,19 +62,21 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 		[Description("Parameters: query, environment-name (required); timeout (optional).")]
 		[Required]
 		ExecuteEsqArgs args) =>
-		Run(commandResolver, args, MaxResponseSizeBytes, suggestFileTwin: true);
+		Run(commandResolver, passthroughGuard, args, MaxResponseSizeBytes, suggestFileTwin: true);
 
 	/// <summary>
 	/// Validates the query, runs it and parses the rows. Shared with <see cref="ExecuteEsqToFileTool"/>, so the
 	/// inline and the file path refuse the same queries and return the same rows.
 	/// </summary>
 	/// <param name="commandResolver">Resolves the environment-scoped client.</param>
+	/// <param name="passthroughGuard">Tells whether the call needs an environment name.</param>
 	/// <param name="args">The bound tool arguments.</param>
 	/// <param name="maxResponseBytes">Largest UTF-8 DataService response accepted before result-too-large.</param>
 	/// <param name="suggestFileTwin">Whether a result-too-large failure points at <see cref="ExecuteEsqToFileTool"/>.</param>
 	/// <returns>The rows on success, or the failure.</returns>
 	internal static ExecuteEsqResponse Run(
-		IToolCommandResolver commandResolver, ExecuteEsqArgs args, long maxResponseBytes, bool suggestFileTwin) {
+		IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard, ExecuteEsqArgs args,
+		long maxResponseBytes, bool suggestFileTwin) {
 		// Warnings found before a later step fails travel with that failure, so the agent fixes everything in one retry.
 		List<string> warnings = [];
 		try {
@@ -108,7 +111,7 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 			if (filterProblem is not null) {
 				return WithWarnings(ExecuteEsqResponse.Failure(filterProblem), warnings);
 			}
-			if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+			if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 				return WithWarnings(ExecuteEsqResponse.Failure("environment-name is required."), warnings);
 			}
 
@@ -365,11 +368,11 @@ public record ExecuteEsqArgs {
 	[Required]
 	public JsonElement Query { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Request timeout in milliseconds (1000-120000, default 30000).</summary>
 	[JsonPropertyName("timeout")]

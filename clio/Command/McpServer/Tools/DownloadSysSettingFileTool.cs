@@ -8,8 +8,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Long-tail MCP adapter for Binary system-setting downloads through clio-run.</summary>
 [McpServerToolType]
-public sealed class DownloadSysSettingFileTool(ILogger logger, IToolCommandResolver commandResolver)
-	: BaseTool<DownloadSysSettingFileOptions>(null, logger, commandResolver) {
+public sealed class DownloadSysSettingFileTool(ILogger logger, IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<DownloadSysSettingFileOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "download-sys-setting-file";
 
@@ -28,7 +28,7 @@ public sealed class DownloadSysSettingFileTool(ILogger logger, IToolCommandResol
 		if (string.IsNullOrWhiteSpace(args.FileName) || !System.IO.Path.IsPathFullyQualified(args.FileName)) {
 			return Failure("file-name must be an absolute path including the destination filename.");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.Code)) {
+		if (IsTargetSiteMissing(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.Code)) {
 			return Failure("environment-name and code are required.");
 		}
 		DownloadSysSettingFileOptions options = new() {
