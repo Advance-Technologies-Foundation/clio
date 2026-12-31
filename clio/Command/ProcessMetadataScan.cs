@@ -49,10 +49,11 @@ internal static class ProcessMetadataScan {
 	/// that the scan is partial, because its own answer ended it.
 	/// </param>
 	/// <param name="deadline">The time all pages together may take; a page still being read then fails.</param>
+	/// <param name="pageSize">Rows per page.</param>
 	/// <returns>The matches of every row read, in page order.</returns>
 	internal static List<T> Scan<T>(IDataServiceRowReader reader, IReadOnlyList<string> columns,
 		Func<JsonObject, IEnumerable<T>> matchRow, string managerName = ProcessManagerName, int startOffset = 0,
-		Func<bool> shouldStop = null, RequestDeadline deadline = null) {
+		Func<bool> shouldStop = null, RequestDeadline deadline = null, int pageSize = PageSize) {
 		ArgumentNullException.ThrowIfNull(reader);
 		ArgumentNullException.ThrowIfNull(matchRow);
 		List<string> selected = [.. columns];
@@ -65,14 +66,14 @@ internal static class ProcessMetadataScan {
 		int offset = startOffset;
 		int pageCount;
 		do {
-			IReadOnlyList<JsonObject> page = reader.Select("SysSchema", selected, filter, PageSize, offset, OrderColumn,
+			IReadOnlyList<JsonObject> page = reader.Select("SysSchema", selected, filter, pageSize, offset, OrderColumn,
 				options);
 			foreach (JsonObject row in page) {
 				matches.AddRange(matchRow(row));
 			}
 			pageCount = page.Count;
-			offset += PageSize;
-		} while (pageCount == PageSize && shouldStop?.Invoke() != true);
+			offset += pageSize;
+		} while (pageCount == pageSize && shouldStop?.Invoke() != true);
 		return matches;
 	}
 

@@ -97,7 +97,7 @@ EXAMPLES
 EXIT CODES
     0    The search ran, also when it found nothing or stopped at --max-seconds
     1    The search was refused or failed, or --max-seconds was too short to read
-         the first 50 schemas
+         the first 10 schemas
 
 REPORTING BUGS
     https://github.com/Advance-Technologies-Foundation/clio

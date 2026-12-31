@@ -75,6 +75,12 @@ public sealed class ProcessPageUsageFinder(
 		+ "Not searched: inactive versions, although a process started earlier goes on with the version it started with, and "
 		+ "everything that is switched off.";
 
+	/// <summary>
+	/// How many schemas are read with their metadata at once when the scan has a time limit. A page that does not fit into
+	/// the limit is lost and the next call reads it again, so on a slow site a large page would stop the search for good.
+	/// </summary>
+	internal const int TimedPageSize = 10;
+
 	private const string ActivityObject = "Activity";
 	private const string SchemaTypeProperty = "SchemaType";
 	private const string FreedomSchemaType = "AngularSchema";
@@ -272,6 +278,7 @@ public sealed class ProcessPageUsageFinder(
 		var seen = new HashSet<Guid>();
 		bool ShouldStop() => clock.IsUp() || (request.Fits is not null && scan.StepCount >= StepsPerSizedReply);
 		int position = range.First - 1;
+		int pageSize = deadline is null ? ProcessMetadataScan.PageSize : TimedPageSize;
 		bool stopped = false;
 		void Take(JsonObject row) {
 			Guid id = DataServiceRow.Id(row, "Id");
@@ -286,15 +293,22 @@ public sealed class ProcessPageUsageFinder(
 			if (request.ActiveOnly) {
 				for (int first = range.First; first <= range.Last && !stopped; first += ProcessMetadataScan.PageSize) {
 					int end = Math.Min(first + ProcessMetadataScan.PageSize - 1, range.Last);
-					ReadStartable(listed.GetRange(first, end - first + 1), range, Take, id => seen.Add(id), deadline);
-					position = end;
-					stopped = end < range.Last && ShouldStop();
+					List<int> startable = ReadStartable(listed, first, end, range, id => seen.Add(id), deadline);
+					int from = 0;
+					do {
+						SelectIn("SysSchema", ScanColumns, "Id",
+							[.. startable.Skip(from).Take(pageSize).Select(i => listed[i].Id.ToString())], deadline).ForEach(Take);
+						from += pageSize;
+						// Everything before the next schema to read is covered.
+						position = from < startable.Count ? startable[from] - 1 : end;
+						stopped = position < range.Last && ShouldStop();
+					} while (from < startable.Count && !stopped);
 				}
 			} else {
 				ProcessMetadataScan.Scan<FoundSchema>(reader, ScanColumns, row => {
 					Take(row);
 					return [];
-				}, range.ManagerName, range.First - range.ManagerStart, () => stopped = ShouldStop(), deadline);
+				}, range.ManagerName, range.First - range.ManagerStart, () => stopped = ShouldStop(), deadline, pageSize);
 			}
 		} catch (Exception exception) when (exception is not OutOfMemoryException && position >= scan.Start) {
 			// What was read is worth more than the error: the reply ends here, and the next call repeats the failed page.
@@ -315,20 +329,19 @@ public sealed class ProcessPageUsageFinder(
 	}
 
 	/// <summary>
-	/// Reads the schemas that can start now. The metadata is by far the largest read, so the versions are asked first and
-	/// the metadata of the others is not read at all.
+	/// The positions of the schemas that can start now. The metadata is by far the largest read, so the versions are asked
+	/// first and the metadata of the others is not read at all.
 	/// </summary>
-	private void ReadStartable(List<ListedSchema> page, KindRange range, Action<JsonObject> take, Action<Guid> skip,
+	private List<int> ReadStartable(List<ListedSchema> listed, int first, int last, KindRange range, Action<Guid> skip,
 		RequestDeadline deadline) {
+		List<ListedSchema> page = listed.GetRange(first, last - first + 1);
 		HashSet<Guid> cannotStart = [.. ReadVersions(range.VersionView, range.EnabledColumn,
 				page.Select(schema => schema.UId.ToString()).ToList(), deadline)
 			.Where(version => version.Active == false || version.Enabled == false).Select(version => version.UId)];
 		foreach (ListedSchema schema in page.Where(schema => cannotStart.Contains(schema.UId))) {
 			skip(schema.Id);
 		}
-		List<string> ids = page.Where(schema => !cannotStart.Contains(schema.UId)).Select(schema => schema.Id.ToString())
-			.ToList();
-		SelectIn("SysSchema", ScanColumns, "Id", ids, deadline).ForEach(take);
+		return [.. Enumerable.Range(first, page.Count).Where(i => !cannotStart.Contains(listed[i].UId))];
 	}
 
 	private IEnumerable<(Guid UId, int? Number, bool? Active, bool? Enabled)> ReadVersions(string view,
@@ -338,9 +351,10 @@ public sealed class ProcessPageUsageFinder(
 				DataServiceRow.Bool(row, "IsActiveVersion"), DataServiceRow.Bool(row, enabledColumn)));
 
 	private static InvalidOperationException TooSlow(RequestDeadline deadline, Exception cause) =>
-		new($"The site is too slow: not even the first {ProcessMetadataScan.PageSize} schemas could be read within "
-			+ $"{deadline.Budget.TotalSeconds:0} s, so nothing was searched. Run `clio find-process-page-usages` from the "
-			+ "command line without max-seconds: there the search has no time limit.", cause);
+		new($"The site is too slow: not even the first {TimedPageSize} schemas could be read within "
+			+ $"{deadline.Budget.TotalSeconds:0} s, so nothing was searched. Do not repeat the call at once: wait until the "
+			+ "site is less busy, or run `clio find-process-page-usages` from the command line without max-seconds: there "
+			+ "the search has no time limit.", cause);
 
 	private static void Match(JsonObject row, string kind, int position, Criteria criteria, ScanState scan) {
 		if (!ProcessPageStepReader.TryRead(DataServiceRow.Text(row, ProcessMetadataScan.MetaDataColumn),

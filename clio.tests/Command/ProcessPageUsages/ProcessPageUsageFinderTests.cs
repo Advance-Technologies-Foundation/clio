@@ -296,7 +296,7 @@ public sealed class ProcessPageUsageFinderTests {
 	[Description("The scan stops when the next page would run over the budget, and the following calls go on without a repeat or a gap.")]
 	public void Find_ShouldContinueWithoutRepeats_WhenTheBudgetStopsTheScan() {
 		// Arrange
-		for (int i = 0; i < 120; i++) {
+		for (int i = 0; i < 25; i++) {
 			AddProcess($"UsrProcess{i:D3}", PreconfiguredStep("Review", _page));
 		}
 		_site.Add(FakeSchemaSite.Cases, "UsrCase", Case("Stage1", PreconfiguredStep("Review", _page)));
@@ -311,13 +311,13 @@ public sealed class ProcessPageUsageFinderTests {
 		} while (continueFrom is not null && replies.Count < 10);
 
 		// Assert
-		replies.Select(reply => reply.SchemasSearched).Should().Equal([50, 50, 20, 1],
+		replies.Select(reply => reply.SchemasSearched).Should().Equal([10, 10, 5, 1],
 			because: "a page of 30 seconds leaves no room for a second one in 45 seconds");
 		replies.Select(reply => reply.Complete).Should().Equal([false, false, false, true],
 			because: "only the last reply reached the end");
 		_site.MetadataRead.Should().OnlyHaveUniqueItems(because: "a continued scan reads no schema again").And
-			.HaveCount(121, because: "and leaves none out");
-		replies.SelectMany(reply => reply.Usages).Should().HaveCount(121, because: "every usage is in exactly one reply");
+			.HaveCount(26, because: "and leaves none out");
+		replies.SelectMany(reply => reply.Usages).Should().HaveCount(26, because: "every usage is in exactly one reply");
 		replies[0].Summary.Should().Contain("not complete", because: "the rest is not known yet");
 		replies[3].Summary.Should().Contain("only the schemas after continue-from",
 			because: "the last reply alone does not speak for the site");
@@ -580,7 +580,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult result = null;
 
 		// Act
-		for (int call = 0; call < 10 && result?.Complete != true; call++) {
+		for (int call = 0; call < 20 && result?.Complete != true; call++) {
 			result = _sut.Find(request with { ContinueFrom = result?.ContinueFrom });
 			codes.AddRange(result.Usages.Select(usage => usage.Code));
 		}
@@ -589,6 +589,53 @@ public sealed class ProcessPageUsageFinderTests {
 		result!.Complete.Should().BeTrue(because: "the calls together reach the last schema");
 		codes.Should().Equal(Enumerable.Range(0, 60).Select(i => $"UsrProcess{i * 2:D3}"),
 			because: "every active version is found once");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("On a site so slow that fifty schemas never fit into one call, a call keeps the small pages it read and the next one goes on after them.")]
+	public void Find_ShouldKeepWhatWasRead_WhenALaterPageRunsOutOfTime(bool activeOnly) {
+		// Arrange
+		for (int i = 0; i < 50; i++) {
+			AddProcess($"UsrProcess{i:D2}", PreconfiguredStep("Review", _page));
+		}
+		int pages = 0;
+		_site.OnMetadataPage = _ => {
+			bool isFirst = pages++ == 0;
+			_time.Advance(TimeSpan.FromSeconds(isFirst ? 10 : 45));
+			if (!isFirst) {
+				throw new TimeoutException("timed out");
+			}
+		};
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with {
+			ActiveOnly = activeOnly, Budget = TimeSpan.FromSeconds(45)
+		});
+
+		// Assert
+		result.SchemasSearched.Should().Be(10, because: "the first page was read, although the second one was not");
+		result.ContinueFrom.Should().NotBeNull(because: "the next call goes on after it instead of starting again");
+		result.Usages.Should().HaveCount(10, because: "what was read is reported");
+	}
+
+	[Test]
+	[Description("active-only fills every page with versions that can start, so skipped versions cost no request.")]
+	public void Find_ShouldReadFullPages_WhenActiveOnlySkipsVersions() {
+		// Arrange
+		for (int i = 0; i < 50; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D2}", Process(PreconfiguredStep("Review", _page)), active: i % 2 == 0);
+		}
+		var pageStarts = new List<int>();
+		_site.OnMetadataPage = _ => pageStarts.Add(_site.MetadataRead.Count);
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true, Budget = TimeSpan.FromSeconds(45) });
+
+		// Assert
+		pageStarts.Should().Equal([0, 10, 20], because: "25 versions can start, and a page takes ten of them");
+		result.Usages.Should().HaveCount(25, because: "every version that can start is read");
+		result.Complete.Should().BeTrue(because: "the search reached the last schema");
 	}
 
 	[Test]
@@ -609,7 +656,7 @@ public sealed class ProcessPageUsageFinderTests {
 
 	[TestCase("MetaData")]
 	[TestCase("SysSchema")]
-	[Description("When the time runs out before the first page is read, the error names the command line, because a retry would fail the same way.")]
+	[Description("When the time runs out before the first page is read, the error names the command line and says not to repeat the call at once.")]
 	public void Find_ShouldPointToTheCommandLine_WhenNothingWasReadInTime(string slowRead) {
 		// Arrange
 		AddProcess("UsrProcess");
@@ -627,7 +674,7 @@ public sealed class ProcessPageUsageFinderTests {
 		Action act = () => _sut.Find(ByPage() with { Budget = TimeSpan.FromSeconds(45) });
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "nothing was read").WithMessage("*command line*");
+		act.Should().Throw<InvalidOperationException>(because: "nothing was read").WithMessage("*Do not repeat the call at once*command line*");
 	}
 
 	[Test]
@@ -643,7 +690,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult result = _sut.Find(ByPage() with { Budget = TimeSpan.FromSeconds(45) });
 
 		// Assert
-		result.SchemasSearched.Should().Be(100, because: "19 seconds are left, and a page took 20 before");
+		result.SchemasSearched.Should().Be(20, because: "19 seconds are left, and a page took 20 before");
 	}
 
 	[Test]
@@ -664,7 +711,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult second = _sut.Find(limited with { ContinueFrom = first.ContinueFrom });
 
 		// Assert
-		second.Usages.Select(usage => usage.Code).Should().Equal(Enumerable.Range(50, 10).Select(i => $"UsrProcess{i:D2}"),
+		second.Usages.Select(usage => usage.Code).Should().Equal(Enumerable.Range(10, 10).Select(i => $"UsrProcess{i:D2}"),
 			because: "the call goes on after the last schema covered, wherever it is in the list now");
 	}
 

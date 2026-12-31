@@ -154,7 +154,7 @@ Send email and Call steps, which open the pages of the Activity object, are not 
 | Code | Meaning |
 |---|---|
 | 0 | The search ran, also when it found nothing or stopped at `--max-seconds` |
-| 1 | The search was refused or failed, or `--max-seconds` was too short to read the first 50 schemas |
+| 1 | The search was refused or failed, or `--max-seconds` was too short to read the first 10 schemas |
 
 A request that fails after a part of the schemas was read does not lose that part: the reply ends there with
 `complete: false`, a notice with the reason, and `continue-from`.
