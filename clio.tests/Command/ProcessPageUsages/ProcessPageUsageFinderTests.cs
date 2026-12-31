@@ -654,6 +654,39 @@ public sealed class ProcessPageUsageFinderTests {
 			because: "a version that can start and was not read may have the step");
 	}
 
+	[Test]
+	[Description("The rights problem is named with active-only too: a version it skips was not asked for its metadata, so it does not show that the user may read it.")]
+	public void Find_ShouldFail_WhenActiveOnlyMayNotReadTheMetadata() {
+		// Arrange
+		for (int i = 0; i < 60; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D2}", string.Empty, active: i % 3 != 0);
+		}
+
+		// Act
+		Action act = () => _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "nothing that was asked for could be read")
+			.WithMessage("The metadata of none of the 40 *MetaData column*");
+	}
+
+	[Test]
+	[Description("A call that stops early is refused for missing rights as well, although versions after the point it stopped at were skipped.")]
+	public void Find_ShouldFail_WhenActiveOnlyStopsEarlyAndReadNoMetadata() {
+		// Arrange
+		for (int i = 0; i < 50; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D2}", string.Empty, active: i % 2 == 0);
+		}
+		_site.OnMetadataPage = _ => _time.Advance(TimeSpan.FromSeconds(30));
+
+		// Act
+		Action act = () => _sut.Find(ByPage() with { ActiveOnly = true, Budget = TimeSpan.FromSeconds(45) });
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the first ten versions had no metadata")
+			.WithMessage("The metadata of none of the 10 *MetaData column*");
+	}
+
 	[TestCase("MetaData")]
 	[TestCase("SysSchema")]
 	[Description("When the time runs out before the first page is read, the error names the command line and says not to repeat the call at once.")]

@@ -91,6 +91,25 @@ public sealed class FindProcessPageUsagesToFileToolTests {
 	}
 
 	[Test]
+	[Description("The answer names the first unreadable schemas only, so a site with hundreds of them does not flood it; the file and the count have all.")]
+	public void FindToFile_ShouldShortenTheUnreadableSchemas_WhenThereAreMany() {
+		// Arrange
+		UnreadableProcessSchema[] unreadable = [.. Enumerable.Range(0, 200)
+			.Select(i => new UnreadableProcessSchema("process", $"UsrProcess{i}", Guid.Empty, "empty"))];
+		_finder.Find(Arg.Any<ProcessPageUsageRequest>())
+			.Returns(Found() with { UnreadableCount = unreadable.Length, UnreadableSchemas = unreadable });
+
+		// Act
+		ProcessPageUsageResult result = _sut.FindToFile(Args());
+
+		// Assert
+		result.UnreadableSchemas.Should().Equal(unreadable.Take(20), because: "the answer must stay small");
+		result.UnreadableCount.Should().Be(200, because: "the count tells that the list is cut");
+		JsonDocument.Parse(_written).RootElement.GetProperty("unreadable-schemas").GetArrayLength().Should().Be(200,
+			because: "the file is the whole reply");
+	}
+
+	[Test]
 	[Description("A refused path costs no search, and a failed search or a misspelled argument writes no file.")]
 	public void FindToFile_ShouldWriteNothing_WhenTheCallIsRefusedOrFails() {
 		// Arrange

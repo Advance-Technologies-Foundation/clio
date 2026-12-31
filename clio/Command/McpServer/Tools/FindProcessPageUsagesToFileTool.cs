@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,6 +20,9 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class FindProcessPageUsagesToFileTool(FindProcessPageUsagesTool search, IMcpOutputFileWriter fileWriter) {
 
 	internal const string ToolName = "find-process-page-usages-to-file";
+
+	/// <summary>How many unreadable schemas the answer names; the file names all of them.</summary>
+	internal const int InlineUnreadable = 20;
 
 	private const string ValidArguments = FindProcessPageUsagesTool.ValidArguments + ", output-file";
 
@@ -41,7 +45,7 @@ public sealed class FindProcessPageUsagesToFileTool(FindProcessPageUsagesTool se
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Saves page steps to a file. Finds the process and case steps that open a page. Takes the find-process-page-usages arguments "
 		+ "plus output-file and writes that tool's whole reply there as JSON; the answer is the same reply without usages: "
-		+ "step-totals, unreadable-schemas, complete, continue-from and output-file. Use it to list the steps of a whole "
+		+ "step-totals, unreadable-count, the first 20 unreadable-schemas, complete, continue-from and output-file. Use it to list the steps of a whole "
 		+ "site, together with active-only: while complete is false, call again with the same arguments, continue-from and a "
 		+ "NEW output-file, then join and count the files with a script. output-file is confined to the workspace or the OS "
 		+ "temp directory and must not exist yet. Reads the site only.")]
@@ -62,7 +66,9 @@ public sealed class FindProcessPageUsagesToFileTool(FindProcessPageUsagesTool se
 			return result;
 		}
 		return fileWriter.TryWriteNew(path, JsonSerializer.SerializeToUtf8Bytes(result, FileOptions), out error)
-			? result with { Usages = null, OutputFile = path }
+			? result with {
+				Usages = null, UnreadableSchemas = result.UnreadableSchemas?.Take(InlineUnreadable).ToList(), OutputFile = path
+			}
 			: new ProcessPageUsageResult(false, error);
 	}
 }

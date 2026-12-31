@@ -121,7 +121,10 @@ public sealed class ProcessPageUsageFinder(
 			&& scanDeadline is { IsSpent: true }) {
 			throw TooSlow(scanDeadline, exception);
 		}
-		if (start == 0 && scan.Unreadable.Count == scan.LastPosition + 1) {
+		// A version active-only skips was never asked for its metadata, so it does not show that the user may read it.
+		int skipped = scan.Skipped.Count(position => position <= scan.LastPosition);
+		if (start == 0 && scan.Unreadable.Count == scan.LastPosition + 1 - skipped
+			&& (scan.Unreadable.Count > 0 || skipped == 0)) {
 			throw new InvalidOperationException($"The metadata of none of the {scan.Unreadable.Count} processes and cases "
 				+ "could be read, so nothing is known about them. Run the search as a user who may read the MetaData column "
 				+ "of SysSchema.");
@@ -293,7 +296,10 @@ public sealed class ProcessPageUsageFinder(
 			if (request.ActiveOnly) {
 				for (int first = range.First; first <= range.Last && !stopped; first += ProcessMetadataScan.PageSize) {
 					int end = Math.Min(first + ProcessMetadataScan.PageSize - 1, range.Last);
-					List<int> startable = ReadStartable(listed, first, end, range, id => seen.Add(id), deadline);
+					List<int> startable = ReadStartable(listed, first, end, range, i => {
+						seen.Add(listed[i].Id);
+						scan.Skipped.Add(i);
+					}, deadline);
 					int from = 0;
 					do {
 						SelectIn("SysSchema", ScanColumns, "Id",
@@ -332,16 +338,17 @@ public sealed class ProcessPageUsageFinder(
 	/// The positions of the schemas that can start now. The metadata is by far the largest read, so the versions are asked
 	/// first and the metadata of the others is not read at all.
 	/// </summary>
-	private List<int> ReadStartable(List<ListedSchema> listed, int first, int last, KindRange range, Action<Guid> skip,
+	private List<int> ReadStartable(List<ListedSchema> listed, int first, int last, KindRange range, Action<int> skip,
 		RequestDeadline deadline) {
 		List<ListedSchema> page = listed.GetRange(first, last - first + 1);
 		HashSet<Guid> cannotStart = [.. ReadVersions(range.VersionView, range.EnabledColumn,
 				page.Select(schema => schema.UId.ToString()).ToList(), deadline)
 			.Where(version => version.Active == false || version.Enabled == false).Select(version => version.UId)];
-		foreach (ListedSchema schema in page.Where(schema => cannotStart.Contains(schema.UId))) {
-			skip(schema.Id);
+		ILookup<bool, int> positions = Enumerable.Range(first, page.Count).ToLookup(i => cannotStart.Contains(listed[i].UId));
+		foreach (int position in positions[true]) {
+			skip(position);
 		}
-		return [.. Enumerable.Range(first, page.Count).Where(i => !cannotStart.Contains(listed[i].UId))];
+		return [.. positions[false]];
 	}
 
 	private IEnumerable<(Guid UId, int? Number, bool? Active, bool? Enabled)> ReadVersions(string view,
@@ -520,6 +527,9 @@ public sealed class ProcessPageUsageFinder(
 	private sealed class ScanState {
 		internal List<FoundSchema> Found { get; } = [];
 		internal List<(int Position, UnreadableProcessSchema Schema)> Unreadable { get; } = [];
+
+		/// <summary>The positions active-only passed over; the last ones can lie after <see cref="LastPosition"/>.</summary>
+		internal List<int> Skipped { get; } = [];
 		internal int StepCount { get; set; }
 		internal int Start { get; init; }
 
