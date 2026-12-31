@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command.McpServer.Tools;
+using Clio.Command.MobileModules;
 using Clio.Common;
 using Clio.UserEnvironment;
 using CommandLine;
@@ -38,6 +39,10 @@ public sealed class ComponentInfoCommandOptions : EnvironmentOptions {
 	[Option("schema-type", Required = false,
 		HelpText = "Component registry to query: 'web' (default) or 'mobile'. Both flavors honor --version/--environment and share the CDN → cache fallback chain.")]
 	public string SchemaType { get; set; }
+
+	[Option("workspace-path", Required = false,
+		HelpText = "With --schema-type mobile: the clio workspace whose module-manifest.json files declare the custom (usr.*) components. Default: searched from the current directory upwards.")]
+	public string WorkspacePath { get; set; }
 }
 
 /// <summary>
@@ -65,6 +70,7 @@ public sealed class ComponentInfoCommand {
 	private readonly IPlatformVersionResolverFactory _resolverFactory;
 	private readonly ISettingsRepository _settingsRepository;
 	private readonly ILogger _logger;
+	private readonly IMobileModuleManifestReader _manifestReader;
 
 	public ComponentInfoCommand(
 		IComponentInfoCatalog catalog,
@@ -72,13 +78,15 @@ public sealed class ComponentInfoCommand {
 		IComponentRegistryDocsClient docsClient,
 		IPlatformVersionResolverFactory resolverFactory,
 		ISettingsRepository settingsRepository,
-		ILogger logger) {
+		ILogger logger,
+		IMobileModuleManifestReader manifestReader) {
 		_catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
 		_mobileCatalog = mobileCatalog ?? throw new ArgumentNullException(nameof(mobileCatalog));
 		_docsClient = docsClient ?? throw new ArgumentNullException(nameof(docsClient));
 		_resolverFactory = resolverFactory ?? throw new ArgumentNullException(nameof(resolverFactory));
 		_settingsRepository = settingsRepository ?? throw new ArgumentNullException(nameof(settingsRepository));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_manifestReader = manifestReader ?? throw new ArgumentNullException(nameof(manifestReader));
 	}
 
 	public int Execute(ComponentInfoCommandOptions options) {
@@ -104,6 +112,10 @@ public sealed class ComponentInfoCommand {
 				? await _mobileCatalog.LoadAsync(resolution.ResolvedVersion, cancellationToken).ConfigureAwait(false)
 				: await _catalog.LoadAsync(resolution.ResolvedVersion, cancellationToken).ConfigureAwait(false);
 			response = await BuildResponseAsync(options, state, resolution, cancellationToken).ConfigureAwait(false);
+			if (isMobile) {
+				response = MobileCustomComponentInfo.AddTo(response, _manifestReader, new MobileCustomComponentQuery(
+					options.ComponentType, options.Composite, options.Search, options.WorkspacePath));
+			}
 		} catch (Exception ex) {
 			string flavor = isMobile ? "mobile " : string.Empty;
 			_logger.WriteError($"get-component-info: {flavor}catalog load failed: {ex.Message}");

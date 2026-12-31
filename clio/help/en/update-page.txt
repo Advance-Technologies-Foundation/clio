@@ -43,7 +43,8 @@ DESCRIPTION
     to the requested edit. This skips client-side content and run-process
     validation. It does NOT skip the structural floor: JavaScript syntax, AST
     loadability, replace-mode marker integrity, the mobile JSON-object structure
-    check, and the page baseline/conflict guard all still run. It can be combined
+    check, the confirmation of new custom mobile components, and the page
+    baseline/conflict guard all still run. It can be combined
     with force=true - the flags are orthogonal - and the response then warns that
     both guards are down. The CLI command has no equivalent flag.
 
@@ -110,7 +111,7 @@ DESCRIPTION
       and warns about bindings the body does not declare itself.
     MOBILE RULES (MCP update-page / sync-pages / validate-page only --
     the CLI verb below does NOT run them; it checks a mobile body only
-    for disallowed sections):
+    for disallowed sections and custom components):
     - Rejected: an operation:"insert"/"set" whose values object carries no
       usable "type" while a "type" sits on the operation object (a type in
       both places is fine when they agree); and a flat "insert" (type
@@ -156,12 +157,11 @@ DESCRIPTION
       the designer canvas does not build. A widget with its own "data" binding is exempt from the
       providing checks.
     - Warned: a component type in NEITHER the mobile nor the web
-      registry. It may be a custom mobile component registered in your
-      own package, in which case ignore it; it is equally what a typo
-      looks like. Confirm with get-component-info using
-      schema-type "mobile". Advisory because clio cannot tell a custom
-      registration from a mistake, and refusing would block legitimate
-      packages.
+      registry. It may be a component of an installed app, in which case
+      ignore it; it is equally what a typo looks like. Confirm with
+      get-component-info using schema-type "mobile". Advisory because
+      clio cannot tell the two apart, and refusing would block
+      legitimate packages. For usr.* types see CUSTOM COMPONENTS below.
     - Warned: no type anywhere while values carries element properties;
       two DIFFERENT types (the element still renders, as the values
       copy); an operation whose letter case does not match the differ's
@@ -230,6 +230,15 @@ DESCRIPTION
       parentName the element goes to the root list and needs no slot. A page
       saved this way by an older clio still reads back: get-page resolves it
       without that operation and names it in "warnings".
+    CUSTOM COMPONENTS (MCP tools and the CLI verb): a usr.* type that is
+    new on a mobile page is refused, and nothing is saved:
+    - custom-component-not-declared: no module-manifest.json in the
+      packages of the workspace declares it. Without a workspace or a
+      usable manifest this is only a warning.
+    - custom-component-confirmation-required: the user has not agreed to
+      it. Ask the user, then pass the type in confirm-custom-components.
+    The workspace is the one of --workspace-path, else it is searched
+    from the current directory upwards.
     A malformed VendorPrefix.Name causes a Creatio runtime error:
       "Error when register X. Type property should have format VendorPrefix.TypeName"
     - Call the MCP `get-guidance` tool with `name=page-schema-converters` for converter details
@@ -420,8 +429,9 @@ DESCRIPTION
     is unaffected - it writes verbatim, so there is nothing to project. It is
     NOT an offline check: resolving the schema context still queries the server
     before either mode is chosen. What it skips is the designer GetSchema fetch
-    of the current body. Its caption check resolves against the body and the
-    resources you pass first; only a still-unresolved caption makes it read the
+    of the current body, unless a mobile body has custom (usr.*) components or a
+    widget filter has an error. Its caption check resolves against the body and
+    the resources you pass first; only a still-unresolved caption makes it read the
     keys the schema stores plus those of its designer hierarchy (the set the
     save accepts). The same projection is returned on a real append save.
     appendProjection speaks for viewConfigDiff only. The sibling *_DIFF arrays
@@ -550,6 +560,17 @@ OPTIONS
     --parent-checksum                  Guarded create: SysSchema checksum the
                                        replaced layer must still have; a blank
                                        or unreadable checksum refuses the create
+
+    --workspace-path                   Mobile pages: the clio workspace whose
+                                       module-manifest.json files declare the
+                                       custom (usr.*) components. Default:
+                                       searched from the current directory
+                                       upwards
+
+    --confirm-custom-components        Mobile pages: comma-separated custom
+                                       (usr.*) component types that you agree to
+                                       add to the page. A new type that is not
+                                       listed is not saved
 
     --uri                    -u       Application uri
 

@@ -31,6 +31,7 @@ public static class ComponentInfoPrettyRenderer {
 		} else {
 			AppendList(sb, response);
 		}
+		AppendCustomComponents(sb, response);
 
 		return sb.ToString().TrimEnd() + "\n";
 	}
@@ -58,6 +59,24 @@ public static class ComponentInfoPrettyRenderer {
 			sb.AppendLine();
 		}
 	}
+
+	private static void AppendCustomComponents(StringBuilder sb, ComponentInfoResponse response) {
+		if (response.CustomComponents is { Count: > 0 } components) {
+			sb.AppendLine().AppendLine("custom components:");
+			foreach (CustomComponentInfo component in components) {
+				sb.Append("  ").Append(component.ComponentType)
+					.Append("  inputs=").Append(FormatNames(component.Inputs))
+					.Append("  outputs=").Append(FormatNames(component.Outputs))
+					.Append("  (").Append(component.Manifest).AppendLine(")");
+			}
+		}
+		foreach (string warning in response.CustomComponentsWarnings ?? []) {
+			sb.AppendLine().Append("WARNING: ").AppendLine(warning);
+		}
+	}
+
+	private static string FormatNames(IReadOnlyList<string>? names) =>
+		names is null ? "not known" : $"[{string.Join(", ", names)}]";
 
 	private static void AppendList(StringBuilder sb, ComponentInfoResponse response) {
 		bool hasItems = response.Items is { Count: > 0 };

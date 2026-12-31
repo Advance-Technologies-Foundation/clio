@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -84,9 +85,13 @@ public sealed class PageSyncTool(
 	             "if the body adds or edits `@creatio-devkit/common` usage call get-guidance with name `page-schema-creatio-devkit-common` before editing SCHEMA_DEPS or SDK calls. " +
 	             SchemaValidationService.CustomCssPolicySummary)]
 	public async Task<PageSyncResponse> SyncPages(
-		[Description("Parameters: environment-name (required unless an authorized HTTP credential-passthrough header supplies the target tenant); pages array (required); validate, verify (optional).")]
+		[Description("Parameters: environment-name (required unless an authorized HTTP credential-passthrough header supplies the target tenant); pages array (required); validate, verify, workspace-path (optional).")]
 		[Required] PageSyncArgs args,
 		CancellationToken cancellationToken = default) {
+		if (PageToolArguments.DescribeUnknown<PageSyncArgs>(
+				args.ExtensionData, typeof(PageSyncPageInput), "into the page") is { } argumentError) {
+			return RefuseCall(args.Pages, argumentError);
+		}
 		// Opened at the TOP of the entry point so every gate below runs inside ONE scope: the value flows
 		// DOWN to awaited callees, never back UP to the caller, so a scope opened inside a nested helper
 		// would cover that helper and nothing else. One batch = one cache, keyed by the target being read,
@@ -110,9 +115,9 @@ public sealed class PageSyncTool(
 		// the registry/version is unavailable (fail-open).
 		IReadOnlyDictionary<string, System.Text.Json.JsonElement>? chartTypeDefinitions = null;
 		string? mobileCatalogVersion = null;
-		// A batch in which every page has a refused schema name asks the environment nothing.
+		// A batch in which every page has a refused schema name or argument asks the environment nothing.
 		if ((args.Validate ?? true)
-			&& pages.Any(page => PageBaselineStore.DescribeSchemaNameRefusal(page.SchemaName) is null)) {
+			&& pages.Any(page => DescribeInputRefusal(page) is null)) {
 			string? platformVersion = await ResolvePlatformVersionAsync(args.EnvironmentName, cancellationToken).ConfigureAwait(false);
 			chartTypeDefinitions = await ChartWidgetValidation
 				.ResolveTypeDefinitionsAsync(webComponentCatalog, platformVersion, cancellationToken).ConfigureAwait(false);
@@ -129,6 +134,22 @@ public sealed class PageSyncTool(
 		};
 	}
 
+	// The reason a page is refused before anything about it is read, or null.
+	private static string? DescribeInputRefusal(PageSyncPageInput page) =>
+		PageToolArguments.DescribeUnknown<PageSyncPageInput>(page.ExtensionData, typeof(PageSyncArgs), "next to pages")
+			?? PageBaselineStore.DescribeSchemaNameRefusal(page.SchemaName);
+
+	// The response has no error of its own, so every page carries the refusal of the call.
+	private static PageSyncResponse RefuseCall(IEnumerable<PageSyncPageInput>? pages, string error) {
+		string message = $"{error} Nothing was saved.";
+		List<PageSyncPageResult> results = [.. (pages ?? [])
+			.Select(page => new PageSyncPageResult { SchemaName = page?.SchemaName, Success = false, Error = message })];
+		return new PageSyncResponse {
+			Success = false,
+			Pages = results.Count > 0 ? results : [new PageSyncPageResult { Success = false, Error = message }]
+		};
+	}
+
 	// APD-21135: before and after the batch, off the per-tenant lock, so the locked save loop stays free of network
 	// reads. Each page the batch may save is read first (who saved settings for it and, when somebody did, the page as
 	// it is now); a page whose save landed then gets the owners whose saved layout of its lists it left broken or on
@@ -139,7 +160,7 @@ public sealed class PageSyncTool(
 		var checks = new Dictionary<string, SavedListSettingsCheck>(StringComparer.OrdinalIgnoreCase);
 		foreach (PageSyncPageInput page in pages) {
 			if (string.IsNullOrWhiteSpace(page?.SchemaName) || checks.ContainsKey(page.SchemaName)
-				|| PageBaselineStore.DescribeSchemaNameRefusal(page.SchemaName) is not null) {
+				|| DescribeInputRefusal(page) is not null) {
 				continue;
 			}
 			checks[page.SchemaName] = SavedListSettingsProbe.Before(commandResolver, options, page.SchemaName);
@@ -300,11 +321,11 @@ public sealed class PageSyncTool(
 			PageSyncPageInput page = pages[i];
 			// First, before the gates below read the page's persisted keys from Creatio and long before the
 			// baseline guard probes .clio-pages/{schema-name}: the page fails alone, the batch goes on.
-			if (PageBaselineStore.DescribeSchemaNameRefusal(page.SchemaName) is { } schemaNameRefusal) {
+			if (DescribeInputRefusal(page) is { } inputRefusal) {
 				results.Add(new PageSyncPageResult {
 					SchemaName = page.SchemaName,
 					Success = false,
-					Error = schemaNameRefusal
+					Error = inputRefusal
 				});
 				continue;
 			}
@@ -365,6 +386,7 @@ public sealed class PageSyncTool(
 					args.OutputDirectory,
 					prePass) {
 					EnvironmentName = args.EnvironmentName,
+					WorkspacePath = args.WorkspacePath,
 					MobileCatalogVersion = mobileCatalogVersion,
 					PreResolvedValidationBases = preResolvedValidationBases,
 					DegradedOracleBaseIndices = degradedOracleBaseIndices
@@ -624,6 +646,7 @@ public sealed class PageSyncTool(
 			ctx.OutputDirectory,
 			prePassEntry.LintFindings) {
 			EnvironmentName = ctx.EnvironmentName,
+			WorkspacePath = ctx.WorkspacePath,
 			MobileCatalogVersion = ctx.MobileCatalogVersion,
 			PreResolvedValidationBase = ctx.PreResolvedValidationBases.TryGetValue(index, out (string? Vmc, string? Mc) validationBase)
 				? validationBase
@@ -643,6 +666,9 @@ public sealed class PageSyncTool(
 		// Environment identity for the conflict-baseline guard. Init-only property (not a
 		// positional parameter) to keep the primary constructor under Sonar S107's limit.
 		public string? EnvironmentName { get; init; }
+
+		// The clio workspace whose module manifests declare the custom components of the mobile pages.
+		public string? WorkspacePath { get; init; }
 
 		// The mobile registry version resolved once per batch off the lock (latest when the stand's has no file).
 		public string? MobileCatalogVersion { get; init; }
@@ -683,6 +709,8 @@ public sealed class PageSyncTool(
 		IReadOnlyList<PageBodyLintFinding> LintFindings) {
 		// Environment identity for the conflict-baseline guard — see PageSyncBatchContext.
 		public string? EnvironmentName { get; init; }
+
+		public string? WorkspacePath { get; init; }
 
 		public string? MobileCatalogVersion { get; init; }
 
@@ -859,6 +887,7 @@ public sealed class PageSyncTool(
 				Validation = validationResult,
 				ResourcesRegistered = updateResponse.ResourcesRegistered,
 				ResourcesUpdated = updateResponse.ResourcesUpdated,
+				ConfirmedCustomComponents = updateResponse.ConfirmedCustomComponents,
 				ConflictCheck = updateResponse.ConflictCheck,
 				ConflictGuarantee = updateResponse.ConflictGuarantee,
 				// The body as SAVED - after the before-save preprocessing - which is what update-page digests too.
@@ -970,7 +999,9 @@ public sealed class PageSyncTool(
 			// trims, and collapses whitespace-only to "not supplied"), so trimming here too would be a
 			// second copy of a rule that must not be able to diverge from update-page's.
 			ExpectedChecksum = page.Checksum,
-			RequireChecksum = page.RequireChecksum ?? false
+			RequireChecksum = page.RequireChecksum ?? false,
+			WorkspacePath = opOptions.WorkspacePath,
+			ConfirmCustomComponents = page.ConfirmCustomComponents
 		};
 		(string metaFilePath, bool refreshBaseline, string baselineWarning) =
 			pageBaselineGuard.TryArm(updateOptions, opOptions.OutputDirectory);
@@ -992,6 +1023,7 @@ public sealed class PageSyncTool(
 				BodyLength = updateResponse.BodyLength,
 				Validation = validationResult,
 				Error = $"Page saved but verification failed: {getResponse.Error}",
+				ConfirmedCustomComponents = updateResponse.ConfirmedCustomComponents,
 				ConflictCheck = updateResponse.ConflictCheck,
 				ConflictGuarantee = updateResponse.ConflictGuarantee
 			};
@@ -1013,6 +1045,7 @@ public sealed class PageSyncTool(
 			Validation = validationResult,
 			ResourcesRegistered = updateResponse.ResourcesRegistered,
 			ResourcesUpdated = updateResponse.ResourcesUpdated,
+			ConfirmedCustomComponents = updateResponse.ConfirmedCustomComponents,
 			ConflictCheck = updateResponse.ConflictCheck,
 			ConflictGuarantee = updateResponse.ConflictGuarantee,
 			Page = getResponse.Page,
@@ -1421,7 +1454,7 @@ public sealed record PageSyncArgs(
 	IEnumerable<PageSyncPageInput> Pages,
 
 	[property: JsonPropertyName("validate")]
-	[property: Description("Toggle for the content-validation chain (field bindings, validator/converter/handler shape, mobile AMD/shape rules, etc.) on BOTH the tool-level pass and the command-level pass. Default: true. The structural floor ALWAYS runs regardless of this flag — the deterministic JavaScript syntax parser, the AST lint pass, replace-mode marker integrity, and the mobile JSON-object check enforce the page-loadability floor, so an opt-out for those is intentionally not provided. This flag and force are orthogonal - one gates content checks, the other the baseline/conflict guard - so they can be combined; the response then carries a warning that both are relaxed.")]
+	[property: Description("Toggle for the content-validation chain (field bindings, validator/converter/handler shape, mobile AMD/shape rules, etc.) on BOTH the tool-level pass and the command-level pass. Default: true. The structural floor ALWAYS runs regardless of this flag — the deterministic JavaScript syntax parser, the AST lint pass, replace-mode marker integrity, and the mobile JSON-object check enforce the page-loadability floor, so an opt-out for those is intentionally not provided. New custom mobile components also need confirm-custom-components regardless of this flag. This flag and force are orthogonal - one gates content checks, the other the baseline/conflict guard - so they can be combined; the response then carries a warning that both are relaxed.")]
 	bool? Validate = null,
 
 	[property: JsonPropertyName("verify")]
@@ -1430,8 +1463,16 @@ public sealed record PageSyncArgs(
 
 	[property: JsonPropertyName("output-directory")]
 	[property: Description("Optional. Directory to anchor verified-page .clio-pages output under — typically your project/workspace root. When omitted, the workspace root is auto-detected by walking up for .clio/workspaceSettings.json; if running from the home directory with no workspace found, output falls back to the clio home root rather than $HOME. Only relevant when verify=true.")]
-	string? OutputDirectory = null
-);
+	string? OutputDirectory = null,
+
+	[property: JsonPropertyName("workspace-path")]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
+	string? WorkspacePath = null
+) {
+	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// A single page input for the <c>sync-pages</c> tool.
@@ -1461,8 +1502,15 @@ public sealed record PageSyncPageInput(
 	string? Checksum = null,
 	[property: JsonPropertyName("require-checksum")]
 	[property: Description("Optional, default false. Make the conflict check mandatory: a save with no checksum baseline (no `checksum` and no applicable .clio-pages baseline) or a schema whose server checksum is blank is refused with `conflict: true` (`conflict-details.reason` `checksum-missing` / `checksum-unavailable`) instead of saving with `conflict-check: not-applied`, and the checksum is read again immediately before the save request. NOT atomic: Creatio's designer save takes no precondition, so an edit landing in the last round trip before the save is still overwritten. A saved page reports the guarantee it got in `conflict-guarantee` (`recheck-before-save`, or `absence-checked` when it created a new replacing schema). Cannot be combined with the per-page force=true.")]
-	bool? RequireChecksum = null
-);
+	bool? RequireChecksum = null,
+	[property: JsonPropertyName("confirm-custom-components")]
+	[property: Description(McpToolDescriptions.ConfirmCustomComponents)]
+	IReadOnlyList<string>? ConfirmCustomComponents = null
+) {
+	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Response from the <c>sync-pages</c> MCP tool.
@@ -1525,6 +1573,14 @@ public sealed class PageSyncPageResult {
 	[JsonPropertyName("resources-updated")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public int ResourcesUpdated { get; init; }
+
+	/// <summary>
+	/// After a save that landed: the custom (<c>usr.*</c>) component types that the save added to the mobile page and
+	/// <c>confirm-custom-components</c> listed; omitted when none were.
+	/// </summary>
+	[JsonPropertyName("confirmed-custom-components")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string> ConfirmedCustomComponents { get; init; }
 
 	[JsonPropertyName("page")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

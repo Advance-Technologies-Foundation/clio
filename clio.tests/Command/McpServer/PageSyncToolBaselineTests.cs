@@ -326,7 +326,7 @@ public sealed class PageSyncToolBaselineTests
 			because: "verify rewrites the whole meta.json snapshot with a fresh fetch timestamp");
 	}
 
-	private static PageGetCommand CreateGetCommandWithChecksum(string checksum) {
+	internal static PageGetCommand CreateGetCommandWithChecksum(string checksum) {
 		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
 		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		serviceUrlBuilder.Build(Arg.Any<string>())
@@ -583,7 +583,7 @@ public sealed class PageSyncToolBaselineTests
 			because: "the save happened under the re-check, and the caller must still learn that");
 	}
 
-	private static PageGetCommand CreateFailingGetCommand() {
+	internal static PageGetCommand CreateFailingGetCommand() {
 		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
 		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		serviceUrlBuilder.Build(Arg.Any<string>())

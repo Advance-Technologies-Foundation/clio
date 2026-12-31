@@ -43,7 +43,7 @@ public sealed class ComponentInfoToFileTool(ComponentInfoTool infoTool, IMcpOutp
 		"no file is written and the response is returned as get-component-info returns it. output-file is required, " +
 		"is confined to the workspace or the OS temp directory, and must not exist yet, so a retry must use a different path.")]
 	public async Task<JsonObject> GetComponentInfoToFile(
-		[Description("output-file (required) plus the get-component-info arguments: component-type or composite, search, schema-type, environment-name or version, uri/login/password fallback.")]
+		[Description("output-file (required) plus the get-component-info arguments: component-type or composite, search, schema-type, environment-name or version, workspace-path, uri/login/password fallback.")]
 		[Required] ComponentInfoToFileArgs args,
 		CancellationToken cancellationToken = default) {
 		if (args is null) {

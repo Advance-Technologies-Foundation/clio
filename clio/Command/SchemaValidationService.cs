@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Clio.Command.McpServer.Tools.MobileComponentRegistry;
+using Clio.Command.MobileModules;
 using Clio.Common;
 using McpServer.Resources;
 
@@ -660,7 +661,8 @@ public static partial class SchemaValidationService
 	///   <item>Type in mobile registry → OK.</item>
 	///   <item>Type in web registry but not mobile → <b>warning</b> (web-only component;
 	///     may also be a custom mobile component with the same type string).</item>
-	///   <item>Type in neither registry → OK (assumed custom component).</item>
+	///   <item><c>usr.*</c> type in neither registry → OK, the module manifest check covers it.</item>
+	///   <item>Other type in neither registry → <b>warning</b>.</item>
 	/// </list>
 	/// </summary>
 	/// <param name="body">Plain-JSON mobile page body.</param>
@@ -699,7 +701,8 @@ public static partial class SchemaValidationService
 					continue;
 				}
 				string? type = GetMobileEntryType(entry);
-				if (type == null || allowedMobileTypes.Contains(type)) {
+				// MobileCustomComponentChecker reports the custom types, against the module manifests.
+				if (type == null || allowedMobileTypes.Contains(type) || MobileCustomElementScanner.IsCustomType(type)) {
 					continue;
 				}
 				if (webOnlyTypes.Contains(type)) {
@@ -722,7 +725,7 @@ public static partial class SchemaValidationService
 					// catalogs fail independently.
 					result.Warnings.Add(
 						$"Component type '{type}' is in NEITHER the mobile nor the web registry. " +
-						"If it is a custom mobile component registered in your package, ignore this warning; " +
+						"If it is a custom mobile component of an installed app, ignore this warning; " +
 						"otherwise it is a misspelled or invented type and will not render — " +
 						"use get-component-info with schema-type \"mobile\" to find the supported type.");
 				}

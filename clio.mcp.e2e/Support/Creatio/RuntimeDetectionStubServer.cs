@@ -375,6 +375,36 @@ http.createServer((request, response) => {
       }
       return;
     }
+    // One empty mobile page in the design package: enough for update-page and sync-pages to resolve, check and save it.
+    if (config.MobilePageSchemaName && request.method === "POST") {
+      const mobilePage = {
+        uId: "dddddddd-0000-0000-0000-000000000002",
+        name: config.MobilePageSchemaName,
+        schemaType: 10,
+        package: { uId: "dddddddd-0000-0000-0000-000000000003", name: "Custom" },
+        body: '{"viewConfigDiff":[],"viewModelConfigDiff":[],"modelConfigDiff":[]}'
+      };
+      if (url.endsWith("/DataService/json/SyncReply/SelectQuery") && body.includes('"SysSchema"')) {
+        sendJson(response, 200, { success: true, rows: [{ Name: mobilePage.name, UId: mobilePage.uId, PackageName: "Custom" }] });
+        return;
+      }
+      if (url.endsWith("/ApplicationPackagesService.svc/GetDesignPackageUId")) {
+        sendJson(response, 200, { success: true, uId: mobilePage.package.uId });
+        return;
+      }
+      if (url.endsWith("/ClientUnitSchemaDesignerService.svc/GetParentSchemas")) {
+        sendJson(response, 200, { success: true, values: [mobilePage] });
+        return;
+      }
+      if (url.endsWith("/ClientUnitSchemaDesignerService.svc/GetSchema")) {
+        sendJson(response, 200, { success: true, schema: mobilePage });
+        return;
+      }
+      if (url.endsWith("/ClientUnitSchemaDesignerService.svc/SaveSchema")) {
+        sendJson(response, 200, { success: true });
+        return;
+      }
+    }
     // page-smoke (ENG-109327): the page lookup (list-pages, a SysSchema SelectQuery) finds the named page as a form page
     // built on PageWithTabsFreedomTemplate, since page-smoke refuses a page the environment does not list.
     if (config.FormPageSchemaName && request.method === "POST"
@@ -1112,6 +1142,9 @@ http.createServer((request, response) => {
 /// When set, a DataService <c>SelectQuery</c> on <c>SysSchema</c> answers with this one form page, so page-smoke finds the
 /// page it opens.
 /// </param>
+/// <param name="MobilePageSchemaName">
+/// When set, the client unit schema designer has this one empty mobile page and accepts a save of it.
+/// </param>
 /// <param name="DesignerWithoutReferenceSchemas">
 /// When set, the entity schema designer opens and creates schemas in <paramref name="DesignerPackageName"/> but lists no
 /// reference schema, and only <paramref name="DesignerSchemaName"/> is found in other packages.
@@ -1154,7 +1187,8 @@ internal sealed record RuntimeDetectionStubServerConfiguration(
 	string? ZipPackagesAnswerBase64 = null,
 	int ZipPackagesAnswerDelayMilliseconds = 0,
 	string? FormPageSchemaName = null,
-	bool DesignerWithoutReferenceSchemas = false);
+	bool DesignerWithoutReferenceSchemas = false,
+	string? MobilePageSchemaName = null);
 
 /// <summary>
 /// One request served by <see cref="RuntimeDetectionStubServer"/>, as reported by

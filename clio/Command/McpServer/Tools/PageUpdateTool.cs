@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -93,7 +94,7 @@ public sealed class PageUpdateTool(
 	[Description("Update a Freedom UI page schema body. environment-name preferred; uri/login/password fallback only. " +
 		PageBodyAstLinter.DesignerSafetySummary +
 		"In append mode, SCHEMA_CONVERTERS and SCHEMA_VALIDATORS are merged by type key with incoming entries winning, and the SCHEMA_DEPS/SCHEMA_ARGS imports by module name; the final merged body is rejected if it contains a custom validator reference without a matching SCHEMA_VALIDATORS declaration. " +
-		"Set validate=false only as an explicit escape hatch for a pre-existing page defect; it skips client-side content and run-process validation, while JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed. " +
+		"Set validate=false only as an explicit escape hatch for a pre-existing page defect; it skips client-side content and run-process validation, while JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, the confirmation of new custom mobile components, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed. " +
 		"`package-choice-required`: ask the user which package to change; pass its packageUId as target-package-uid. " +
 		"On a successful non-dry-run save it also best-effort notifies active Creatio designers (Designer Presence); the save still succeeds if that notification is skipped (carried as a warning). " +
 		"REMOVE RESOURCES: `remove-resources` removes named resource registrations of the page in the same checksum-guarded save (compensation of keys you added). " +
@@ -109,6 +110,10 @@ public sealed class PageUpdateTool(
 			"Optional under credential passthrough — omit environment-name/uri/login/password so the header-supplied tenant is used; supplying any of them together with an active passthrough header is rejected, not silently honored.")]
 		[Required] PageUpdateArgs args,
 		CancellationToken cancellationToken = default) {
+		if (PageToolArguments.DescribeUnknown<PageUpdateArgs>(args.ExtensionData) is { } argumentError) {
+			return new PageUpdateResponse { Success = false, Error = argumentError }
+				.MarkDryRunFailure(args.DryRun ?? false, args.SchemaName);
+		}
 		// Before anything else: the name becomes the folder .clio-pages/{schema-name}, which the baseline guard
 		// probes, locks and reads BEFORE the save, and the pre-execution gates below already ask Creatio about it.
 		if (PageBaselineStore.DescribeSchemaNameRefusal(args.SchemaName) is { } schemaNameRefusal) {
@@ -621,6 +626,8 @@ public sealed class PageUpdateTool(
 			ParentChecksum = args.ParentChecksum,
 			RemoveResources = args.RemoveResources,
 			PageParameters = args.PageParameters,
+			WorkspacePath = args.WorkspacePath,
+			ConfirmCustomComponents = args.ConfirmCustomComponents,
 			NotifyDesignerPresence = true,
 			EnforcePackageChoice = true
 		};
@@ -885,7 +892,7 @@ public sealed record PageUpdateArgs(
 	[property: Description("Optional, default false. Make the conflict check mandatory: a save with no checksum baseline (no `checksum` and no applicable .clio-pages baseline) or a schema whose server checksum is blank is refused with `conflict: true` (`conflictDetails.reason` `checksum-missing` / `checksum-unavailable`) instead of saving with `conflictCheck: not-applied`, and the checksum is read again immediately before the save request. NOT atomic: Creatio's designer save takes no precondition, so an edit landing in the last round trip before the save is still overwritten. A successful save reports the guarantee it got in `conflictGuarantee` (`recheck-before-save`, or `absence-checked` when it created a new replacing schema). Cannot be combined with force=true.")]
 	bool? RequireChecksum = null,
 	[property: JsonPropertyName("validate")]
-	[property: Description("Run client-side content and run-process validation before saving. Default: true. Set false only as an explicit escape hatch for a pre-existing page defect; JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed.")]
+	[property: Description("Run client-side content and run-process validation before saving. Default: true. Set false only as an explicit escape hatch for a pre-existing page defect; JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, the confirmation of new custom mobile components, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed.")]
 	bool? Validate = null,
 	[property: JsonPropertyName("include-operations")]
 	[property: Description("Optional, default true. Applies only with verify=true: false replaces page.ownBodySummary.viewConfigDiffOps in the read-back with viewConfigDiffOpCounts (count per operation type).")]
@@ -904,5 +911,15 @@ public sealed record PageUpdateArgs(
 	string? RemoveResources = null,
 	[property: JsonPropertyName("page-parameters")]
 	[property: Description("Optional, web pages only. JSON array of page parameters to add in the same save, e.g. [{\"name\":\"UsrOwner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\",\"caption\":\"Owner\",\"required\":false}]. `type` is a data value type name (Text, Integer, Float2, Boolean, Date, DateTime, Guid, Lookup, ...); entitySchemaName is required for Lookup only. Bind a control's attribute with modelConfig.path `PageParameters.<name>`; that data source needs no declaration. Use it for values a business process passes to the page or reads from it. For an own parameter that exists only caption and required change; another type or object, and a change of an inherited parameter, are refused; parameters not named stay, none is removed. Send the page body too, unchanged if only parameters change. Response: `addedPageParameters`, `updatedPageParameters`. get-page lists them in bundle.parameters.")]
-	string? PageParameters = null
-) : ConnectionArgsBase;
+	string? PageParameters = null,
+	[property: JsonPropertyName("workspace-path")]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
+	string? WorkspacePath = null,
+	[property: JsonPropertyName("confirm-custom-components")]
+	[property: Description(McpToolDescriptions.ConfirmCustomComponents)]
+	IReadOnlyList<string>? ConfirmCustomComponents = null
+) : ConnectionArgsBase {
+	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}

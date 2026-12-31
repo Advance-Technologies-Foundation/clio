@@ -84,6 +84,7 @@ validation. It does NOT skip the structural floor: JavaScript syntax, AST
 loadability, replace-mode marker integrity, the mobile JSON-object structure
 check, and the page baseline/conflict guard all still run - a body that fails
 any of them is one the tool could no longer read back, so it is never saved.
+A new custom mobile component still needs the confirmation too.
 It can be combined with `force: true` - the flags are orthogonal, one gating
 content checks and the other the baseline/conflict guard - and the response then
 carries a warning that both guards are down. `sync-pages` accepts the same pair
@@ -169,6 +170,34 @@ back what the user entered.
 The response lists `addedPageParameters` and `updatedPageParameters`; a dry run lists
 what the save would do. A binding to a parameter the page does not have is a warning.
 
+### Custom components of a mobile page
+
+A mobile page can use custom components (`usr.*` types) that a remote module of the
+workspace registers. The build of the module writes `module-manifest.json`, which lists
+them. Before a save clio reads
+`packages/*/Files/src/mobile/*/module-manifest.json` of the workspace that
+`--workspace-path` (MCP `workspace-path`) names; without it the workspace is searched
+from the current directory upwards.
+
+- A type that the page does not have yet is new. A new type that no manifest declares
+  refuses the save (`custom-component-not-declared`) with the place of the element.
+- A new type also needs the agreement of the user. Without it in
+  `--confirm-custom-components` (MCP `confirm-custom-components`) the save is refused
+  (`custom-component-confirmation-required`). An agent must ask the user first and never
+  confirm on its own.
+- A type the page already has gives only a warning when no manifest declares it.
+- Without a workspace, without a usable manifest, or when a manifest does not list its
+  components, clio cannot check the types: it warns and still asks for the confirmation.
+- A manifest with an unknown `manifestVersion` or invalid content, a manifest over 256 KB,
+  and a link below `packages` are not used; a warning names them.
+- A `--workspace-path` that is no clio workspace is an error.
+- A dry run reports the refusals as warnings. MCP `validate=false` skips the manifest
+  check, not the confirmation.
+- Over `mcp-http` manifests are not read, and `workspace-path` is refused.
+
+After the save `confirmedCustomComponents` lists the new types. Web pages are not
+checked.
+
 ## Validation Rules
 
 **Before editing the body**, understand the validation rules:
@@ -205,7 +234,8 @@ what the save would do. A binding to a parameter the page does not have is a war
   bindings the body does not declare itself.
 - **Mobile page rules.** These run only on the MCP `update-page` / `sync-pages` / `validate-page` tools.
   The CLI `update-page` verb does **not** run them — it validates a mobile body only for disallowed
-  sections — so a body rejected through MCP still saves from the command line.
+  sections and [custom components](#custom-components-of-a-mobile-page) — so a body rejected through MCP by
+  another rule still saves from the command line.
   - **Rejected — an authored component's `type` outside `values`.** In `viewConfigDiff`, an
     `operation:"insert"` or `operation:"set"` that supplies a `values` object carrying no usable `"type"`,
     while putting `"type"` on the operation object, is refused. (A type present in BOTH places is fine when the
@@ -258,10 +288,11 @@ what the save would do. A binding to a parameter the page does not have is a war
     renders, as the `values` copy. Two identical types are accepted silently.
   - **Warned — an operation whose letter case does not match** the differ's exact-case dispatch
     (`"Insert"`): the whole operation is discarded, so it authors nothing.
-  - **Warned — a component type in NEITHER the mobile nor the web registry.** The type may be a custom
-    mobile component registered in your own package, in which case ignore it; it is equally what a typo
-    looks like. Confirm with `get-component-info` using `schema-type: "mobile"`. Advisory because clio
-    cannot tell a custom registration from a mistake, and refusing would block legitimate packages.
+  - **Warned — a component type in NEITHER the mobile nor the web registry.** The type may be a component
+    of an installed app, in which case ignore it; it is equally what a typo looks like. Confirm with
+    `get-component-info` using `schema-type: "mobile"`. Advisory because clio cannot tell the two apart, and
+    refusing would block legitimate packages. `usr.*` types have their own check, see
+    [Custom components of a mobile page](#custom-components-of-a-mobile-page).
   - **Warned — a `crt.Button` inserted into the Scaffold `actions` slot** (`parentName: "Scaffold"`,
     `propertyName: "actions"`). ENG-95429: the save succeeds, but a button placed there does not appear on the
     Freedom UI mobile designer canvas, so nobody can see or edit it there. Place it as an item of a page
@@ -737,10 +768,12 @@ Three consequences worth knowing:
   check — do not plan a workflow around it running without a server. Resolving the schema context
   happens before either mode is chosen and still queries `SysSchema`, the design package and the
   parent schemas. What a replace dry run skips is the **designer `GetSchema` fetch of the current
-  body**, which is what `TryUpdatePage_WhenDryRun_SkipsDesignerServiceCalls` asserts. Its caption
-  check first resolves against the body and the resources you pass; only when a binding is still
-  unresolved does it read the keys the schema already stores (one `GetSchema`) together with the keys
-  of its designer hierarchy, the same set the save accepts. A body whose captions all resolve from the
+  body**, which is what `TryUpdatePage_WhenDryRun_SkipsDesignerServiceCalls` asserts. Two checks still
+  read that body: the one for custom (`usr.*`) components of a mobile page, to tell a new type from one
+  the page has (a failed read is reported as a warning), and the one for widget filters, when it finds an
+  error. The caption check of a replace dry run first resolves against the body and the resources you
+  pass; only when a binding is still unresolved does it read the keys the schema already stores (one
+  `GetSchema`) together with the keys of its designer hierarchy, the same set the save accepts. A body whose captions all resolve from the
   body or `--resources` still costs no designer read.
 
 The same `appendProjection` is returned on a real append save, for the caller who skipped the dry
@@ -844,6 +877,15 @@ replaced layer
 --parent-checksum                  Guarded create: SysSchema checksum the
 replaced layer must still have; a blank or
 unreadable checksum refuses the create
+
+--workspace-path                   Mobile pages: the clio workspace whose
+module-manifest.json files declare the custom
+(usr.*) components. Default: searched from the
+current directory upwards
+
+--confirm-custom-components        Mobile pages: comma-separated custom (usr.*)
+component types that you agree to add to the
+page. A new type that is not listed is not saved
 
 --target-package-uid               Explicit target package UId for the replacing
 schema (overrides automatic design-package

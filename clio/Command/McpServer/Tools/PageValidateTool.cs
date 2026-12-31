@@ -5,11 +5,13 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Abstractions;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Acornima.Ast;
 using Clio.Command.Filters;
+using Clio.Command.MobileModules;
 using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
 
@@ -22,6 +24,7 @@ public sealed class PageValidateTool(
 	IFileSystem fileSystem,
 	IPageDataSourceReferenceValidator dataSourceValidator,
 	IDocumentedRequestCatalog documentedRequests,
+	IMobileCustomComponentChecker customComponentChecker,
 	IHttpContextAccessor? httpContextAccessor = null) {
 
 	internal const string ToolName = "validate-page";
@@ -39,9 +42,12 @@ public sealed class PageValidateTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Validates a Freedom UI page body without saving. " + PageBodyAstLinter.DesignerSafetySummary + "Checks insert/move propertyName slots, web parent references (known-containers), markers, JS syntax, field/column bindings, handlers, converters, and validators; mobile disallowed constructs, diff application, `type` placement, Scaffold slot merges, action-button placement, and metric-widget config. Never rejects a data-source binding: one the body leaves undeclared only warns; update-page and sync-pages check it. Accepts inline body or local-stdio get-page files.bodyFile via body-file; inline wins. Run before update-page. See get-guidance page-schema-converters, page-schema-handlers, page-schema-validators, or mobile-page-modification.")]
 	public async Task<PageValidateResponse> ValidatePage(
-		[Description("Parameters: body or body-file; optional resources and version")]
+		[Description("Parameters: body or body-file; optional resources, version and workspace-path")]
 		[Required] PageValidateArgs args,
 		CancellationToken cancellationToken = default) {
+		if (PageToolArguments.DescribeUnknown<PageValidateArgs>(args.ExtensionData) is { } argumentError) {
+			return InvalidInput(argumentError);
+		}
 		(string resolvedBody, PageValidateResponse? inputFailure) =
 			await ResolveBodyAsync(args, cancellationToken).ConfigureAwait(false);
 		if (inputFailure is not null) {
@@ -91,18 +97,12 @@ public sealed class PageValidateTool(
 		// does not declare itself.
 		SchemaValidationResult dataSourceResult = dataSourceValidator.Validate(body, resolveTemplateModelConfig: null);
 		if (dataSourceResult.Warnings.Count > 0) {
-			result = new PageSyncValidationResult {
-				MarkersOk = result.MarkersOk, JsSyntaxOk = result.JsSyntaxOk, ContentOk = result.ContentOk,
-				Errors = result.Errors, Warnings = (result.Warnings ?? []).Concat(dataSourceResult.Warnings).ToList()
-			};
+			result = FoldInWarnings(result, dataSourceResult.Warnings);
 		}
 		if (result.JsSyntaxOk && result.MarkersOk && result.ContentOk) {
 			SchemaValidationResult parents = PageParentNameValidation.Validate(body, args.KnownContainers);
 			if (!parents.IsValid) result = FoldInContentErrors(result, parents);
-			if (parents.Warnings.Count > 0) result = new PageSyncValidationResult {
-				MarkersOk = result.MarkersOk, JsSyntaxOk = result.JsSyntaxOk, ContentOk = result.ContentOk,
-				Errors = result.Errors, Warnings = (result.Warnings ?? []).Concat(parents.Warnings).ToList()
-			};
+			if (parents.Warnings.Count > 0) result = FoldInWarnings(result, parents.Warnings);
 		}
 		return new PageValidateResponse {
 			Valid = result.MarkersOk && result.JsSyntaxOk && result.ContentOk,
@@ -136,6 +136,14 @@ public sealed class PageValidateTool(
 		if (!mobileSlotResult.IsValid) {
 			mobileResult = FoldInContentErrors(mobileResult, mobileSlotResult);
 		}
+		MobileCustomComponentReport customComponents = customComponentChecker.CheckBody(body, args.WorkspacePath);
+		if (customComponents.WorkspaceError is not null) {
+			mobileResult = FoldInContentErrors(mobileResult,
+				new SchemaValidationResult { IsValid = false, Errors = { customComponents.WorkspaceError } });
+		}
+		if (customComponents.Warnings.Count > 0) {
+			mobileResult = FoldInWarnings(mobileResult, customComponents.Warnings);
+		}
 		return new PageValidateResponse {
 			Valid = mobileResult.ContentOk,
 			Validation = mobileResult
@@ -149,14 +157,14 @@ public sealed class PageValidateTool(
 			return (args.Body, null);
 		}
 		if (string.IsNullOrWhiteSpace(args.BodyFile)) {
-			return (string.Empty, InvalidBodySource(MissingBodyMessage));
+			return (string.Empty, InvalidInput(MissingBodyMessage));
 		}
 		(string body, string? problem) = await McpBodyFile
 			.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, cancellationToken).ConfigureAwait(false);
-		return problem is null ? (body, null) : (string.Empty, InvalidBodySource(problem));
+		return problem is null ? (body, null) : (string.Empty, InvalidInput(problem));
 	}
 
-	private static PageValidateResponse InvalidBodySource(string error) => new() {
+	private static PageValidateResponse InvalidInput(string error) => new() {
 		Valid = false,
 		Validation = new PageSyncValidationResult {
 			MarkersOk = false,
@@ -191,6 +199,12 @@ public sealed class PageValidateTool(
 		};
 		return true;
 	}
+
+	private static PageSyncValidationResult FoldInWarnings(PageSyncValidationResult result, IEnumerable<string> warnings) =>
+		new() {
+			MarkersOk = result.MarkersOk, JsSyntaxOk = result.JsSyntaxOk, ContentOk = result.ContentOk,
+			Errors = result.Errors, Warnings = (result.Warnings ?? []).Concat(warnings).ToList()
+		};
 
 	// Folds an extra content-validation result's errors into the envelope and forces ContentOk=false; shared by the
 	// async chart-widget and run-process structural checks that run outside the static content-validation pipeline.
@@ -407,8 +421,15 @@ public sealed record PageValidateArgs(
 	string? BodyFile = null,
 	[property: JsonPropertyName("known-containers")]
 	[property: Description("Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail.")]
-	IReadOnlyList<string>? KnownContainers = null
-);
+	IReadOnlyList<string>? KnownContainers = null,
+	[property: JsonPropertyName("workspace-path")]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
+	string? WorkspacePath = null
+) {
+	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 public sealed class PageValidateResponse {
 

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using Clio.Command.MobileModules;
 using Clio.UserEnvironment;
 using ModelContextProtocol.Server;
 
@@ -30,7 +31,8 @@ public sealed class ComponentInfoTool(
 	IMobileComponentInfoCatalog mobileCatalog,
 	IComponentRegistryDocsClient docsClient,
 	IPlatformVersionResolverFactory resolverFactory,
-	IToolCommandResolver commandResolver) {
+	IToolCommandResolver commandResolver,
+	IMobileModuleManifestReader manifestReader) {
 
 	internal const string ToolName = "get-component-info";
 
@@ -110,13 +112,13 @@ public sealed class ComponentInfoTool(
 		"If schema-type is omitted, defaults to the web component catalog (excludes mobile-only components such as crt.Toggle and crt.BarcodeScanner). " +
 		"Use schema-type: 'mobile' to retrieve mobile-specific components — the mobile registry is separate and excludes web-only types.")]
 	public async Task<ComponentInfoResponse> GetComponentInfo(
-		[Description("component-type (optional; omit or 'list' for the catalog of components AND composites), composite (optional; a composite Designer-element caption such as 'Expanded list' — returns its assembly docs, mutually exclusive with component-type), search (optional, filters both). schema-type 'web' (default) or 'mobile'. environment-name preferred (mutually exclusive with version). uri/login/password fallback only. " +
+		[Description("component-type (optional; omit or 'list' for the catalog of components AND composites), composite (optional; a composite Designer-element caption such as 'Expanded list' — returns its assembly docs, mutually exclusive with component-type), search (optional, filters both). schema-type 'web' (default) or 'mobile'. environment-name preferred (mutually exclusive with version). uri/login/password fallback only. workspace-path (optional, mobile) adds the custom components of a workspace. " +
 			"Optional under credential passthrough: omitting environment-name/uri stays compliant (documented latest-fallback); supplying environment-name/uri together with an active passthrough header is rejected before any named-tenant probe, surfacing as a typed error response (success:false) rather than reading the named tenant's stored credentials.")]
 		[Required] ComponentInfoArgs args,
 		CancellationToken cancellationToken = default) {
 		string? legacyAliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
-			"Valid: component-type, composite, search, schema-type, environment-name, version, uri, login, password.");
+			"Valid: component-type, composite, search, schema-type, environment-name, version, uri, login, password, workspace-path.");
 		if (!string.IsNullOrWhiteSpace(legacyAliasError)) {
 			return new ComponentInfoResponse {
 				Success = false,
@@ -128,7 +130,15 @@ public sealed class ComponentInfoTool(
 		}
 		return await ComponentInfoResolution.RunWithSchemaTypeWarningAsync(
 			args.SchemaType,
-			isMobile => BuildResponseAsync(args, isMobile, cancellationToken),
+			async isMobile => {
+				ComponentInfoResponse response =
+					await BuildResponseAsync(args, isMobile, cancellationToken).ConfigureAwait(false);
+				return isMobile
+					? MobileCustomComponentInfo.AddTo(
+						response, manifestReader, new MobileCustomComponentQuery(
+							args.ComponentType, args.Composite, args.Search, args.WorkspacePath))
+					: response;
+			},
 			errorMessage => new ComponentInfoResponse {
 				Success = false,
 				Mode = "list",
@@ -503,7 +513,11 @@ public record ComponentInfoArgs(
 
 	[property: JsonPropertyName("password")]
 	[property: Description(McpToolDescriptions.Password)]
-	string? Password = null
+	string? Password = null,
+
+	[property: JsonPropertyName("workspace-path")]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
+	string? WorkspacePath = null
 ) {
 	/// <summary>
 	/// Overflow bag for any request field that does not bind to a declared kebab-case parameter —
@@ -592,6 +606,9 @@ public sealed class ComponentInfoResponse : ComponentSelectionMetadata {
 	[JsonPropertyName("error")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string? Error { get; init; }
+
+	/// <summary>Whether the request failed only because the catalog does not have the requested component type.</summary>
+	internal bool IsComponentNotFound { get; init; }
 
 	/// <summary>
 	/// Gets or sets the component type for detail responses.
@@ -889,7 +906,43 @@ public sealed class ComponentInfoResponse : ComponentSelectionMetadata {
 	[JsonPropertyName("references")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public ComponentReferencesResponse? References { get; init; }
+
+	/// <summary>
+	/// Gets or sets the custom (<c>usr.*</c>) mobile components that the module manifests of the local workspace declare: all of
+	/// them in list mode, the requested one in detail mode. Omitted when there are none.
+	/// </summary>
+	[JsonPropertyName("customComponents")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<CustomComponentInfo>? CustomComponents { get; set; }
+
+	/// <summary>
+	/// Gets or sets why <see cref="CustomComponents"/> may be incomplete: no workspace was found, or a manifest is not used.
+	/// </summary>
+	[JsonPropertyName("customComponentsWarnings")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string>? CustomComponentsWarnings { get; set; }
 }
+
+/// <summary>A custom mobile component that a local module manifest declares.</summary>
+/// <param name="ComponentType">The component type, for example <c>usr.DealSummary</c>.</param>
+/// <param name="Module">The remote module that registers it; omitted when the manifest does not say.</param>
+/// <param name="Inputs">Names of the inputs; omitted when not known.</param>
+/// <param name="Outputs">Names of the outputs; omitted when not known.</param>
+/// <param name="Manifest">Path of the manifest, relative to the workspace.</param>
+public sealed record CustomComponentInfo(
+	[property: JsonPropertyName("componentType")]
+	string ComponentType,
+	[property: JsonPropertyName("module")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? Module,
+	[property: JsonPropertyName("inputs")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string>? Inputs,
+	[property: JsonPropertyName("outputs")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string>? Outputs,
+	[property: JsonPropertyName("manifest")]
+	string Manifest);
 
 /// <summary>
 /// Nested <c>content</c> block on a <see cref="ComponentInfoResponse"/> detail. Mirrors

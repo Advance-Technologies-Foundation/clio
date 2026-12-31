@@ -7851,7 +7851,7 @@ public sealed class SchemaValidationServiceTests
 		string body = """
 		              {
 		                "viewConfigDiff": [
-		                  {"operation":"insert","name":"X","type":"usr.CustomWidget"}
+		                  {"operation":"insert","name":"X","type":"abc.CustomWidget"}
 		                ]
 		              }
 		              """;
@@ -7864,8 +7864,26 @@ public sealed class SchemaValidationServiceTests
 		// Assert
 		result.IsValid.Should().BeTrue(
 			because: "a genuinely custom mobile component is also absent from both registries, so this must never refuse the write");
-		result.Warnings.Should().ContainSingle(w => w.Contains("usr.CustomWidget") && w.Contains("NEITHER"),
+		result.Warnings.Should().ContainSingle(w => w.Contains("abc.CustomWidget") && w.Contains("NEITHER"),
 			because: "the caller has to be able to tell a registered custom component from a typo, and silence made the two indistinguishable");
+	}
+
+	[Test]
+	[Description("A usr.* type gets no registry warning: the check against the module manifests reports it, with its place on the page.")]
+	public void ValidateMobileComponentTypes_WhenTypeIsCustom_LeavesItToTheManifestCheck() {
+		// Arrange
+		string body = """
+		              { "viewConfigDiff": [ {"operation":"insert","name":"X","type":"usr.CustomWidget"} ] }
+		              """;
+		HashSet<string> allowed = new(StringComparer.OrdinalIgnoreCase) { "crt.Input" };
+		HashSet<string> webOnly = new(StringComparer.OrdinalIgnoreCase) { "crt.DataGrid" };
+
+		// Act
+		SchemaValidationResult result = SchemaValidationService.ValidateMobileComponentTypes(body, allowed, webOnly);
+
+		// Assert
+		result.Warnings.Should().BeEmpty(
+			because: "two warnings about one type, one of them telling the caller to ignore it, would hide the real finding");
 	}
 
 	[Test]
