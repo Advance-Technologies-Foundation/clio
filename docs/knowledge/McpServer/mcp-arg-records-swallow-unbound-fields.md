@@ -6,6 +6,7 @@ applies-to:
   - clio/Command/McpServer/Tools/McpToolArgumentSupport.cs
   - clio/Command/McpServer/Tools/EntitySchemaTool.cs
   - clio/Command/McpServer/Tools/ColumnPayloadFieldContract.cs
+  - clio/Command/McpServer/Tools/PageToolArguments.cs
 ticket: GH-1303
 date: 2026-09-03
 ---
@@ -50,3 +51,8 @@ as "missing the target column" instead of by name; and in `sync-schemas` it must
 chain, before the convergence read, because `ReconcileUpdateOperations` drops an already-satisfied entry and
 the unknown field would go with it unreported. The suggestion service is constructor-injected, so the refusal
 runs before the DataForge lookup and the command and does not depend on the named environment existing.
+
+`update-page`, `sync-pages` and `validate-page` go through `PageToolArguments` (ENG-110971). `sync-pages` has two
+levels, and a right name on the wrong level is dropped just like a typo: `workspace-path` inside a page turned the
+manifest check off, and `confirm-custom-components` next to `pages` did not confirm anything. So the refusal says where
+the argument belongs. A bad page fails alone; a bad call-level argument saves nothing.

@@ -429,8 +429,9 @@ DESCRIPTION
     is unaffected - it writes verbatim, so there is nothing to project. It is
     NOT an offline check: resolving the schema context still queries the server
     before either mode is chosen. What it skips is the designer GetSchema fetch
-    of the current body. Its caption check resolves against the body and the
-    resources you pass first; only a still-unresolved caption makes it read the
+    of the current body, unless a mobile body has custom (usr.*) components or a
+    widget filter has an error. Its caption check resolves against the body and
+    the resources you pass first; only a still-unresolved caption makes it read the
     keys the schema stores plus those of its designer hierarchy (the set the
     save accepts). The same projection is returned on a real append save.
     appendProjection speaks for viewConfigDiff only. The sibling *_DIFF arrays

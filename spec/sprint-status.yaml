@@ -5887,3 +5887,17 @@ stories:
     depends_on:
       - story-eng-91847-user-task-signature-1
     blocks: []
+  # --- mobile-custom-components (ENG-110971) - added 2026-12-31 ---
+  - id: story-mobile-custom-components-1
+    title: "Check custom components of mobile pages"
+    feature: "mobile-custom-components"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-110971
+    file: spec/stories/story-mobile-custom-components-1.md
+    prd: spec/prd/spec-mobile-custom-components.md
+    adr: spec/adr/adr-mobile-custom-components.md
+    test_plan: spec/test-plans/tp-mobile-custom-components.md
+    depends_on: []
+    blocks: []

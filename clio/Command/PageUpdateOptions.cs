@@ -633,6 +633,19 @@
 			}
 		}
 
+		// A save fails when it cannot read the stored page. A replace dry run goes on, so it has to say why a component the
+		// page already has can look new.
+		private string? ReadStoredBodyForDryRun(PageUpdateOptions options, EditableSchemaContext context, out string? warning) {
+			warning = null;
+			if (context.IsCreateReplacing) return null;
+			if (TryLoadSchemaForSave(options.SchemaName, context, out JObject stored, out PageUpdateResponse failure)) {
+				return stored["body"]?.ToString();
+			}
+			warning = "The stored body of the page could not be read, so a custom component that it already has can count as new: "
+				+ (SensitiveErrorTextRedactor.RedactUntrustedOrNull(failure.Error) ?? "no reason was given");
+			return null;
+		}
+
 		private static IReadOnlyList<string> CustomComponentWarningsForDryRun(MobileCustomComponentReport report) =>
 			[.. report.Errors.Select(error => $"The save would be refused: {error}"), .. report.Warnings];
 
@@ -847,10 +860,9 @@
 				&& options.RequestedPageParameters.Count == 0) {
 				if (!TryValidatePlacementSlots(options.Body, isAppend: false, out response)) return false;
 				if (!TryValidateParents(options.Body, context, out response)) return false;
+				string? storedBodyWarning = null;
 				if (!TryCheckCustomComponents(options, context, options.Body,
-					() => !context.IsCreateReplacing && TryLoadSchemaForSave(options.SchemaName, context, out JObject stored, out _)
-						? stored["body"]?.ToString()
-						: null,
+					() => ReadStoredBodyForDryRun(options, context, out storedBodyWarning),
 					out MobileCustomComponentReport customComponents, out response)) return false;
 				// Parent references require the target hierarchy even during a dry run. No schema is saved.
 				// The caption check reads the schema's stored and inherited keys only for a binding the body
@@ -864,6 +876,7 @@
 					UndeclaredPageParameterWarnings(
 						DescribeUndeclaredPageParameters(options.Body, context, ownParameters: null)),
 					WidgetFilterWarningsForDryRun(ValidateWidgetFiltersForReplaceDryRun(options, context)),
+					storedBodyWarning is null ? null : [storedBodyWarning],
 					CustomComponentWarningsForDryRun(customComponents));
 				return true;
 			}

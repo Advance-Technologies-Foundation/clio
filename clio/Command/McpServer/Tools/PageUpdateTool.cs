@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -109,6 +110,10 @@ public sealed class PageUpdateTool(
 			"Optional under credential passthrough — omit environment-name/uri/login/password so the header-supplied tenant is used; supplying any of them together with an active passthrough header is rejected, not silently honored.")]
 		[Required] PageUpdateArgs args,
 		CancellationToken cancellationToken = default) {
+		if (PageToolArguments.DescribeUnknown<PageUpdateArgs>(args.ExtensionData) is { } argumentError) {
+			return new PageUpdateResponse { Success = false, Error = argumentError }
+				.MarkDryRunFailure(args.DryRun ?? false, args.SchemaName);
+		}
 		// Before anything else: the name becomes the folder .clio-pages/{schema-name}, which the baseline guard
 		// probes, locks and reads BEFORE the save, and the pre-execution gates below already ask Creatio about it.
 		if (PageBaselineStore.DescribeSchemaNameRefusal(args.SchemaName) is { } schemaNameRefusal) {
@@ -913,4 +918,8 @@ public sealed record PageUpdateArgs(
 	[property: JsonPropertyName("confirm-custom-components")]
 	[property: Description(McpToolDescriptions.ConfirmCustomComponents)]
 	IReadOnlyList<string>? ConfirmCustomComponents = null
-) : ConnectionArgsBase;
+) : ConnectionArgsBase {
+	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}

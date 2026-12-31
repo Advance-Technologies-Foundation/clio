@@ -51,6 +51,9 @@ internal sealed class CustomComponentPageHarness {
 	internal void StubStoredBody(string body) =>
 		StubResponse(GetSchemaUrl, JsonConvert.SerializeObject(new { success = true, schema = new { body, name = SchemaName } }));
 
+	internal void StubStoredBodyFailure(string message) =>
+		StubResponse(GetSchemaUrl, JsonConvert.SerializeObject(new { success = false, errorInfo = new { message } }));
+
 	internal void StubHierarchy(params string[] parentBodies) {
 		List<PageDesignerHierarchySchema> layers = [
 			new PageDesignerHierarchySchema { UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid" }

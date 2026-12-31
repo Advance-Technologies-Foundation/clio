@@ -110,6 +110,23 @@ public sealed class PageUpdateCommandCustomComponentTests {
 		_harness.AssertSaved(false);
 	}
 
+	[Test]
+	[Description("A replace dry run that cannot read the stored page says so and why: a component the page already has looks new then.")]
+	public void TryUpdatePage_ShouldGiveTheReason_WhenDryRunCannotReadStoredPage() {
+		// Arrange
+		_harness.StubStoredBodyFailure("Schema is locked");
+		PageUpdateOptions options = Options(TestMobileModules.Body(DealSummary));
+		options.DryRun = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"a dry run writes nothing: {response.Error}");
+		response.Warnings.Should().ContainSingle(w => w.Contains("stored body") && w.Contains("Schema is locked"),
+			because: "without the reason the announced refusal looks like a finding about the page");
+	}
+
 	[TestCase("replace")]
 	[TestCase("append")]
 	[Description("A dry run reads the stored page, so a component that the page already has is not reported as a refusal.")]

@@ -5,6 +5,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Abstractions;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,6 +45,9 @@ public sealed class PageValidateTool(
 		[Description("Parameters: body or body-file; optional resources, version and workspace-path")]
 		[Required] PageValidateArgs args,
 		CancellationToken cancellationToken = default) {
+		if (PageToolArguments.DescribeUnknown<PageValidateArgs>(args.ExtensionData) is { } argumentError) {
+			return InvalidInput(argumentError);
+		}
 		(string resolvedBody, PageValidateResponse? inputFailure) =
 			await ResolveBodyAsync(args, cancellationToken).ConfigureAwait(false);
 		if (inputFailure is not null) {
@@ -153,14 +157,14 @@ public sealed class PageValidateTool(
 			return (args.Body, null);
 		}
 		if (string.IsNullOrWhiteSpace(args.BodyFile)) {
-			return (string.Empty, InvalidBodySource(MissingBodyMessage));
+			return (string.Empty, InvalidInput(MissingBodyMessage));
 		}
 		(string body, string? problem) = await McpBodyFile
 			.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, cancellationToken).ConfigureAwait(false);
-		return problem is null ? (body, null) : (string.Empty, InvalidBodySource(problem));
+		return problem is null ? (body, null) : (string.Empty, InvalidInput(problem));
 	}
 
-	private static PageValidateResponse InvalidBodySource(string error) => new() {
+	private static PageValidateResponse InvalidInput(string error) => new() {
 		Valid = false,
 		Validation = new PageSyncValidationResult {
 			MarkersOk = false,
@@ -421,7 +425,11 @@ public sealed record PageValidateArgs(
 	[property: JsonPropertyName("workspace-path")]
 	[property: Description(McpToolDescriptions.WorkspacePath)]
 	string? WorkspacePath = null
-);
+) {
+	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 public sealed class PageValidateResponse {
 

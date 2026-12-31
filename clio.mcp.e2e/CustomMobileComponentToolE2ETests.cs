@@ -170,6 +170,43 @@ public sealed class CustomMobileComponentToolE2ETests : McpContractFixtureBase {
 			});
 	}
 
+	[Test]
+	[Description("update-page, sync-pages and validate-page name an argument they cannot bind; a dropped one would turn the custom component check off unnoticed.")]
+	[AllureTag(PageSyncTool.ToolName)]
+	[AllureName("The page tools refuse misspelled and misplaced arguments")]
+	public async Task PageTools_Should_Refuse_Arguments_They_Cannot_Bind() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		const string body = """{"viewConfigDiff":[],"viewModelConfigDiff":[],"modelConfigDiff":[]}""";
+
+		// Act
+		PageUpdateResponse updated = await CallAsync<PageUpdateResponse>(context, PageUpdateTool.ToolName, new() {
+			["schema-name"] = "UsrDeal_MobileFormPage", ["body"] = body, ["workspacePath"] = _workspace
+		});
+		PageSyncResponse misplacedInPage = await CallAsync<PageSyncResponse>(context, PageSyncTool.ToolName, new() {
+			["pages"] = new[] { new Dictionary<string, object?> {
+				["schema-name"] = "UsrDeal_MobileFormPage", ["body"] = body, ["workspace-path"] = _workspace
+			} }
+		});
+		PageSyncResponse misplacedInCall = await CallAsync<PageSyncResponse>(context, PageSyncTool.ToolName, new() {
+			["confirm-custom-components"] = new[] { DeclaredType },
+			["pages"] = new[] { new Dictionary<string, object?> { ["schema-name"] = "UsrDeal_MobileFormPage", ["body"] = body } }
+		});
+		PageValidateResponse validated = await CallAsync<PageValidateResponse>(context, PageValidateTool.ToolName, new() {
+			["body"] = body, ["workspacePath"] = _workspace
+		});
+
+		// Assert
+		updated.Success.Should().BeFalse(because: "the argument was not used");
+		updated.Error.Should().Contain("'workspacePath' -> 'workspace-path'", because: "the caller has to rename it");
+		misplacedInPage.Pages.Should().ContainSingle(because: "one page was sent")
+			.Which.Error.Should().Contain("Move next to pages: 'workspace-path'", because: "the argument belongs to the call");
+		misplacedInCall.Pages.Should().ContainSingle(because: "one page was sent")
+			.Which.Error.Should().Contain("Move into the page: 'confirm-custom-components'", because: "the user agrees per page");
+		validated.Valid.Should().BeFalse(because: "the page was not checked against the workspace");
+		validated.Validation.Errors.Should().Contain(error => error.Contains("'workspace-path'"), because: "the caller has to rename it");
+	}
+
 	private static Task<TResponse> CallAsync<TResponse>(
 		ArrangeContext context, string toolName, Dictionary<string, object?> args) =>
 		CallAsync<TResponse>(context.Session, toolName, args, context.CancellationTokenSource.Token);

@@ -768,10 +768,12 @@ Three consequences worth knowing:
   check — do not plan a workflow around it running without a server. Resolving the schema context
   happens before either mode is chosen and still queries `SysSchema`, the design package and the
   parent schemas. What a replace dry run skips is the **designer `GetSchema` fetch of the current
-  body**, which is what `TryUpdatePage_WhenDryRun_SkipsDesignerServiceCalls` asserts. Its caption
-  check first resolves against the body and the resources you pass; only when a binding is still
-  unresolved does it read the keys the schema already stores (one `GetSchema`) together with the keys
-  of its designer hierarchy, the same set the save accepts. A body whose captions all resolve from the
+  body**, which is what `TryUpdatePage_WhenDryRun_SkipsDesignerServiceCalls` asserts. Two checks still
+  read that body: the one for custom (`usr.*`) components of a mobile page, to tell a new type from one
+  the page has (a failed read is reported as a warning), and the one for widget filters, when it finds an
+  error. The caption check of a replace dry run first resolves against the body and the resources you
+  pass; only when a binding is still unresolved does it read the keys the schema already stores (one
+  `GetSchema`) together with the keys of its designer hierarchy, the same set the save accepts. A body whose captions all resolve from the
   body or `--resources` still costs no designer read.
 
 The same `appendProjection` is returned on a real append save, for the caller who skipped the dry
