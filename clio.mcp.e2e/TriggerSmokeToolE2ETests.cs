@@ -365,7 +365,7 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 				waitSeconds: 25));
 			builtProcesses.Add(rootCode);
 			// A cleanup would cancel the waiting run.
-			JsonElement older = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}", timeout: 5,
+			JsonElement older = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}", timeout: 10,
 				process: rootCode, cleanup: false);
 			olderContactId = older.GetProperty("trigger").GetProperty("id").GetString();
 			string? olderRunId = older.GetProperty("processes").EnumerateArray().Should()

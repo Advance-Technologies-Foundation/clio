@@ -397,6 +397,30 @@ public sealed class TriggerSmokeRunnerTests {
 	}
 
 	[Test]
+	[Description("The row of a root run can appear between the read of its sub-process and the read of the root itself. The "
+		+ "sub-process then has no caption of its root, and the root's own row still ties it to `process`.")]
+	[TestCase("UsrRequestHandling")]
+	[TestCase("Request handling")]
+	public void Run_Should_Count_A_Sub_Process_When_The_Root_Row_Appears_Between_Two_Reads(string process) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()],
+			new ProcessRunState(true, 3, "System.Exception: boom", []));
+		ProcessLogTable.Run root = new(RunId, RunId, "Request handling", "UsrRequestHandling");
+		ProcessLogTable.Run subProcess = new(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 3);
+		int reads = 0;
+		SetProcessLog(harness.Client,
+			() => ++reads == 1 ? new ProcessLogTable(subProcess) : new ProcessLogTable(root, subProcess));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: process));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a sub-process of the triggered run failed");
+		result.Processes.Select(run => run.ProcessId).Should().Equal([SubRunId],
+			because: "the sub-process belongs to a run of the named process");
+	}
+
+	[Test]
 	[Description("A run of the named process that started before the trigger record was created, but after the baseline was "
 		+ "read, does not count either, and neither does its sub-process.")]
 	public void Run_Should_Not_Count_A_New_Run_Started_Before_The_Trigger() {

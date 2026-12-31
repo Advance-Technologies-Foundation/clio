@@ -229,7 +229,7 @@ internal sealed class TriggerSmokeRunner(
 
 	// Which runs of the window are this call's: the caller's own, and - when a process is named - only its runs and
 	// their sub-processes, when the root run did not start before the trigger record was created. The facts of a run are
-	// read once, or again while its root run has no row in the log.
+	// read once.
 	private sealed class RunAttribution(TriggerSmokeRequest request, string me) {
 		public string Process { get; } = request.Process;
 		public string Me { get; } = me;
@@ -244,9 +244,6 @@ internal sealed class TriggerSmokeRunner(
 
 		// The run itself when nothing called it, or when its root could not be read.
 		public string RootOf(string runId) => Facts.GetValueOrDefault(runId)?.RootId ?? runId;
-
-		public bool NeedsFacts(string runId) => !Facts.TryGetValue(runId, out RunFacts facts)
-			|| (facts.RootId is not null && !Facts.ContainsKey(facts.RootId));
 
 		public IEnumerable<string> MissingRoots() => Facts.Values.Select(facts => facts.RootId)
 			.Where(id => id is not null && !Facts.ContainsKey(id)).Distinct();
@@ -265,6 +262,8 @@ internal sealed class TriggerSmokeRunner(
 		public bool IsOf(string process) =>
 			string.Equals(Code, process, StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(FamilyCode, process, StringComparison.OrdinalIgnoreCase);
+
+		public bool HasRootTitled(string process) => string.Equals(RootCaption, process, StringComparison.OrdinalIgnoreCase);
 	}
 
 	private static string ReasonUnrelated(CreatedRecord run, RunAttribution attribution, HashSet<string> window) {
@@ -310,8 +309,10 @@ internal sealed class TriggerSmokeRunner(
 		}
 		// A sub-process counts when its root is a run of the named process.
 		return facts.RootId is not null && !string.Equals(facts.RootId, run.Id, StringComparison.OrdinalIgnoreCase)
-			&& (string.Equals(facts.RootCaption, attribution.Process, StringComparison.OrdinalIgnoreCase)
-				|| (attribution.Facts.TryGetValue(facts.RootId, out RunFacts root) && root.IsOf(attribution.Process)));
+			&& (facts.HasRootTitled(attribution.Process)
+				|| (attribution.Facts.TryGetValue(facts.RootId, out RunFacts root)
+					// A root names itself as its root, so its own row has its caption too.
+					&& (root.IsOf(attribution.Process) || root.HasRootTitled(attribution.Process))));
 	}
 
 	// The code (SysSchema.Name), the family root's code (SysSchema.Parent.Name), the root run and the start of the runs
@@ -321,9 +322,9 @@ internal sealed class TriggerSmokeRunner(
 		if (attribution.FactsUnreadable) {
 			return;
 		}
-		List<string> unread = runs.Select(run => run.Id).Where(id => id is not null && attribution.NeedsFacts(id)).ToList();
-		// A root that had no row yet is asked for together with its sub-process, whose caption of the root it completes.
-		unread = unread.Concat(attribution.MissingRoots()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+		// A root that had no row yet is asked for again.
+		List<string> unread = runs.Select(run => run.Id).Where(id => id is not null && !attribution.Facts.ContainsKey(id))
+			.Concat(attribution.MissingRoots()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 		HashSet<string> asked = new(StringComparer.OrdinalIgnoreCase);
 		try {
 			for (int round = 0; round < 2 && unread.Count > 0; round++) {
