@@ -77,6 +77,8 @@ public sealed class ODataDeleteExplainCascadeTests {
 			because: "the platform ignores a cancel of a sub-process's own run, so the hint names the run whose cancel works");
 		response.Explanation.Should().Contain("sub-process",
 			because: "the hint says when the run to cancel is not the one that holds the record");
+		response.Explanation.Should().Contain("SysProcess.Root of the SysProcessElementData row",
+			because: "the caller has only the process element id, so the hint says where to read the root run");
 		response.Explanation.Should().NotContain("cancel that run",
 			because: "a cancel of the holding run does nothing when that run is a sub-process");
 		response.Explanation.Should().NotContain("ActivityParticipant.Activity",
