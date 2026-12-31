@@ -124,7 +124,7 @@ public sealed class InstallDashboardsMigratorToolTests {
 			await tool.InstallDashboardsMigrator(new InstallDashboardsMigratorArgs(null));
 			site = "unresolved:default";
 			executeGate.Set();
-			capturedError.LineWritten.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+			capturedError.WaitFor("FAILED", TimeSpan.FromSeconds(10)).Should().BeTrue(
 				because: "the detached continuation reports the failure");
 
 			// Assert
