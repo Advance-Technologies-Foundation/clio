@@ -65,13 +65,13 @@ public sealed class FindProcessPageUsagesCommandTests : BaseCommandTests<FindPro
 		_finder.Find(Arg.Any<ProcessPageUsageRequest>()).Returns(new ProcessPageUsageResult(true));
 
 		// Act
-		int unlimited = _sut.Execute(new FindProcessPageUsagesOptions { PageNames = ["UsrPage"] });
+		int unlimited = _sut.Execute(new FindProcessPageUsagesOptions { PageNames = ["UsrPage"], ActiveOnly = true });
 		int refused = _sut.Execute(new FindProcessPageUsagesOptions { PageNames = ["UsrPage"], MaxSeconds = 0 });
 
 		// Assert
 		unlimited.Should().Be(0, because: "a console call may run to the end");
 		refused.Should().Be(1, because: "a limit of zero seconds is a mistake");
-		_finder.Received(1).Find(Arg.Is<ProcessPageUsageRequest>(request => request.Budget == null));
+		_finder.Received(1).Find(Arg.Is<ProcessPageUsageRequest>(request => request.Budget == null && request.ActiveOnly));
 		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("max-seconds")));
 	}
 

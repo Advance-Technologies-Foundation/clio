@@ -62,6 +62,11 @@ OPTIONS
 
     --element-types                    Comma-separated step types
 
+    --active-only                      Search only the active versions of the
+                                       processes and cases that are switched on.
+                                       A schema the version list has no row for is
+                                       searched too
+
     --continue-from                    The continue-from value of the previous
                                        reply, to search the rest
 
@@ -85,6 +90,9 @@ EXAMPLES
 
     clio find-process-page-usages --element-types preconfiguredPage -e dev
         List every Pre-configured page step
+
+    clio find-process-page-usages --element-types userQuestion --active-only -e dev
+        List the User question steps of the processes and cases that can start now
 
 EXIT CODES
     0    The search ran, also when it found nothing or stopped at --max-seconds

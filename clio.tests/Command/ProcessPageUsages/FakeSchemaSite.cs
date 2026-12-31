@@ -100,8 +100,12 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 	}
 
 	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName, RequestDeadline deadline = null) {
-		Deadlines.Add((rootSchemaName, deadline));
+		bool isScan = query["columns"]!["items"]!.AsObject().ContainsKey(DataServiceRow.ColumnAlias("MetaData"));
+		Deadlines.Add((isScan ? "MetaData" : rootSchemaName, deadline));
 		Refuse(rootSchemaName);
+		if (isScan) {
+			OnMetadataPage(0);
+		}
 		JsonObject filters = query["filters"]!["items"]!.AsObject();
 		IEnumerable<Dictionary<string, string>> rows = Table(rootSchemaName);
 		foreach ((_, JsonNode filter) in filters) {
@@ -112,7 +116,11 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 		}
 		List<string> columns = [.. query["columns"]!["items"]!.AsObject()
 			.Select(item => item.Value!["expression"]!["columnPath"]!.ToString())];
-		return Project([.. rows], columns);
+		List<Dictionary<string, string>> found = [.. rows.Where(row => !isScan || !HiddenFromScan.Contains(row["Name"]))];
+		if (isScan) {
+			MetadataRead.AddRange(found.Select(row => row["Name"]));
+		}
+		return Project(found, columns);
 	}
 
 	private void Refuse(string entity) {

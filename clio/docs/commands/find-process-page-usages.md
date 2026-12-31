@@ -44,6 +44,9 @@ clio find-process-page-usages [options]
 
 --element-types                    Comma-separated step types
 
+--active-only                      Search only the active versions of the processes and cases
+                                   that are switched on
+
 --continue-from                    The continue-from value of the previous reply, to search the rest
 
 --max-seconds                      Stop after about this many seconds and return continue-from.
@@ -68,6 +71,9 @@ clio find-process-page-usages --page-names UsrOrderPage --object-names UsrOrder 
 
 clio find-process-page-usages --element-types preconfiguredPage -e dev
 # List every Pre-configured page step
+
+clio find-process-page-usages --element-types userQuestion --active-only -e dev
+# List the User question steps of the processes and cases that can start now
 ```
 
 ## Output
@@ -135,6 +141,11 @@ The search covers the schemas the user of the environment can see. If the site l
 the hidden processes and cases are missing from the search and from `schemas-total`, and the command cannot tell. On
 such a site, run it as a user who sees all of them.
 
+`--active-only` reads the metadata of the active versions of the processes and cases that are switched on, and of the
+schemas the version list has no row for. The others count in `schemas-searched` but are not read, so a site with many
+old versions is searched faster. An inactive version can still run: a process started earlier goes on with the version
+it started with. The `summary` and `notices` say that only active versions were searched.
+
 A page opened by a script, a formula, an email template or a custom user task is not found. Perform task,
 Send email and Call steps, which open the pages of the Activity object, are not listed.
 
@@ -153,6 +164,11 @@ A request that fails after a part of the schemas was read does not lose that par
 The MCP `find-process-page-usages` tool takes the same arguments without `max-seconds`. One call scans for up
 to 45 seconds, then takes a few more for names and versions, and keeps the reply small enough to be shown
 whole. Either limit gives `complete: false` and `continue-from`.
+
+The MCP `find-process-page-usages-to-file` tool takes the same arguments plus `output-file` and writes the whole
+reply to that file as JSON. Its answer has everything but `usages`. Use it to list the steps of a whole site: the
+usages of hundreds of processes do not have to pass through the agent. The file must be in the workspace or the OS
+temp directory and must not exist yet, so every call of a continued search needs its own file.
 
 ## Reporting Bugs
 

@@ -61,7 +61,7 @@ public sealed class FindProcessPageUsagesToolTests {
 
 		// Act
 		ProcessPageUsageResult result = _sut.Find(new FindProcessPageUsagesArgs("dev", ["UsrPage"], ["Contact"],
-			["openEditPage"], "id"));
+			["openEditPage"], "id", ActiveOnly: true));
 
 		// Assert
 		result.Success.Should().BeTrue(because: "the search ran");
@@ -69,7 +69,7 @@ public sealed class FindProcessPageUsagesToolTests {
 			Arg.Is<FindProcessPageUsagesOptions>(options => options.Environment == "dev"));
 		request.Should().BeEquivalentTo(new {
 			PageNames = new[] { "UsrPage" }, ObjectNames = new[] { "Contact" }, ElementTypes = new[] { "openEditPage" },
-			ContinueFrom = "id", Budget = TimeSpan.FromSeconds(45)
+			ContinueFrom = "id", ActiveOnly = true, Budget = TimeSpan.FromSeconds(45)
 		}, because: "a client gives up on a call after about a minute");
 		ProcessPageUsageResult large = new(true, Notices: [new string('x', (int)McpResultSize.InlineReplyBudgetBytes)]);
 		(request.Fits(result), request.Fits(large)).Should().Be((true, false),

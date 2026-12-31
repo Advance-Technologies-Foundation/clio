@@ -526,6 +526,87 @@ public sealed class ProcessPageUsageFinderTests {
 		(rest.Complete, rest.Usages.Count).Should().Be((true, 10), because: "the search goes on at the failed page");
 	}
 
+	[Test]
+	[Description("active-only reads the metadata of the versions that can start now and of those the version list does not know, and nothing else.")]
+	public void Find_ShouldReadOnlyVersionsThatCanStart_WhenActiveOnly() {
+		// Arrange
+		string metadata = Process(PreconfiguredStep("Review", _page));
+		_site.Add(FakeSchemaSite.Processes, "UsrActive", metadata);
+		_site.Add(FakeSchemaSite.Processes, "UsrInactive", metadata, active: false);
+		_site.Add(FakeSchemaSite.Processes, "UsrDisabled", metadata, enabled: false);
+		_site.Add(FakeSchemaSite.Processes, "UsrUnknown", metadata, active: null);
+		_site.Add(FakeSchemaSite.Cases, "UsrInactiveCase", active: false);
+		_site.Add(FakeSchemaSite.Cases, "UsrActiveCase");
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		_site.MetadataRead.Should().BeEquivalentTo(["UsrActive", "UsrUnknown", "UsrActiveCase"],
+			because: "reading the metadata is what takes the time");
+		result.Usages.Select(usage => usage.Code).Should().Equal(["UsrActive", "UsrUnknown"],
+			because: "a version the site has no row for may be the one that runs");
+		(result.Complete, result.UnreadableCount, result.SchemasSearched).Should().Be((true, 0, 6),
+			because: "a version left out on purpose is neither unread nor unreadable");
+		result.Summary.Should().Contain("switched on", because: "the summary must not speak for the versions left out");
+		result.Notices.Should().Contain(ProcessPageUsageFinder.ActiveOnly, because: "running instances keep an old version");
+	}
+
+	[Test]
+	[Description("active-only never says that no process or case at all has the step.")]
+	public void Find_ShouldNotSpeakForInactiveVersions_WhenActiveOnlyFindsNothing() {
+		// Arrange
+		_site.Add(FakeSchemaSite.Processes, "UsrInactive", Process(PreconfiguredStep("Review", _page)), active: false);
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		result.Usages.Should().BeEmpty(because: "the only step is in an inactive version");
+		result.Summary.Should().Be("No matching step in any active version of a process or case that is switched on the user can see.",
+			because: "an inactive version still uses the page");
+	}
+
+	[Test]
+	[Description("active-only stops at the budget and goes on from there, without a repeat or a gap.")]
+	public void Find_ShouldContinueWithoutRepeats_WhenActiveOnlyStopsAtTheBudget() {
+		// Arrange
+		for (int i = 0; i < 120; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D3}", Process(PreconfiguredStep("Review", _page)), active: i % 2 == 0);
+		}
+		_site.OnMetadataPage = _ => _time.Advance(TimeSpan.FromSeconds(30));
+		ProcessPageUsageRequest request = ByPage() with { ActiveOnly = true, Budget = TimeSpan.FromSeconds(45) };
+		var codes = new List<string>();
+		ProcessPageUsageResult result = null;
+
+		// Act
+		for (int call = 0; call < 10 && result?.Complete != true; call++) {
+			result = _sut.Find(request with { ContinueFrom = result?.ContinueFrom });
+			codes.AddRange(result.Usages.Select(usage => usage.Code));
+		}
+
+		// Assert
+		result!.Complete.Should().BeTrue(because: "the calls together reach the last schema");
+		codes.Should().Equal(Enumerable.Range(0, 60).Select(i => $"UsrProcess{i * 2:D3}"),
+			because: "every active version is found once");
+	}
+
+	[Test]
+	[Description("An active version whose metadata does not come back is named as not read.")]
+	public void Find_ShouldReportTheSchema_WhenActiveOnlyMissesARow() {
+		// Arrange
+		AddProcess("UsrProcess", PreconfiguredStep("Review", _page));
+		AddProcess("UsrRead");
+		_site.HiddenFromScan.Add("UsrProcess");
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		result.UnreadableSchemas.Select(schema => schema.Code).Should().Equal(["UsrProcess"],
+			because: "a version that can start and was not read may have the step");
+	}
+
 	[TestCase("MetaData")]
 	[TestCase("SysSchema")]
 	[Description("When the time runs out before the first page is read, the error names the command line, because a retry would fail the same way.")]

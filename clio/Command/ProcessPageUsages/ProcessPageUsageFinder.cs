@@ -70,6 +70,11 @@ public sealed class ProcessPageUsageFinder(
 	internal const string ActivitySteps = "Perform task, Send email and Call steps open the pages of the Activity object as "
 		+ "well. They are not listed here.";
 
+	/// <summary>Said when only the versions that can start now were read.</summary>
+	internal const string ActiveOnly = "Only the active versions of the processes and cases that are switched on were read. "
+		+ "Not searched: inactive versions, although a process started earlier goes on with the version it started with, and "
+		+ "everything that is switched off.";
+
 	private const string ActivityObject = "Activity";
 	private const string SchemaTypeProperty = "SchemaType";
 	private const string FreedomSchemaType = "AngularSchema";
@@ -115,7 +120,7 @@ public sealed class ProcessPageUsageFinder(
 				+ "could be read, so nothing is known about them. Run the search as a user who may read the MetaData column "
 				+ "of SysSchema.");
 		}
-		List<string> notices = [NotSearched];
+		List<string> notices = request.ActiveOnly ? [NotSearched, ActiveOnly] : [NotSearched];
 		if (scan.Failure is not null) {
 			notices.Add($"The scan ended early because the site did not return the next schemas: {scan.Failure}");
 		}
@@ -125,7 +130,7 @@ public sealed class ProcessPageUsageFinder(
 			.. scan.Unreadable.Select(entry => new Finding(entry.Position, null, entry.Schema))
 		];
 		findings = [.. findings.OrderBy(finding => finding.Position)];
-		var report = new Report(listed, start, criteria, notices);
+		var report = new Report(listed, start, criteria, notices, request.ActiveOnly);
 		ProcessPageUsageResult whole = report.UpTo(findings, scan.LastPosition);
 		return request.Fits is null || findings.Count == 0 || request.Fits(whole)
 			? whole
@@ -243,12 +248,13 @@ public sealed class ProcessPageUsageFinder(
 		var scan = new ScanState { Start = start, LastPosition = listed.Count - 1 };
 		var clock = new PageClock(time, deadline);
 		int firstOfKind = 0;
-		foreach ((string kind, string managerName, _, _) in Sources) {
+		foreach ((string kind, string managerName, string versionView, string enabledColumn) in Sources) {
 			int count = listed.Count(schema => schema.Kind == kind);
 			int offset = Math.Max(0, start - firstOfKind);
 			if (offset < count) {
 				bool stopped = ScanKind(request, criteria, listed, scan, clock,
-					new KindRange(kind, managerName, firstOfKind, firstOfKind + offset, firstOfKind + count - 1), deadline);
+					new KindRange(kind, managerName, versionView, enabledColumn, firstOfKind, firstOfKind + offset,
+						firstOfKind + count - 1), deadline);
 				if (stopped) {
 					return scan;
 				}
@@ -267,17 +273,29 @@ public sealed class ProcessPageUsageFinder(
 		bool ShouldStop() => clock.IsUp() || (request.Fits is not null && scan.StepCount >= StepsPerSizedReply);
 		int position = range.First - 1;
 		bool stopped = false;
+		void Take(JsonObject row) {
+			Guid id = DataServiceRow.Id(row, "Id");
+			// A schema added after the listing shifts the pages: it is not in the list, and a row before it can come
+			// twice or belong to the part an earlier call covered.
+			if (positions.TryGetValue(id, out int listedAt) && seen.Add(id)) {
+				position = Math.Max(position, listedAt);
+				Match(row, range.Kind, listedAt, criteria, scan);
+			}
+		}
 		try {
-			ProcessMetadataScan.Scan<FoundSchema>(reader, ScanColumns, row => {
-				Guid id = DataServiceRow.Id(row, "Id");
-				// A schema added after the listing shifts the pages: it is not in the list, and a row before it can come
-				// twice or belong to the part an earlier call covered.
-				if (positions.TryGetValue(id, out int listedAt) && seen.Add(id)) {
-					position = Math.Max(position, listedAt);
-					Match(row, range.Kind, listedAt, criteria, scan);
+			if (request.ActiveOnly) {
+				for (int first = range.First; first <= range.Last && !stopped; first += ProcessMetadataScan.PageSize) {
+					int end = Math.Min(first + ProcessMetadataScan.PageSize - 1, range.Last);
+					ReadStartable(listed.GetRange(first, end - first + 1), range, Take, id => seen.Add(id), deadline);
+					position = end;
+					stopped = end < range.Last && ShouldStop();
 				}
-				return [];
-			}, range.ManagerName, range.First - range.ManagerStart, () => stopped = ShouldStop(), deadline);
+			} else {
+				ProcessMetadataScan.Scan<FoundSchema>(reader, ScanColumns, row => {
+					Take(row);
+					return [];
+				}, range.ManagerName, range.First - range.ManagerStart, () => stopped = ShouldStop(), deadline);
+			}
 		} catch (Exception exception) when (exception is not OutOfMemoryException && position >= scan.Start) {
 			// What was read is worth more than the error: the reply ends here, and the next call repeats the failed page.
 			scan.Failure = exception.Message;
@@ -295,6 +313,29 @@ public sealed class ProcessPageUsageFinder(
 		}
 		return stopped;
 	}
+
+	/// <summary>
+	/// Reads the schemas that can start now. The metadata is by far the largest read, so the versions are asked first and
+	/// the metadata of the others is not read at all.
+	/// </summary>
+	private void ReadStartable(List<ListedSchema> page, KindRange range, Action<JsonObject> take, Action<Guid> skip,
+		RequestDeadline deadline) {
+		HashSet<Guid> cannotStart = [.. ReadVersions(range.VersionView, range.EnabledColumn,
+				page.Select(schema => schema.UId.ToString()).ToList(), deadline)
+			.Where(version => version.Active == false || version.Enabled == false).Select(version => version.UId)];
+		foreach (ListedSchema schema in page.Where(schema => cannotStart.Contains(schema.UId))) {
+			skip(schema.Id);
+		}
+		List<string> ids = page.Where(schema => !cannotStart.Contains(schema.UId)).Select(schema => schema.Id.ToString())
+			.ToList();
+		SelectIn("SysSchema", ScanColumns, "Id", ids, deadline).ForEach(take);
+	}
+
+	private IEnumerable<(Guid UId, int? Number, bool? Active, bool? Enabled)> ReadVersions(string view,
+		string enabledColumn, IReadOnlyList<string> uIds, RequestDeadline deadline) =>
+		SelectIn(view, ["UId", "Version", "IsActiveVersion", enabledColumn], "UId", uIds, deadline)
+			.Select(row => (DataServiceRow.Id(row, "UId"), DataServiceRow.Int(row, "Version"),
+				DataServiceRow.Bool(row, "IsActiveVersion"), DataServiceRow.Bool(row, enabledColumn)));
 
 	private static InvalidOperationException TooSlow(RequestDeadline deadline, Exception cause) =>
 		new($"The site is too slow: not even the first {ProcessMetadataScan.PageSize} schemas could be read within "
@@ -345,11 +386,9 @@ public sealed class ProcessPageUsageFinder(
 		foreach ((string kind, _, string view, string enabledColumn) in Sources) {
 			List<string> uIds = found.Where(schema => schema.Kind == kind).Select(schema => schema.UId.ToString()).ToList();
 			Read(notices, $"{view} could not be read, so active-version is unknown and enabled is null", () => {
-				foreach (JsonObject row in SelectIn(view, ["UId", "Version", "IsActiveVersion", enabledColumn], "UId", uIds,
+				foreach ((Guid uId, int? number, bool? active, bool? enabled) in ReadVersions(view, enabledColumn, uIds,
 					deadline)) {
-					lookups.Versions[DataServiceRow.Id(row, "UId")] =
-						(DataServiceRow.Int(row, "Version"), DataServiceRow.Bool(row, "IsActiveVersion"),
-							DataServiceRow.Bool(row, enabledColumn));
+					lookups.Versions[uId] = (number, active, enabled);
 				}
 			});
 		}
@@ -454,7 +493,8 @@ public sealed class ProcessPageUsageFinder(
 
 	private sealed record ListedSchema(Guid Id, Guid UId, string Name, string Kind);
 
-	private sealed record KindRange(string Kind, string ManagerName, int ManagerStart, int First, int Last);
+	private sealed record KindRange(string Kind, string ManagerName, string VersionView, string EnabledColumn,
+		int ManagerStart, int First, int Last);
 
 	private sealed record FoundSchema(int Position, string Kind, JsonObject Row,
 		IReadOnlyList<(StoredPageStep Step, string Match)> Steps) {
@@ -529,7 +569,12 @@ public sealed class ProcessPageUsageFinder(
 	}
 
 	/// <summary>Builds the reply for the schemas up to a position, so a shorter reply says exactly what it covers.</summary>
-	private sealed class Report(List<ListedSchema> listed, int start, Criteria criteria, List<string> notices) {
+	private sealed class Report(List<ListedSchema> listed, int start, Criteria criteria, List<string> notices,
+		bool activeOnly) {
+
+		private readonly string _searched = activeOnly
+			? "active version of a process or case that is switched on"
+			: "process and case";
 
 		internal ProcessPageUsageResult UpTo(List<Finding> findings, int last) {
 			List<ProcessPageUsage> usages = findings.Where(finding => finding.Position <= last && finding.Usage is not null)
@@ -579,12 +624,12 @@ public sealed class ProcessPageUsageFinder(
 				? $"{usages} process or case version(s) with a matching step."
 				: "No matching step in the schemas read by this call.";
 			if (gaps.Count > 0) {
-				return $"{found} This does not cover every process and case: {string.Join("; ", gaps)}.";
+				return $"{found} This does not cover every {_searched}: {string.Join("; ", gaps)}.";
 			}
 			// Rows that record rights on SysSchema hide are not listed either, so the search cannot count them.
 			return usages > 0
-				? $"{found} Every process and case the user can see was read."
-				: "No matching step in any process or case the user can see.";
+				? $"{found} Every {_searched} the user can see was read."
+				: $"No matching step in any {(activeOnly ? _searched : "process or case")} the user can see.";
 		}
 
 		private List<string> Notices(List<ProcessPageUsage> usages) {

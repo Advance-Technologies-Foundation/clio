@@ -16,6 +16,12 @@ public sealed record ProcessPageUsageRequest(
 	string ContinueFrom = null) {
 
 	/// <summary>
+	/// Whether to read only the versions that can start now: the active version of each process and case that is switched
+	/// on. A schema the version list of the site has no row for is read too.
+	/// </summary>
+	public bool ActiveOnly { get; init; }
+
+	/// <summary>
 	/// How long the scan may go on, a page being read included; <see langword="null"/> for a scan to the end. The reads
 	/// after it get <see cref="ProcessPageUsageFinder.LookupReserve"/> more.
 	/// </summary>
@@ -44,6 +50,7 @@ public sealed record ProcessPageUsageRequest(
 /// <param name="UnreadableCount">How many schemas of this call could not be read, so may have such a step too.</param>
 /// <param name="UnreadableSchemas">The schemas that could not be read.</param>
 /// <param name="Notices">What the search does not cover, and what to know about the steps found.</param>
+/// <param name="OutputFile">The file that has the whole reply when <paramref name="Usages"/> were left out of this one.</param>
 public sealed record ProcessPageUsageResult(
 	[property: JsonPropertyName("success")] bool Success,
 	[property: JsonPropertyName("error")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -65,7 +72,9 @@ public sealed record ProcessPageUsageResult(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<UnreadableProcessSchema> UnreadableSchemas = null,
 	[property: JsonPropertyName("notices")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	IReadOnlyList<string> Notices = null);
+	IReadOnlyList<string> Notices = null,
+	[property: JsonPropertyName("output-file")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string OutputFile = null);
 
 /// <summary>The steps of one reply that have the same page type and stand in versions of the same state.</summary>
 /// <param name="PageUiType"><c>classic</c>, <c>freedom</c> or <c>unknown</c>.</param>
