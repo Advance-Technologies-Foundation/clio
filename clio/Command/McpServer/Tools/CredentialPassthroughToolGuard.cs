@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
@@ -40,6 +42,18 @@ internal static class PassthroughRefusalGuidance {
 	internal const string LocalInstallation =
 		"It works on a Creatio installation on the clio host, which only a registered environment describes. "
 		+ "Register the environment and use the stdio path, or a non-passthrough mcp-http request.";
+
+	/// <summary>
+	/// For a tool whose work is a file of the clio host. The credentials of a request open a site and say nothing
+	/// about that host: a path the caller names would read the files of whoever runs clio, or write among them.
+	/// </summary>
+	internal const string HostFile =
+		"It works with a file on the machine clio runs on; call it over stdio from a host that shares that file system.";
+
+	/// <summary>The same for one argument of a tool that serves the request without it.</summary>
+	internal const string HostArgument =
+		"It is about the machine clio runs on; leave it out, or call the tool over stdio from a host that shares that "
+		+ "file system.";
 }
 
 /// <summary>
@@ -85,6 +99,37 @@ internal static class CredentialPassthroughToolGuardExtensions {
 		return passthroughGuard?.IsPassthroughActive == true && !string.IsNullOrWhiteSpace(environmentName)
 			? ToolCommandResolver.ExplicitTargetRefusal
 			: null;
+	}
+
+	/// <summary>
+	/// Why a tool that reads or writes a file of the clio host cannot serve the request, or <see langword="null"/>
+	/// when the request brought no credentials of its own.
+	/// </summary>
+	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (never active).</param>
+	/// <param name="toolName">The MCP tool name.</param>
+	/// <returns>The refusal for the caller, or <see langword="null"/>.</returns>
+	internal static string? FindHostFileError(this ICredentialPassthroughToolGuard? passthroughGuard, string toolName) =>
+		passthroughGuard?.IsPassthroughActive == true
+			? passthroughGuard.BuildUnsupportedMessage(toolName, PassthroughRefusalGuidance.HostFile)
+			: null;
+
+	/// <summary>
+	/// The same for a tool that serves the request as long as the call leaves out the arguments about the clio host.
+	/// </summary>
+	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (never active).</param>
+	/// <param name="toolName">The MCP tool name.</param>
+	/// <param name="hostArguments">Those arguments with what the call gave for them.</param>
+	/// <returns>The refusal, naming the first argument that was given, or <see langword="null"/>.</returns>
+	internal static string? FindHostArgumentError(this ICredentialPassthroughToolGuard? passthroughGuard, string toolName,
+		params (string Name, string? Value)[] hostArguments) {
+		if (passthroughGuard?.IsPassthroughActive != true) {
+			return null;
+		}
+		string? given = hostArguments.FirstOrDefault(argument => !string.IsNullOrWhiteSpace(argument.Value)).Name;
+		return given is null
+			? null
+			: $"Argument '{given}' of tool '{toolName}' is not supported under credential passthrough. "
+				+ PassthroughRefusalGuidance.HostArgument;
 	}
 }
 

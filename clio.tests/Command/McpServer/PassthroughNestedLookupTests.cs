@@ -16,7 +16,7 @@ namespace Clio.Tests.Command.McpServer;
 /// find the site of the request as well.
 /// </summary>
 [TestFixture]
-[Category("Unit")]
+[Category("Integration")] // listens on loopback
 [Property("Module", "McpServer")]
 [NonParallelizable] // PassthroughHost swaps process-wide state
 public sealed class PassthroughNestedLookupTests {

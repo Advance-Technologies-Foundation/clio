@@ -129,7 +129,9 @@ public class AddPackageToolTests {
 				Substitute.For<Clio.Package.IPackageCreator>(),
 				ConsoleLogger.Instance,
 				Substitute.For<IFollowUpChain>(),
-				Substitute.For<IFollowupUpChainItem>()) {
+				Substitute.For<IFollowupUpChainItem>(),
+				Substitute.For<Clio.Workspaces.IWorkspacePathBuilder>(),
+				Substitute.For<IFileSystem>()) {
 		}
 
 		public override int Execute(AddPackageOptions options) {

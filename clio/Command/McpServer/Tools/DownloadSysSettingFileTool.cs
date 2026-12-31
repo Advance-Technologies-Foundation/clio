@@ -25,6 +25,9 @@ public sealed class DownloadSysSettingFileTool(ILogger logger, IToolCommandResol
 		"Rejects Text settings, empty/invalid values, values above 10 MB, and existing destinations. Requires ClioGate and an existing destination directory. " +
 		"Returns file-name and byte-count, never file content. For system-setting workflows, read get-guidance name=sys-settings.")]
 	public DownloadSysSettingFileResult Download([Required] DownloadSysSettingFileArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return Failure(refusal);
+		}
 		if (string.IsNullOrWhiteSpace(args.FileName) || !System.IO.Path.IsPathFullyQualified(args.FileName)) {
 			return Failure("file-name must be an absolute path including the destination filename.");
 		}

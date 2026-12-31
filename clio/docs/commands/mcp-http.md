@@ -286,9 +286,15 @@ one for all callers, and the header names the site instead. A request never fall
 environment.
 
 Tools that work on a Creatio installation on the clio host (`start-creatio`, `stop-creatio`, `uninstall-creatio`,
-`restore-db-by-environment`, `add-custom-logging`, `set-fsm-mode`, `deploy-identity`, `uninstall-identity`), the
-`link-from-repository-*` tools and `download-package` need a registered environment. Under passthrough they answer
+`restore-db-by-environment`, `add-custom-logging`, `set-fsm-mode`, `deploy-identity`, `uninstall-identity`) and the
+`link-from-repository-*` tools need a registered environment. Under passthrough they answer
 `Tool '<name>' is not supported under credential passthrough`.
+
+So do the tools whose work is a file on the clio host, because the header opens a site and gives no right to that
+machine: `upload-file`, `upload-image`, `set-logo`, `upload-printable-template`, `download-printable-template`,
+`generate-printable`, `download-sys-setting-file` and `download-package`. Three more tools serve the request and refuse
+only the arguments about the host: `file` and `destination-path` of `execute-sql-script`, `file` of
+`set-background-image`, `browser` and `browser-path` of `page-smoke`.
 
 ## Examples
 

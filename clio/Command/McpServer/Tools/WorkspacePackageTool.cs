@@ -57,13 +57,7 @@ public class WorkspacePackageTool(
 			Environment = args.EnvironmentName,
 			WorkspacePath = args.WorkspacePath
 		};
-		// The command switches the process working directory to the workspace. Calls that work on different sites do
-		// not share a tenant lock, so the global one keeps them out of each other's workspace; see CwdLock.
-		return ExecuteUnderTenantLock(options, () => {
-			lock (McpToolExecutionLock.CwdLock) {
-				return InternalExecute<AddPackageCommand>(options);
-			}
-		});
+		return InternalExecute<AddPackageCommand>(options);
 	}
 }
 

@@ -219,7 +219,11 @@ alternative (register the target environment and use the stdio path, or a non-pa
   `link-from-repository-by-env-package-path` — the environment name doubles as a local package-directory selector
   with no passthrough equivalent. The last one works with its local-only `skip-preparation=true`, which never
   reaches Creatio.
-- `download-package` — it writes the archive on the clio host.
+- `upload-file`, `upload-image`, `set-logo`, `upload-printable-template`, `download-printable-template`,
+  `generate-printable`, `download-sys-setting-file`, `download-package` — their work is a file on the clio host. A path
+  the caller names would read the files of whoever runs clio, its settings included, or write among them.
+  `execute-sql-script` (`file`, `destination-path`), `set-background-image` (`file`) and `page-smoke` (`browser`,
+  `browser-path`) serve the request and refuse only these arguments.
 - `restart-by-credentials`, `clear-redis-db-by-credentials` — they take the site and the credentials as arguments,
   which passthrough does not accept. Use `restart-by-environment-name` and `clear-redis-db-by-environment` without a
   name.

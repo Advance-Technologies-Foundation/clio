@@ -69,6 +69,9 @@ public class SetLogoTool(
 	public SetLogoToolResult SetLogo(
 		[Description("Parameters: environment-name (required); at least one of logo (all slots), login-logo, menu-logo, configuration-logo, dark-logo, favicon (local image paths); package (optional, the environment's CurrentPackageId when omitted).")]
 		[Required] SetLogoArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return SetLogoToolResult.Failure(refusal);
+		}
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
 			"Valid: environment-name, logo, login-logo, menu-logo, configuration-logo, dark-logo, favicon, package.");

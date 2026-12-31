@@ -28,6 +28,15 @@ public interface IPackageCreator{
 	/// <param name="packageName">Name of the package to create.</param>
 	void Create(string packagesPath, string packageName);
 
+	/// <summary>Creates a package at an explicit packages path.</summary>
+	/// <param name="packagesPath">Directory that holds packages.</param>
+	/// <param name="packageName">Name of the package to create.</param>
+	/// <param name="asApp">When <see langword="true"/>, also generates application-package artefacts.</param>
+	/// <param name="schemaNamePrefix">
+	/// Prefix for generated schema names; <see langword="null"/> resolves it from the target environment.
+	/// </param>
+	void Create(string packagesPath, string packageName, bool? asApp, string schemaNamePrefix = null);
+
 	#endregion
 }
 
@@ -415,13 +424,7 @@ public class PackageCreator : IPackageCreator{
 		CreateCore(packagesPath, packageName, null, null);
 	}
 
-	/// <summary>Creates a package at an explicit packages path.</summary>
-	/// <param name="packagesPath">Directory that holds packages.</param>
-	/// <param name="packageName">Name of the package to create.</param>
-	/// <param name="asApp">When <see langword="true"/>, also generates application-package artefacts.</param>
-	/// <param name="schemaNamePrefix">
-	/// Prefix for generated schema names; <see langword="null"/> resolves it from the target environment.
-	/// </param>
+	/// <inheritdoc/>
 	public void Create(string packagesPath, string packageName, bool? asApp, string schemaNamePrefix = null) {
 		ValidatePackageName(packageName);
 		CreateCore(packagesPath, packageName, asApp, schemaNamePrefix);

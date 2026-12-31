@@ -123,6 +123,27 @@ public sealed class McpHttpPassthroughSiteReachE2ETests {
 		_requestSite.TakeRequests().Should().BeEmpty(because: "the call is refused before anything is sent");
 	}
 
+	[TestCase(FsmModeTool.SetFsmModeToolName, """{"mode":"on"}""")]
+	[TestCase(UploadFileTool.ToolName,
+		"""{"file":"/etc/hosts","entity":"ContactFile","parent-column":"Contact","parent-id":"11111111-1111-1111-1111-111111111111"}""")]
+	[AllureTag("mcp-http")]
+	[AllureName("A tool that works on the clio host refuses the credential header")]
+	[Description("Over the real mcp-http process a tool that works on an installation or a file of the clio host answers a request with its own credentials with the uniform refusal, and neither site is contacted.")]
+	public async Task ToolCall_ShouldBeRefused_WhenTheToolWorksOnTheHostOfClio(string toolName, string arguments) {
+		// Arrange
+		using CancellationTokenSource cts = new(TimeSpan.FromMinutes(1));
+		await using McpClient client = await ConnectAsync("host-tool-user", cts.Token);
+
+		// Act
+		string answer = await CallAsync(client, toolName, Parse(arguments), cts.Token);
+
+		// Assert
+		answer.Should().Contain($"Tool '{toolName}' is not supported under credential passthrough",
+			because: "the header says whose site this is and nothing about the machine clio runs on");
+		_registeredSite.TakeRequests().Should().BeEmpty(because: "the refusal must not fall back to the active environment");
+		_requestSite.TakeRequests().Should().BeEmpty(because: "the call is refused before anything is sent");
+	}
+
 	private async Task<McpClient> ConnectAsync(string user, CancellationToken cancellationToken) =>
 		await _server.ConnectAsync(PlatformApiKey, McpHttpServerSession.EncodeLoginPasswordCredentials(
 			_requestSite.Url, user, "request-password", isNetCore: true), cancellationToken);

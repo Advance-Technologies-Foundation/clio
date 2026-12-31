@@ -215,6 +215,15 @@ internal static class PassthroughToolClassificationRegistry {
 			["uninstall-identity"] = PassthroughClassification.Guarded,
 			["set-fsm-mode"] = PassthroughClassification.Guarded,
 
+			// --- Guarded: refuse under passthrough, because they read or write a file of clio's own host ---
+			[UploadFileTool.ToolName] = PassthroughClassification.Guarded,
+			[UploadImageTool.ToolName] = PassthroughClassification.Guarded,
+			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.Guarded,
+			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.Guarded,
+			[GeneratePrintableTool.ToolName] = PassthroughClassification.Guarded,
+			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.Guarded,
+			[SetLogoTool.ToolName] = PassthroughClassification.Guarded,
+
 			// --- Guarded (3): audited class c3, fail-fast under passthrough (Story 1) ---
 			["link-from-repository-by-environment"] = PassthroughClassification.Guarded,
 			["link-from-repository-by-env-package-path"] = PassthroughClassification.Guarded,
@@ -324,12 +333,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["describe-environment"] = PassthroughClassification.NotApplicable,
 			["download-configuration-by-build"] = PassthroughClassification.NotApplicable,
 			["download-configuration-by-environment"] = PassthroughClassification.NotApplicable,
-			// Environment-scoped BaseTool path; outside the original resident-tool passthrough audit.
-			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.NotApplicable,
-			// Environment-scoped BaseTool path (ExecuteResolved), like download-sys-setting-file.
-			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
-			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
-			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			// Environment-scoped BaseTool path (ExecuteResolved).
 			[BindPrintableTool.ToolName] = PassthroughClassification.NotApplicable,
 			["execute-esq"] = PassthroughClassification.NotApplicable,
 			["execute-esq-to-file"] = PassthroughClassification.NotApplicable, // runs through ExecuteEsqTool.Run, the same resolver path as execute-esq
@@ -441,7 +445,6 @@ internal static class PassthroughToolClassificationRegistry {
 			["set-active-business-process-version"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - the same already-resolver-backed class (a) pattern as modify-business-process
 			["set-active-dynamic-case-version"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - the same already-resolver-backed class (a) pattern as modify-dynamic-case
 			["set-background-image"] = PassthroughClassification.NotApplicable,
-			["set-logo"] = PassthroughClassification.NotApplicable,
 			["set-record-rights"] = PassthroughClassification.NotApplicable,
 			["set-object-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as set-record-rights
 			["set-default-record-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as set-object-rights
@@ -450,8 +453,6 @@ internal static class PassthroughToolClassificationRegistry {
 			["get-column-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as get-object-rights
 			["set-column-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as set-object-rights
 			["set-user-theme"] = PassthroughClassification.NotApplicable,
-			["upload-image"] = PassthroughClassification.NotApplicable,
-			["upload-file"] = PassthroughClassification.NotApplicable, // BaseTool<T>.ExecuteResolved - resolver-backed, same pattern as upload-image
 			["trigger-smoke"] = PassthroughClassification.NotApplicable, // ENG-103024: class (b) - one commandResolver.Resolve<ITriggerSmokeRunner>(...) per call, same pattern as odata-delete
 			["page-smoke"] = PassthroughClassification.NotApplicable, // ENG-103032: class (b) - one commandResolver.Resolve<IPageSmokeRunner>(...) per call, same pattern as trigger-smoke
 			["stop-all-creatio"] = PassthroughClassification.NotApplicable,
@@ -527,7 +528,15 @@ internal static class PassthroughToolClassificationRegistry {
 			["add-custom-logging"] = [RefusedEntry()],
 			["deploy-identity"] = [RefusedEntry()],
 			["uninstall-identity"] = [RefusedEntry()],
-			["set-fsm-mode"] = [RefusedEntry()]
+			["set-fsm-mode"] = [RefusedEntry()],
+
+			[UploadFileTool.ToolName] = [RefusedEntry()],
+			[UploadImageTool.ToolName] = [RefusedEntry()],
+			[UploadPrintableTemplateTool.ToolName] = [RefusedEntry()],
+			[DownloadPrintableTemplateTool.ToolName] = [RefusedEntry()],
+			[GeneratePrintableTool.ToolName] = [RefusedEntry()],
+			[DownloadSysSettingFileTool.ToolName] = [RefusedEntry()],
+			[SetLogoTool.ToolName] = [RefusedEntry()]
 		};
 
 	/// <summary>An audited OUTER/entry path: requires the full Routed scenario matrix.</summary>
@@ -770,7 +779,16 @@ internal static class PassthroughToolClassificationRegistry {
 		.. RefusedEverywhere("add-custom-logging"),
 		.. RefusedEverywhere("deploy-identity"),
 		.. RefusedEverywhere("uninstall-identity"),
-		.. RefusedEverywhere("set-fsm-mode")
+		.. RefusedEverywhere("set-fsm-mode"),
+
+		// --- the tools that read or write a file of clio's own host (outer) ---
+		.. RefusedEverywhere(UploadFileTool.ToolName),
+		.. RefusedEverywhere(UploadImageTool.ToolName),
+		.. RefusedEverywhere(UploadPrintableTemplateTool.ToolName),
+		.. RefusedEverywhere(DownloadPrintableTemplateTool.ToolName),
+		.. RefusedEverywhere(GeneratePrintableTool.ToolName),
+		.. RefusedEverywhere(DownloadSysSettingFileTool.ToolName),
+		.. RefusedEverywhere(SetLogoTool.ToolName)
 	];
 
 	/// <summary>Both refusals of a tool: one test calls it with the credentials alone and with a name besides them.</summary>
