@@ -14,13 +14,18 @@ public sealed class SchemaValidationServiceComboBoxListTests {
 	private const string PlatformList = "\"UsrReason_List\":{\"isCollection\":true,\"modelConfig\":"
 		+ "{\"filterAttributes\":[{\"name\":\"UsrReasonFilter\",\"loadOnChange\":true}]}}";
 
-	private static SchemaValidationResult Validate(string attributes, string items, string type = "crt.ComboBox") =>
+	private const string StaticList = "\"UsrReasonItems\":{\"value\":[{\"value\":\"a\",\"displayValue\":\"A\"}]}";
+	private const string PlainComboBox =
+		"{\"type\":\"crt.ComboBox\",\"label\":\"$Resources.Strings.UsrReason\",\"control\":\"$UsrReason\"}";
+
+	private static SchemaValidationResult Validate(string attributes, string items, string type = "crt.ComboBox",
+		string otherEntries = "", string binding = "control") =>
 		SchemaValidationService.ValidateInsertedFieldSelfConsistency(
 			"define(\"UsrTest_Page\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, "
 			+ "function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { "
 			+ "viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"insert\",\"name\":\"Reason\",\"values\":"
-			+ "{\"type\":\"" + type + "\",\"label\":\"$Resources.Strings.UsrReason\",\"control\":\"$UsrReason\"" + items
-			+ "}}]/**SCHEMA_VIEW_CONFIG_DIFF*/, "
+			+ "{\"type\":\"" + type + "\",\"label\":\"$Resources.Strings.UsrReason\",\"" + binding + "\":\"$UsrReason\"" + items
+			+ "}}" + otherEntries + "]/**SCHEMA_VIEW_CONFIG_DIFF*/, "
 			+ "viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":"
 			+ "{\"attributes\":{" + attributes + "}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, "
 			+ "modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[]/**SCHEMA_MODEL_CONFIG_DIFF*/, "
@@ -50,7 +55,9 @@ public sealed class SchemaValidationServiceComboBoxListTests {
 	[TestCase(Control + "," + OwnList + "," + PlatformList, ",\"items\":\"$UsrReasonItems\"", TestName = "own list next to the platform list")]
 	[TestCase(Control, ",\"items\":\"$InheritedItems\"", TestName = "items the body does not declare")]
 	[TestCase(Control, ",\"items\":[]", TestName = "inline items")]
-	[TestCase("\"UsrReason\":{},\"UsrReasonItems\":{\"value\":[]}", ",\"items\":\"$UsrReasonItems\"", TestName = "control without a data source")]
+	[TestCase("\"UsrReason\":{}," + StaticList, ",\"items\":\"$UsrReasonItems\"", TestName = "static list, control without a value")]
+	[TestCase("\"UsrReason\":{\"value\":null}," + StaticList, ",\"items\":\"$UsrReasonItems\"", TestName = "static list, control with an empty value")]
+	[TestCase("\"UsrReason\":{\"value\":{\"value\":\"a\"},\"modelConfig\":{\"path\":\"PageParameters.Reason\"}}", "", TestName = "value next to a data source")]
 	[Description("Accepts every combobox list shape that does not stop the page from opening.")]
 	public void ValidateInsertedFieldSelfConsistency_WhenComboBoxListIsSafe_AddsNoListError(string attributes, string items) {
 		// Arrange & Act
@@ -59,6 +66,44 @@ public sealed class SchemaValidationServiceComboBoxListTests {
 		// Assert
 		result.Errors.Should().NotContain(error => error.Contains("does not open"),
 			because: "the platform creates or finds the list attribute for this shape");
+	}
+
+	[TestCase("", TestName = "preselected value, no items")]
+	[TestCase(",\"items\":\"$UsrReasonItems\"", TestName = "preselected value, static list")]
+	[Description("Rejects a combobox on an attribute with a value and no data source: the platform looks for that data source without a check, whatever the list is.")]
+	public void ValidateInsertedFieldSelfConsistency_WhenComboBoxValueHasNoDataSource_ReturnsError(string items) {
+		// Arrange
+		string attributes = "\"UsrReason\":{\"value\":{\"value\":\"a\",\"displayValue\":\"A\"}}," + StaticList + "," + PlatformList;
+
+		// Act
+		SchemaValidationResult result = Validate(attributes, items);
+
+		// Assert
+		result.Errors.Should().ContainSingle(error => error.Contains("does not open"), because: "the page stops at its loading mask")
+			.Which.Should().Contain("$UsrReason").And.Contain("crt.HandleViewModelInitRequest",
+				because: "the error says where the value can be set instead");
+	}
+
+	[TestCase(",{\"operation\":\"insert\",\"name\":\"Second\",\"values\":" + PlainComboBox + "}", TestName = "inserted next to it")]
+	[TestCase(",{\"operation\":\"insert\",\"name\":\"Box\",\"values\":{\"type\":\"crt.FlexContainer\",\"items\":[" + PlainComboBox + "]}}",
+		TestName = "nested in a container")]
+	[Description("Accepts a list of its own when another combobox on the same control has none: the platform then creates its list, and both work.")]
+	public void ValidateInsertedFieldSelfConsistency_WhenAnotherComboBoxHasThePlatformList_AddsNoListError(string otherEntries) {
+		// Arrange & Act
+		SchemaValidationResult result = Validate(Control + "," + OwnList, ",\"items\":\"$UsrReasonItems\"", otherEntries: otherEntries);
+
+		// Assert
+		result.Errors.Should().NotContain(error => error.Contains("does not open"), because: "this page opens");
+	}
+
+	[Test]
+	[Description("Accepts a list of its own on a combobox bound through 'value': the platform prepares the list only for 'control', and shipped pages use this shape.")]
+	public void ValidateInsertedFieldSelfConsistency_WhenComboBoxIsBoundThroughValue_AddsNoListError() {
+		// Arrange & Act
+		SchemaValidationResult result = Validate(Control + "," + OwnList, ",\"items\":\"$UsrReasonItems\"", binding: "value");
+
+		// Assert
+		result.Errors.Should().NotContain(error => error.Contains("does not open"), because: "this page opens");
 	}
 
 	[Test]

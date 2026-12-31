@@ -2911,6 +2911,7 @@ public static partial class SchemaValidationService
 				ValidateInsertedFieldEntry(
 					entry, declaredAttributes, properlyNestedAttributes, modelPaths, explicitResources, persistedResourceKeys, result);
 			}
+			AppendComboBoxErrors(vcdDoc.RootElement, jsBody, declaredAttributes, modelPaths, result);
 		}
 		if (result.Errors.Count > 0) {
 			result.IsValid = false;
@@ -3542,7 +3543,6 @@ public static partial class SchemaValidationService
 		}
 		AppendBindingDeclarationError(descriptor, declaredAttributes, properlyNestedAttributes, modelPaths, result);
 		AppendLabelResourceError(descriptor, modelPaths, explicitResources, persistedResourceKeys, result);
-		AppendOwnComboBoxListError(descriptor, declaredAttributes, modelPaths, result);
 	}
 
 	private static bool TryGetInsertedFieldDescriptor(JsonElement entry, out InsertedFieldDescriptor descriptor) {
