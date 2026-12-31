@@ -19,7 +19,8 @@ namespace Clio.Command.McpServer.Tools;
 public class SetLogoTool(
 	SetLogoCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<SetLogoOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<SetLogoOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "set-logo";
 
@@ -74,7 +75,7 @@ public class SetLogoTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return SetLogoToolResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return SetLogoToolResult.Failure("environment-name is required and cannot be empty.");
 		}
 		bool anyImage = !string.IsNullOrWhiteSpace(args.Logo)

@@ -12,8 +12,9 @@ namespace Clio.Command.McpServer.Tools;
 public class WorkspacePackageTool(
 	AddPackageCommand addPackageCommand,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<AddPackageOptions>(addPackageCommand, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<AddPackageOptions>(addPackageCommand, logger, commandResolver, passthroughGuard: passthroughGuard) {
 	internal const string AddPackageToolName = "add-package";
 
 	/// <summary>
@@ -56,7 +57,13 @@ public class WorkspacePackageTool(
 			Environment = args.EnvironmentName,
 			WorkspacePath = args.WorkspacePath
 		};
-		return InternalExecute<AddPackageCommand>(options);
+		// The command switches the process working directory to the workspace. Calls that work on different sites do
+		// not share a tenant lock, so the global one keeps them out of each other's workspace; see CwdLock.
+		return ExecuteUnderTenantLock(options, () => {
+			lock (McpToolExecutionLock.CwdLock) {
+				return InternalExecute<AddPackageCommand>(options);
+			}
+		});
 	}
 }
 

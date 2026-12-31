@@ -17,7 +17,8 @@ namespace Clio.Command.McpServer.Tools;
 public class DeleteThemeTool(
 	DeleteThemeCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<DeleteThemeOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<DeleteThemeOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "delete-theme";
 
@@ -42,7 +43,7 @@ public class DeleteThemeTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return CommandExecutionResult.FromValidationError(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.Id)) {

@@ -19,7 +19,8 @@ namespace Clio.Command.McpServer.Tools;
 public class CreateThemeTool(
 	CreateThemeCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<CreateThemeOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<CreateThemeOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "create-theme";
 
@@ -103,7 +104,7 @@ public class CreateThemeTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return CreateThemeResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CreateThemeResult.Failure("environment-name is required and cannot be empty.");
 		}
 		bool hasCssContent = !string.IsNullOrWhiteSpace(args.CssContent);

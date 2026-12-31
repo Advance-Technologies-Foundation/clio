@@ -13,8 +13,9 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class ExecuteSqlScriptTool(
 	SqlScriptCommand.SqlScriptCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<ExecuteSqlScriptOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<ExecuteSqlScriptOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "execute-sql-script";
 
@@ -31,7 +32,7 @@ public sealed class ExecuteSqlScriptTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Executes SQL through ClioGate in the specified Creatio environment. SQL can modify or delete data. Table output limits each displayed cell line to 40 characters and wraps longer values; do not use it to extract full cell content. For full content, set view=json (recommended), csv, or xlsx and destination-path to an output file on the MCP server host. Set silent=true to avoid returning the result body in the MCP response. Saving view=table retains the display formatting. Requires ClioGate 2.0.0.41 or later.")]
 	public CommandExecutionResult Execute([Required] ExecuteSqlScriptArgs args) {
-		if (args is null || string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (args is null || IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required.");
 		}
 		if (string.IsNullOrWhiteSpace(args.Script) == string.IsNullOrWhiteSpace(args.File)) {
