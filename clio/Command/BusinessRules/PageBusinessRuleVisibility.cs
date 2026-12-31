@@ -26,16 +26,18 @@ internal static class PageBusinessRuleVisibility {
 	/// Returns the warnings for each incoming rule, in input order (an empty list when there is nothing to say).
 	/// </summary>
 	/// <param name="viewConfig">The merged view config of the page.</param>
-	/// <param name="stored">The rules already saved on the page.</param>
+	/// <param name="stored">The rules already saved on the page; a rule of the batch replaces its stored copy.</param>
 	/// <param name="incoming">The rules being created or updated, in batch order; a <see langword="null"/> entry
 	/// gets no warnings.</param>
 	public static IReadOnlyList<IReadOnlyList<string>> Analyze(JsonNode? viewConfig,
 		IReadOnlyList<BusinessRule> stored, IReadOnlyList<BusinessRule?> incoming) {
+		(IReadOnlyList<BusinessRule> untouched, IReadOnlyList<BusinessRule?> effective) =
+			PageBusinessRuleRedundancy.Reconcile(stored, incoming);
 		HashSet<string> visible = GetVisibleByDefault(viewConfig);
-		visible.ExceptWith(stored.Concat(incoming)
+		visible.ExceptWith(untouched.Concat(effective)
 			.Where(rule => rule is { Enabled: not false })
 			.SelectMany(rule => GetItems<HideElementBusinessRuleAction>(rule!)));
-		return incoming.Select(rule => FindWarnings(rule, visible)).ToList();
+		return effective.Select(rule => FindWarnings(rule, visible)).ToList();
 	}
 
 	private static IReadOnlyList<string> FindWarnings(BusinessRule? rule, IReadOnlySet<string> visible) {

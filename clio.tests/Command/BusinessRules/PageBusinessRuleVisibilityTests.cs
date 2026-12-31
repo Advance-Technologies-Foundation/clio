@@ -73,6 +73,36 @@ public sealed class PageBusinessRuleVisibilityTests {
 	}
 
 	[Test]
+	[Description("Compares with the new version of an updated rule: turning the only hide rule into a show rule leaves nothing that hides the element.")]
+	public void Analyze_WhenHideRuleIsUpdatedToShowRule_ReturnsWarning() {
+		// Arrange
+		BusinessRule stored = Rule(Hide("DetailReason")) with { Name = "Rule_Detail" };
+		BusinessRule updated = Rule(Show("DetailReason")) with { Name = "Rule_Detail" };
+
+		// Act
+		IReadOnlyList<IReadOnlyList<string>> warnings =
+			PageBusinessRuleVisibility.Analyze(View(""), [stored], [updated]);
+
+		// Assert
+		warnings[0].Should().ContainSingle(because: "the stored hide action is gone after the update");
+	}
+
+	[Test]
+	[Description("Keeps the stored enabled value of an updated rule that omits it: a disabled show rule gets no warning.")]
+	public void Analyze_WhenUpdatedRuleStaysDisabled_ReturnsNoWarning() {
+		// Arrange
+		BusinessRule stored = Rule(Show("DetailReason"), enabled: false) with { Name = "Rule_Detail" };
+		BusinessRule updated = Rule(Show("DetailReason")) with { Name = "Rule_Detail" };
+
+		// Act
+		IReadOnlyList<IReadOnlyList<string>> warnings =
+			PageBusinessRuleVisibility.Analyze(View(""), [stored], [updated]);
+
+		// Assert
+		warnings[0].Should().BeEmpty(because: "the update omits enabled, so the rule stays disabled");
+	}
+
+	[Test]
 	[Description("Ignores a disabled hide rule, because it never runs, and does not warn about a disabled show rule.")]
 	public void Analyze_WhenRulesAreDisabled_IgnoresThem() {
 		// Arrange & Act

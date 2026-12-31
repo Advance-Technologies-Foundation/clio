@@ -1,4 +1,5 @@
-﻿using Allure.NUnit;
+﻿using Allure.Net.Commons;
+using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command;
 using Clio.Command.BusinessRules;
@@ -1132,24 +1133,29 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 
 		try {
 			// Act
-			CallToolResult createResult = await arrangeContext.Session.CallToolAsync(
-				ToolName,
-				new Dictionary<string, object?> {
-					["args"] = new Dictionary<string, object?> {
-						["environment-name"] = environmentName,
-						["package-name"] = packageName,
-						["page-schema-name"] = target.PageSchemaName,
-						["rules"] = new object[] { showRule }
-					}
-				},
-				arrangeContext.CancellationTokenSource.Token);
+			CallToolResult createResult = await AllureApi.Step("Create the show-element rule", async () =>
+				await arrangeContext.Session.CallToolAsync(
+					ToolName,
+					new Dictionary<string, object?> {
+						["args"] = new Dictionary<string, object?> {
+							["environment-name"] = environmentName,
+							["package-name"] = packageName,
+							["page-schema-name"] = target.PageSchemaName,
+							["rules"] = new object[] { showRule }
+						}
+					},
+					arrangeContext.CancellationTokenSource.Token));
 			BusinessRuleBatchResponse response = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(createResult);
 
 			// Assert
-			response.Succeeded.Should().Be(1, because: "the finding is advisory and never blocks a save");
-			response.Results[0].Warnings.Should().ContainSingle(
-					because: "the element is visible with and without the rule")
-				.Which.Should().Contain("already-visible", because: "the warning names its rule id");
+			AllureApi.Step("The rule is saved", () => {
+				response.Succeeded.Should().Be(1, because: "the finding is advisory and never blocks a save");
+			});
+			AllureApi.Step("The result carries the already-visible warning", () => {
+				response.Results[0].Warnings.Should().ContainSingle(
+						because: "the element is visible with and without the rule")
+					.Which.Should().Contain("already-visible", because: "the warning names its rule id");
+			});
 		} finally {
 			await arrangeContext.Session.CallToolAsync(
 				DeletePageBusinessRuleTool.ToolName,

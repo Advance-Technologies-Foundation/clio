@@ -1324,25 +1324,32 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			"converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
 
 		// Act
-		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
-			ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["schema-name"] = "UsrOwnComboBoxList_Page",
-					["body"] = body,
-					["dry-run"] = true,
-					["environment-name"] = environmentName
-				}
-			},
-			arrangeContext.CancellationTokenSource.Token);
+		CallToolResult callResult = await AllureApi.Step("Dry-run update-page with the combobox", async () =>
+			await arrangeContext.Session.CallToolAsync(
+				ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["schema-name"] = "UsrOwnComboBoxList_Page",
+						["body"] = body,
+						["dry-run"] = true,
+						["environment-name"] = environmentName
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token));
 		PageUpdateResponse response = EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(callResult);
 
 		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "semantic page-validation failures should be surfaced as structured update-page responses");
-		response.Success.Should().BeFalse(because: "a page with this combobox does not open");
-		response.Error.Should().Contain("$UsrReasonItems").And.Contain("UsrReason_List",
-			because: "the failure names the wrong list and the list the platform uses");
+		AllureApi.Step("The tool returns a structured response", () => {
+			callResult.IsError.Should().NotBeTrue(
+				because: "semantic page-validation failures should be surfaced as structured update-page responses");
+		});
+		AllureApi.Step("The body is rejected", () => {
+			response.Success.Should().BeFalse(because: "a page with this combobox does not open");
+		});
+		AllureApi.Step("The error names both lists", () => {
+			response.Error.Should().Contain("$UsrReasonItems").And.Contain("UsrReason_List",
+				because: "the failure names the wrong list and the list the platform uses");
+		});
 	}
 
 	[Test]
