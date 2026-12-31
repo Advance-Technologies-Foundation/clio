@@ -688,6 +688,28 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
+	[Description("Deserializes valueCulture, the language of a constant that has no text in the connection's own, and leaves it out for every other value (ENG-94586).")]
+	public void Describe_ShouldReadParameterValueCulture_WhenServerReportsIt() {
+		// Arrange
+		IApplicationClient client = ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000001\",\"name\":\"page1\",\"type\":\"ProcessSchemaUserTask\",\"buildType\":\"usertask\","
+			+ "\"parameters\":[{\"name\":\"Buttons\",\"uid\":\"p1\",\"source\":\"ConstValue\",\"value\":\"[1]\",\"valueCulture\":\"ru-RU\"},"
+			+ "{\"name\":\"Elements\",\"uid\":\"p2\",\"source\":\"ConstValue\",\"value\":\"[2]\"}]}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = CreateDescriber(client).Describe(new ProcessIdentity("UsrProc", null, null), null);
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		result.Value.Elements[0].Parameters[0].ValueCulture.Should().Be("ru-RU",
+			because: "the caller has to know that the text is not in the user's language");
+		result.Value.Elements[0].Parameters[1].ValueCulture.Should().BeNull(
+			because: "a value of the connection's own culture carries no mark");
+	}
+
+	[Test]
 	[Description("Leaves valueDisplay unset (null) when the server omits it - an older package, or a record whose name did not resolve - so the absent field serializes away instead of becoming an empty string.")]
 	public void Describe_ShouldLeaveValueDisplayNull_WhenServerOmitsIt() {
 		// Arrange - a pre-1.4.0.40 package: the Lookup constant is reported without a display name
