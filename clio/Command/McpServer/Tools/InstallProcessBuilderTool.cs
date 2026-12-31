@@ -172,7 +172,7 @@ public sealed class InstallProcessBuilderTool(
 			// (whose write already returned) or compile-creatio (whose operation is recorded and pollable).
 			// So it points at a READ-ONLY confirmation instead of at itself.
 			return CommandExecutionResult.FromInfo(
-				$"The {BundledPackages.ProcessBuilderPackageName} install on '{args.EnvironmentName}' is still "
+				$"The {BundledPackages.ProcessBuilderPackageName} install on '{DescribeSite(options)}' is still "
 				+ "running server-side: the target is compiling the package and will restart. This is NOT a "
 				+ "verdict — nothing is confirmed yet, and the install may still fail. Do NOT call "
 				+ $"{InstallProcessBuilderToolName} again: while this one runs a second call is refused, and it "
@@ -211,7 +211,7 @@ public sealed class InstallProcessBuilderTool(
 			// Caller-actionable refusal (exit 1), not a clio failure: waiting fixes it. Deliberately fails
 			// fast — a second install would rebuild and restart an instance that is already being rebuilt.
 			return CommandExecutionResult.FromValidationError(
-				$"A configuration build is already running on '{options.Environment}' — either an earlier "
+				$"A configuration build is already running on '{DescribeSite(options)}' — either an earlier "
 				+ $"{InstallProcessBuilderToolName} that is still working server-side, or a compile. Wait for "
 				+ "it to finish, then retry the process-designer tool you were using; it refuses again if the "
 				+ $"package is still missing, and only then call {InstallProcessBuilderToolName}.");
@@ -219,7 +219,7 @@ public sealed class InstallProcessBuilderTool(
 		try {
 			CommandExecutionResult result = InternalExecuteWithoutTenantLock<InstallProcessBuilderCommand>(options);
 			if (result.ExitCode != 0 && callerAlreadyAnswered.Value) {
-				ReportPostDeadlineFailure(options.Environment, result.ExitCode);
+				ReportPostDeadlineFailure(DescribeSite(options), result.ExitCode);
 			}
 			return result;
 		}
@@ -239,10 +239,10 @@ public sealed class InstallProcessBuilderTool(
 	// which would make a failed install indistinguishable from a slow one. stderr is the stdio-MCP-safe
 	// diagnostic channel McpProgressHeartbeat.ObserveInBackground uses for the faulted case; best-effort for
 	// the same reason it is there — a closed or redirected stream must not raise from a continuation.
-	private static void ReportPostDeadlineFailure(string environmentName, int exitCode) {
+	private static void ReportPostDeadlineFailure(string siteName, int exitCode) {
 		try {
 			Console.Error.WriteLine(
-				$"[{InstallProcessBuilderToolName}] the install on '{environmentName}' FAILED after the "
+				$"[{InstallProcessBuilderToolName}] the install on '{siteName}' FAILED after the "
 				+ $"response deadline (exit code {exitCode}); the caller was told it was still running.");
 		}
 		catch {

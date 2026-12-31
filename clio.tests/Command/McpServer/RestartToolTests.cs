@@ -526,6 +526,47 @@ public sealed class RestartToolTests {
 			because: "an agent must know what to do when restart-status says the request itself failed");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("The credentials a request brought end with its response, so a readiness wait that starts after the deadline answered goes on with the command that signed in for the restart, and restart-status reports its outcome.")]
+	public async Task RestartInstanceByName_Should_FinishTheWait_WhenTheCredentialsOfTheRequestEndedAtTheDeadline() {
+		// Arrange
+		const string site = "https://request.example.test";
+		ManualResetEventSlim requestGate = new(false);
+		ManualResetEventSlim readinessEntered = new(false);
+		ManualResetEventSlim readinessGate = new(false);
+		FakeRestartCommand signedIn = new() {
+			RequestGate = requestGate, ReadinessEntered = readinessEntered, ReadinessGate = readinessGate
+		};
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("tenant-a");
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns(site);
+		commandResolver.Resolve<RestartCommand>(Arg.Any<RestartOptions>()).Returns(_ => signedIn,
+			_ => throw new EnvironmentResolutionException("the request is over"));
+		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(true);
+		RestartOperationRegistry registry = new();
+		RestartTool tool = new(new FakeRestartCommand(), ConsoleLogger.Instance, commandResolver, registry, guard) {
+			ResponseDeadlineOverride = TimeSpan.FromMilliseconds(50)
+		};
+
+		// Act
+		CommandExecutionResult result = await tool.RestartInstanceByName();
+		requestGate.Set();
+		bool waited = readinessEntered.Wait(TimeSpan.FromSeconds(10));
+		readinessGate.Set();
+
+		// Assert
+		string notice = string.Join(" ", result.Output.Select(message => message.Value?.ToString()));
+		notice.Should().Contain(site, because: "the request named no environment, so its address says which site restarts");
+		notice.Should().Contain("the same credentials", because: "that is how the next request finds this restart again");
+		waited.Should().BeTrue(because: "the restart was accepted, so its readiness has to be watched");
+		SpinWait.SpinUntil(() => registry.GetLatest("tenant-a").Status != RestartOperationStatus.Running,
+			TimeSpan.FromSeconds(10));
+		registry.GetLatest("tenant-a").Status.Should().Be(RestartOperationStatus.Ready,
+			because: "the site came back, and a caller that polls has to learn it");
+	}
+
 	private sealed class FakeRestartCommand : RestartCommand {
 		public RestartOptions? CapturedOptions { get; private set; }
 		public RestartOptions? CapturedReadinessOptions { get; private set; }

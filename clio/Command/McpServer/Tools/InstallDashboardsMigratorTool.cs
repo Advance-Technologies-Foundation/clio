@@ -126,7 +126,7 @@ public sealed class InstallDashboardsMigratorTool(
 		} catch (McpResponseDeadlineExceededException) {
 			callerAlreadyAnswered.Value = true;
 			return CommandExecutionResult.FromInfo(
-				$"The {BundledPackages.DashboardsMigratorPackageName} install on '{args.EnvironmentName}' is still "
+				$"The {BundledPackages.DashboardsMigratorPackageName} install on '{DescribeSite(options)}' is still "
 				+ "running server-side: the target is compiling the package and will restart. This is NOT a "
 				+ "verdict — nothing is confirmed yet, and the install may still fail. Do NOT call "
 				+ $"{InstallDashboardsMigratorToolName} again: while this one runs a second call is refused, and "
@@ -140,14 +140,14 @@ public sealed class InstallDashboardsMigratorTool(
 		string buildKey = ResolveTargetResourceKey(options);
 		if (!McpToolExecutionLock.TryReserveConfigurationBuild(buildKey, out McpToolExecutionLock.BuildReservation reservation)) {
 			return CommandExecutionResult.FromValidationError(
-				$"A configuration build is already running on '{options.Environment}' — either an earlier "
+				$"A configuration build is already running on '{DescribeSite(options)}' — either an earlier "
 				+ $"{InstallDashboardsMigratorToolName} that is still working server-side, or a compile. Wait for "
 				+ $"it to finish, then check list-packages before calling {InstallDashboardsMigratorToolName} again.");
 		}
 		try {
 			CommandExecutionResult result = InternalExecuteWithoutTenantLock<InstallDashboardsMigratorCommand>(options);
 			if (result.ExitCode != 0 && callerAlreadyAnswered.Value) {
-				ReportPostDeadlineFailure(options.Environment, result.ExitCode);
+				ReportPostDeadlineFailure(DescribeSite(options), result.ExitCode);
 			}
 			return result;
 		}
@@ -156,10 +156,10 @@ public sealed class InstallDashboardsMigratorTool(
 		}
 	}
 
-	private static void ReportPostDeadlineFailure(string environmentName, int exitCode) {
+	private static void ReportPostDeadlineFailure(string siteName, int exitCode) {
 		try {
 			Console.Error.WriteLine(
-				$"[{InstallDashboardsMigratorToolName}] the install on '{environmentName}' FAILED after the "
+				$"[{InstallDashboardsMigratorToolName}] the install on '{siteName}' FAILED after the "
 				+ $"response deadline (exit code {exitCode}); the caller was told it was still running.");
 		}
 		catch {
