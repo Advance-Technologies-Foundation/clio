@@ -2474,7 +2474,8 @@ public sealed class DescribedParameter {
 	/// The culture <see cref="Value"/> comes from, for example <c>ru-RU</c>, when the constant is a localizable text
 	/// with no value in the connection's culture, or a list with such a text in one of its rows - the usual case is the
 	/// buttons and fields of an Auto-generated page designed in one language. Read-only. Omitted when the value is the
-	/// connection's own. A <c>CrtProcessBuilder</c> before 1.6.6.317 misses some such texts: they have no value then.
+	/// connection's own. A <c>CrtProcessBuilder</c> before 1.6.6.318 misses some such texts, and can report the text of
+	/// another culture without naming it.
 	/// </summary>
 	[JsonPropertyName("valueCulture")]
 	public string ValueCulture { get; set; }
