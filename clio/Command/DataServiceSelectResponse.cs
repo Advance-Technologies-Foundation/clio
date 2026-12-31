@@ -10,7 +10,7 @@ using Newtonsoft.Json.Linq;
 /// </summary>
 /// <remarks>
 /// DataService returns HTTP 200 even for failures — e.g. restricted <c>SysSchema</c> / <c>SysPackage</c>
-/// access (called out in AGENTS.md), an invalid column path, or an auth problem — carrying a failure
+/// access (called out in AGENTS.md), an invalid path in a filter, or an auth problem — carrying a failure
 /// envelope (<c>success:false</c> / <c>errorInfo</c> / <c>responseStatus</c>) instead of <c>rows</c>.
 /// Reading the missing <c>rows</c> token as an empty array would silently report that failure as a
 /// successful, empty result, so callers would skip every schema/section with no error surfaced. This

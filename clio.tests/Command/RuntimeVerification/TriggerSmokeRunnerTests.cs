@@ -326,7 +326,7 @@ public sealed class TriggerSmokeRunnerTests {
 
 	[Test]
 	[Description("A sub-process of a newer version's run is attributed by the family root's code: its own code and "
-		+ "family differ from `process`, and only the run its Root names belongs to the family (APD-21214). That run "
+		+ "family differ from `process`, and only the run its Root names belongs to the family. That run "
 		+ "started after the trigger record was created, although the list of new runs does not have it.")]
 	public void Run_Should_Attribute_A_Sub_Process_Of_A_Newer_Versions_Run_By_The_Family_Root_Code() {
 		// Arrange
