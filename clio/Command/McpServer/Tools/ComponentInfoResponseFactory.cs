@@ -125,6 +125,7 @@ public static class ComponentInfoResponseFactory {
 			string captions = string.Join(", ", queryComposites.Select(item => $"'{item.Caption}'"));
 			return new ComponentInfoResponse {
 				Success = false,
+				IsComponentNotFound = true,
 				Mode = "list",
 				Error = $"'{query}' is not a component type — no such componentType exists in the catalog. "
 					+ $"Searching composites found: {captions}. "
@@ -163,6 +164,7 @@ public static class ComponentInfoResponseFactory {
 
 		return new ComponentInfoResponse {
 			Success = false,
+			IsComponentNotFound = true,
 			Mode = "list",
 			Error = error,
 			Count = suggestions.Count,

@@ -516,7 +516,7 @@ public record ComponentInfoArgs(
 	string? Password = null,
 
 	[property: JsonPropertyName("workspace-path")]
-	[property: Description(McpToolDescriptions.WorkspacePath)]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
 	string? WorkspacePath = null
 ) {
 	/// <summary>
@@ -606,6 +606,9 @@ public sealed class ComponentInfoResponse : ComponentSelectionMetadata {
 	[JsonPropertyName("error")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string? Error { get; init; }
+
+	/// <summary>Whether the request failed only because the catalog does not have the requested component type.</summary>
+	internal bool IsComponentNotFound { get; init; }
 
 	/// <summary>
 	/// Gets or sets the component type for detail responses.

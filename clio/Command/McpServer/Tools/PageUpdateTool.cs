@@ -913,7 +913,7 @@ public sealed record PageUpdateArgs(
 	[property: Description("Optional, web pages only. JSON array of page parameters to add in the same save, e.g. [{\"name\":\"UsrOwner\",\"type\":\"Lookup\",\"entitySchemaName\":\"Contact\",\"caption\":\"Owner\",\"required\":false}]. `type` is a data value type name (Text, Integer, Float2, Boolean, Date, DateTime, Guid, Lookup, ...); entitySchemaName is required for Lookup only. Bind a control's attribute with modelConfig.path `PageParameters.<name>`; that data source needs no declaration. Use it for values a business process passes to the page or reads from it. For an own parameter that exists only caption and required change; another type or object, and a change of an inherited parameter, are refused; parameters not named stay, none is removed. Send the page body too, unchanged if only parameters change. Response: `addedPageParameters`, `updatedPageParameters`. get-page lists them in bundle.parameters.")]
 	string? PageParameters = null,
 	[property: JsonPropertyName("workspace-path")]
-	[property: Description(McpToolDescriptions.WorkspacePath)]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
 	string? WorkspacePath = null,
 	[property: JsonPropertyName("confirm-custom-components")]
 	[property: Description(McpToolDescriptions.ConfirmCustomComponents)]

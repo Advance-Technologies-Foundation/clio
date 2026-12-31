@@ -599,17 +599,16 @@
 				};
 				return false;
 			}
-			bool layersRead = true;
+			string? layersWarning = null;
 			report = _customComponentChecker.CheckSave(new MobileCustomComponentSave(body, () => {
-				layersRead = TryReadLayersOfPage(context, out IReadOnlyList<PageDesignerHierarchySchema> layers);
-				return layers.Select(schema => schema.Body).Prepend(readPersistedBody());
+				return ReadLayersOfPage(context, out layersWarning).Select(schema => schema.Body).Prepend(readPersistedBody());
 			}) {
 				WorkspacePath = options.WorkspacePath,
 				ConfirmedTypes = options.ConfirmCustomComponents?.ToList() ?? [],
 				CheckManifests = options.Validate
 			});
-			if (!layersRead) {
-				report = report with { Warnings = [LayersNotReadWarning, .. report.Warnings] };
+			if (layersWarning is not null) {
+				report = report with { Warnings = [layersWarning, .. report.Warnings] };
 			}
 			if (report.WorkspaceError is null) return true;
 			response = new PageUpdateResponse { Success = false, SchemaName = options.SchemaName, Error = report.WorkspaceError };
@@ -617,19 +616,22 @@
 		}
 
 		private const string LayersNotReadWarning = "The parent layers of the page could not be read, so a custom component "
-			+ "that the page inherits counts as new.";
+			+ "that the page inherits counts as new: ";
 
 		// A save by target-schema-uid resolves no hierarchy. When it cannot be read, the types of the parent layers count as new.
-		private bool TryReadLayersOfPage(EditableSchemaContext context, out IReadOnlyList<PageDesignerHierarchySchema> layers) {
-			layers = context.ResolutionHierarchy ?? [];
-			if (context.ResolutionHierarchy is not null) return true;
-			if (_hierarchyClient is null) return false;
-			try {
-				layers = ReadHierarchy(context);
-				return true;
+		private IReadOnlyList<PageDesignerHierarchySchema> ReadLayersOfPage(EditableSchemaContext context, out string? warning) {
+			warning = null;
+			if (context.ResolutionHierarchy is not null) return context.ResolutionHierarchy;
+			if (_hierarchyClient is null) {
+				warning = LayersNotReadWarning + "the page hierarchy is unavailable.";
+				return [];
 			}
-			catch (Exception) {
-				return false;
+			try {
+				return ReadHierarchy(context);
+			}
+			catch (Exception ex) {
+				warning = LayersNotReadWarning + (SensitiveErrorTextRedactor.RedactUntrustedOrNull(ex.Message) ?? ex.GetType().Name);
+				return [];
 			}
 		}
 

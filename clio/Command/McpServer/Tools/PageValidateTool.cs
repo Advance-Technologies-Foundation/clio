@@ -423,7 +423,7 @@ public sealed record PageValidateArgs(
 	[property: Description("Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail.")]
 	IReadOnlyList<string>? KnownContainers = null,
 	[property: JsonPropertyName("workspace-path")]
-	[property: Description(McpToolDescriptions.WorkspacePath)]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
 	string? WorkspacePath = null
 ) {
 	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>

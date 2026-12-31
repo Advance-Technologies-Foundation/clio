@@ -1466,7 +1466,7 @@ public sealed record PageSyncArgs(
 	string? OutputDirectory = null,
 
 	[property: JsonPropertyName("workspace-path")]
-	[property: Description(McpToolDescriptions.WorkspacePath)]
+	[property: Description(McpToolDescriptions.MobileWorkspacePath)]
 	string? WorkspacePath = null
 ) {
 	/// <summary>Fields that match no argument; <see cref="PageToolArguments"/> refuses them.</summary>

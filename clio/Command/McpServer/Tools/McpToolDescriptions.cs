@@ -47,7 +47,7 @@ internal static class McpToolDescriptions {
 	/// The <c>workspace-path</c> argument of the page tools and <c>get-component-info</c>: where the module manifests of
 	/// custom mobile components are.
 	/// </summary>
-	internal const string WorkspacePath =
+	internal const string MobileWorkspacePath =
 		"Mobile. Absolute path of the clio workspace whose module manifests declare custom (usr.*) components. "
 		+ "Always pass it in a workspace.";
 

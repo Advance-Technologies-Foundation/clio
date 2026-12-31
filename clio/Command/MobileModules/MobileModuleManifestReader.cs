@@ -63,7 +63,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 			return isExplicit ? new MobileModuleManifestSet { Error = HttpMessage } : new MobileModuleManifestSet { NoWorkspaceAdvice = HttpAdvice };
 		}
 		// Opening a network path sends the credentials of this account to the server the path names.
-		if (isExplicit && McpBodyFile.IsNetworkOrDevicePath(workspacePath!)) {
+		if (isExplicit && LocalPaths.IsNetworkOrDevicePath(workspacePath!)) {
 			return new MobileModuleManifestSet { Error = NonLocalMessage };
 		}
 		MobileModuleManifestSet notFound = isExplicit
@@ -71,7 +71,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 			: new MobileModuleManifestSet { NoWorkspaceAdvice = PassWorkspacePathAdvice };
 		try {
 			string start = PageOutputDirectoryResolver.ResolveFromCurrentDirectory(_fileSystem, isExplicit ? workspacePath : null);
-			if (isExplicit && !McpBodyFile.HasLocalRoot(start, _fileSystem.Path)) {
+			if (isExplicit && !LocalPaths.HasLocalRoot(start, _fileSystem.Path)) {
 				return new MobileModuleManifestSet { Error = NonLocalMessage };
 			}
 			string? root = _fileSystem.Directory.Exists(start)
@@ -89,74 +89,19 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	};
 
 	private MobileModuleManifestSet ReadManifests(string root) {
-		List<MobileModuleManifest> manifests = [];
-		List<string> warnings = [];
-		bool hasUnreadPaths = false;
 		string packages = _fileSystem.Path.Combine(root, PackagesFolderName);
 		if (IsUnsafeLink(packages)) {
-			warnings.Add($"The folder '{PackagesFolderName}' is not read: it is a link, and its target has to be a full local path without another link.");
-			return new MobileModuleManifestSet { WorkspaceRoot = root, Warnings = warnings, HasUnreadPaths = true };
+			return new MobileModuleManifestSet {
+				WorkspaceRoot = root, HasUnreadPaths = true,
+				Warnings = [$"The folder '{PackagesFolderName}' is not read: it is a link, and its target has to be a full local path without another link."]
+			};
 		}
-		foreach (string module in GetDirectories(packages).SelectMany(GetModules)) {
-			string path = _fileSystem.Path.Combine(module, ManifestFileName);
-			if (IsSkippedLink(path) || !_fileSystem.File.Exists(path)) {
-				continue;
-			}
-			string relativePath = GetDisplayPath(path);
-			try {
-				manifests.Add(Parse(ReadText(path), relativePath));
-			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-				warnings.Add($"The module manifest '{relativePath}' is not used: {DescribeReadFailure(exception)}");
-				hasUnreadPaths = true;
-			} catch (InvalidManifestException exception) {
-				warnings.Add($"The module manifest '{relativePath}' is not used: {exception.Message}");
-			} catch (Exception exception) when (exception is JsonException or InvalidOperationException) {
-				// The message of the parser can quote the file, and an agent reads the warning.
-				warnings.Add($"The module manifest '{relativePath}' is not used: the content is not valid JSON{DescribePosition(exception)}.");
-			}
-		}
+		ManifestScan scan = new(_fileSystem, root);
+		List<MobileModuleManifest> manifests = scan.GetDirectories(packages).SelectMany(scan.GetModules)
+			.Select(scan.ReadManifest).OfType<MobileModuleManifest>().ToList();
 		return new MobileModuleManifestSet {
-			WorkspaceRoot = root, Manifests = manifests, Warnings = warnings, HasUnreadPaths = hasUnreadPaths
+			WorkspaceRoot = root, Manifests = manifests, Warnings = scan.Warnings, HasUnreadPaths = scan.HasUnreadPaths
 		};
-
-		IEnumerable<string> GetModules(string package) {
-			// One level at a time: asking about a folder behind a link already opens the target of the link.
-			string folder = package;
-			foreach (string name in new[] { "Files", "src", "mobile" }) {
-				folder = _fileSystem.Path.Combine(folder, name);
-				if (IsSkippedLink(folder)) {
-					return [];
-				}
-			}
-			return GetDirectories(folder);
-		}
-
-		List<string> GetDirectories(string path) {
-			try {
-				return _fileSystem.Directory.Exists(path)
-					? _fileSystem.Directory.GetDirectories(path).Order(StringComparer.Ordinal)
-						.Where(directory => !IsSkippedLink(directory)).ToList()
-					: [];
-			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-				warnings.Add($"The folder '{GetDisplayPath(path)}' is not read: {DescribeReadFailure(exception)}");
-				hasUnreadPaths = true;
-				return [];
-			}
-		}
-
-		bool IsSkippedLink(string path) {
-			if (!FileSystemLinks.IsLink(_fileSystem, path)) {
-				return false;
-			}
-			warnings.Add($"'{GetDisplayPath(path)}' is not read: it is a link.");
-			hasUnreadPaths = true;
-			return true;
-		}
-
-		// Folder names come from the package too, so they follow the rule for names.
-		string GetDisplayPath(string path) =>
-			string.Join('/', _fileSystem.Path.GetRelativePath(root, path).Replace('\\', '/').Split('/')
-				.Select(name => IsName(name) ? name : UnsupportedNamePlaceholder));
 	}
 
 	// The message of the exception repeats the full path, with the folder names as they are.
@@ -173,8 +118,8 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 			if (_fileSystem.DirectoryInfo.New(packages).LinkTarget is not { } target) {
 				return FileSystemLinks.IsLink(_fileSystem, packages);
 			}
-			if (McpBodyFile.IsNetworkOrDevicePath(target) || !_fileSystem.Path.IsPathFullyQualified(target)
-					|| !McpBodyFile.HasLocalRoot(target, _fileSystem.Path)) {
+			if (LocalPaths.IsNetworkOrDevicePath(target) || !_fileSystem.Path.IsPathFullyQualified(target)
+					|| !LocalPaths.HasLocalRoot(target, _fileSystem.Path)) {
 				return true;
 			}
 			string folder = _fileSystem.Path.GetPathRoot(target)!;
@@ -191,27 +136,18 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 		}
 	}
 
-	private string ReadText(string path) {
-		using Stream stream = _fileSystem.File.OpenRead(path);
-		if (stream.Length > MaxManifestBytes) {
-			throw new InvalidManifestException($"the file is larger than {MaxManifestBytes / 1024} KB.");
-		}
-		using StreamReader reader = new(stream);
-		return reader.ReadToEnd();
-	}
-
 	private static MobileModuleManifest Parse(string json, string filePath) {
 		using JsonDocument document = JsonDocument.Parse(json);
 		JsonElement root = document.RootElement;
 		if (root.ValueKind != JsonValueKind.Object) {
-			throw new InvalidManifestException("the content is not a JSON object.");
+			throw new InvalidDataException("the content is not a JSON object.");
 		}
 		if (!root.TryGetProperty("manifestVersion", out JsonElement version)
 			|| version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int number)) {
-			throw new InvalidManifestException("manifestVersion is not a whole number.");
+			throw new InvalidDataException("manifestVersion is not a whole number.");
 		}
 		if (number != SupportedManifestVersion) {
-			throw new InvalidManifestException(
+			throw new InvalidDataException(
 				$"manifestVersion {number} is not supported, this clio reads version {SupportedManifestVersion}. Update clio.");
 		}
 		return new MobileModuleManifest(filePath, ReadName(root, "module"), ReadViewElements(root));
@@ -220,7 +156,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	private static List<MobileViewElementDeclaration>? ReadViewElements(JsonElement root) =>
 		ReadArray(root, "viewElements")?.Select(element => {
 			if (element.ValueKind != JsonValueKind.Object || ReadName(element, "type") is not { } type) {
-				throw new InvalidManifestException("an entry of viewElements has no type.");
+				throw new InvalidDataException("an entry of viewElements has no type.");
 			}
 			return new MobileViewElementDeclaration(type, ReadNames(element, "inputs"), ReadNames(element, "outputs"));
 		}).ToList();
@@ -228,7 +164,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	private static List<string>? ReadNames(JsonElement element, string property) =>
 		ReadArray(element, property)?.Select(name => name.ValueKind == JsonValueKind.String && IsName(name.GetString()!)
 			? name.GetString()!
-			: throw new InvalidManifestException($"{property} is not a list of names.")).ToList();
+			: throw new InvalidDataException($"{property} is not a list of names.")).ToList();
 
 	private static IEnumerable<JsonElement>? ReadArray(JsonElement element, string property) {
 		if (!element.TryGetProperty(property, out JsonElement value)) {
@@ -236,7 +172,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 		}
 		return value.ValueKind == JsonValueKind.Array
 			? value.EnumerateArray()
-			: throw new InvalidManifestException($"{property} is not a list.");
+			: throw new InvalidDataException($"{property} is not a list.");
 	}
 
 	private static string? ReadName(JsonElement element, string property) {
@@ -245,7 +181,7 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 		}
 		return value.ValueKind == JsonValueKind.String && IsName(value.GetString()!)
 			? value.GetString()
-			: throw new InvalidManifestException($"{property} is not a name.");
+			: throw new InvalidDataException($"{property} is not a name.");
 	}
 
 	// An agent reads the names, and a package can come from anyone: free text in a name could pass for an instruction.
@@ -254,5 +190,85 @@ public sealed partial class MobileModuleManifestReader : IMobileModuleManifestRe
 	[GeneratedRegex(@"^[\p{L}\p{Nd}_$@.:/-]{1,128}\z", RegexOptions.CultureInvariant)]
 	private static partial Regex NamePattern();
 
-	private sealed class InvalidManifestException(string message) : Exception(message);
+	/// <summary>One walk over the packages of a workspace; it collects what was not read, and why.</summary>
+	private sealed class ManifestScan(IFileSystem fileSystem, string root) {
+
+		private readonly List<string> _warnings = [];
+
+		internal IReadOnlyList<string> Warnings => _warnings;
+
+		internal bool HasUnreadPaths { get; private set; }
+
+		internal IReadOnlyList<string> GetDirectories(string path) {
+			try {
+				return fileSystem.Directory.Exists(path)
+					? fileSystem.Directory.GetDirectories(path).Order(StringComparer.Ordinal)
+						.Where(directory => !IsSkippedLink(directory)).ToList()
+					: [];
+			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+				AddUnread($"The folder '{GetDisplayPath(path)}' is not read: {DescribeReadFailure(exception)}");
+				return [];
+			}
+		}
+
+		internal IReadOnlyList<string> GetModules(string package) {
+			// One level at a time: asking about a folder behind a link already opens the target of the link.
+			string folder = package;
+			foreach (string name in new[] { "Files", "src", "mobile" }) {
+				folder = fileSystem.Path.Combine(folder, name);
+				if (IsSkippedLink(folder)) {
+					return [];
+				}
+			}
+			return GetDirectories(folder);
+		}
+
+		/// <summary>Reads the manifest of a module folder; <see langword="null"/> when there is none or it is not used.</summary>
+		internal MobileModuleManifest? ReadManifest(string module) {
+			string path = fileSystem.Path.Combine(module, ManifestFileName);
+			if (IsSkippedLink(path) || !fileSystem.File.Exists(path)) {
+				return null;
+			}
+			string displayPath = GetDisplayPath(path);
+			string notUsed = $"The module manifest '{displayPath}' is not used: ";
+			try {
+				return Parse(ReadText(path), displayPath);
+			} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+				AddUnread(notUsed + DescribeReadFailure(exception));
+			} catch (InvalidDataException exception) {
+				_warnings.Add(notUsed + exception.Message);
+			} catch (Exception exception) when (exception is JsonException or InvalidOperationException) {
+				// The message of the parser can quote the file, and an agent reads the warning.
+				_warnings.Add($"{notUsed}the content is not valid JSON{DescribePosition(exception)}.");
+			}
+			return null;
+		}
+
+		private string ReadText(string path) {
+			using Stream stream = fileSystem.File.OpenRead(path);
+			if (stream.Length > MaxManifestBytes) {
+				throw new InvalidDataException($"the file is larger than {MaxManifestBytes / 1024} KB.");
+			}
+			using StreamReader reader = new(stream);
+			return reader.ReadToEnd();
+		}
+
+		private bool IsSkippedLink(string path) {
+			if (!FileSystemLinks.IsLink(fileSystem, path)) {
+				return false;
+			}
+			AddUnread($"'{GetDisplayPath(path)}' is not read: it is a link.");
+			return true;
+		}
+
+		private void AddUnread(string warning) {
+			_warnings.Add(warning);
+			HasUnreadPaths = true;
+		}
+
+		// Folder names come from the package too, so they follow the rule for names.
+		private string GetDisplayPath(string path) =>
+			string.Join('/', fileSystem.Path.GetRelativePath(root, path).Replace('\\', '/').Split('/')
+				.Select(name => IsName(name) ? name : UnsupportedNamePlaceholder));
+	}
 }
