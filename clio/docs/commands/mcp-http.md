@@ -103,6 +103,7 @@ on the LAN with no credential check — use it only on trusted networks, or conf
 | `--auth-allow-insecure-metadata` | `false` | Allow OIDC metadata/JWKS over plain HTTP (also a truthy `CLIO_MCP_HTTP_AUTH_ALLOW_INSECURE_METADATA`). Default HTTPS-only; use only for an internal-DNS HTTP authority on a trusted network. |
 | `--auth-resource` | _(unset)_ | Explicit Protected Resource Metadata `resource` (canonical MCP endpoint URI) override (also `CLIO_MCP_HTTP_AUTH_RESOURCE`). Unset ⇒ derived per-request from the incoming scheme/host/path — correct behind any Host-forwarding ingress. |
 | `--allow-insecure-public` | `false` | Allow starting with a public/wildcard `--host` (e.g. `0.0.0.0`), or any other concrete non-loopback host/IP, while authorization is **off** (also a truthy `CLIO_MCP_HTTP_ALLOW_INSECURE_PUBLIC`). Without this flag, clio **refuses to start** in that combination — see [Whole-endpoint authorization](#whole-endpoint-authorization--public-bind-guard). |
+| `--allow-host-files` | `false` | Let a request with its own credentials use the tools and arguments that name files or programs of this machine, `upload-file` and `download-package` among them (also a truthy `CLIO_MCP_HTTP_ALLOW_HOST_FILES`). For an application that starts clio on the computer of the person it works for. clio **refuses to start** with it on a `--host` that other computers can reach. |
 | `--auth-allow-any-audience` | `false` | Allow enabling authorization (`--auth-authority`) with **neither** `--auth-audience` **nor** `--auth-required-scopes` configured (also a truthy `CLIO_MCP_HTTP_AUTH_ALLOW_ANY_AUDIENCE`). Without this flag, clio **refuses to start** in that combination — see [Audience/scope guard](#audiencescope-guard). |
 
 When authorization is enabled, **every** request to the MCP endpoint requires a valid token — pre-registered `-e <env>` / stored-credential access included, not just the credential-passthrough leg (`RequireAuthorization` on the `/mcp` endpoint). The edge serves Protected Resource Metadata (RFC 9728) **anonymously** at `/.well-known/oauth-protected-resource`, and an unauthenticated or invalid-token request receives `401` (insufficient scope ⇒ `403`) with a `WWW-Authenticate: Bearer resource_metadata="…"` header naming that discovery URL — powered by the `ModelContextProtocol.AspNetCore` SDK's `McpAuthenticationHandler` (no hand-rolled discovery/challenge code).
@@ -306,7 +307,8 @@ So do the tools whose work is a file on the clio host, because the header opens 
 machine: `upload-file`, `upload-image`, `set-logo`, `upload-printable-template`, `download-printable-template`,
 `generate-printable`, `download-sys-setting-file` and `download-package`. Three more tools serve the request and refuse
 only the arguments about the host: `file` and `destination-path` of `execute-sql-script`, `file` of
-`set-background-image`, `browser` and `browser-path` of `page-smoke`.
+`set-background-image`, `browser` and `browser-path` of `page-smoke`. An application that starts clio on the computer of
+the person it works for lifts both with `--allow-host-files`.
 
 ## Examples
 

@@ -87,8 +87,7 @@ public sealed class DownloadPackageTool(
 		global::ModelContextProtocol.Server.McpServer server = null,
 		RequestContext<CallToolRequestParams> requestContext = null,
 		CancellationToken cancellationToken = default) {
-		// It writes on clio's machine with a registered environment's stored credentials, so the HTTP passthrough edge,
-		// whose caller owns neither, is refused before anything else.
+		// It writes on clio's machine, so a caller that only owns a site is refused before anything else.
 		if (FindHostFileError(ToolName) is { } refusal) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, refusal, args?.PackageNames);
 		}
@@ -101,7 +100,7 @@ public sealed class DownloadPackageTool(
 		if (!string.IsNullOrWhiteSpace(unknownArgument)) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, unknownArgument, args.PackageNames);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, "environment-name is required.",
 				args.PackageNames);
 		}

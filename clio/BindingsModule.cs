@@ -987,6 +987,7 @@ public class BindingsModule {
 		// accessor in the mcp-http host via last-registration-wins), so the guard is inert on
 		// stdio/CLI and fires only on authorized passthrough requests. Consumed by guard-only tools
 		// (link-from-repository-*) through the BaseTool.RejectIfPassthroughUnsupported helper.
+		services.AddSingleton(new HostFilePolicy(AllowsHostFiles: false));
 		services.AddSingleton<ICredentialPassthroughToolGuard, CredentialPassthroughToolGuard>();
 		// Shared DEFAULT session-container cache (FR-08). The mcp-http host re-registers a run-time
 		// configured instance AFTER this shared build (McpHttpServerCommand.Run) from --session-idle-ttl

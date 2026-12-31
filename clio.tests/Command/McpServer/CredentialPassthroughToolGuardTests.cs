@@ -36,7 +36,7 @@ public class CredentialPassthroughToolGuardTests {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(CreatePassthroughContext());
-		CredentialPassthroughToolGuard guard = new(accessor);
+		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
 
 		// Act
 		bool isActive = guard.IsPassthroughActive;
@@ -53,7 +53,7 @@ public class CredentialPassthroughToolGuardTests {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns((CredentialContext)null);
-		CredentialPassthroughToolGuard guard = new(accessor);
+		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
 
 		// Act
 		bool isActive = guard.IsPassthroughActive;
@@ -69,7 +69,7 @@ public class CredentialPassthroughToolGuardTests {
 	public void BuildUnsupportedMessage_ShouldNameToolAndAlternative_WhenCalled() {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
-		CredentialPassthroughToolGuard guard = new(accessor);
+		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
 
 		// Act
 		string message = guard.BuildUnsupportedMessage(ToolName, AlternativeGuidance);
@@ -90,7 +90,7 @@ public class CredentialPassthroughToolGuardTests {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(CreatePassthroughContext());
-		CredentialPassthroughToolGuard guard = new(accessor);
+		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
 
 		// Act
 		string message = guard.BuildUnsupportedMessage(ToolName, AlternativeGuidance);
@@ -100,6 +100,34 @@ public class CredentialPassthroughToolGuardTests {
 			because: "the rejection message must never echo the access token from the credential header");
 		message.Should().NotContain("tenant.example.com",
 			because: "the rejection message must not disclose the passthrough target URL either");
+	}
+
+	[TestCase(true, false, true)]
+	[TestCase(true, true, false)]
+	[TestCase(false, false, false)]
+	[Category("Unit")]
+	[Description("A tool or an argument about a file of the clio host is refused only for a request with its own credentials, on a host that was not started for a caller on the same machine.")]
+	public void HostFiles_ShouldBeRefused_WhenTheCallerOnlyOwnsASite(bool hasCredentials, bool allowsHostFiles, bool isRefused) {
+		// Arrange
+		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
+		accessor.Current.Returns(hasCredentials ? CreatePassthroughContext() : null);
+		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(allowsHostFiles));
+
+		// Act
+		string toolError = guard.FindHostFileError("upload-file");
+		string argumentError = guard.FindHostArgumentError("page-smoke", ("browser", " "), ("browser-path", "/usr/bin/true"));
+		string withoutArguments = guard.FindHostArgumentError("page-smoke", ("browser", null), ("browser-path", ""));
+
+		// Assert
+		(toolError is not null).Should().Be(isRefused, because: "the credentials open a site and give no right to this machine");
+		(argumentError is not null).Should().Be(isRefused, because: "one argument can reach this machine as well as a whole tool");
+		withoutArguments.Should().BeNull(because: "the rest of the tool works on the site alone");
+		if (isRefused) {
+			toolError.Should().Contain("'upload-file' is not supported under credential passthrough",
+				because: "a host recognises the uniform refusal");
+			argumentError.Should().Contain("'browser-path' of tool 'page-smoke'",
+				because: "the caller has to learn which argument to leave out");
+		}
 	}
 
 	[Test]

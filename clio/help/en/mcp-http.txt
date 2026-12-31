@@ -148,6 +148,14 @@ OPTIONS
         exposes every registered environment's stored credentials to anyone who
         can reach the port. Not recommended outside a fully trusted network.
 
+    --allow-host-files
+        Let a request with its own credentials use the tools and arguments that
+        name files or programs of this machine, upload-file and download-package
+        among them (also a truthy CLIO_MCP_HTTP_ALLOW_HOST_FILES). For an
+        application that starts clio on the computer of the person it works for.
+        clio REFUSES TO START with it on a --host that other computers can
+        reach.
+
     --auth-allow-any-audience
         Allow enabling authorization (--auth-authority) with NEITHER
         --auth-audience NOR --auth-required-scopes configured (also a truthy
@@ -253,7 +261,9 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
     generate-printable, download-sys-setting-file and download-package. Three
     more tools serve the request and refuse only the arguments about the host:
     file and destination-path of execute-sql-script, file of
-    set-background-image, browser and browser-path of page-smoke.
+    set-background-image, browser and browser-path of page-smoke. An
+    application that starts clio on the computer of the person it works for
+    lifts both with --allow-host-files.
 
     Residual: a hostname that passes --allowed-base-urls but resolves to a
     blocked IP AFTER validation (DNS-rebinding TOCTOU) is out of scope for v1.

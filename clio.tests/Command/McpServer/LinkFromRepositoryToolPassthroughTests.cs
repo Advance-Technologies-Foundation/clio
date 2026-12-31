@@ -36,7 +36,7 @@ public class LinkFromRepositoryToolPassthroughTests {
 				McpTransport.Http,
 				PassthroughModeEnabled: true)
 			: null);
-		return new CredentialPassthroughToolGuard(accessor);
+		return new CredentialPassthroughToolGuard(accessor, new HostFilePolicy(AllowsHostFiles: false));
 	}
 
 	private static string CollectMessages(CommandExecutionResult result) =>

@@ -47,7 +47,8 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	/// <summary>Starts both sites and builds the host's services.</summary>
 	/// <param name="homeFolder">The folder that stands for clio's home.</param>
 	/// <param name="fileSystem">clio's file system; the settings with the registered environment are added to it.</param>
-	internal PassthroughHost(string homeFolder, MockFileSystem fileSystem) {
+	/// <param name="allowHostFiles">Whether the host was started with <c>--allow-host-files</c>.</param>
+	internal PassthroughHost(string homeFolder, MockFileSystem fileSystem, bool allowHostFiles = false) {
 		_credentials = new CredentialContextAccessor(_request);
 		_restoreProcess = RedirectProcess(homeFolder, fileSystem);
 		fileSystem.AddFile(SettingsRepository.AppSettingsFile, new MockFileData(JsonSerializer.Serialize(new {
@@ -64,6 +65,7 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 		ISettingsRepository settings = new BindingsModule(fileSystem).RegisterInto(services);
 		BindingsModule.RegisterMcpServer(services, settings);
 		services.AddSingleton(_credentials);
+		services.AddSingleton(new HostFilePolicy(allowHostFiles));
 		// clio's files are in memory here, where no owner can be set on them.
 		services.AddSingleton(Substitute.For<IFileSecurityHardening>());
 		services.AddSingleton<ITargetUrlValidator>(new TargetUrlValidator("127.0.0.1", [RequestSite.Url]));

@@ -107,6 +107,14 @@ public class McpHttpServerCommandOptions : McpHostCommandOptions
 			+ "the port. Not recommended outside a fully trusted network.")]
 	public bool AllowInsecurePublic { get; set; }
 
+	[Option("allow-host-files", Required = false,
+		HelpText = "Let a request with its own credentials use the tools and arguments that name files or programs "
+			+ "of this machine: upload-file, download-package, set-logo and others (also a truthy "
+			+ "CLIO_MCP_HTTP_ALLOW_HOST_FILES). For an application that starts clio on the computer of the person it "
+			+ "works for. Without this flag they are refused, because the credentials open a site and give no right "
+			+ "to this machine. clio REFUSES TO START with it on a --host that other computers can reach.")]
+	public bool AllowHostFiles { get; set; }
+
 	[Option("auth-allow-any-audience", Required = false,
 		HelpText = "Allow enabling standard OAuth authorization (--auth-authority) with NEITHER "
 			+ "--auth-audience NOR --auth-required-scopes configured (also a truthy "
@@ -263,6 +271,16 @@ public class McpHttpServerCommand : Command<McpHttpServerCommandOptions>
 					+ "a fully trusted network.");
 				break;
 		}
+
+		// The caller of a request may use the files of this machine only when it can be nobody but a program on it.
+		bool allowHostFiles = options.AllowHostFiles || IsTruthyEnvironmentFlag("CLIO_MCP_HTTP_ALLOW_HOST_FILES");
+		if (allowHostFiles && IsPublicBind(options.Host)) {
+			ConsoleLogger.Instance.WriteError(
+				$"Refusing to start: --allow-host-files with --host {options.Host} would let other computers read and "
+				+ "write files of this machine. Bind to 127.0.0.1, or leave the flag out.");
+			return 1;
+		}
+		builder.Services.AddSingleton(new HostFilePolicy(allowHostFiles));
 
 		// Audience/scope guard (ENG-93386, Story 8 final-review fix; REFUSE, not just warn —
 		// security-first default, same posture as the public-bind guard above). Enabling authorization
