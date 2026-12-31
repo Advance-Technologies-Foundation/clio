@@ -532,8 +532,10 @@ internal static class DeleteRefusalText {
 		if (diagnosis?.ProcessElementId is not null) {
 			parts.Add($"It is bound to process element {diagnosis.ProcessElementId} (ProcessElementId): a process "
 				+ "run waiting on it - for example a Perform task that created this activity - keeps it from being "
-				+ "deleted. Complete the task or cancel that run first; run-process with cleanup does this for the "
-				+ "records a run created.");
+				+ "deleted. Complete the task or cancel the root run first: when a sub-process holds the record, the "
+				+ "platform ignores a cancel of the sub-process's own run, and a cancel of the root run stops its "
+				+ "sub-processes too (SysProcess.Root of the SysProcessElementData row with that id names the root run). "
+				+ "run-process with cleanup does this for the records a run created.");
 		}
 		List<ReferencingRows> blocking = diagnosis?.Referencing
 			.Where(rows => rows.Kind != ReferencingRows.CascadeKind).ToList() ?? [];

@@ -73,8 +73,12 @@ public sealed class ODataDeleteExplainCascadeTests {
 			because: "the server's inner message is the real reason and must not be hidden behind the headline");
 		response.Explanation.Should().Contain("b623d2cd-629e-4d63-9d27-ca4c6b8ffe37",
 			because: "the process element holding the record is named");
-		response.Explanation.Should().Contain("cancel that run",
-			because: "the explanation says how to free the record");
+		response.Explanation.Should().Contain("cancel the root run",
+			because: "the platform ignores a cancel of a sub-process's own run, so the hint names the run whose cancel works");
+		response.Explanation.Should().Contain("sub-process",
+			because: "the hint says when the run to cancel is not the one that holds the record");
+		response.Explanation.Should().NotContain("cancel that run",
+			because: "a cancel of the holding run does nothing when that run is a sub-process");
 		response.Explanation.Should().NotContain("ActivityParticipant.Activity",
 			because: "a cascade reference does not block the delete and must not be blamed");
 	}
