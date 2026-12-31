@@ -336,6 +336,59 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		}
 	}
 
+	[Test]
+	[Category("McpE2E.Sandbox")]
+	[Category(McpE2ECategories.ProcessDesigner)]
+	[Description("A run of the named process that is older than the trigger waits on a timer and calls its sub-process while the check waits. The sub-process is listed in unrelated with the reason and does not make the check successful. Only a real stand proves that the start of a run and CreatedOn of a record can be compared.")]
+	[AllureTag(ToolName)]
+	[AllureName("trigger-smoke does not count a sub-process of an older run")]
+	public async Task TriggerSmoke_Should_Not_Count_A_Sub_Process_Of_An_Older_Run() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run trigger-smoke against the sandbox stand.");
+		}
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			"trigger-smoke MCP E2E requires the configured sandbox environment to be set and reachable.");
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+		string suffix = Guid.NewGuid().ToString("N")[..12];
+		string calleeCode = $"UsrClioSmokeLate{suffix}";
+		string rootCode = $"UsrClioSmokeCaller{suffix}";
+		string namePrefix = $"clio-late-{suffix}";
+		List<string> builtProcesses = [];
+		try {
+			await CreateProcessAsync(arrange, environmentName, FailingCalleeDescriptor(calleeCode));
+			builtProcesses.Add(calleeCode);
+			await CreateProcessAsync(arrange, environmentName, SignalCallerDescriptor(rootCode, calleeCode, namePrefix,
+				waitSeconds: 25));
+			builtProcesses.Add(rootCode);
+			JsonElement older = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}", process: rootCode);
+			string? olderRunId = older.GetProperty("processes").EnumerateArray().Should()
+				.ContainSingle(because: "the first call starts the run that waits on the timer: " + older).Which
+				.GetProperty("processId").GetString();
+
+			// Act: a name the signal's filter does not match, so this trigger starts nothing.
+			JsonElement response = await RunAsync(arrange, environmentName, $"clio-none-{Guid.NewGuid():N}",
+				timeout: 30, process: rootCode);
+
+			// Assert
+			response.GetProperty("success").GetBoolean().Should().BeFalse(because: "this trigger started nothing: " + response);
+			response.GetProperty("processes").EnumerateArray().Should().BeEmpty(because: response.ToString());
+			response.TryGetProperty("unrelated", out JsonElement unrelated).Should().BeTrue(because: response.ToString());
+			unrelated.EnumerateArray().Should()
+				.ContainSingle(run => run.GetProperty("name").GetString() == calleeCode,
+					because: "the older run called its sub-process while the check waited: " + response)
+				.Which.GetProperty("reason").GetString().Should().Contain(olderRunId)
+				.And.Contain("before the trigger record was created", because: "the reason names the older run");
+		}
+		finally {
+			for (int index = builtProcesses.Count - 1; index >= 0; index--) {
+				await ProcessDesignerE2ESupport.DeleteProcessAsync(environmentName, builtProcesses[index]);
+			}
+		}
+	}
+
 	private static string ParkingCalleeDescriptor(string processCode) =>
 		$$"""
 		{
@@ -379,9 +432,10 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		}
 		""";
 
-	// recordIdParameter: the callee's parameter that receives the id of the triggering contact.
+	// recordIdParameter: the callee's parameter that receives the id of the triggering contact. waitSeconds: how long a
+	// timer holds the run before it calls the sub-process.
 	private static string SignalCallerDescriptor(string processCode, string calleeCode, string namePrefix,
-		string? recordIdParameter = null) =>
+		string? recordIdParameter = null, int? waitSeconds = null) =>
 		$$"""
 		{
 		  "name": "{{processCode}}",
@@ -392,12 +446,14 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		      "signal": { "entity": "Contact", "on": "added" },
 		      "filter": { "logicalOperation": "and", "conditions": [
 		        { "column": "Name", "comparison": "startWith", "value": "{{namePrefix}}" } ] } },
+		    {{(waitSeconds is null ? string.Empty : $$"""{ "name": "Wait1", "type": "timerWait", "caption": "Wait1", "timerWait": { "value": {{waitSeconds}}, "unit": "seconds" } },""")}}
 		    { "name": "SubProcess1", "type": "subProcess", "caption": "Call the process",
 		      "subProcess": { "processName": "{{calleeCode}}" } },
 		    { "name": "End1", "type": "endEvent" }
 		  ],
 		  "flows": [
-		    { "source": "Start1", "target": "SubProcess1" },
+		    {{(waitSeconds is null ? string.Empty : """{ "source": "Start1", "target": "Wait1" },""")}}
+		    { "source": "{{(waitSeconds is null ? "Start1" : "Wait1")}}", "target": "SubProcess1" },
 		    { "source": "SubProcess1", "target": "End1" }
 		  ],
 		  "mappings": [ {{(recordIdParameter is null ? string.Empty : $$"""{ "elementName": "SubProcess1", "elementParameter": "{{recordIdParameter}}", "sourceElement": "Start1", "sourceElementParameter": "RecordId" }""")}} ]
