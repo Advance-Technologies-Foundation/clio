@@ -2257,7 +2257,8 @@ public sealed class DescribedFlow {
 	/// reads back and writes back unchanged. Before this member <see cref="BranchesOnActivityResult"/> said only
 	/// THAT a selection exists, which left a selection unverifiable: a caller could write one and had no way to
 	/// confirm, diff or preserve it.</para>
-	/// <para>A result whose lookup row no longer resolves arrives as its raw UId rather than being dropped, so a
+	/// <para>A result whose lookup row no longer resolves, or an answer without a caption in the caller's language (its id
+	/// is the <c>Id</c> of the row in the list of answers), arrives as its raw UId rather than being dropped, so a
 	/// stale selection never reads as a SHORTER one. <c>null</c> rather than an empty array on a formula branch,
 	/// so the two dialects are distinguishable from the read alone. ABSENT on a package older than 1.6.2.23,
 	/// which is the same bytes as a formula branch - so an all-absent read is not evidence of anything.</para>
@@ -2473,7 +2474,7 @@ public sealed class DescribedParameter {
 	/// The culture <see cref="Value"/> comes from, for example <c>ru-RU</c>, when the constant is a localizable text
 	/// with no value in the connection's culture, or a list with such a text in one of its rows - the usual case is the
 	/// buttons and fields of an Auto-generated page designed in one language. Read-only. Omitted when the value is the
-	/// connection's own. A <c>CrtProcessBuilder</c> before 1.6.6.316 misses some such texts: they have no value then.
+	/// connection's own. A <c>CrtProcessBuilder</c> before 1.6.6.317 misses some such texts: they have no value then.
 	/// </summary>
 	[JsonPropertyName("valueCulture")]
 	public string ValueCulture { get; set; }
