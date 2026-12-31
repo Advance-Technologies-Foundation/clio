@@ -75,6 +75,10 @@ DESCRIPTION
     viewModelConfigDiff concatenates entries, so an unchanged declaration is
     appended again with the same effective values. Another append cannot remove it.
 
+    A combobox bound to a data-bound attribute takes no items list of its own:
+    the platform keeps the list in <control attribute>_List, and the page would
+    not open. Declare filterAttributes or sortingConfig on that attribute.
+
     VALIDATION RULES:
     - SCHEMA_CONVERTERS keys (object form) must follow VendorPrefix.Name
       format (e.g., usr.MyConverter).

@@ -1100,6 +1100,71 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 		}
 	}
 
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("ENG-94586: a show-element rule on an element the page shows anyway is saved and returns an already-visible warning, through the real MCP server and Creatio environment.")]
+	[AllureTag(ToolName)]
+	[AllureName("Page business-rule MCP tool warns about a show rule that changes nothing")]
+	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Creates one show-element rule for a visible element of a seeded page, asserts it is saved with the already-visible warning, then deletes it by name.")]
+	public async Task BusinessRuleCreate_Should_Warn_About_Show_Rule_On_Visible_Element_In_Creatio() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping destructive already-visible page rule test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string packageName = ResolvePackageName(settings);
+		await ClioCliCommandRunner.EnsureCliogateInstalledAsync(settings, environmentName);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(10));
+		PageRuleTarget target = await ResolvePageRuleTargetAsync(
+			arrangeContext.Session,
+			arrangeContext.CancellationTokenSource.Token,
+			environmentName);
+		string suffix = Guid.NewGuid().ToString("N");
+		string showRuleName = $"UsrMcpE2EVisible{suffix}";
+		Dictionary<string, object?> showRule = new(CreateNamedPageRule(
+			$"MCP E2E visible {suffix}", showRuleName, target.AttributeName, target.ElementName, "is-filled-in")) {
+			["actions"] = new object[] {
+				new Dictionary<string, object?> { ["type"] = "show-element", ["items"] = new object[] { target.ElementName } }
+			}
+		};
+
+		try {
+			// Act
+			CallToolResult createResult = await arrangeContext.Session.CallToolAsync(
+				ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["page-schema-name"] = target.PageSchemaName,
+						["rules"] = new object[] { showRule }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			BusinessRuleBatchResponse response = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(createResult);
+
+			// Assert
+			response.Succeeded.Should().Be(1, because: "the finding is advisory and never blocks a save");
+			response.Results[0].Warnings.Should().ContainSingle(
+					because: "the element is visible with and without the rule")
+				.Which.Should().Contain("already-visible", because: "the warning names its rule id");
+		} finally {
+			await arrangeContext.Session.CallToolAsync(
+				DeletePageBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["page-schema-name"] = target.PageSchemaName,
+						["rule-names"] = new object[] { showRuleName }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+		}
+	}
+
 	private static bool ContainsText(string? value, string expectedText) =>
 		value != null && value.Contains(expectedText, StringComparison.OrdinalIgnoreCase);
 

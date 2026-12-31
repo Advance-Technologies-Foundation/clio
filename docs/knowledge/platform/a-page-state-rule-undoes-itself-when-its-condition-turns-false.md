@@ -2,15 +2,18 @@
 description: a Freedom UI page business rule that makes an element read-only, required or hidden undoes itself when its condition turns false, so an explicit inverse rule is redundant - the basis of the inverse-redundant warning of create/update-page-business-rules
 applies-to:
   - clio/Command/BusinessRules/PageBusinessRuleRedundancy.cs
+  - clio/Command/BusinessRules/PageBusinessRuleVisibility.cs
 ticket: ENG-107305
 date: 2026-11-24
 ---
 
 **What is true** — measured on a stand (core 10.2.959) on 2026-11-23 for ENG-107260 (a): a page rule
 "when Name = lock, make field A read-only and hide field B" was undone as soon as Name changed to another
-value: A became editable again and B was shown again, with no inverse rule on the page. Not checked: an
-element that is read-only, required or hidden by default (in the page body), where the runtime might
-restore the rule's state instead of the default.
+value: A became editable again and B was shown again, with no inverse rule on the page. Measured on another
+site on 2026-12-31 for ENG-94586: a field with `"visible": false` in the page body and one show-element rule was
+hidden when the page opened, was shown while the condition held, and was hidden again when it turned false.
+Without `"visible": false` the same rule changed nothing: the field was visible from the start. Not checked: an
+element that is read-only or required by default, where the runtime might restore the rule's state instead.
 
 **Why it is this way** — the runtime applies a page state rule as a state that holds while the condition
 holds, not as a one-shot assignment. `set-values` and filter actions are one-shot and do not undo

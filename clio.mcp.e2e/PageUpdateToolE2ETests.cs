@@ -1307,6 +1307,45 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("Rejects through update-page dry-run a combobox whose items use a list attribute of its own, because the page would stop at its loading mask.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page rejects a combobox with its own list in dry-run mode")]
+	[AllureDescription("Starts the real clio MCP server, invokes update-page in dry-run mode with a combobox bound to a page parameter and to a list attribute of its own, and verifies that the error names the list the platform uses.")]
+	public async Task PageUpdateTool_Should_Reject_ComboBox_With_Its_Own_List_In_DryRun_Mode() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+		string body = "define(\"Test_Page\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
+			"viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"insert\",\"name\":\"UsrReason\",\"values\":{\"type\":\"crt.ComboBox\",\"label\":\"$Resources.Strings.UsrReason\",\"control\":\"$UsrReason\",\"items\":\"$UsrReasonItems\"}}]/**SCHEMA_VIEW_CONFIG_DIFF*/, " +
+			"viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"attributes\":{\"UsrReason\":{\"modelConfig\":{\"path\":\"PageParameters.Reason\"}},\"UsrReasonItems\":{\"isCollection\":true,\"modelConfig\":{\"path\":\"UsrReasonDS\"}}}}}]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, " +
+			"modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[{\"operation\":\"merge\",\"path\":[],\"values\":{\"dataSources\":{\"UsrReasonDS\":{\"type\":\"crt.EntityDataSource\",\"scope\":\"viewElement\",\"config\":{\"entitySchemaName\":\"Contact\"}}}}}]/**SCHEMA_MODEL_CONFIG_DIFF*/, handlers: /**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/, " +
+			"converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = "UsrOwnComboBoxList_Page",
+					["body"] = body,
+					["dry-run"] = true,
+					["environment-name"] = environmentName
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		PageUpdateResponse response = EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "semantic page-validation failures should be surfaced as structured update-page responses");
+		response.Success.Should().BeFalse(because: "a page with this combobox does not open");
+		response.Error.Should().Contain("$UsrReasonItems").And.Contain("UsrReason_List",
+			because: "the failure names the wrong list and the list the platform uses");
+	}
+
+	[Test]
 	[Description("Rejects stale control bindings through update-page dry-run when handlers populate a different declared attribute.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page rejects divergent handler-driven control bindings in dry-run mode")]

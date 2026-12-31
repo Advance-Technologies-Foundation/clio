@@ -3542,6 +3542,7 @@ public static partial class SchemaValidationService
 		}
 		AppendBindingDeclarationError(descriptor, declaredAttributes, properlyNestedAttributes, modelPaths, result);
 		AppendLabelResourceError(descriptor, modelPaths, explicitResources, persistedResourceKeys, result);
+		AppendOwnComboBoxListError(descriptor, declaredAttributes, modelPaths, result);
 	}
 
 	private static bool TryGetInsertedFieldDescriptor(JsonElement entry, out InsertedFieldDescriptor descriptor) {
