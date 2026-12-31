@@ -63,6 +63,24 @@ public class CompileNotRequiredNoteGateTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("A digest notice that a process was read from its generated class is no compile demand: the note stays when only the digest speaks about compiling.")]
+	public void WithCompileNotRequiredNote_ShouldAppendTheNote_WhenOnlyTheDigestNoticeMentionsACompile() {
+		// Arrange
+		CommandExecutionResult result = ResultWith(new InfoMessage(
+			"{\"summary\":{\"name\":\"UsrProc\"},\"warnings\":[\"This process was read from its generated class. An edit that "
+			+ "was saved but not compiled is not in the class. The earliest it can show here is after compile-creatio.\"],"
+			+ "\"changes\":{}}"));
+
+		// Act
+		CommandExecutionResult noted = result.WithCompileNotRequiredNote();
+
+		// Assert
+		noted.Note.Should().Be(CommandExecutionResult.CompileNotRequiredNote,
+			because: "only the server's compile-required warning of the edit decides whether a compile is owed");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Preserves a note the command already set and appends to it rather than replacing it, so gating the note did not quietly become a way to drop other deterministic hints.")]
 	public void WithCompileNotRequiredNote_ShouldAppendToAnExistingNote_RatherThanReplaceIt() {
 		// Arrange

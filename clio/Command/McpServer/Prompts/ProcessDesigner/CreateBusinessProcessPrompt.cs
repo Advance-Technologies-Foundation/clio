@@ -179,8 +179,8 @@ public static class CreateBusinessProcessPrompt {
 		 changed record is a `signalStart`; another process calls this one with a `subProcess` element, which needs a
 		 `startEvent` here. Read `get-guidance name=process-intermediate-events-details` before writing one.
 		 A SUCCESSFUL build can still report caveats, and they arrive as `message-type: "Warning"` entries in
-		 `execution-log-messages` — there is no separate `warnings` field on the response, so looking for one
-		 and finding nothing is not evidence there were none.
+		 `execution-log-messages` — the response itself has no `warnings` field, and the `warnings` of the digest
+		 say only how the process was read back, so finding none there is not evidence there were none.
 		 To grant or revoke record permissions on records matching a filter, add a `changeAccessRights` element
 		 with an `accessRights` block (target object + `add`/`remove` permission entries) plus the element's record
 		 `filter` — WHICH records get them; without one the runtime acts on EVERY record; with one that has no conditions it silently does nothing. When the descriptor contains a `changeAccessRights` element, confirm it the way a

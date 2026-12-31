@@ -477,8 +477,9 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			because: "the edit added a signalStart element, which must appear in the read-back structured graph");
 		// Compared with describe rather than expected outright: whether the server gives a notice depends on its
 		// CrtProcessBuilder and on how it read this process.
-		(digest["warnings"]?.ToJsonString()).Should().Be(
-			DescribedProcessGraph.Read(describeResult)["warnings"]?.ToJsonString(),
+		string? describedWarnings = DescribedProcessGraph.Read(describeResult)["warnings"]?.ToJsonString();
+		TestContext.Out.WriteLine($"server warnings for {processName}: {describedWarnings ?? "none, so only their absence is checked"}");
+		(digest["warnings"]?.ToJsonString()).Should().Be(describedWarnings,
 			because: "the write digest carries the notices a describe of the same process gives");
 	}
 

@@ -273,8 +273,8 @@ public static class ModifyBusinessProcessPrompt {
 		 INCOMPLETE and a replacement would drop entries neither of you can see — say that plainly, and prefer
 		 omitting the field to restating it.
 		 A SUCCESSFUL edit can still report caveats, and they arrive as `message-type: "Warning"` entries in
-		 `execution-log-messages` — there is no separate `warnings` field on the response, so looking for one and
-		 finding nothing is not evidence there were none. Read them: a connection bound to a column with no
+		 `execution-log-messages` — the response itself has no `warnings` field, and the `warnings` of the digest say
+		 only how the process was read back, so finding none there is not evidence there were none. Read them: a connection bound to a column with no
 		 connection-registry row is written at run time yet invisible to the record page's connections detail (and
 		 normally to the designer), a `[#SysSettings...#]` expression is accepted unchecked, and a cleared binding is
 		 reported only there because it disappears from `describe-business-process` afterwards. `setConnections` is
