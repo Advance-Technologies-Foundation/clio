@@ -5,14 +5,16 @@ applies-to:
   - clio.tests/Command/McpServer/LinkFromRepositoryToolTests.cs
   - clio.tests/Command/McpServer/LinkFromRepositoryToolPassthroughTests.cs
 ticket: ENG-93347
-date: 2026-08-19
+date: 2026-12-31
 ---
 
 **What is true** — for a tool whose arguments are plain method parameters (not an argument record),
 relaxing one argument takes two edits: remove `[Required]` and give the parameter a default value.
 C# then requires the parameter to sit after every parameter that still has none, so the signature is
 reordered. `LinkFromRepositoryTool.LinkFromRepositoryByEnvironment` shows the result:
-`repoPath`, `packages` stay `[Required]`, and `environmentName = null` follows them.
+`repoPath`, `packages` stay `[Required]`, and `environmentName = null` follows them. An environment name made
+optional for credential passthrough also gets `[RequiredOutsidePassthrough]`, or a caller without credentials
+loses the "is required and was not sent" refusal.
 
 **Why it is this way** — the schema generator reads only nullability and the presence of a default; a
 parameter without a default stays in `required` however it is attributed. This is the

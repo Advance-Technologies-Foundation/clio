@@ -281,6 +281,15 @@ they would otherwise be silently ignored (the header wins). Credentials must rid
 not the arguments. Stdio mode and default (non-passthrough) HTTP requests keep honoring these
 arguments unchanged.
 
+So leave `environment-name` out of the arguments, also where the tool's input schema lists it as required: the schema is
+one for all callers, and the header names the site instead. A request never falls back to the active registered
+environment.
+
+Tools that work on a Creatio installation on the clio host (`start-creatio`, `stop-creatio`, `uninstall-creatio`,
+`restore-db-by-environment`, `add-custom-logging`, `set-fsm-mode`, `deploy-identity`, `uninstall-identity`), the
+`link-from-repository-*` tools and `download-package` need a registered environment. Under passthrough they answer
+`Tool '<name>' is not supported under credential passthrough`.
+
 ## Examples
 
 Start with default settings (port 8005, localhost):
