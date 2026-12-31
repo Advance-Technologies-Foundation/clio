@@ -356,6 +356,7 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		string calleeCode = $"UsrClioSmokeLate{suffix}";
 		string rootCode = $"UsrClioSmokeCaller{suffix}";
 		string namePrefix = $"clio-late-{suffix}";
+		string? olderContactId = null;
 		List<string> builtProcesses = [];
 		try {
 			await CreateProcessAsync(arrange, environmentName, FailingCalleeDescriptor(calleeCode));
@@ -363,7 +364,10 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 			await CreateProcessAsync(arrange, environmentName, SignalCallerDescriptor(rootCode, calleeCode, namePrefix,
 				waitSeconds: 25));
 			builtProcesses.Add(rootCode);
-			JsonElement older = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}", process: rootCode);
+			// A cleanup would cancel the waiting run.
+			JsonElement older = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}", timeout: 5,
+				process: rootCode, cleanup: false);
+			olderContactId = older.GetProperty("trigger").GetProperty("id").GetString();
 			string? olderRunId = older.GetProperty("processes").EnumerateArray().Should()
 				.ContainSingle(because: "the first call starts the run that waits on the timer: " + older).Which
 				.GetProperty("processId").GetString();
@@ -383,6 +387,21 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 				.And.Contain("before the trigger record was created", because: "the reason names the older run");
 		}
 		finally {
+			if (olderContactId is not null) {
+				CallToolResult deleted = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
+					new Dictionary<string, object?> {
+						["command"] = "odata-delete",
+						["args"] = new Dictionary<string, object?> {
+							["environment-name"] = environmentName,
+							["entity"] = "Contact",
+							["id"] = olderContactId,
+							["confirm"] = true
+						}
+					},
+					arrange.CancellationTokenSource.Token);
+				await TestContext.Out.WriteLineAsync($"Delete of Contact {olderContactId}: "
+					+ deleted.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text);
+			}
 			for (int index = builtProcesses.Count - 1; index >= 0; index--) {
 				await ProcessDesignerE2ESupport.DeleteProcessAsync(environmentName, builtProcesses[index]);
 			}
@@ -470,7 +489,7 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 		string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
 
 	private static async Task<JsonElement> RunAsync(ArrangeContext arrange, string environmentName, string name,
-		int timeout = 15, string? process = null) {
+		int timeout = 15, string? process = null, bool cleanup = true) {
 		CallToolResult result = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
 			new Dictionary<string, object?> {
 				["command"] = ToolName,
@@ -480,7 +499,8 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 					["values"] = new Dictionary<string, object?> { ["Name"] = name },
 					["watch"] = new[] { "Activity" },
 					["timeout"] = timeout,
-					["process"] = process
+					["process"] = process,
+					["cleanup"] = cleanup
 				}
 			},
 			arrange.CancellationTokenSource.Token);
