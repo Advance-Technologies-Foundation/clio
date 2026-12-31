@@ -762,6 +762,7 @@ namespace Clio
 		// never call GetEnvironment; those fall back to RealInteractiveConsole.Shared.
 		private readonly IInteractiveConsole _interactiveConsole;
 		private readonly SettingsPublishRetryPolicy _publishRetryPolicy = SettingsPublishRetryPolicy.Default;
+		private EnvironmentSettings _requestEnvironment;
 		public static string AppSettingsFolderPath {
 			get {
 				// CLIO_HOME, when set, overrides the entire root verbatim. This is the single
@@ -820,6 +821,21 @@ namespace Clio
 		internal SettingsRepository(IFileSystem fileSystem, SettingsPublishRetryPolicy publishRetryPolicy)
 			: this(fileSystem) {
 			_publishRetryPolicy = publishRetryPolicy;
+		}
+
+		/// <summary>
+		/// Makes every lookup without a name answer the site of the one request this repository's container was built
+		/// for, instead of the active registered environment.
+		/// </summary>
+		/// <remarks>
+		/// A request that brings its own credentials names no environment, and a service deep in its call may still ask
+		/// for "the environment" by a blank name. The active one would be another site, reached with the credentials
+		/// stored on this host.
+		/// </remarks>
+		/// <param name="requestEnvironment">The site and the credentials of the request.</param>
+		internal void AnswerUnnamedLookupsWith(EnvironmentSettings requestEnvironment) {
+			ArgumentNullException.ThrowIfNull(requestEnvironment);
+			_requestEnvironment = requestEnvironment;
 		}
 
 		/// <inheritdoc />
@@ -1423,6 +1439,9 @@ namespace Clio
 		public EnvironmentSettings GetEnvironment(string name = null) {
 			EnsureSettingsCollections();
 			if (string.IsNullOrWhiteSpace(name)) {
+				if (_requestEnvironment is not null) {
+					return _requestEnvironment;
+				}
 				string activeEnvironment = _settings.ActiveEnvironmentKey;
 				if (!string.IsNullOrWhiteSpace(activeEnvironment)
 					&& _settings.Environments.TryGetValue(activeEnvironment, out EnvironmentSettings activeEnvironmentSettings)) {
@@ -1452,6 +1471,9 @@ namespace Clio
 		public EnvironmentSettings FindEnvironment(string name = null) {
 			EnsureSettingsCollections();
 			if (string.IsNullOrWhiteSpace(name)) {
+				if (_requestEnvironment is not null) {
+					return _requestEnvironment;
+				}
 				string activeEnvironment = _settings.ActiveEnvironmentKey;
 				if (!string.IsNullOrWhiteSpace(activeEnvironment)
 					&& _settings.Environments.TryGetValue(activeEnvironment, out EnvironmentSettings activeEnv)) {
@@ -1473,6 +1495,10 @@ namespace Clio
 			// broke parallel unit tests.
 			bool hasExplicitEnvironment = !string.IsNullOrWhiteSpace(options.Environment);
 			bool hasDirectUri = !string.IsNullOrEmpty(options.Uri);
+			if (_requestEnvironment is not null && !hasExplicitEnvironment && !hasDirectUri) {
+				// As it is, without the options laid over it: Fill leaves out a session cookie.
+				return _requestEnvironment;
+			}
 			EnvironmentSettings envSettings;
 			if (hasExplicitEnvironment) {
 				envSettings = FindEnvironment(options.Environment);
@@ -1508,7 +1534,7 @@ namespace Clio
 
 		public string GetDefaultEnvironmentName() {
 			EnsureSettingsCollections();
-			return _settings.ActiveEnvironmentKey;
+			return _requestEnvironment is null ? _settings.ActiveEnvironmentKey : null;
 		}
 
 		public bool IsEnvironmentExists(string name) {

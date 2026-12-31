@@ -29,6 +29,66 @@ public interface ICredentialPassthroughToolGuard {
 }
 
 /// <summary>
+/// What a tool that cannot work with a request's own credentials tells the caller to do instead.
+/// </summary>
+internal static class PassthroughRefusalGuidance {
+
+	/// <summary>
+	/// For a tool that works on the files, the processes or the database of an installation on the clio host: only a
+	/// registered environment says where that installation is, and no request header can.
+	/// </summary>
+	internal const string LocalInstallation =
+		"It works on a Creatio installation on the clio host, which only a registered environment describes. "
+		+ "Register the environment and use the stdio path, or a non-passthrough mcp-http request.";
+}
+
+/// <summary>
+/// The site question every tool asks before it works with a site, in one place for the tools that derive from
+/// <see cref="BaseTool{T}"/> and for those that do not.
+/// </summary>
+internal static class CredentialPassthroughToolGuardExtensions {
+
+	/// <summary>
+	/// True when a call says nothing about the site it works with: it names no environment, and its request brought
+	/// no credentials to stand in for one. A tool that requires the name refuses on this and not on a blank name
+	/// alone, because a credential-passthrough request has to leave the name out.
+	/// </summary>
+	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (never active).</param>
+	/// <param name="environmentName">The environment name the call gave, if any.</param>
+	/// <returns><see langword="true"/> when the tool has to refuse the call.</returns>
+	internal static bool IsTargetSiteMissing(this ICredentialPassthroughToolGuard? passthroughGuard,
+		string? environmentName) =>
+		passthroughGuard?.IsPassthroughActive != true && string.IsNullOrWhiteSpace(environmentName);
+
+	/// <summary>
+	/// The same question for a command, which also takes a site by its address.
+	/// </summary>
+	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (never active).</param>
+	/// <param name="options">The options of the command.</param>
+	/// <returns><see langword="true"/> when the command has to refuse the call.</returns>
+	internal static bool IsTargetSiteMissing(this ICredentialPassthroughToolGuard? passthroughGuard,
+		EnvironmentOptions options) =>
+		passthroughGuard.IsTargetSiteMissing(options.Environment) && string.IsNullOrWhiteSpace(options.Uri);
+
+	/// <summary>
+	/// Why a tool that answers from its own records cannot serve the call as it stands, or <see langword="null"/> when
+	/// it can. Such a tool resolves no site, so nothing behind it would refuse a call that names none or two.
+	/// </summary>
+	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (never active).</param>
+	/// <param name="environmentName">The environment name the call gave, if any.</param>
+	/// <returns>The refusal for the caller, or <see langword="null"/>.</returns>
+	internal static string? FindTargetSiteError(this ICredentialPassthroughToolGuard? passthroughGuard,
+		string? environmentName) {
+		if (passthroughGuard.IsTargetSiteMissing(environmentName)) {
+			return "environment-name is required and cannot be empty.";
+		}
+		return passthroughGuard?.IsPassthroughActive == true && !string.IsNullOrWhiteSpace(environmentName)
+			? ToolCommandResolver.ExplicitTargetRefusal
+			: null;
+	}
+}
+
+/// <summary>
 /// Default <see cref="ICredentialPassthroughToolGuard"/> backed by the ENG-93208 passthrough seam:
 /// passthrough is active exactly when <see cref="ICredentialContextAccessor.Current"/> is non-null.
 /// In the shared/stdio container the accessor is the null object (never active); the

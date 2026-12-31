@@ -1013,6 +1013,7 @@ public class BindingsModule {
 		// algorithm, and an explicit registration makes that intent readable instead of order-dependent.
 		services.AddSingleton<ISessionTargetNormalizer, SessionTargetNormalizer>();
 		services.AddTransient<IToolCommandResolver, ToolCommandResolver>();
+		services.AddTransient<ITargetEnvironmentResolver, TargetEnvironmentResolver>();
 		services.AddTransient<IDataForgePlatformVersionGuard, DataForgePlatformVersionGuard>();
 		services.AddTransient<IDataForgeReadClient, DataForgeReadClient>();
 		services.AddTransient<IDataForgeMaintenanceClient, DataForgeMaintenanceClient>();

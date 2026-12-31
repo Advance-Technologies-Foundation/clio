@@ -26,9 +26,14 @@ namespace Clio.Command.McpServer;
 /// <para>
 /// What is required comes from the tool's own input schema, the contract <c>tools/list</c> advertises. The SDK
 /// writes that schema by the rule it binds by: a parameter with no default value is required, a nullable one
-/// included. It binds a flat parameter by its exact name, case included. So this refuses exactly the calls the
-/// SDK would refuse before the tool body runs, and no other. Parameters the SDK fills from services or from the
+/// included. It binds a flat parameter by its exact name, case included. So this refuses the calls the
+/// SDK would refuse before the tool body runs. Parameters the SDK fills from services or from the
 /// request context are not in the schema, so they are never reported missing.
+/// </para>
+/// <para>
+/// One kind of parameter is required without the schema saying so: the environment name of a tool that also
+/// serves requests with their own credentials (<see cref="RequiredOutsidePassthroughAttribute"/>). It is
+/// refused here for every other caller, because the SDK would drop a misspelled key and run the tool without it.
 /// </para>
 /// <para>
 /// Caller-supplied text reaches the message only as key names, through
@@ -86,7 +91,8 @@ public static partial class McpToolErrorFilter
 		if (schema.ValueKind != JsonValueKind.Object) {
 			return null;
 		}
-		List<string> required = McpToolRegistrySchemaContract.ReadRequired(schema);
+		List<string> required = [.. McpToolRegistrySchemaContract.ReadRequired(schema)
+			.Union(ReadRequiredOutsidePassthrough(context), StringComparer.Ordinal)];
 		if (required.Count == 0) {
 			return null;
 		}
@@ -133,6 +139,22 @@ public static partial class McpToolErrorFilter
 		message.Append($" {toolLabel} takes: {DescribeArgumentList(arguments)}.")
 			.Append(" Argument names are matched exactly, case included. Nothing ran.");
 		return message.ToString();
+	}
+
+	/// <summary>
+	/// The parameters this call has to name because it brings no credentials of its own; empty under credential
+	/// passthrough.
+	/// </summary>
+	private static IEnumerable<string> ReadRequiredOutsidePassthrough(RequestContext<CallToolRequestParams> context) {
+		if (!TryGetToolMethod(context, out MethodInfo? method)
+			|| context.Services?.GetService(typeof(ICredentialPassthroughToolGuard)) is ICredentialPassthroughToolGuard {
+				IsPassthroughActive: true
+			}) {
+			return [];
+		}
+		return method.GetParameters()
+			.Where(parameter => parameter.IsDefined(typeof(RequiredOutsidePassthroughAttribute)))
+			.Select(GetArgumentName);
 	}
 
 	/// <summary>The schema's arguments in their declared order, each marked required or not.</summary>

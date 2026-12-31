@@ -45,13 +45,22 @@ public abstract class BaseTool<T>(
 	/// </summary>
 	private protected bool IsPassthroughActive => passthroughGuard?.IsPassthroughActive == true;
 
+	/// <inheritdoc cref="CredentialPassthroughToolGuardExtensions.IsTargetSiteMissing" />
+	private protected bool IsTargetSiteMissing(string? environmentName) =>
+		passthroughGuard.IsTargetSiteMissing(environmentName);
+
+	// A request that brought its own credentials leaves the environment's name out because it may not give one, not
+	// because it wants to work offline, so a tool that wires the guard gets the request's site for it.
+	private bool UsesEnvironmentlessResolution(EnvironmentOptions options) =>
+		!IsPassthroughActive && EnvironmentScopedCommandExecutor.UsesEnvironmentlessResolution(options);
+
 	// FR-05 (ENG-93208): resolves the per-tenant execution-lock key for the given options. Runs the
 	// SAME identity branch the command resolves under (credential passthrough / registry / URI) so the
 	// lock keys off the exact session the command shares. Environment-less commands and a null resolver
 	// fall back to the single shared key (no per-tenant session to protect).
 	private protected string ResolveTenantLockKey(EnvironmentOptions options) {
 		if (commandResolver is not null && options is not null
-			&& !EnvironmentScopedCommandExecutor.UsesEnvironmentlessResolution(options)) {
+			&& !UsesEnvironmentlessResolution(options)) {
 			return commandResolver.GetTenantKey(options);
 		}
 		return McpToolExecutionLock.SharedFallbackKey;
@@ -73,11 +82,19 @@ public abstract class BaseTool<T>(
 	/// <returns>The target key.</returns>
 	private protected string ResolveTargetResourceKey(EnvironmentOptions options) {
 		if (commandResolver is not null && options is not null
-			&& !EnvironmentScopedCommandExecutor.UsesEnvironmentlessResolution(options)) {
+			&& !UsesEnvironmentlessResolution(options)) {
 			return commandResolver.GetTargetKey(options);
 		}
 		return ResolveTenantLockKey(options);
 	}
+
+	/// <summary>
+	/// What a message to the caller calls the site: the environment's name, or its address when the request brought
+	/// its own credentials and so named no environment.
+	/// </summary>
+	/// <param name="options">The options the tool resolves the site with.</param>
+	private protected string DescribeSite(EnvironmentOptions options) =>
+		string.IsNullOrWhiteSpace(options.Environment) ? ResolveTargetResourceKey(options) : options.Environment;
 
 	// Runs body under the per-tenant execution lock (FR-05) and marks the session-container entry
 	// in-use for the duration (FR-08 in-flight guard) so eviction cannot dispose the container mid-call
@@ -504,7 +521,7 @@ public abstract class BaseTool<T>(
 		// (EnvironmentScopedCommandExecutor.UsesEnvironmentlessResolution), so the four current
 		// flat tools and the generic executor resolve identically — no behavioral drift.
 		// Optional environment properties are intentionally not consulted for the env-less types.
-		if (EnvironmentScopedCommandExecutor.UsesEnvironmentlessResolution(environmentOptions)) {
+		if (UsesEnvironmentlessResolution(environmentOptions)) {
 			// Env-less commands build a fresh container per call (no session cache, no per-tenant
 			// identity), so the lock keys off the single shared fallback — matching ResolveTenantLockKey.
 			tenantKey = McpToolExecutionLock.SharedFallbackKey;
