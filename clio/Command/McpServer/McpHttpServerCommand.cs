@@ -108,8 +108,8 @@ public class McpHttpServerCommandOptions : McpHostCommandOptions
 	public bool AllowInsecurePublic { get; set; }
 
 	[Option("allow-host-files", Required = false,
-		HelpText = "Let a request with its own credentials use the tools and arguments that name files or programs "
-			+ "of this machine: upload-file, download-package, set-logo and others (also a truthy "
+		HelpText = "Let a request use the tools and arguments that name files or programs of this machine, also when "
+			+ "it brings its own credentials: upload-file, download-package, body-file of validate-page and others (also a truthy "
 			+ "CLIO_MCP_HTTP_ALLOW_HOST_FILES). For an application that starts clio on the computer of the person it "
 			+ "works for. Without this flag they are refused, because the credentials open a site and give no right "
 			+ "to this machine. clio REFUSES TO START with it on a --host that other computers can reach.")]

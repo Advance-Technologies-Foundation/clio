@@ -22,7 +22,8 @@ public class CreateUserTaskTool(
 	ILogger logger,
 	IToolCommandResolver commandResolver,
 	IFileSystem fileSystem,
-	IHttpContextAccessor httpContextAccessor = null)
+	IHttpContextAccessor httpContextAccessor = null,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
 	: BaseTool<CreateUserTaskOptions>(command, logger, commandResolver) {
 
 	internal const string CreateUserTaskToolName = "create-user-task";
@@ -61,7 +62,7 @@ public class CreateUserTaskTool(
 		string body = args.Body;
 		if (!string.IsNullOrWhiteSpace(args.BodyFile)) {
 			(body, string bodyFileProblem) = await McpBodyFile
-				.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, cancellationToken).ConfigureAwait(false);
+				.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, passthroughGuard, cancellationToken).ConfigureAwait(false);
 			if (bodyFileProblem is not null) {
 				return CommandExecutionResult.FromValidationError(bodyFileProblem);
 			}
@@ -443,7 +444,7 @@ public record CreateUserTaskArgs(
 	string Body = null,
 
 	[property:JsonPropertyName("body-file")]
-	[Description("Absolute local path to a file with the C# code, only over the local stdio transport. Takes precedence over body when both are provided.")]
+	[Description("Absolute local path to a file with the C# code, over stdio or over mcp-http started with --allow-host-files. Takes precedence over body when both are provided.")]
 	string BodyFile = null
 ) {
 

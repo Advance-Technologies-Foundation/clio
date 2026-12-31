@@ -404,9 +404,30 @@ public class UserTaskToolTests {
 			because: "a changed task cannot run before a compile");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Reads the code file of an HTTP call when the host was started for a caller on the same machine.")]
+	public void CreateUserTask_Should_Read_BodyFile_Over_Http_When_The_Host_Shares_Its_Files() {
+		// Arrange
+		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.AllowsHostFiles.Returns(true);
+
+		// Act
+		CommandExecutionResult result = Call(CreateTool, $$"""
+			{ "code": "UsrTask", "package-name": "MyPackage", "title": "Task", "environment-name": "dev",
+				"body-file": {{JsonSerializer.Serialize(BodyFile)}} }
+			""", new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, guard);
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "the caller sits at the machine whose file it names");
+		_createCommand.CapturedOptions.Body.Should().Be(_files.File.ReadAllText(BodyFile),
+			because: "the command gets the code from the file");
+	}
+
 	// The arguments go through JSON, because only the binder puts an unknown key where the tool can see it.
-	private CommandExecutionResult Call(string toolName, string json, IHttpContextAccessor http = null) => toolName == CreateTool
-		? new CreateUserTaskTool(new FakeCreateUserTaskCommand(), ConsoleLogger.Instance, _commandResolver, _files, http)
+	private CommandExecutionResult Call(string toolName, string json, IHttpContextAccessor http = null,
+		ICredentialPassthroughToolGuard guard = null) => toolName == CreateTool
+		? new CreateUserTaskTool(new FakeCreateUserTaskCommand(), ConsoleLogger.Instance, _commandResolver, _files, http, guard)
 			.CreateUserTask(JsonSerializer.Deserialize<CreateUserTaskArgs>(json)).GetAwaiter().GetResult()
 		: new ModifyUserTaskParametersTool(new FakeModifyUserTaskParametersCommand(), ConsoleLogger.Instance, _commandResolver)
 			.ModifyUserTaskParameters(JsonSerializer.Deserialize<ModifyUserTaskParametersArgs>(json));

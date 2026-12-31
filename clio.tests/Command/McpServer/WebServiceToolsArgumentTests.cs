@@ -331,6 +331,26 @@ public sealed class WebServiceToolsArgumentTests {
 	}
 
 	[Test]
+	[Description("Over HTTP, read-wsdl reads wsdl-files when the host was started for a caller on the same machine.")]
+	public void ReadWsdl_Should_Read_Local_Files_Over_Http_When_The_Host_Shares_Its_Files() {
+		// Arrange
+		IWsdlReader reader = Substitute.For<IWsdlReader>();
+		reader.Read(default).ReturnsForAnyArgs(new WsdlReadResult(true, null));
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<IWsdlReader>(default).ReturnsForAnyArgs(reader);
+		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.AllowsHostFiles.Returns(true);
+		var tool = new ReadWsdlTool(resolver, new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, guard);
+
+		// Act
+		WsdlReadResult result = tool.ReadWsdl(new ReadWsdlArgs("dev", null, ["/work/erp.wsdl"]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the caller sits at the machine whose file it names");
+		reader.Received(1).Read(Arg.Is<WsdlReadRequest>(request => request.WsdlFiles.Single() == "/work/erp.wsdl"));
+	}
+
+	[Test]
 	[Description("A bare service key is not renamed to code, because an agent may have wrapped the whole service in it.")]
 	public void DescribeWebService_Should_Not_Rename_A_Bare_Service_Key() {
 		// Arrange

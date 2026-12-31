@@ -22,7 +22,8 @@ public sealed class PageValidateTool(
 	IFileSystem fileSystem,
 	IPageDataSourceReferenceValidator dataSourceValidator,
 	IDocumentedRequestCatalog documentedRequests,
-	IHttpContextAccessor? httpContextAccessor = null) {
+	IHttpContextAccessor? httpContextAccessor = null,
+	ICredentialPassthroughToolGuard? passthroughGuard = null) {
 
 	internal const string ToolName = "validate-page";
 	internal const int MaxBodyFileBytes = McpBodyFile.MaxBytes;
@@ -152,7 +153,7 @@ public sealed class PageValidateTool(
 			return (string.Empty, InvalidBodySource(MissingBodyMessage));
 		}
 		(string body, string? problem) = await McpBodyFile
-			.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, cancellationToken).ConfigureAwait(false);
+			.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, passthroughGuard, cancellationToken).ConfigureAwait(false);
 		return problem is null ? (body, null) : (string.Empty, InvalidBodySource(problem));
 	}
 
@@ -403,7 +404,7 @@ public sealed record PageValidateArgs(
 	string? Version = null,
 
 	[property: JsonPropertyName("body-file")]
-	[property: Description("Absolute local stdio path, normally get-page files.bodyFile.")]
+	[property: Description("Absolute local path, normally get-page files.bodyFile. Over stdio, or over mcp-http started with --allow-host-files.")]
 	string? BodyFile = null,
 	[property: JsonPropertyName("known-containers")]
 	[property: Description("Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail.")]
