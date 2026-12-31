@@ -18,7 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 [McpServerToolType]
 public sealed class TriggerSmokeTool(
 	IToolCommandResolver commandResolver,
-	IOperationCorrelationIdProvider correlationIds) {
+	IOperationCorrelationIdProvider correlationIds,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "trigger-smoke";
 
@@ -63,7 +64,9 @@ public sealed class TriggerSmokeTool(
 		}
 		string argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(args.ExtensionData, ValidArgsHint);
 		if (string.IsNullOrWhiteSpace(argumentError)) {
-			argumentError = Validate(args);
+			argumentError = passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)
+				? "environment-name is required."
+				: Validate(args);
 		}
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return TriggerSmokeResponse.Failure(argumentError);
@@ -86,9 +89,6 @@ public sealed class TriggerSmokeTool(
 	}
 
 	internal static string Validate(TriggerSmokeArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return "environment-name is required.";
-		}
 		if (!CreatedRecordWatcher.IsValidEntityName(args.Entity?.Trim())) {
 			return "entity must be an entity schema name (letters, digits, underscore).";
 		}
@@ -122,11 +122,11 @@ public sealed record TriggerSmokeArgs {
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Entity of the triggering record.</summary>
 	[JsonPropertyName("entity")]

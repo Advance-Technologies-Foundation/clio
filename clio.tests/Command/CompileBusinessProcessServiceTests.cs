@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -38,7 +39,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		factory.CreateEnvironmentClient(env).Returns(client);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.CompileProcess, env).Returns(CompileUrl);
-		return new CompileBusinessProcessService(settings, factory, urlBuilder, Substitute.For<ILogger>());
+		return new CompileBusinessProcessService(TargetEnvironments.Registered(settings), factory, urlBuilder, Substitute.For<ILogger>());
 	}
 
 	private static JsonNode Wrapped(string body) => JsonNode.Parse(body)["request"];

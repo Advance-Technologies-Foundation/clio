@@ -33,7 +33,9 @@ public interface IProcessPageFactsChecker {
 	/// <summary>
 	/// Checks every <c>preconfiguredPage</c> block's button and data-source names against the page they name.
 	/// </summary>
-	/// <param name="environmentName">The environment whose pages the names are checked against.</param>
+	/// <param name="environmentName">
+	/// The environment whose pages the names are checked against; blank when the request brought its own credentials.
+	/// </param>
 	/// <param name="payload">A create descriptor or a modify operations array.</param>
 	ProcessPageCheckResult CheckPreconfiguredPages(string environmentName, JsonNode payload);
 
@@ -57,7 +59,7 @@ public sealed class ProcessPageFactsChecker(IToolCommandResolver commandResolver
 
 	/// <inheritdoc />
 	public ProcessPageCheckResult CheckPreconfiguredPages(string environmentName, JsonNode payload) {
-		if (payload is null || string.IsNullOrWhiteSpace(environmentName)) {
+		if (payload is null) {
 			return ProcessPageCheckResult.Clean;
 		}
 		List<string> warnings = [];

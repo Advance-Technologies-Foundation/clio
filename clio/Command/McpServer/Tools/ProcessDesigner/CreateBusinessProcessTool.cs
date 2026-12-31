@@ -15,7 +15,8 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class CreateBusinessProcessTool(
 	CreateBusinessProcessCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<CreateBusinessProcessOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<CreateBusinessProcessOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string CreateBusinessProcessToolName = "create-business-process";
 
@@ -396,13 +397,13 @@ public class CreateBusinessProcessTool(
 		// ENG-103025: an empty call, or one missing the environment or the descriptor, keeps its refusal and exit
 		// code and gains the required arguments and a minimal valid call after it.
 		List<string> missing = [];
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			missing.Add("environment-name");
 		}
 		if (McpToolArgumentSupport.IsAbsentJsonDocument(args.Descriptor)) {
 			missing.Add("descriptor");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return ToolMiniContract.Decorate(
 				CommandExecutionResult.FromError("environment-name is required and cannot be empty."),
 				missing, ToolMiniContract.ForCreateBusinessProcess);

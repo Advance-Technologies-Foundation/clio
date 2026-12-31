@@ -9,8 +9,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Environment-aware native sequence enrollment adapter.</summary>
 [McpServerToolType]
-public sealed class SequenceEnrollmentTool(SequenceEnrollmentCommand command, ILogger logger, IToolCommandResolver resolver)
-	: BaseTool<SequenceEnrollmentOptions>(command, logger, resolver) {
+public sealed class SequenceEnrollmentTool(SequenceEnrollmentCommand command, ILogger logger, IToolCommandResolver resolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<SequenceEnrollmentOptions>(command, logger, resolver, passthroughGuard: passthroughGuard) {
 	internal const string ToolName = "enroll-sequence-participants";
 	/// <summary>Enrolls an explicit bounded audience using the native engine.</summary>
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
@@ -21,7 +21,7 @@ public sealed class SequenceEnrollmentTool(SequenceEnrollmentCommand command, IL
 		"Does not activate a sequence. May start activities for an already active sequence. No automatic retry. Inspect completion, platform counts and readback; " +
 		"uncertain completion requires verification before resubmission. Added does not mean Active. Read get-guidance name=sequences before sequence work.")]
 	public SequenceEnrollmentResult Enroll([Required] SequenceEnrollmentArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
 		SequenceEnrollmentOptions options = new() {

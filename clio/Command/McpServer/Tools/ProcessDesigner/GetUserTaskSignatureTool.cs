@@ -13,8 +13,9 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public sealed class GetUserTaskSignatureTool(
 	GetUserTaskSignatureCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<GetUserTaskSignatureOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<GetUserTaskSignatureOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "get-user-task-signature";
 
@@ -64,7 +65,7 @@ public sealed class GetUserTaskSignatureTool(
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return CommandExecutionResult.FromValidationError(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		// Checked here as well as in the command: the package gate runs before the command does, and a call without a
