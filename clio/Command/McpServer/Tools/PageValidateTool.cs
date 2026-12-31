@@ -404,7 +404,7 @@ public sealed record PageValidateArgs(
 	string? Version = null,
 
 	[property: JsonPropertyName("body-file")]
-	[property: Description("Absolute local path, normally get-page files.bodyFile. Over stdio, or over mcp-http started with --allow-host-files.")]
+	[property: Description("Absolute local path, normally get-page files.bodyFile. Over stdio, or with request credentials over mcp-http --allow-host-files.")]
 	string? BodyFile = null,
 	[property: JsonPropertyName("known-containers")]
 	[property: Description("Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail.")]

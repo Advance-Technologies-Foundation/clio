@@ -225,8 +225,9 @@ alternative (register the target environment and use the stdio path, or a non-pa
   the caller names would read the files of whoever runs clio, its settings included, or write among them.
   `execute-sql-script` (`file`, `destination-path`), `set-background-image` (`file`) and `page-smoke` (`browser`,
   `browser-path`) serve the request and refuse only these arguments. `mcp-http --allow-host-files` lifts both for a
-  caller on the same machine, on a loopback `--host` only. It also opens `body-file` of `validate-page` and
-  `create-user-task` and `wsdl-files` of `read-wsdl`, which every other HTTP request is refused.
+  caller on the same machine, on a loopback `--host` only. With it such a
+  request may also give `body-file` of `validate-page` and `create-user-task` and `wsdl-files` of `read-wsdl`, which
+  every other HTTP request is refused.
 - `restart-by-credentials`, `clear-redis-db-by-credentials` — they take the site and the credentials as arguments,
   which passthrough does not accept. Use `restart-by-environment-name` and `clear-redis-db-by-environment` without a
   name.
@@ -737,7 +738,7 @@ compile. It works against the environment and needs no workspace, except to stor
 - `create-user-task`
   Create a process user task in a package, with its C# code (`body` or `body-file`) and parameters, in one call. The body is
   a `partial class <final task name>` in namespace `Terrasoft.Core.Process.Configuration` that overrides `InternalExecute`;
-  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read over the local stdio transport, or over `mcp-http --allow-host-files`, from a full
+  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read over the local stdio transport, or with request credentials over `mcp-http --allow-host-files`, from a full
   local path. Without a body the task does nothing when it runs.
 - `modify-user-task-parameters`
   Add or remove parameters of an existing user task, or set their direction. The code and everything the call does not name

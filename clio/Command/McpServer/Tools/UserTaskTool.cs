@@ -444,7 +444,7 @@ public record CreateUserTaskArgs(
 	string Body = null,
 
 	[property:JsonPropertyName("body-file")]
-	[Description("Absolute local path to a file with the C# code, over stdio or over mcp-http started with --allow-host-files. Takes precedence over body when both are provided.")]
+	[Description("Absolute local path to a file with the C# code, over stdio, or with request credentials over mcp-http --allow-host-files. Takes precedence over body when both are provided.")]
 	string BodyFile = null
 ) {
 

@@ -339,6 +339,7 @@ public sealed class WebServiceToolsArgumentTests {
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		resolver.Resolve<IWsdlReader>(default).ReturnsForAnyArgs(reader);
 		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(true);
 		guard.AllowsHostFiles.Returns(true);
 		var tool = new ReadWsdlTool(resolver, new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, guard);
 

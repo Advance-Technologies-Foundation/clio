@@ -618,6 +618,7 @@ public sealed class ValidatePageToolTests {
 		// Arrange
 		string bodyFile = BodyFilePath();
 		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(true);
 		guard.AllowsHostFiles.Returns(true);
 		var tool = new PageValidateTool(
 			Substitute.For<IMobileComponentInfoCatalog>(),

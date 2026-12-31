@@ -410,6 +410,7 @@ public class UserTaskToolTests {
 	public void CreateUserTask_Should_Read_BodyFile_Over_Http_When_The_Host_Shares_Its_Files() {
 		// Arrange
 		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(true);
 		guard.AllowsHostFiles.Returns(true);
 
 		// Act

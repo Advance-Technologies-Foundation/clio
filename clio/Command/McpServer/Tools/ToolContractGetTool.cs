@@ -6945,7 +6945,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildPageValidate() {
 		return new ToolContractDefinition(
 			PageValidateTool.ToolName,
-			"Client-side Freedom UI page body validation without saving to Creatio. Pass body inline, or pass body-file using files.bodyFile returned by get-page (over stdio, or over mcp-http started with --allow-host-files). " +
+			"Client-side Freedom UI page body validation without saving to Creatio. Pass body inline, or pass body-file using files.bodyFile returned by get-page (over stdio, or with request credentials over mcp-http --allow-host-files). " +
 			"For web pages (body starts with `define(`): checks marker integrity, JS syntax, JSON content, field bindings, column bindings, " +
 			"handler structure, and VendorPrefix.Name format for converters, validators, and handler request values. " +
 			"For mobile pages (plain JSON body starting with `{`): validates that disallowed constructs (validators, handlers, custom converters sections) are absent, and that an authored crt.IndicatorWidget can show a value (executable data providing, config.layout, config.text). " +
@@ -6954,7 +6954,7 @@ internal static class ToolContractCatalog {
 				[],
 				[
 					Field("body", StringType, "Optional inline JavaScript page body with markers (web) or plain JSON body (mobile). Auto-detected by leading character. Takes precedence when body-file is also provided."),
-					Field(BodyFileFieldName, StringType, $"Optional absolute local path, normally the exact files.bodyFile returned by get-page. Over mcp-http only when the host was started with --allow-host-files. Used when body is empty; one of body or body-file is required. Files larger than {PageValidateTool.MaxBodyFileBytes} bytes are rejected."),
+					Field(BodyFileFieldName, StringType, $"Optional absolute local path, normally the exact files.bodyFile returned by get-page. Over mcp-http only with request credentials on a host started with --allow-host-files. Used when body is empty; one of body or body-file is required. Files larger than {PageValidateTool.MaxBodyFileBytes} bytes are rejected."),
 					Field(ResourcesFieldName, StringType, "Optional JSON object string of localizable strings the platform does NOT auto-provide (custom titles, button captions, validator messages, explicit overrides). Applicable to web pages only. Only include keys with NO matching DS-bound view model attribute on the page \u2014 see `page-schema-resources` guidance."),
 					Field(VersionFieldName, StringType, "Optional target platform version used to scope registry-driven chart-widget validation. Uses the latest catalog when omitted."),
                     Field("known-containers", ArrayType, "Inherited element names from the page bundle. Unresolved parents fail when supplied; otherwise they warn because template context is unavailable.")

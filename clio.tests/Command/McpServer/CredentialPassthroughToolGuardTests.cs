@@ -3,6 +3,7 @@ using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using NSubstitute;
 using NUnit.Framework;
 
@@ -28,6 +29,26 @@ public class CredentialPassthroughToolGuardTests {
 			false,
 			McpTransport.Http,
 			PassthroughModeEnabled: true);
+
+	[TestCase(false, false, true, false, TestName = "Over stdio the caller is on this machine")]
+	[TestCase(true, true, true, false, TestName = "A host for a caller on this machine shares its files with a request that brings credentials")]
+	[TestCase(true, true, false, true, TestName = "Another host does not")]
+	[TestCase(true, false, true, true, TestName = "Nor does it with a request without them, which anybody at this machine can send")]
+	[Category("Unit")]
+	[Description("A file the call names is out of reach for every HTTP request but one with its own credentials on a host started with --allow-host-files.")]
+	public void IsHostFileOutOfReach_ShouldDependOnTheCallerAndTheHost(bool isHttp, bool hasCredentials, bool sharesFiles, bool expected) {
+		// Arrange
+		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
+		accessor.Current.Returns(hasCredentials ? CreatePassthroughContext() : null);
+		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(sharesFiles));
+		HttpContextAccessor http = new() { HttpContext = isHttp ? new DefaultHttpContext() : null };
+
+		// Act
+		bool isOutOfReach = guard.IsHostFileOutOfReach(http);
+
+		// Assert
+		isOutOfReach.Should().Be(expected, because: "only the caller the host was started for shares its files");
+	}
 
 	[Test]
 	[Category("Unit")]

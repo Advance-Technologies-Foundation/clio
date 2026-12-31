@@ -12,7 +12,7 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
 /// Reads the file that the <c>body-file</c> argument of an MCP call names. The file is on the machine that runs clio, so
-/// only a client on that machine may name one (over stdio, or over HTTP on a host started for it), and only a local file of a bounded size that is not itself a link.
+/// only a client on that machine may name one (over stdio, or with its own credentials on a host started for it), and only a local file of a bounded size that is not itself a link.
 /// </summary>
 internal static class McpBodyFile {
 
@@ -20,8 +20,8 @@ internal static class McpBodyFile {
 	internal const int MaxBytes = 4 * 1024 * 1024;
 
 	/// <summary>Refusal of a call that came over HTTP.</summary>
-	internal const string HttpMessage = "body-file is supported only by the local stdio MCP transport, or by mcp-http "
-		+ "started with --allow-host-files. Pass the text inline instead.";
+	internal const string HttpMessage = "body-file is supported only by the local stdio MCP transport, or for a request with its "
+		+ "own credentials by mcp-http --allow-host-files. Pass the text inline instead.";
 
 	/// <summary>Refusal of a relative or network path.</summary>
 	internal const string NonLocalMessage = "body-file must be an absolute local path.";

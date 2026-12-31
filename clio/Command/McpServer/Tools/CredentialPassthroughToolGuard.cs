@@ -21,9 +21,9 @@ public interface ICredentialPassthroughToolGuard {
 	bool IsPassthroughActive { get; }
 
 	/// <summary>
-	/// Gets a value indicating whether a request over HTTP may name files and programs of the machine clio runs on,
-	/// also one with its own credentials. Only the one who starts the host can say so
-	/// (<c>mcp-http --allow-host-files</c>): the header tells whose site this is, not who sits at that machine.
+	/// Gets a value indicating whether a request with its own credentials may name files and programs of the machine
+	/// clio runs on. Only the one who starts the host can say so (<c>mcp-http --allow-host-files</c>): the header
+	/// tells whose site this is, not who sits at that machine.
 	/// </summary>
 	bool AllowsHostFiles { get; }
 
@@ -39,7 +39,7 @@ public interface ICredentialPassthroughToolGuard {
 }
 
 /// <summary>
-/// Whether requests over HTTP may name files and programs of the machine clio runs on. The shared
+/// Whether requests with their own credentials may name files and programs of the machine clio runs on. The shared
 /// container forbids it; the <c>mcp-http</c> host replaces the policy with what it was started with.
 /// </summary>
 /// <param name="AllowsHostFiles"><see langword="true"/> when the caller runs on this machine as the same person.</param>
@@ -118,14 +118,16 @@ internal static class CredentialPassthroughToolGuardExtensions {
 
 	/// <summary>
 	/// True when a file the call names is out of the caller's reach: the call came over HTTP, so the caller may sit at
-	/// another machine, and nobody started this host for callers on its own.
+	/// another machine or be another person at this one. Only a request with its own credentials can be the caller this
+	/// host was started for, because the host accepts those with its key alone.
 	/// </summary>
 	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (shares no files).</param>
 	/// <param name="httpContextAccessor">Accessor of the HTTP request, absent on the stdio transport.</param>
 	/// <returns><see langword="true"/> when the tool has to refuse the file.</returns>
 	internal static bool IsHostFileOutOfReach(this ICredentialPassthroughToolGuard? passthroughGuard,
 		IHttpContextAccessor? httpContextAccessor) =>
-		httpContextAccessor?.HttpContext is not null && passthroughGuard?.AllowsHostFiles != true;
+		httpContextAccessor?.HttpContext is not null
+			&& passthroughGuard is not { IsPassthroughActive: true, AllowsHostFiles: true };
 
 	/// <summary>
 	/// Why a tool that reads or writes a file of the clio host cannot serve the request, or <see langword="null"/>
