@@ -86,6 +86,10 @@ internal sealed class McpHttpServerSession : IAsyncDisposable {
 
 		Process process = Process.Start(startInfo)
 			?? throw new InvalidOperationException("Failed to start the clio mcp-http process.");
+		// Nobody needs this output, but it has to be read: a tool that logs waits for good once the pipe is full. Windows
+		// gives a pipe 4 KB, less than a dozen tool calls write.
+		process.BeginOutputReadLine();
+		process.BeginErrorReadLine();
 		try {
 			await WaitUntilListeningAsync(port, process, cancellationToken);
 		}
