@@ -64,7 +64,7 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[Category("McpE2E.Sandbox")]
-	[Description("On a live site the search follows continue-from to the end without a repeated schema, step-totals counts the steps of each reply, and an unknown page is refused.")]
+	[Description("On a live site the search follows continue-from to the end without a repeated schema, step-totals counts the steps of each reply, enabled is what the process and case libraries say, and an unknown page is refused.")]
 	[AllureTag(FindProcessPageUsagesTool.ToolName)]
 	[AllureName("find-process-page-usages searches a live site to the end")]
 	public async Task FindProcessPageUsages_ShouldReachTheEnd_WhenContinued() {
@@ -89,6 +89,13 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 			["environment-name"] = settings.Sandbox.EnvironmentName, ["page-names"] = new[] { $"Usr{Guid.NewGuid():N}" }
 		});
 
+		Dictionary<Guid, bool> enabled = await ReadEnabledAsync(arrangeContext, settings.Sandbox.EnvironmentName, "VwProcessLib",
+			"Enabled");
+		foreach ((Guid uId, bool isEnabled) in await ReadEnabledAsync(arrangeContext, settings.Sandbox.EnvironmentName,
+			"VwSysDcmLib", "IsActive")) {
+			enabled[uId] = isEnabled;
+		}
+
 		// Assert
 		replies.Should().OnlyContain(reply => reply.Success, because: "every call reads the site");
 		replies[^1].Complete.Should().BeTrue(because: "following continue-from reaches the last schema");
@@ -96,6 +103,10 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 			because: "the replies cover every process and case once");
 		replies.SelectMany(reply => reply.Usages ?? []).Select(usage => usage.UId).Should().OnlyHaveUniqueItems(
 			because: "no version is reported twice");
+		foreach (ProcessPageUsage usage in replies.SelectMany(reply => reply.Usages ?? [])) {
+			usage.Enabled.Should().Be(enabled.TryGetValue(usage.UId, out bool isEnabled) ? isEnabled : null,
+				because: $"{usage.Code} is switched on or off as its library says, and a schema without a row there is unknown");
+		}
 		foreach (ProcessPageUsageResult reply in replies) {
 			(reply.StepTotals ?? []).Should().BeEquivalentTo(CountSteps(reply.Usages ?? []),
 				because: "the totals of a reply count its own usages, so a caller can add the replies up");
@@ -109,6 +120,27 @@ public sealed class FindProcessPageUsagesToolE2ETests : McpContractFixtureBase {
 		group usage.UId by (step.PageUiType, usage.ActiveVersion) into steps
 		select new ProcessPageStepTotal(steps.Key.PageUiType, steps.Key.ActiveVersion, steps.Count(),
 			steps.Distinct().Count());
+
+	/// <summary>Reads the switch of every process or case straight from the platform's view.</summary>
+	private static async Task<Dictionary<Guid, bool>> ReadEnabledAsync(McpContractFixtureBase.ArrangeContext context,
+		string environment, string view, string column) {
+		CallToolResult result = await context.Session.CallToolAsync(ExecuteEsqTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environment,
+					["query"] = new {
+						rootSchemaName = view, operationType = 0, rowCount = -1,
+						columns = new { items = new Dictionary<string, object> { ["UId"] = Column("UId"), ["On"] = Column(column) } }
+					}
+				}
+			}, context.CancellationTokenSource.Token);
+		ExecuteEsqResponse response = EntitySchemaStructuredResultParser.Extract<ExecuteEsqResponse>(result);
+		response.Success.Should().BeTrue(because: $"{view} is what the search is compared with, but: {response.Error}");
+		return response.Rows!.Value.EnumerateArray()
+			.ToDictionary(row => row.GetProperty("UId").GetGuid(), row => row.GetProperty("On").GetBoolean());
+	}
+
+	private static object Column(string path) => new { expression = new { expressionType = 0, columnPath = path } };
 
 	private static async Task<ProcessPageUsageResult> FindAsync(McpContractFixtureBase.ArrangeContext context,
 		Dictionary<string, object?> arguments) {
