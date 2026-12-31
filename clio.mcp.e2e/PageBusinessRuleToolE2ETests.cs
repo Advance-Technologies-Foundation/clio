@@ -726,7 +726,7 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 			arrangeContext.CancellationTokenSource.Token,
 			environmentName);
 		// Intentional destructive fixture: Contacts_FormPage in Custom is the canonical sandbox target.
-		// There is no business-rule delete action yet, so each run writes a uniquely captioned rule and verifies readback.
+		// The rule hides the element the other tests of the page use, so it is deleted at the end.
 		string caption = $"MCP E2E Contact page {Guid.NewGuid():N}";
 
 		// Act
@@ -744,25 +744,42 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 			arrangeContext.CancellationTokenSource.Token);
 		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a valid Contact page show/hide rule should return the structured batch-create response, not an MCP error");
-		batchResponse.Succeeded.Should().Be(1,
-			because: "the single Contact page rule should be created in the configured Creatio sandbox");
-		batchResponse.Failed.Should().Be(0,
-			because: "no rule in the batch should fail when the payload is valid");
-		batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "the per-rule result should report success and the generated internal rule name");
-		await BusinessRuleAddonReadback.AssertPageRuleExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			target.RootSchemaUId,
-			McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
-			"Terrasoft.Core.BusinessRules.Models.Actions.BusinessRuleActionHideElement",
-			[target.ElementName],
-			target.AttributeName,
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid Contact page show/hide rule should return the structured batch-create response, not an MCP error");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the single Contact page rule should be created in the configured Creatio sandbox");
+			batchResponse.Failed.Should().Be(0,
+				because: "no rule in the batch should fail when the payload is valid");
+			batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "the per-rule result should report success and the generated internal rule name");
+			await BusinessRuleAddonReadback.AssertPageRuleExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				target.RootSchemaUId,
+				McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
+				"Terrasoft.Core.BusinessRules.Models.Actions.BusinessRuleActionHideElement",
+				[target.ElementName],
+				target.AttributeName,
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
+				DeletePageBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["page-schema-name"] = target.PageSchemaName,
+						["rule-names"] = batchResponse.Results.Where(result => result.Success)
+							.Select(result => result.RuleName).ToArray<object?>()
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			deleteResult.IsError.Should().NotBeTrue(
+				because: "a rule left on the page changes what the other tests of the page see");
+		}
 	}
 
 	[Category("McpE2E.Sandbox")]
