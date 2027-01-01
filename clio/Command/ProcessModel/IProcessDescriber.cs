@@ -2474,7 +2474,7 @@ public sealed class DescribedParameter {
 	/// The culture <see cref="Value"/> comes from, for example <c>ru-RU</c>, when the constant is a localizable text
 	/// with no value in the connection's culture, or a list with such a text in one of its rows - the usual case is the
 	/// buttons and fields of an Auto-generated page designed in one language. Read-only. Omitted when the value is the
-	/// connection's own. A <c>CrtProcessBuilder</c> before 1.6.6.320 misses some such texts, and can report the text of
+	/// connection's own. A <c>CrtProcessBuilder</c> before 1.6.6.321 misses some such texts, and can report the text of
 	/// another culture without naming it. A block of the element that repeats a text, such as the recommendation of
 	/// <c>openEditPage</c>, never has one of another culture since that version.
 	/// </summary>
