@@ -106,6 +106,33 @@ public sealed class DataBindingDbStructuredResultTests {
 	}
 
 	[Test]
+	[Description("APD-20579: a failed translation write also answers the rows it created and bound, each with its index, because every row was handled before the translation failed.")]
+	public void CreateDataBindingDb_Should_Answer_Processed_Rows_With_Index_On_A_Translation_Failure() {
+		// Arrange
+		_service.CreateBinding(Arg.Any<CreateDataBindingDbOptions>())
+			.Throws(new DataBindingDbException(DataBindingDbException.TranslationsFailedBindingSaved,
+				"Translation write failed.", createdRowIds: ["a"], processedRows: [
+					new DataBindingCreatedRow("a", new Dictionary<string, string?> { ["Name"] = "New" }, Index: 1),
+					new DataBindingCreatedRow("b", new Dictionary<string, string?> { ["Name"] = "Open" },
+						DataBindingCreatedRow.MatchedByName, Index: 0)
+				]));
+		CreateDataBindingDbTool tool = new(
+			new CreateDataBindingDbCommand(_service, ConsoleLogger.Instance), ConsoleLogger.Instance, _resolver);
+
+		// Act
+		DataBindingDbExecutionResult result = tool.CreateDataBindingDb(
+			new CreateDataBindingDbArgs("dev", "UsrPkg", "UsrStatus", RowsJson: "[]"));
+
+		// Assert
+		result.RowsCreated!.Select(row => (row.Id, row.MatchedBy, row.Index)).Should().Equal(
+			[("a", (string?)null, (int?)1)],
+			because: "the inserted row keeps its id and its position in the request");
+		result.RowsSkipped!.Select(row => (row.Id, row.MatchedBy, row.Index)).Should().Equal(
+			[("b", DataBindingCreatedRow.MatchedByName, (int?)0)],
+			because: "the row bound to an existing record is answered as skipped");
+	}
+
+	[Test]
 	[Description("read-data-binding-db answers the binding's schema, columns and rows as data, so no caller has to read the 'schema:' log line.")]
 	public void ReadDataBindingDb_Should_Answer_Schema_Columns_And_Rows_As_Data() {
 		// Arrange

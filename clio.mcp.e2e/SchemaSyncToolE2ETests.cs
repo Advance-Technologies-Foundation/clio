@@ -545,6 +545,8 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 			because: "wrong-type args should fail at the binding layer before sync-schemas can produce a structured tool response");
 	}
 
+	private static bool IsRecordId(string? id) => Guid.TryParse(id, out Guid _);
+
 	[Test]
 	[Description("Executes sync-schemas on a real sandbox environment and keeps each result message list aligned with its own operation.")]
 	[AllureTag(ToolName)]
@@ -610,6 +612,15 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 			because: "seed-data should keep the inserted row messages on its own result");
 		seedMessages.Should().Contain(message => message.Contains("Name=New", StringComparison.Ordinal),
 			because: "the seed-data result should surface the seeded lookup row names");
+		JsonElement[] seededRows = seedResult.GetProperty("rows").EnumerateArray().ToArray();
+		seededRows.Select(row => row.GetProperty("index").GetInt32()).Should().Equal([0, 1],
+			because: $"the seed-data result lists both seed rows by their position in seed-rows (APD-20579). Payload: {responsePayload}");
+		seededRows.Should().OnlyContain(row => row.GetProperty("outcome").GetString() == "created"
+				&& IsRecordId(row.GetProperty("id").GetString()),
+			because: $"each new lookup row is reported as created with its record id. Payload: {responsePayload}");
+		seedMessages.Should().Contain(message => message.Contains(
+				$"Created row: {seededRows[0].GetProperty("id").GetString()} (Name=New)", StringComparison.Ordinal),
+			because: "the structured row and the unchanged message text name the same record");
 		seedMessages.Should().NotContain(message => message.Contains("Entity schema", StringComparison.Ordinal),
 			because: "schema creation messages must not leak into the seed-data result");
 		seedMessages.Should().NotContain(message => message.Contains(context.LookupColumnName, StringComparison.Ordinal),
