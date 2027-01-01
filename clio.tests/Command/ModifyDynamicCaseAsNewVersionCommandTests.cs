@@ -417,9 +417,10 @@ public sealed class ModifyDynamicCaseAsNewVersionCommandTests : BaseClioModuleTe
 	}
 
 	[Test]
-	[Description("A missing environment is refused before the service is called.")]
+	[Description("Reports the refusal of a call that names no environment and brings no credentials of its own.")]
 	public void Execute_ShouldRefuse_WhenTheEnvironmentIsMissing() {
 		// Arrange
+		_service.ModifyAsNewVersion(default!).ThrowsForAnyArgs(new ArgumentException("Environment name is required."));
 		ModifyDynamicCaseAsNewVersionOptions options = Options();
 		options.Environment = " ";
 
@@ -429,8 +430,7 @@ public sealed class ModifyDynamicCaseAsNewVersionCommandTests : BaseClioModuleTe
 		// Assert
 		exitCode.Should().Be(1, because: "there is no environment to save the version on");
 		VerdictKind().Should().Be("error", because: "a refusal is printed as an error");
-		Verdict().Should().Contain("environment-name is required", because: "the missing option is named");
-		_service.DidNotReceiveWithAnyArgs().ModifyAsNewVersion(default!);
+		Verdict().Should().Contain("Environment name is required", because: "the reason reaches the caller");
 	}
 
 	[Test]

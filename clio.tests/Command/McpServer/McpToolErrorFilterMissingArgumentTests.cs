@@ -253,6 +253,33 @@ public sealed class McpToolErrorFilterMissingArgumentTests {
 			because: "the exact names bind and the defaulted verbose may be left out");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Category("Unit")]
+	[Description("The environment name of a flat tool may be left out by a request that brings its own credentials, and by no other: the schema lists it as optional for both.")]
+	public async Task HandleCallToolErrors_ShouldAskForTheEnvironmentName_OnlyWhenTheRequestBringsNoCredentials(bool bringsCredentials) {
+		// Arrange
+		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(bringsCredentials);
+		RequestContext<CallToolRequestParams> context = CreateGetFsmModeContext("{}");
+		context.Services = new ServiceCollection()
+			.AddSingleton(context.Services!.GetRequiredService<IMcpExecutionRouter>())
+			.AddSingleton(guard)
+			.BuildServiceProvider();
+		bool ran = false;
+		McpRequestHandler<CallToolRequestParams, CallToolResult> handler = McpToolErrorFilter.HandleCallToolErrors((_, _) => {
+			ran = true;
+			return ValueTask.FromResult(new CallToolResult());
+		});
+
+		// Act
+		await handler(context, CancellationToken.None);
+
+		// Assert
+		ran.Should().Be(bringsCredentials,
+			because: "the request's credentials name the site, and without them nothing does");
+	}
+
 	private static McpServerTool CreateGetFsmModeTool() =>
 		McpServerTool.Create(
 			typeof(FsmModeTool).GetMethod(nameof(FsmModeTool.GetFsmMode), BindingFlags.Public | BindingFlags.Instance)!,

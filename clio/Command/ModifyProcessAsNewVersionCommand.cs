@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using ErrorOr;
-using Clio.UserEnvironment;
 
 namespace Clio.Command;
 
@@ -144,7 +144,7 @@ public interface IModifyProcessAsNewVersionService {
 	/// <summary>
 	/// Applies the given operations to a CLONE of the source process and saves that clone as a new version.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <param name="request">Source identity, optional target package, and the operations JSON.</param>
 	/// <returns>Structured result describing the created version.</returns>
 	ModifyProcessAsNewVersionResult ModifyAsNewVersion(string environmentName,
@@ -155,7 +155,7 @@ public interface IModifyProcessAsNewVersionService {
 /// Default ProcessDesignService-backed implementation of <see cref="IModifyProcessAsNewVersionService"/>.
 /// </summary>
 public sealed class ModifyProcessAsNewVersionService(
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilder serviceUrlBuilder,
 	IProcessPageFactsChecker pageFactsChecker,
@@ -169,18 +169,12 @@ public sealed class ModifyProcessAsNewVersionService(
 	/// <inheritdoc />
 	public ModifyProcessAsNewVersionResult ModifyAsNewVersion(string environmentName,
 		ModifyProcessAsNewVersionRequest request) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
-			throw new ArgumentException("Environment name is required.", nameof(environmentName));
-		}
-
 		ArgumentNullException.ThrowIfNull(request);
 		if (string.IsNullOrWhiteSpace(request.ProcessName) && string.IsNullOrWhiteSpace(request.ProcessUid)) {
 			throw new ArgumentException("Either a process name or uid is required.", nameof(request));
 		}
 
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(
-				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
+		TargetEnvironment target = targetEnvironmentResolver.Resolve(environmentName);
 
 		var requestObject = new JsonObject();
 		if (!string.IsNullOrWhiteSpace(request.ProcessName)) {
@@ -219,12 +213,12 @@ public sealed class ModifyProcessAsNewVersionService(
 			logger.WriteWarning(pageWarning);
 		}
 
-		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
-		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyProcessAsNewVersion, environmentSettings);
+		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(target.Settings);
+		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyProcessAsNewVersion, target.Settings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the request is wrapped under a "request" property.
 		string requestBody = new JsonObject { ["request"] = requestObject }.ToJsonString();
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
-		logger.WriteInfo($"Saving a new version of process '{processIdentity}' on '{environmentName}'...");
+		logger.WriteInfo($"Saving a new version of process '{processIdentity}' on '{target.DisplayName}'...");
 
 		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove no
 		// version was created.
@@ -441,10 +435,6 @@ public class ModifyProcessAsNewVersionCommand(
 	public override int Execute(ModifyProcessAsNewVersionOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("Environment name is required.");
-			}
-
 			bool hasName = !string.IsNullOrWhiteSpace(options.ProcessName);
 			bool hasUid = !string.IsNullOrWhiteSpace(options.ProcessUid);
 			if (hasName == hasUid) {

@@ -512,6 +512,9 @@ public sealed class MobileActionTargetProbeTests {
 		null, TestName = "ExtractDefaultPageSchemaUId_OnlyTypedDefault_IsNull")]
 	[TestCase("{\"Pages\":[{\"PageSchemaUId\":\"" + PageSchemaUId + "\",\"IsDefault\":true}]}", PageSchemaUId,
 		TestName = "ExtractDefaultPageSchemaUId_UntypedDefault_ReturnsItsUId")]
+	[TestCase("{\"Pages\":[{\"PageSchemaUId\":\"role-page\",\"IsDefault\":true,\"Role\":\"10000000-0000-0000-0000-000000000001\"},"
+		+ "{\"PageSchemaUId\":\"" + PageSchemaUId + "\",\"IsDefault\":true,\"Role\":\"a29a3ba5-4b0d-de11-9a51-005056c00008\"}]}",
+		PageSchemaUId, TestName = "ExtractDefaultPageSchemaUId_RolePageFirst_ReturnsPageOfAllEmployees")]
 	[Description("The default page's PageSchemaUId is extracted under the same 'untyped default' rule ClassifyRelatedPageMetadata uses to decide presence, mirrored to return the UId to resolve instead of a state.")]
 	public void ExtractDefaultPageSchemaUId_ExtractsTheUntypedDefault(string metaData, string expected) {
 		// Arrange & Act

@@ -15,7 +15,8 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class ModifyDynamicCaseTool(
 	ModifyDynamicCaseCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<ModifyDynamicCaseOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<ModifyDynamicCaseOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ModifyDynamicCaseToolName = "modify-dynamic-case";
 
@@ -132,7 +133,7 @@ public class ModifyDynamicCaseTool(
 		}
 
 		List<string> missing = MissingRequired(args);
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return ToolMiniContract.Decorate(
 				CommandExecutionResult.FromError("environment-name is required and cannot be empty."),
 				missing, ForModifyDynamicCase);
@@ -243,9 +244,9 @@ public class ModifyDynamicCaseTool(
 		],
 		MinimalExample);
 
-	private static List<string> MissingRequired(ModifyDynamicCaseArgs args) {
+	private List<string> MissingRequired(ModifyDynamicCaseArgs args) {
 		List<string> missing = [];
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			missing.Add("environment-name");
 		}
 		if (string.IsNullOrWhiteSpace(args.CaseName) && string.IsNullOrWhiteSpace(args.CaseUId)

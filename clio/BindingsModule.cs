@@ -539,6 +539,8 @@ public class BindingsModule {
 		services.AddTransient<IPageSchemaResolver, PageSchemaResolver>();
 		services.AddTransient<IEntityAddonTargetResolver, EntityAddonTargetResolver>();
 		services.AddTransient<IRelatedPageSchemaResolver, RelatedPageSchemaResolver>();
+		services.AddTransient<IRelatedPageRoleSupportProbe, RelatedPageRoleSupportProbe>();
+		services.AddTransient<IRelatedPageRoleResolver, RelatedPageRoleResolver>();
 		services.AddTransient<IRelatedPageAddonService, RelatedPageAddonService>();
 		services.AddTransient<IPageModalSizeService, PageModalSizeService>();
 		services.AddTransient<IAppearanceSettingsLayerLocator, AppearanceSettingsLayerLocator>();
@@ -1011,6 +1013,7 @@ public class BindingsModule {
 		// algorithm, and an explicit registration makes that intent readable instead of order-dependent.
 		services.AddSingleton<ISessionTargetNormalizer, SessionTargetNormalizer>();
 		services.AddTransient<IToolCommandResolver, ToolCommandResolver>();
+		services.AddTransient<ITargetEnvironmentResolver, TargetEnvironmentResolver>();
 		services.AddTransient<IDataForgePlatformVersionGuard, DataForgePlatformVersionGuard>();
 		services.AddTransient<IDataForgeReadClient, DataForgeReadClient>();
 		services.AddTransient<IDataForgeMaintenanceClient, DataForgeMaintenanceClient>();

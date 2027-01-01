@@ -990,11 +990,11 @@ public sealed record ODataCreateArgs {
 		ODataCreateTool.RowCountLimitDescription + " A 10 MB byte bound applies to the file contents.")]
 	public string? RowsFile { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Unbound JSON members, rejected before any file access or Creatio request.</summary>
 	[JsonExtensionData]

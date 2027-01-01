@@ -39,8 +39,10 @@ public sealed class ClearBrowserSessionTool(IToolCommandResolver commandResolver
 			IBrowserSessionService service = commandResolver.Resolve<IBrowserSessionService>(environmentOptions);
 			EnvironmentSettings environment = commandResolver.Resolve<EnvironmentSettings>(environmentOptions);
 			service.ClearSessionAsync(environment).ConfigureAwait(false).GetAwaiter().GetResult();
-			return new ClearBrowserSessionResult(true, $"Browser session for '{args.EnvironmentName}' cleared.");
+			return new ClearBrowserSessionResult(true, $"Browser session for '{args.EnvironmentName ?? environment.Uri}' cleared.");
 		} catch (SafeEnvironmentConfirmationRequiredException ex) {
+			return new ClearBrowserSessionResult(false, null, SensitiveErrorTextRedactor.Redact(ex.Message));
+		} catch (EnvironmentResolutionException ex) {
 			return new ClearBrowserSessionResult(false, null, SensitiveErrorTextRedactor.Redact(ex.Message));
 		} catch (InvalidOperationException ex) {
 			return new ClearBrowserSessionResult(false, null, SensitiveErrorTextRedactor.Redact(ex.Message));

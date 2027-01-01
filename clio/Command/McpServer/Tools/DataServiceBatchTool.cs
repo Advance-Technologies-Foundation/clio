@@ -13,8 +13,9 @@ namespace Clio.Command.McpServer.Tools;
 /// <summary>Environment-aware native DataService batch adapter.</summary>
 [McpServerToolType]
 public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogger logger, IToolCommandResolver resolver,
-	TimeProvider time)
-	: BaseTool<DataServiceBatchOptions>(command, logger, resolver) {
+	TimeProvider time,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<DataServiceBatchOptions>(command, logger, resolver, passthroughGuard: passthroughGuard) {
 	internal const string ToolName = "execute-dataservice-batch";
 	/// <summary>Submits a bounded explicit-record batch once.</summary>
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
@@ -30,7 +31,7 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 		CancellationToken cancellationToken = default) {
 		// The budget counts from here: the wait for the tenant lock and the command's setup come off it.
 		long entered = time.GetTimestamp();
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
 		DataServiceBatchOptions options = new() { Environment = args.EnvironmentName };

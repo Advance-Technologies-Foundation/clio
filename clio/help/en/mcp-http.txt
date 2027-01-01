@@ -231,7 +231,24 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
 
     While passthrough is active for a request, supplying uri/login/password/
     client-id/client-secret or an environment name as tool ARGS is rejected —
-    credentials must ride the header, not the arguments.
+    credentials must ride the header, not the arguments. Leave environment-name
+    out also where the tool's input schema lists it as required: the header
+    names the site, and a request never falls back to the active registered
+    environment.
+
+    Tools that work on a Creatio installation on the clio host (start-creatio,
+    stop-creatio, uninstall-creatio, restore-db-by-environment,
+    add-custom-logging, set-fsm-mode, deploy-identity, uninstall-identity) and
+    the link-from-repository-* tools need a registered environment and answer
+    "Tool '<name>' is not supported under credential passthrough".
+
+    So do the tools whose work is a file on the clio host, because the header
+    opens a site and gives no right to that machine: upload-file, upload-image,
+    set-logo, upload-printable-template, download-printable-template,
+    generate-printable, download-sys-setting-file and download-package. Three
+    more tools serve the request and refuse only the arguments about the host:
+    file and destination-path of execute-sql-script, file of
+    set-background-image, browser and browser-path of page-smoke.
 
     Residual: a hostname that passes --allowed-base-urls but resolves to a
     blocked IP AFTER validation (DNS-rebinding TOCTOU) is out of scope for v1.

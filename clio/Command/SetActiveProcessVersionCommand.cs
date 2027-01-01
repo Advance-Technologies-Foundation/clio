@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using ErrorOr;
-using Clio.UserEnvironment;
 
 namespace Clio.Command;
 
@@ -36,7 +36,7 @@ public interface ISetActiveProcessVersionService {
 	/// <summary>
 	/// Activates the named version and reports the state read back from the server AFTER the write.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <param name="request">Identity of the version to activate.</param>
 	/// <returns>The active version as the server read it back, plus any notices the write raised.</returns>
 	SetActiveProcessVersionResult SetActiveVersion(string environmentName, SetActiveProcessVersionRequest request);
@@ -46,7 +46,7 @@ public interface ISetActiveProcessVersionService {
 /// Default ProcessDesignService-backed implementation of <see cref="ISetActiveProcessVersionService"/>.
 /// </summary>
 public sealed class SetActiveProcessVersionService(
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilder serviceUrlBuilder,
 	ILogger logger)
@@ -59,18 +59,12 @@ public sealed class SetActiveProcessVersionService(
 	/// <inheritdoc />
 	public SetActiveProcessVersionResult SetActiveVersion(string environmentName,
 		SetActiveProcessVersionRequest request) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
-			throw new ArgumentException("Environment name is required.", nameof(environmentName));
-		}
-
 		ArgumentNullException.ThrowIfNull(request);
 		if (string.IsNullOrWhiteSpace(request.VersionName) && string.IsNullOrWhiteSpace(request.VersionUid)) {
 			throw new ArgumentException("Either a version name or uid is required.", nameof(request));
 		}
 
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(
-				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
+		TargetEnvironment target = targetEnvironmentResolver.Resolve(environmentName);
 
 		var requestObject = new JsonObject();
 		if (!string.IsNullOrWhiteSpace(request.VersionName)) {
@@ -80,14 +74,14 @@ public sealed class SetActiveProcessVersionService(
 			requestObject["uid"] = request.VersionUid;
 		}
 
-		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
-		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SetActiveProcessVersion, environmentSettings);
+		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(target.Settings);
+		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SetActiveProcessVersion, target.Settings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the request is wrapped under a "request" property.
 		string requestBody = new JsonObject { ["request"] = requestObject }.ToJsonString();
 		string versionIdentity = string.IsNullOrWhiteSpace(request.VersionName)
 			? request.VersionUid
 			: request.VersionName;
-		logger.WriteInfo($"Activating version '{versionIdentity}' on '{environmentName}'...");
+		logger.WriteInfo($"Activating version '{versionIdentity}' on '{target.DisplayName}'...");
 
 		string responseBody = client.ExecutePostRequest(url, requestBody);
 		// The same guard the in-place sibling added after a real incident (ModifyBusinessProcessCommand,
@@ -192,10 +186,6 @@ public class SetActiveProcessVersionCommand(
 	public override int Execute(SetActiveProcessVersionOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("Environment name is required.");
-			}
-
 			bool hasName = !string.IsNullOrWhiteSpace(options.VersionName);
 			bool hasUid = !string.IsNullOrWhiteSpace(options.VersionUid);
 			if (hasName == hasUid) {

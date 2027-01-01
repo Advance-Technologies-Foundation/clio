@@ -14,7 +14,9 @@ public class RestartTool(
 	RestartCommand command,
 	ILogger logger,
 	IToolCommandResolver commandResolver,
-	IRestartOperationRegistry registry) : BaseTool<RestartOptions>(command, logger, commandResolver) {
+	IRestartOperationRegistry registry,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<RestartOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>
 	/// Stable MCP tool name for restart-by-environment-name, referenced in the poll-guidance message.
@@ -51,14 +53,14 @@ public class RestartTool(
 	[McpServerTool(Name = RestartByEnvironmentNameToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false),
 	 Description("Restarts Creatio by environment name. By default (waitReady=true) waits after the restart until the instance answers an authenticated application-layer round-trip — not merely the liveness health-check ping — and returns only once it is genuinely serving, or after waitTimeoutSeconds. Long-running: streams notifications/progress while waiting; if the MCP response deadline is reached first, returns exit-code 0 with an in-progress note carrying an operation-id: the note says whether the restart request was already accepted (then only the readiness wait continues) or is not yet confirmed, and either keeps running server-side. restart-status reports requestfailed when the request itself failed - no restart is known to have happened: ask the user, then retry once. Do NOT retry; poll restart-status with the same environment-name (or this operation-id) instead. If YOUR client stops waiting first (for example 'Request timed out'), the restart and its readiness wait keep running too: do NOT restart again - poll restart-status. If the instance refuses the restart request with a 4xx status (no rights, an unknown route), the call fails with exit-code 1 and carries the instance's answer as site-response; its diagnostic.side-effect stays unknown, because this tool sends the request with up to 3 attempts and a timed-out first attempt may have restarted the instance. A 5xx answer is reported as a warning that the restart is not confirmed. creatio.client can also send the restart request a second time out of clio's sight, after a 401, a sign-in redirect or a 403 while the sign-in changed, so the instance can restart twice.")]
 	public async Task<CommandExecutionResult> RestartInstanceByName(
-		[Description("Target Environment name to restart")] [Required] string environmentName,
+		[Description("Target Environment name to restart. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[DefaultValue(true)] [Description("Wait after the restart until the instance answers an authenticated application-layer round-trip (not merely the liveness health-check ping); default true")] bool waitReady = true,
 		[DefaultValue(600)] [Description("Max seconds to wait for readiness when waitReady is true; default 600, capped at 3600")] int waitTimeoutSeconds = 600,
 		global::ModelContextProtocol.Server.McpServer server = null,
 		RequestContext<CallToolRequestParams> requestContext = null,
 		CancellationToken cancellationToken = default
 	) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (IsTargetSiteMissing(environmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		// Clamp to a bounded ceiling (Finding 3): the readiness wait pins the session container for its whole
@@ -73,7 +75,11 @@ public class RestartTool(
 		};
 		return await ExecuteWithReadinessWait(
 			options, waitReady,
-			new RestartWaitContext(RestartByEnvironmentNameToolName, $"environment '{environmentName}'", waitTimeoutSeconds, environmentName),
+			IsPassthroughActive
+				? new RestartWaitContext(RestartByEnvironmentNameToolName, $"'{commandResolver.GetTargetKey(options)}'",
+					waitTimeoutSeconds, null, IsPassthrough: true)
+				: new RestartWaitContext(RestartByEnvironmentNameToolName, $"environment '{environmentName}'",
+					waitTimeoutSeconds, environmentName),
 			server, requestContext, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -154,7 +160,8 @@ public class RestartTool(
 	// helper has no reflected schema, so grouping its descriptive fields is safe and keeps
 	// the parameter count within budget.
 	private readonly record struct RestartWaitContext(
-		string ToolName, string TargetDescription, int WaitTimeoutSeconds, string EnvironmentName);
+		string ToolName, string TargetDescription, int WaitTimeoutSeconds, string EnvironmentName,
+		bool IsPassthrough = false);
 
 	private async Task<CommandExecutionResult> ExecuteWithReadinessWait(
 		RestartOptions options, bool waitReady, RestartWaitContext waitContext,
@@ -186,10 +193,10 @@ public class RestartTool(
 			return CommandExecutionResult.FromInfo(requestPhase.Accepted
 				? BuildInProgressMessage(
 					waitContext.TargetDescription, waitContext.ToolName, waitContext.WaitTimeoutSeconds,
-					operation.OperationId, waitContext.EnvironmentName)
+					operation.OperationId, waitContext.EnvironmentName, waitContext.IsPassthrough)
 				: BuildRequestPendingMessage(
 					waitContext.TargetDescription, waitContext.ToolName, operation.OperationId,
-					waitContext.EnvironmentName));
+					waitContext.EnvironmentName, waitContext.IsPassthrough));
 		}
 	}
 
@@ -199,8 +206,10 @@ public class RestartTool(
 	private CommandExecutionResult RequestThenWaitForReadiness(RestartOptions options, RestartWaitContext waitContext,
 		string tenantKey, string operationId, RestartRequestPhase requestPhase) {
 		CommandExecutionResult requestResult;
+		RestartCommand requestCommand = null;
 		try {
-			requestResult = InternalExecute<RestartCommand>(BuildRequestOnlyOptions(options), soleWriteCall: true);
+			requestResult = InternalExecute<RestartCommand>(BuildRequestOnlyOptions(options),
+				command => requestCommand = command, soleWriteCall: true);
 		} catch (Exception) {
 			registry.FinishRequestFailed(operationId, 1);
 			throw;
@@ -211,7 +220,10 @@ public class RestartTool(
 			return requestResult;
 		}
 		requestPhase.MarkAccepted();
-		return RunReadinessWait(options, requestResult, waitContext, tenantKey, operationId);
+		// Credentials that came with the call end with its response, which the deadline may have sent by now, so such a
+		// wait goes on with the command that is already signed in to the site.
+		return RunReadinessWait(options, requestResult, waitContext, tenantKey, operationId,
+			waitContext.IsPassthrough ? requestCommand : null);
 	}
 
 	// Written by the detached work, read by the deadline branch on another thread.
@@ -228,7 +240,7 @@ public class RestartTool(
 	// never observe an operation stuck "running" (mirrors CompileCreatioTool's registry.Finish guarantee).
 	private CommandExecutionResult RunReadinessWait(
 		RestartOptions options, CommandExecutionResult requestResult, RestartWaitContext waitContext,
-		string tenantKey, string operationId) {
+		string tenantKey, string operationId, RestartCommand signedInCommand) {
 		int readinessExitCode = 1;
 		// Pin the session container in-use for the wait (FR-08) WITHOUT taking the per-tenant lock (GetLock) —
 		// the readiness poll is read-only and must not serialize other same-tenant calls. Because no GetLock was
@@ -236,7 +248,7 @@ public class RestartTool(
 		// would stray-decrement an unrelated holder); use the session-container-only release instead (Finding 2).
 		McpToolExecutionLock.MarkInUse(tenantKey);
 		try {
-			RestartCommand readinessCommand = commandResolver.Resolve<RestartCommand>(options);
+			RestartCommand readinessCommand = signedInCommand ?? commandResolver.Resolve<RestartCommand>(options);
 			bool ready = readinessCommand.WaitForReadiness(options);
 			readinessExitCode = ready ? 0 : 1;
 			registry.Finish(operationId, readinessExitCode);
@@ -285,11 +297,11 @@ public class RestartTool(
 	/// </summary>
 	internal static string BuildInProgressMessage(
 		string targetDescription, string toolName, int waitTimeoutSeconds, string operationId,
-		string environmentName) =>
+		string environmentName, bool isPassthrough = false) =>
 		$"Restart of {targetDescription} was accepted and the restart request itself already "
 		+ "succeeded; the application is still warming up (MCP response deadline reached, the "
 		+ $"readiness wait continues server-side for up to {waitTimeoutSeconds}s). "
-		+ BuildPollGuidance(operationId, environmentName)
+		+ BuildPollGuidance(operationId, environmentName, isPassthrough)
 		+ $" Typical warm-up is 1-10 minutes; do NOT retry {toolName}.";
 
 	/// <summary>
@@ -299,13 +311,15 @@ public class RestartTool(
 	/// <param name="toolName">The restart tool, which the notice says not to call again.</param>
 	/// <param name="operationId">The operation restart-status reports.</param>
 	/// <param name="environmentName">The registered environment, or <see langword="null"/> on the credentials path.</param>
+	/// <param name="isPassthrough">Whether the request brought its own credentials, so the next one can poll with them.</param>
 	/// <returns>The notice.</returns>
 	internal static string BuildRequestPendingMessage(
-		string targetDescription, string toolName, string operationId, string environmentName) =>
+		string targetDescription, string toolName, string operationId, string environmentName,
+		bool isPassthrough = false) =>
 		$"The restart request for {targetDescription} has not been answered yet (MCP response deadline reached); it "
 		+ "keeps going server-side, so it is not yet known whether the restart was accepted. "
-		+ BuildPollGuidance(operationId, environmentName)
-		+ (string.IsNullOrWhiteSpace(environmentName)
+		+ BuildPollGuidance(operationId, environmentName, isPassthrough)
+		+ (string.IsNullOrWhiteSpace(environmentName) && !isPassthrough
 			? " Whether this restart happened is unknown, and nothing here will report it: do not assume new code is "
 			  + "loaded - an instance that answers proves nothing, because it also answers when the request failed and "
 			  + "it never went down. Ask the user before restarting again."
@@ -322,8 +336,15 @@ public class RestartTool(
 	// any poll target we named would be a guess. Withholding it is now a conservative choice rather than
 	// a structural certainty, and it is still the right one — an agent sent into a not-found loop learns
 	// nothing.
-	private static string BuildPollGuidance(string operationId, string environmentName) =>
-		string.IsNullOrWhiteSpace(environmentName)
+	// A credential-passthrough request is not that path: its status is keyed by the same credentials that the next
+	// request of the session brings, so it is pollable although it names no environment either.
+	private static string BuildPollGuidance(string operationId, string environmentName, bool isPassthrough) {
+		if (isPassthrough) {
+			return $"Poll restart-status with operation-id '{operationId}' and the same credentials, without an "
+				+ "environment-name — exit code 0 means the application answered an authenticated "
+				+ "application-layer round-trip and is genuinely serving.";
+		}
+		return string.IsNullOrWhiteSpace(environmentName)
 			? "This restart was started by credentials, not by environment name, so restart-status "
 			  + "(which is keyed by a registered environment name) cannot report it. The healthcheck "
 			  + "tool only confirms liveness — it is not an authenticated readiness signal — so to "
@@ -332,4 +353,5 @@ public class RestartTool(
 			: $"Poll restart-status with environment-name '{environmentName}' (or operation-id "
 			  + $"'{operationId}') — exit code 0 means the application answered an authenticated "
 			  + "application-layer round-trip and is genuinely serving.";
+	}
 }

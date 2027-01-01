@@ -349,11 +349,11 @@ public sealed record ODataUpdateArgs {
 		"Exactly one of data or rows-file is required; supplying both is rejected.")]
 	public JsonElement? Data { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Explicit confirmation gate for this destructive operation.</summary>
 	[JsonPropertyName("confirm")]

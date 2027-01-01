@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using Clio.Package;
-using Clio.UserEnvironment;
 
 namespace Clio.Command;
 
@@ -64,7 +64,7 @@ public sealed class DynamicCaseService(
 	IBuildCaseClient buildCaseClient,
 	IDynamicCasePageStep pageStep,
 	IPackageDependencyManager packageDependencyManager,
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IServiceUrlBuilder serviceUrlBuilder)
 	: IDynamicCaseService {
 
@@ -550,11 +550,14 @@ public sealed class DynamicCaseService(
 	private static Dictionary<string, string> RetryArgs(CreateDynamicCaseOptions options, DynamicCasePagePlan pagePlan) {
 		string mode = pagePlan.WriteMode ?? DynamicCasePageStep.AppendMode;
 		Dictionary<string, string> args = new() {
-			["environment-name"] = options.Environment,
 			["schema-name"] = pagePlan.PageSchemaName,
 			["mode"] = mode,
 			["body"] = pagePlan.WriteBody ?? pagePlan.Fragment
 		};
+		if (!string.IsNullOrWhiteSpace(options.Environment)) {
+			// A request that brought its own credentials named no environment, and its retry must not name one either.
+			args["environment-name"] = options.Environment;
+		}
 		if (mode == DynamicCasePageStep.ReplaceMode) {
 			// A replace body was built from one version of the page; pinned to it, a retry after a designer save is
 			// refused as a conflict instead of overwriting that save.
@@ -1059,11 +1062,9 @@ public sealed class DynamicCaseService(
 		};
 	}
 
-	private string DesignerUrl(string environmentName, string schemaUId) {
-		if (string.IsNullOrWhiteSpace(schemaUId)) {
-			return null;
-		}
-		EnvironmentSettings environment = settingsRepository.FindEnvironment(environmentName);
-		return environment is null ? null : serviceUrlBuilder.Build(DesignerPath + schemaUId, environment);
-	}
+	private string DesignerUrl(string environmentName, string schemaUId) =>
+		string.IsNullOrWhiteSpace(schemaUId)
+			? null
+			: serviceUrlBuilder.Build(DesignerPath + schemaUId,
+				targetEnvironmentResolver.Resolve(environmentName).Settings);
 }

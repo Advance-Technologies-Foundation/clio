@@ -1,4 +1,7 @@
+using System;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
@@ -17,6 +20,7 @@ namespace Clio.Tests.Command.McpServer;
 /// </summary>
 [TestFixture]
 [Property("Module", "McpServer")]
+[NonParallelizable] // one test redirects the process's stderr
 public sealed class InstallDashboardsMigratorToolTests {
 
 	[Test]
@@ -97,6 +101,42 @@ public sealed class InstallDashboardsMigratorToolTests {
 				because: "every member here becomes an agent-reachable argument; --force must stay unreachable");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Names the site of a request that brought its own credentials in the post-deadline failure, although the credentials are gone by then.")]
+	public async Task InstallDashboardsMigrator_Should_NameTheSiteOfTheRequest_When_TheInstallFailsPastTheDeadline() {
+		// Arrange
+		TextWriter originalError = Console.Error;
+		InstallProcessBuilderToolTests.SignallingStringWriter capturedError = new();
+		Console.SetError(capturedError);
+		string site = "https://request.example";
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns(_ => site);
+		ManualResetEventSlim executeGate = new(false);
+		commandResolver.Resolve<InstallDashboardsMigratorCommand>(Arg.Any<EnvironmentOptions>())
+			.Returns(new FakeInstallDashboardsMigratorCommand(exitCode: 1) { ExecuteGate = executeGate });
+		InstallDashboardsMigratorTool tool = new(ConsoleLogger.Instance, commandResolver) {
+			ResponseDeadlineOverride = TimeSpan.FromMilliseconds(50)
+		};
+
+		try {
+			// Act
+			await tool.InstallDashboardsMigrator(new InstallDashboardsMigratorArgs(null));
+			site = "unresolved:default";
+			executeGate.Set();
+			capturedError.WaitFor("FAILED", TimeSpan.FromSeconds(10)).Should().BeTrue(
+				because: "the detached continuation reports the failure");
+
+			// Assert
+			capturedError.Snapshot().Should().Contain("'https://request.example' FAILED",
+				because: "an operator has to see which site the install failed on");
+		} finally {
+			executeGate.Set();
+			Console.SetError(originalError);
+			ConsoleLogger.Instance.ClearMessages();
+		}
+	}
+
 	private sealed class FakeInstallDashboardsMigratorCommand : InstallDashboardsMigratorCommand {
 
 		private readonly int _exitCode;
@@ -111,8 +151,12 @@ public sealed class InstallDashboardsMigratorToolTests {
 
 		public InstallDashboardsMigratorOptions CapturedOptions { get; private set; }
 
+		/// <summary>When set, Execute blocks on it, so a deadline test can win the race deterministically.</summary>
+		public ManualResetEventSlim ExecuteGate { get; init; }
+
 		public override int Execute(InstallDashboardsMigratorOptions options) {
 			CapturedOptions = options;
+			ExecuteGate?.Wait();
 			return _exitCode;
 		}
 

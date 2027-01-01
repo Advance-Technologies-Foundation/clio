@@ -4,9 +4,9 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
-using Clio.UserEnvironment;
 using ErrorOr;
 
 namespace Clio.Command;
@@ -286,7 +286,7 @@ public interface IModifyBusinessProcessService {
 	/// <summary>
 	/// Applies the given operations to an existing process and saves it.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <param name="request">Modify request (process identity + operations JSON).</param>
 	/// <returns>Structured result with the edited schema identity and applied-operation count.</returns>
 	ModifyBusinessProcessResult ModifyProcess(string environmentName, ModifyBusinessProcessRequest request);
@@ -296,7 +296,7 @@ public interface IModifyBusinessProcessService {
 /// Default ProcessDesignService-backed implementation of <see cref="IModifyBusinessProcessService"/>.
 /// </summary>
 public sealed class ModifyBusinessProcessService(
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilder serviceUrlBuilder,
 	IProcessPageFactsChecker pageFactsChecker,
@@ -309,10 +309,6 @@ public sealed class ModifyBusinessProcessService(
 
 	/// <inheritdoc />
 	public ModifyBusinessProcessResult ModifyProcess(string environmentName, ModifyBusinessProcessRequest request) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
-			throw new ArgumentException("Environment name is required.", nameof(environmentName));
-		}
-
 		ArgumentNullException.ThrowIfNull(request);
 		if (string.IsNullOrWhiteSpace(request.ProcessName) && string.IsNullOrWhiteSpace(request.ProcessUid)) {
 			throw new ArgumentException("Either a process name or uid is required.", nameof(request));
@@ -322,9 +318,7 @@ public sealed class ModifyBusinessProcessService(
 			throw new ArgumentException("Operations content is required.", nameof(request));
 		}
 
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(
-				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
+		TargetEnvironment target = targetEnvironmentResolver.Resolve(environmentName);
 
 		var requestObject = new JsonObject();
 		if (!string.IsNullOrWhiteSpace(request.ProcessName)) {
@@ -362,12 +356,12 @@ public sealed class ModifyBusinessProcessService(
 			logger.WriteWarning(pageWarning);
 		}
 
-		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
-		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyProcess, environmentSettings);
+		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(target.Settings);
+		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyProcess, target.Settings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the request is wrapped under a "request" property.
 		string requestBody = new JsonObject { ["request"] = requestObject }.ToJsonString();
 		string processIdentity = string.IsNullOrWhiteSpace(request.ProcessName) ? request.ProcessUid : request.ProcessName;
-		logger.WriteInfo($"Editing process '{processIdentity}' on '{environmentName}'...");
+		logger.WriteInfo($"Editing process '{processIdentity}' on '{target.DisplayName}'...");
 
 		// One attempt, as ExecutePostRequest sends it; the status is kept so a refusal before the save can prove the
 		// edit applied nothing.
@@ -532,10 +526,6 @@ public class ModifyBusinessProcessCommand(
 	public override int Execute(ModifyBusinessProcessOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("Environment name is required.");
-			}
-
 			bool hasName = !string.IsNullOrWhiteSpace(options.ProcessName);
 			bool hasUid = !string.IsNullOrWhiteSpace(options.ProcessUid);
 			if (hasName == hasUid) {

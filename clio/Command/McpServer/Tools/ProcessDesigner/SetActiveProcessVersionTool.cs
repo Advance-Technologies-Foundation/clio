@@ -14,8 +14,9 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class SetActiveProcessVersionTool(
 	SetActiveProcessVersionCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<SetActiveProcessVersionOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<SetActiveProcessVersionOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string SetActiveProcessVersionToolName = "set-active-business-process-version";
 
@@ -103,7 +104,7 @@ public class SetActiveProcessVersionTool(
 			return CommandExecutionResult.FromValidationError(argumentError);
 		}
 
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromError("environment-name is required and cannot be empty.");
 		}
 

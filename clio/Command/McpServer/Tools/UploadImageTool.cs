@@ -18,7 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 public class UploadImageTool(
 	UploadImageCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<UploadImageOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<UploadImageOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "upload-image";
 
@@ -42,13 +43,16 @@ public class UploadImageTool(
 	public UploadImageResult UploadImage(
 		[Description("Parameters: environment-name (required), file (required — path to the local image file).")]
 		[Required] UploadImageArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return UploadImageResult.Failure(refusal);
+		}
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
 			"Valid: environment-name, file.");
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return UploadImageResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return UploadImageResult.Failure("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.File)) {

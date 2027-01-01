@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -48,7 +49,7 @@ public sealed class DynamicCaseServiceTests {
 		_urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		_urlBuilder.Build(Arg.Any<string>(), env)
 			.Returns(call => "http://sandbox/0/" + call.ArgAt<string>(0));
-		_service = new DynamicCaseService(_client, _pageStep, _dependencies, _settings, _urlBuilder);
+		_service = new DynamicCaseService(_client, _pageStep, _dependencies, TargetEnvironments.Registered(_settings), _urlBuilder);
 		_pageStep.Plan(Env, Package, Entity, Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>()).Returns(PlannedPage());
 		_dependencies.AddDependenciesReportingCompilation(Arg.Any<string>(), Arg.Any<IEnumerable<PackageDependencySpec>>())
 			.Returns(call => new PackageDependencyAddResult(

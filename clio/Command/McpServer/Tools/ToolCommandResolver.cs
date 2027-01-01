@@ -111,6 +111,14 @@ public class ToolCommandResolver(
 	/// </summary>
 	internal const string PassthroughKeyPrefix = "passthrough:";
 
+	/// <summary>
+	/// The one answer to a credential-passthrough request that also names its target in the tool arguments.
+	/// </summary>
+	internal const string ExplicitTargetRefusal =
+		"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
+		+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
+		+ "and credentials via the X-Integration-Credentials header, not tool arguments.";
+
 	// Placeholder identity/login used when no explicit environment, URI, or login is available: the
 	// unresolved cache-key fallback (GetTenantKey) and the environment-less default settings.
 	private const string DefaultIdentifier = "default";
@@ -168,10 +176,7 @@ public class ToolCommandResolver(
 			if (credentialContext.Transport == McpTransport.Http
 				&& credentialContext.PassthroughModeEnabled
 				&& HasExplicitCredentialArgs(options)) {
-				throw new EnvironmentResolutionException(
-					"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
-					+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
-					+ "and credentials via the X-Integration-Credentials header, not tool arguments.");
+				throw new EnvironmentResolutionException(ExplicitTargetRefusal);
 			}
 			return AcquirePassthroughContainer(credentialContext);
 		}
@@ -370,7 +375,24 @@ public class ToolCommandResolver(
 		// startup (BindingsModule.ValidateEnvironmentScopedGraph), so re-validating the full ~455-registration
 		// graph on every near-continuous rotating-token cache miss is pure startup-grade cost.
 		return sessionContainerCache.Acquire(cacheKey,
-			() => new BindingsModule().Register(settings, NonInteractiveConsole.ForceInContainer, validateGraph: false));
+			() => new BindingsModule().Register(settings, services => {
+				NonInteractiveConsole.ForceInContainer(services);
+				ShareRequestIdentity(services, context, settings);
+			}, validateGraph: false));
+	}
+
+	// The container knows the request it was built for, so nothing inside it falls back to a registered environment.
+	// A service that resolves a second command itself (the page checks of a process build do) comes back to this same
+	// container, and one that asks the settings for "the environment" by a blank name gets the site of the request.
+	private void ShareRequestIdentity(IServiceCollection services, CredentialContext context,
+		EnvironmentSettings settings) {
+		foreach (SettingsRepository repository in services.Select(service => service.ImplementationInstance)
+			.OfType<SettingsRepository>()) {
+			repository.AnswerUnnamedLookupsWith(settings);
+		}
+		services.AddSingleton<ICredentialContextAccessor>(new RequestCredentialContextAccessor(context));
+		services.AddSingleton(targetUrlValidator);
+		services.AddSingleton(sessionContainerCache);
 	}
 
 	/// <summary>

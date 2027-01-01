@@ -81,13 +81,17 @@ public sealed class ValidateProcessGraphTool {
 
 	private readonly IProcessGraphValidator _validator;
 	private readonly IToolCommandResolver _commandResolver;
+	private readonly ICredentialPassthroughToolGuard? _passthroughGuard;
 
 	/// <summary>Initializes the tool with the graph validator and the environment-aware command resolver.</summary>
 	/// <param name="validator">The connection-rule validator.</param>
 	/// <param name="commandResolver">Resolves environment-scoped services (e.g. the package checker) for the requested environment.</param>
-	public ValidateProcessGraphTool(IProcessGraphValidator validator, IToolCommandResolver commandResolver) {
+	/// <param name="passthroughGuard">Tells whether the request brought its own credentials instead of naming an environment.</param>
+	public ValidateProcessGraphTool(IProcessGraphValidator validator, IToolCommandResolver commandResolver,
+		ICredentialPassthroughToolGuard? passthroughGuard = null) {
 		_validator = validator;
 		_commandResolver = commandResolver;
+		_passthroughGuard = passthroughGuard;
 	}
 
 	/// <summary>
@@ -162,7 +166,7 @@ public sealed class ValidateProcessGraphTool {
 			// builds an EMPTY EnvironmentSettings, finds no Uri and THROWS. The defect was the wording, not
 			// the targeting - and until the catch below learned about EnvironmentResolutionException that
 			// throw arrived wrapped in a sentence about the caller's graph JSON.
-			if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+			if (_passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 				return new ValidateProcessGraphResponse { Warnings = warnings,
 					Success = false, Error = ProcessTargetArguments.MissingEnvironmentError
 				};
