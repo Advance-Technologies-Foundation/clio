@@ -166,6 +166,72 @@ public sealed class SchemaSyncRepeatedSeedTests {
 	}
 
 	[Test]
+	[Description("The translations of a batch that is finished go to the records of their own rows, also when a row between them is left out.")]
+	public async Task SchemaSync_ShouldTranslateTheRecordOfEachRow_WhenARowBetweenThemIsLeftOut() {
+		// Arrange
+		_table.Add(FirstId, "New");
+
+		// Act
+		SchemaSyncResponse repeat = await Tool().SchemaSync(Batch(
+			Translated(Row(name: "New"), "Nouveau"), Translated(Row(), "Inconnu"),
+			Translated(Row(name: "Done"), "Fait"), Translated(Row(id: SecondId), "Refus")));
+
+		// Assert
+		_table.Names.Should().Equal(["New", "Done", null], because: "the first row was there and the second one is left out");
+		string doneId = _table.Ids.ElementAt(1);
+		_table.Translations.Should().Equal([(FirstId, "Nouveau"), (doneId, "Fait"), (SecondId, "Refus")],
+			because: "each translation belongs to the record of its own row, and the row left out has no record");
+		repeat.ResumePlan.Operations.Single().SeedRows.Should().ContainSingle(because: "one row is left")
+			.Which.Localizations["fr-FR"]["Name"].Should().Be("Inconnu", because: "its translation has to be sent with it");
+	}
+
+	[Test]
+	[Description("A row with an Id is written and translated under that Id, although a row with the same Name before it was left out.")]
+	public async Task SchemaSync_ShouldWriteTheRowWithAnId_WhenARowWithItsNameWasLeftOut() {
+		// Arrange
+		for (int index = 0; index < 10000; index++) {
+			_table.Add(Guid.NewGuid().ToString(), $"Status {index}");
+		}
+
+		// Act
+		SchemaSyncResponse repeat = await Tool().SchemaSync(
+			Batch(Row(name: "New"), Translated(Row(id: SecondId, name: "New"), "Nouveau")));
+
+		// Assert
+		_table.Ids.Skip(10000).Should().Equal([SecondId], because: "the row that was left out is no record this one could repeat");
+		_table.BoundIds.Should().Equal([SecondId], because: "the package must not name a record that does not exist");
+		_table.Translations.Should().Equal([(SecondId, "Nouveau")], because: "the translation belongs to that record");
+		repeat.ResumePlan.Operations.Single().SeedRows.Should().ContainSingle(because: "only the row without an Id is left");
+	}
+
+	[Test]
+	[Description("An operation that fails later does not drop the rows an earlier one left out: the plan carries both, and says what to do about the rows first.")]
+	public async Task SchemaSync_ShouldKeepTheRowsLeftOut_WhenALaterOperationStopsTheBatch() {
+		// Arrange
+		_table.RefusedName = "Done";
+		SchemaSyncArgs batch = Batch(Row(name: "New"), Translated(Row(), "Inconnu"));
+		batch = batch with {
+			Operations = [.. batch.Operations,
+				new SchemaSyncOperation("seed-data", Lookup, SeedRows: [Row(name: "Done")]),
+				new SchemaSyncOperation("seed-data", Lookup, SeedRows: [Row(name: "Closed")])]
+		};
+
+		// Act
+		SchemaSyncResponse repeat = await Tool().SchemaSync(batch);
+
+		// Assert
+		repeat.ResumePlan.FailedOperation.OperationIndex.Should().Be(1, because: "the second operation stopped the batch");
+		repeat.ResumePlan.Operations.Select(operation => operation.Type).Should().Equal(["seed-data", "seed-data", "seed-data"],
+			because: "the failed operation, the one that did not run and the rows left out are still to do");
+		repeat.ResumePlan.Operations[2].SeedRows.Should().ContainSingle(because: "the first row of that operation is written")
+			.Which.Localizations["fr-FR"]["Name"].Should().Be("Inconnu", because: "it is the row that was left out, whole");
+		repeat.ResumePlan.Instruction.Should().Contain("for the seed rows left out: read the rows of these tables",
+			because: "sent as it is, the plan would insert a row that may be there");
+		JsonSerializer.Serialize(repeat).Should().StartWith("{\"success\":false,\"not-done\":\"NOT DONE",
+			because: "the rows left out are named first, also when something else stopped the batch");
+	}
+
+	[Test]
 	[Description("When a row is refused while a batch is finished, the plan carries the create with its rows: a seed-data operation would insert the rows without a key again.")]
 	public async Task SchemaSync_ShouldResumeWithTheCreate_WhenARowIsRefusedInARepeatedBatch() {
 		// Arrange
@@ -293,6 +359,10 @@ public sealed class SchemaSyncRepeatedSeedTests {
 		return new SchemaSyncSeedRow(values);
 	}
 
+	private static SchemaSyncSeedRow Translated(SchemaSyncSeedRow row, string name) => row with {
+		Localizations = new Dictionary<string, Dictionary<string, string>> { ["fr-FR"] = new() { ["Name"] = name } }
+	};
+
 	private static JsonElement Text(string value) => JsonSerializer.SerializeToElement(value);
 
 	/// <summary>A create that reached the site, and whose answer was lost on the way back.</summary>
@@ -319,6 +389,9 @@ public sealed class SchemaSyncRepeatedSeedTests {
 
 		public IReadOnlyList<string> BoundIds { get; private set; } = [];
 
+		/// <summary>The French names, each with the Id of the record it was written to.</summary>
+		public List<(string Id, string Name)> Translations { get; } = [];
+
 		/// <summary>The Name of a row the site refuses to write.</summary>
 		public string RefusedName { get; set; }
 
@@ -330,9 +403,27 @@ public sealed class SchemaSyncRepeatedSeedTests {
 			IApplicationClient client = Substitute.For<IApplicationClient>();
 			client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 				.Returns(call => Answer(call.ArgAt<string>(0), call.ArgAt<string>(1)));
-			return new DataBindingDbService(client, urls, CreateWriter(), Substitute.For<IDataBindingDbLocalizer>(),
+			return new DataBindingDbService(client, urls, CreateWriter(), CreateLocalizer(),
 				Substitute.For<IBindingBinaryColumnTypeResolver>(), Substitute.For<IDataBindingSnapshotReader>(),
 				Substitute.For<ICredentialPassthroughToolGuard>(), Substitute.For<ILogger>());
+		}
+
+		private IDataBindingDbLocalizer CreateLocalizer() {
+			IDataBindingDbLocalizer localizer = Substitute.For<IDataBindingDbLocalizer>();
+			localizer.Validate(default, default, default, default).ReturnsForAnyArgs(call =>
+				call.Arg<IReadOnlyList<DataBindingRowLocalization>>().Any(row => row.Cultures.Count > 0)
+					? new DataBindingLocalizationPlan("en-US")
+					: null);
+			localizer.Write(default, default, default).ReturnsForAnyArgs(call => {
+				foreach ((string id, DataBindingRowLocalization row) in
+					call.Arg<IReadOnlyList<(string RowId, DataBindingRowLocalization Localization)>>()) {
+					if (row.Cultures.TryGetValue("fr-FR", out IReadOnlyDictionary<string, string> french)) {
+						Translations.Add((id, french["Name"]));
+					}
+				}
+				return [];
+			});
+			return localizer;
 		}
 
 		private IPackageDataBindingWriter CreateWriter() {

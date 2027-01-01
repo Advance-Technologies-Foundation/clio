@@ -1220,15 +1220,21 @@ internal sealed class DataBindingDbService(
 	/// <param name="getRowId">The id of a row: the sent one, or what stands for an id the call did not send.</param>
 	/// <param name="earlierRowsAreInserted"><see langword="true"/> in the real call, where the table read finds the
 	/// rows created so far; otherwise they are looked up among the earlier decisions.</param>
+	/// <param name="leftOutRows">The positions of rows that are not written. They get no decision, and a later row with
+	/// the same <c>Name</c> does not count as a repeat of them.</param>
 	private IEnumerable<RowDecision> DecideRows(
 		string schemaName,
 		List<Dictionary<string, JsonNode?>> rows,
 		SiteNames siteNames,
 		Func<Dictionary<string, JsonNode?>, string?> getRowId,
-		bool earlierRowsAreInserted) {
+		bool earlierRowsAreInserted,
+		IReadOnlyList<int>? leftOutRows = null) {
 		Dictionary<string, (string? Id, int Row)> earlierNames = new(StringComparer.OrdinalIgnoreCase);
 		Dictionary<Guid, int> earlierCreatedIds = [];
 		for (int index = 0; index < rows.Count; index++) {
+			if (leftOutRows?.Contains(index) == true) {
+				continue;
+			}
 			string? rowId = getRowId(rows[index]);
 			string? rowName = ReadRowName(rows[index]);
 			RowDecision decision = MatchByName(index, rowName, siteNames, earlierNames)
@@ -1284,10 +1290,8 @@ internal sealed class DataBindingDbService(
 		List<DataBindingCreatedRow> createdRows = [];
 		List<DataBindingCreatedRow> skippedRows = [];
 		List<string> rowIds = [];
-		foreach (RowDecision decision in DecideRows(schemaName, rows, siteNames, EnsureRowId, earlierRowsAreInserted: true)) {
-			if (leftOutRows.Contains(decision.Index)) {
-				continue;
-			}
+		foreach (RowDecision decision in DecideRows(
+			schemaName, rows, siteNames, EnsureRowId, earlierRowsAreInserted: true, leftOutRows)) {
 			Dictionary<string, JsonNode?> row = rows[decision.Index];
 			string rowId = decision.Id;
 			if (decision.MatchedBy is null) {
