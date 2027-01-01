@@ -430,6 +430,18 @@ public class DescribeProcessResult {
 	[JsonPropertyName("versionReadWarning")]
 	public string VersionReadWarning { get; set; }
 
+	/// <summary>
+	/// What the server says a caller has to know to read this answer, for example that the process was read from
+	/// its generated class and a value can be older than the saved one. <c>null</c> when there is nothing to say,
+	/// and on a server that predates the member.
+	/// </summary>
+	/// <remarks>
+	/// Declared although the overflow bag would carry it: the summary and element replies are built member by
+	/// member and can only pass on what they can name.
+	/// </remarks>
+	[JsonPropertyName("warnings")]
+	public List<string> Warnings { get; set; }
+
 	/// <summary>Process nodes (events, tasks, gateways) — everything except sequence flows.</summary>
 	[JsonPropertyName("elements")]
 	public List<DescribedElement> Elements { get; set; }

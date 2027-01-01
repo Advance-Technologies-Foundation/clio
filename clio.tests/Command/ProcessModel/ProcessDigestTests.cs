@@ -503,6 +503,24 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("The checksum ignores the server's notices: they say how the process was read, so a reworded, added or missing notice leaves the checksum of an unchanged process alone.")]
+	public void Checksum_ShouldIgnoreTheServerWarnings() {
+		// Arrange
+		DescribeProcessResult silent = LoadFixture(LargeFixture);
+		DescribeProcessResult warned = LoadFixture(LargeFixture);
+		warned.Warnings = ["Read from the generated class."];
+		DescribeProcessResult reworded = LoadFixture(LargeFixture);
+		reworded.Warnings = ["This process was read from its generated class.", "Second notice."];
+
+		// Act
+		string checksum = ProcessDigest.Checksum(silent);
+
+		// Assert
+		ProcessDigest.Checksum(warned).Should().Be(checksum, because: "a notice does not change what the process does");
+		ProcessDigest.Checksum(reworded).Should().Be(checksum, because: "a later package can word the notice differently");
+	}
+
+	[Test]
 	[Description("The checksum and the write digest's change list ignore a timer start's live scheduler state (TC-U-11): a timer that fired, or whose process was disabled, leaves both unchanged - as tracing does for the family - while a schedule change moves both.")]
 	public void ChecksumAndChanges_ShouldIgnoreTheTimerScheduleState_AndTrackTheSchedule() {
 		// Arrange
