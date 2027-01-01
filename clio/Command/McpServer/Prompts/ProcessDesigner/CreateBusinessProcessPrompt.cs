@@ -93,13 +93,13 @@ public static class CreateBusinessProcessPrompt {
 		 page IS buildable (below) and is the right choice only when the user is to work on a SPECIFIC existing Freedom
 		 UI page rather than on a record's columns. Decide the element yourself; ask about the object or column if unsure, never about which
 		 BPMN element to use.
-		 Pick the page FIRST — the target object and, for a typed object, the record type are derived from it: call
+		 Pick the page FIRST — the target object is derived from it, and it limits the record type: call
 		 `list-entity-client-schemas` for the object, union its `sections[]` and `editPages[]`, and prefer an entry
 		 whose `kind` is `freedom` (state that preference conditionally — an environment with the 8.x-pages feature off
 		 offers Classic pages only). Only a page registered on a SECTION can be opened; anything else is refused,
 		 because the designer resolves the stored page against that same list and would otherwise render its page field
 		 empty and lose the element's configuration on the next human save. `recordType` names one of the record
-		 types the page is registered for; without it a new step gets the first one, and the reply warns when there are more. Then choose `editMode`: `add` takes `defaultValues` (the same entry shape a Modify data
+		 types the page is registered for (`typeColumnValue` in that list); without it a new step gets the first one, and the reply warns when there are more. Then choose `editMode`: `add` takes `defaultValues` (the same entry shape a Modify data
 		 element's `values` use), `edit` requires `recordId`; the two are mutually exclusive in storage, so supplying
 		 the other mode's field is refused. `completion.mode` `onConditions` requires the element's `filter` in the
 		 same request and vice versa — the runtime gates the filter on the mode, so a mismatched pair would run green
