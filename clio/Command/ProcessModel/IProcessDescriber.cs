@@ -1109,9 +1109,9 @@ public sealed class DescribedOpenEditPage {
 	/// <summary>
 	/// The RECORD TYPE the page opens for, when the object is typed (<c>Activity</c> → Task / Call / Email).
 	/// <c>null</c> for an untyped object. NOT a Classic-vs-Freedom marker. Feeding it back as <c>recordType</c> is
-	/// OPTIONAL and asserts the registration you expect: the designer offers one entry per page, so the type
-	/// FOLLOWS the page and omitting it is never ambiguous. A value that disagrees with the page's registered type
-	/// is refused naming the registered one.
+	/// OPTIONAL: a step keeps its type when it keeps its page or when the new page is registered for the type. A type the
+	/// page is not registered for is refused. CrtProcessBuilder before 1.6.6.322 gives the step the first type of the page
+	/// instead and refuses any other.
 	/// </summary>
 	[JsonPropertyName("pageTypeUId")]
 	public string PageTypeUId { get; set; }

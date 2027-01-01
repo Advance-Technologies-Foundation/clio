@@ -103,7 +103,7 @@ public class CreateBusinessProcessTool(
 		 + "the escape hatch when the name is unknown) - the target OBJECT and, for a typed object, the RECORD TYPE "
 		 + "are DERIVED from it. Only a page REGISTERED ON A SECTION is accepted; discover valid ones with "
 		 + "list-entity-client-schemas for the object and PREFER a kind:freedom entry where the environment offers "
-		 + "one. recordType? is an optional CHECK, not a selector: a mismatch is refused naming the registered type. "
+		 + "one. recordType? is one of the record types the page is registered for (default: the first). "
 		 + "editMode:add|edit (required at create) - add unlocks defaultValues, edit REQUIRES recordId; supplying "
 		 + "the other mode's field is refused. defaultValues? (add mode only): [{column, and exactly ONE of value (a "
 		 + "TEXT constant, non-empty) | processParameter | sourceElement + sourceElementParameter (an EARLIER "
