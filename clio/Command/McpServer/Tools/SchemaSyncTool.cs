@@ -1830,6 +1830,7 @@ public sealed class SchemaSyncTool(
 					+ "deliberately NOT included in resume-plan.operations — correct the field names reported in its "
 					+ "error, then resubmit it together with the operations listed here (the not-run operations and any "
 					+ "seed rows left out); do NOT resubmit the operations already marked completed.")
+				+ DescribeRunAgain(operations, resumeOperations)
 				+ (state.LeftOutSeedRows.Count == 0 ? string.Empty : $" Before that, for the seed rows left out: {LeftOutRowsNextStep}"),
 			FailedOperation = new SchemaSyncResumeFailure(
 				state.AbortedAtIndex,
@@ -1840,6 +1841,30 @@ public sealed class SchemaSyncTool(
 			Operations = resumeOperations
 		};
 	}
+
+	// The batch journal answers the same batch with its stored result, so a plan that holds everything the batch held
+	// (its first operation failed, and nothing was left out of it) is applied only with run-again. Compared as the
+	// caller sees them: the plan goes out as JSON and comes back as JSON.
+	private static string DescribeRunAgain(
+		IReadOnlyList<SchemaSyncOperation> sent, IReadOnlyList<SchemaSyncOperation> toResubmit) {
+		if (toResubmit.Count != sent.Count
+			|| !string.Equals(JsonSerializer.Serialize(toResubmit), JsonSerializer.Serialize(sent), StringComparison.Ordinal)) {
+			return string.Empty;
+		}
+		const string runAgain = " These are the operations you sent, so add run-again: true to that call: without it the same "
+			+ "batch answers this stored failure and applies nothing.";
+		return toResubmit.Any(HoldsSeedDataWithoutKey)
+			? runAgain + " A seed-data operation inserts again a row that has neither a Name nor an Id: read the table first "
+				+ "and add the Id of the record to every such row that is already there."
+			: runAgain;
+	}
+
+	private static bool HoldsSeedDataWithoutKey(SchemaSyncOperation operation) =>
+		IsSeedDataOperation(operation)
+		&& operation.SeedRows?.Any(row => !HasValue(row, "Name") && !HasValue(row, "Id")) == true;
+
+	private static bool HasValue(SchemaSyncSeedRow row, string column) =>
+		row.Values?.TryGetValue(column, out JsonElement value) == true && !string.IsNullOrWhiteSpace(value.ToString());
 
 	/// <summary>
 	/// The plan of a batch that ran to its end and left seed rows out. No operation aborted it, so

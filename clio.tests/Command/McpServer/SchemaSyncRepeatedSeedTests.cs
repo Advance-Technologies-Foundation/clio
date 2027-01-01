@@ -182,11 +182,68 @@ public sealed class SchemaSyncRepeatedSeedTests {
 	}
 
 	[Test]
+	[Description("When the resume plan is the very batch that was sent, its instruction asks for run-again: without it the stored failure is answered and nothing is applied.")]
+	public async Task SchemaSync_ShouldAskForRunAgain_WhenThePlanIsTheBatchThatWasSent() {
+		// Arrange
+		SchemaSyncBatchJournal journal = Journal();
+		SchemaSyncArgs batch = Batch(Row(name: "New"), Row(name: "Done"));
+		_table.RefusedName = "Done";
+		SchemaSyncResumePlan plan = (await Tool(journal: journal).SchemaSync(batch)).ResumePlan;
+		SchemaSyncArgs resumed = batch with { Operations = plan.Operations };
+		_table.RefusedName = null;
+
+		// Act
+		SchemaSyncResponse plain = await Tool(journal: journal).SchemaSync(resumed);
+		IReadOnlyList<string> afterPlain = [.. _table.Names];
+		SchemaSyncResponse again = await Tool(journal: journal).SchemaSync(resumed with { RunAgain = true });
+
+		// Assert
+		plan.Instruction.Should().Contain("run-again: true", because: "the plan has to work when it is followed to the letter");
+		plan.Instruction.Should().NotContain("inserts again", because: "a create recognises the rows that are there");
+		plain.EarlierRun.Should().Contain("ALREADY RAN", because: "the plan is the batch whose failure is stored");
+		afterPlain.Should().Equal(["New"], because: "the stored result is answered and nothing is applied");
+		again.Success.Should().BeTrue(because: "the site takes the row now");
+		_table.Names.Should().Equal(["New", "Done"], because: "the missing row is written, and no row twice");
+	}
+
+	[Test]
+	[Description("A seed-data operation writes a row without a Name or an Id again, so a plan that sends such a batch once more says so.")]
+	public async Task SchemaSync_ShouldWarnOfRowsWithoutAKey_WhenThePlanRunsASeedDataOperationAgain() {
+		// Arrange
+		_table.RefusedName = "Done";
+		SchemaSyncArgs batch = new("dev", "UsrPkg", [new SchemaSyncOperation("seed-data", Lookup, SeedRows: [Row(), Row(name: "Done")])]);
+
+		// Act
+		SchemaSyncResumePlan plan = (await Tool(journal: Journal()).SchemaSync(batch)).ResumePlan;
+
+		// Assert
+		plan.Instruction.Should().ContainAll(["run-again: true", "inserts again"],
+			because: "the first row was written before the second one was refused");
+	}
+
+	[Test]
+	[Description("A plan that leaves out what is done is a batch of its own, so it needs no run-again.")]
+	public async Task SchemaSync_ShouldNotAskForRunAgain_WhenThePlanIsAnotherBatch() {
+		// Arrange
+		_table.RefusedName = "Done";
+		SchemaSyncArgs batch = Batch(Row(name: "New"));
+		batch = batch with {
+			Operations = [.. batch.Operations, new SchemaSyncOperation("seed-data", Lookup, SeedRows: [Row(name: "Done")])]
+		};
+
+		// Act
+		SchemaSyncResumePlan plan = (await Tool(journal: Journal()).SchemaSync(batch)).ResumePlan;
+
+		// Assert
+		plan.Operations.Should().ContainSingle(because: "the first operation is done");
+		plan.Instruction.Should().NotContain("run-again", because: "nothing is stored for the shorter batch");
+	}
+
+	[Test]
 	[Description("The stored result of a batch with rows left out starts like the first answer, so a caller that lost that answer does not take the batch for finished.")]
 	public async Task SchemaSync_ShouldSayWhatIsNotDone_WhenTheStoredResultIsAnswered() {
 		// Arrange
-		SchemaSyncBatchJournal journal = new(new MockFileSystem(), Substitute.For<IFileSecurityHardening>(),
-			new RecordingFileGate(), Substitute.For<IProcessLivenessProbe>(), TimeProvider.System, "/clio/mcp", 100, DateTime.UtcNow);
+		SchemaSyncBatchJournal journal = Journal();
 		SchemaSyncArgs batch = Batch(Row(name: "New"), Row());
 		await Tool(journal: journal).SchemaSync(batch);
 
@@ -216,6 +273,9 @@ public sealed class SchemaSyncRepeatedSeedTests {
 		return new SchemaSyncTool(resolver, ConsoleLogger.Instance, new OptionSuggestionService(), convergence,
 			retryDelay: Substitute.For<IRetryDelay>(), batchJournal: journal);
 	}
+
+	private static SchemaSyncBatchJournal Journal() => new(new MockFileSystem(), Substitute.For<IFileSecurityHardening>(),
+		new RecordingFileGate(), Substitute.For<IProcessLivenessProbe>(), TimeProvider.System, "/clio/mcp", 100, DateTime.UtcNow);
 
 	private static SchemaSyncArgs Batch(params SchemaSyncSeedRow[] rows) => new("dev", "UsrPkg", [
 		new SchemaSyncOperation("create-lookup", Lookup,
