@@ -1469,6 +1469,77 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			because: "clearing the values must not disturb the rest of the configuration");
 	}
 
+	[Test]
+	[Description("Over the real MCP path, create-business-process stores a record type that is NOT the first one the page is registered for, and setElement naming the same page again keeps it. Before CrtProcessBuilder 1.6.6.322 the create was refused and the edit put the first type back with no warning, so the step could create records of another type. Only a real server proves it: the types come from the page registrations of the environment, which the unit tests substitute.")]
+	[AllureTag(ToolName)]
+	[AllureName("modify-business-process keeps the record type of an openEditPage element")]
+	public async Task ModifyBusinessProcess_Should_KeepOpenEditPageRecordType_WhenSamePageNamedAgain() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"UsrClioBpOpenEditPageTypeE2e{Guid.NewGuid():N}";
+		CallToolResult created = await CallToolAsync(context, CreateToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildOpenEditPageRecordTypeDescriptor(processName)
+		});
+		IgnoreWhenProcessBuilderIsBehind(SerializeToolText(created), "1.6.6.322");
+		SerializeToolText(created).Should().Contain("created (UId:",
+			because: "recordType names any type the page is registered for, not only the first one");
+
+		try {
+			DescribedOpenEditPage before = (await DescribeSchemaReferenceProcessAsync(context, processName))
+				.Elements.Single(element => element.Name == "OpenPage1").OpenEditPage!;
+
+			// Act
+			await ModifyExpectingSuccessAsync(context, processName, """
+			[
+			  { "op": "setElement", "elementName": "OpenPage1",
+			    "elementUpdate": { "openEditPage": { "page": "ActivityPageV2" } } }
+			]
+			""");
+
+			// Assert
+			DescribedOpenEditPage after = (await DescribeSchemaReferenceProcessAsync(context, processName))
+				.Elements.Single(element => element.Name == "OpenPage1").OpenEditPage!;
+			before.PageTypeUId.Should().BeEquivalentTo(CallActivityTypeId,
+				because: "the create stored the type the descriptor named");
+			after.PageTypeUId.Should().BeEquivalentTo(CallActivityTypeId,
+				because: "a step that keeps its page keeps its record type - the first type of the page is Task");
+			after.Page.Should().Be("ActivityPageV2", because: "the edit named the page the step already had");
+		} finally {
+			await DeleteProcessAsync(context.EnvironmentName!, processName);
+		}
+	}
+
+	/// <summary>
+	/// "Call" - a base-seed ActivityType row. The base product registers ActivityPageV2 for Task first and for Call
+	/// second, so Call is a type the page serves and not the one a step gets by default.
+	/// </summary>
+	private const string CallActivityTypeId = "e1831dec-cfc0-df11-b00f-001d60e938c6";
+
+	private static string BuildOpenEditPageRecordTypeDescriptor(string processName) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Open Edit Page Record Type E2E",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "StartEvent1", "type": "startEvent" },
+		    { "name": "OpenPage1", "type": "openEditPage", "caption": "Log the call",
+		      "openEditPage": {
+		        "page": "ActivityPageV2",
+		        "recordType": "{{CallActivityTypeId}}",
+		        "editMode": "add",
+		        "recommendation": "Log the call"
+		      } },
+		    { "name": "EndEvent1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "StartEvent1", "target": "OpenPage1" },
+		    { "source": "OpenPage1", "target": "EndEvent1" }
+		  ]
+		}
+		""";
+
 	// An add-mode element carrying one pre-filled value, the starting state for the clearing test.
 	private static string BuildOpenEditPageAddModeDescriptor(string processName) =>
 		$$"""
