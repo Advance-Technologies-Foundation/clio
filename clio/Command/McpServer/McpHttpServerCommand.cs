@@ -273,14 +273,15 @@ public class McpHttpServerCommand : Command<McpHttpServerCommandOptions>
 		}
 
 		// The caller of a request may use the files of this machine only when it can be nobody but a program on it.
-		bool allowHostFiles = options.AllowHostFiles || IsTruthyEnvironmentFlag("CLIO_MCP_HTTP_ALLOW_HOST_FILES");
-		if (allowHostFiles && IsPublicBind(options.Host)) {
+		HostFilePolicy hostFilePolicy = EvaluateHostFilePolicy(
+			options.Host, options.AllowHostFiles || IsTruthyEnvironmentFlag("CLIO_MCP_HTTP_ALLOW_HOST_FILES"));
+		if (hostFilePolicy is null) {
 			ConsoleLogger.Instance.WriteError(
 				$"Refusing to start: --allow-host-files with --host {options.Host} would let other computers read and "
 				+ "write files of this machine. Bind to 127.0.0.1, or leave the flag out.");
 			return 1;
 		}
-		builder.Services.AddSingleton(new HostFilePolicy(allowHostFiles));
+		builder.Services.AddSingleton(hostFilePolicy);
 
 		// Audience/scope guard (ENG-93386, Story 8 final-review fix; REFUSE, not just warn —
 		// security-first default, same posture as the public-bind guard above). Enabling authorization
@@ -653,6 +654,17 @@ public class McpHttpServerCommand : Command<McpHttpServerCommandOptions>
 		}
 		return allowInsecurePublic ? PublicBindGuardOutcome.Warn : PublicBindGuardOutcome.Refuse;
 	}
+
+	/// <summary>
+	/// Decides whether requests with their own credentials may name files and programs of this machine. Only a host
+	/// that nobody but a program on this machine can reach may allow it.
+	/// </summary>
+	/// <param name="host">The <c>--host</c> value.</param>
+	/// <param name="allowHostFiles">Whether <c>--allow-host-files</c> (or the matching env var) asked for it.</param>
+	/// <returns>The policy the host starts with, or <see langword="null"/> when it has to refuse to start, because
+	/// other computers could read and write files of this machine.</returns>
+	internal static HostFilePolicy EvaluateHostFilePolicy(string host, bool allowHostFiles) =>
+		allowHostFiles && IsPublicBind(host) ? null : new HostFilePolicy(allowHostFiles);
 
 	/// <summary>
 	/// ENG-93386 Story 8 (final-review fix). Decides whether standard OAuth authorization being enabled
