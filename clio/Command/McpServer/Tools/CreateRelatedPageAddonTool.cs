@@ -32,7 +32,7 @@ public sealed class CreateRelatedPageAddonTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Configure the RelatedPage add-on for an object (entity schema): which Freedom UI pages open by default and for adding records, optionally per user role and per record type.  Returns entitySchemaUId as the base/root entity identity resolved by Creatio, shared across replacing layers." +
+	[Description("Sets the Freedom UI pages of an object. Configures the RelatedPage add-on of the entity schema: which Freedom UI pages open by default and for adding records, optionally per user role and per record type.  Returns entitySchemaUId as the base/root entity identity resolved by Creatio, shared across replacing layers." +
 		"Per-page role-name (or role, the UId) takes ANY organizational or functional role, of employees or of external users; 'All employees' is the internal audience and 'All external users' the PORTAL (self-service) one. " +
 			"The ORDER of the pages list is the priority: for each record type and action the first entry with a role of the user wins; entries for 'All employees', 'All external users' or without a role are the fallback wherever they stand. " +
 			"A role that does not exist, a name that several roles have, or an environment that does not choose pages by user role is refused with the reason and nothing is written. " +

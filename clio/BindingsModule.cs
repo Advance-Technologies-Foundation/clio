@@ -830,6 +830,7 @@ public class BindingsModule {
 		services.AddTransient<GetClassicPageSourcesTool>();
 		services.AddTransient<ListEntityClientSchemasTool>();
 		services.AddTransient<FindProcessPageUsagesTool>();
+		services.AddTransient<FindProcessPageUsagesToFileTool>();
 		services.AddTransient<Clio.Command.McpServer.Tools.ProcessDesigner.SetBusinessProcessEnabledTool>();
 		services.AddTransient<Clio.Command.McpServer.Tools.ProcessDesigner.GetUserTaskSignatureTool>();
 		services.AddTransient<ListEntityClientSchemasToFileTool>();

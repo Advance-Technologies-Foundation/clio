@@ -61,7 +61,7 @@ public sealed class FindProcessPageUsagesToolTests {
 
 		// Act
 		ProcessPageUsageResult result = _sut.Find(new FindProcessPageUsagesArgs("dev", ["UsrPage"], ["Contact"],
-			["openEditPage"], "id"));
+			["openEditPage"], "id", ActiveOnly: true));
 
 		// Assert
 		result.Success.Should().BeTrue(because: "the search ran");
@@ -69,7 +69,7 @@ public sealed class FindProcessPageUsagesToolTests {
 			Arg.Is<FindProcessPageUsagesOptions>(options => options.Environment == "dev"));
 		request.Should().BeEquivalentTo(new {
 			PageNames = new[] { "UsrPage" }, ObjectNames = new[] { "Contact" }, ElementTypes = new[] { "openEditPage" },
-			ContinueFrom = "id", Budget = TimeSpan.FromSeconds(45)
+			ContinueFrom = "id", ActiveOnly = true, Budget = TimeSpan.FromSeconds(45)
 		}, because: "a client gives up on a call after about a minute");
 		ProcessPageUsageResult large = new(true, Notices: [new string('x', (int)McpResultSize.InlineReplyBudgetBytes)]);
 		(request.Fits(result), request.Fits(large)).Should().Be((true, false),
@@ -119,7 +119,7 @@ public sealed class FindProcessPageUsagesToolTests {
 	public void Result_ShouldUseDocumentedNames_WhenSerialized() {
 		// Arrange
 		ProcessPageUsageResult result = new(true, Usages: [
-			new ProcessPageUsage("process", "UsrProcess", "Caption", Guid.Empty, null, "unknown", "UsrPackage", null, [
+			new ProcessPageUsage("process", "UsrProcess", "Caption", Guid.Empty, null, "unknown", null, "UsrPackage", null, [
 				new ProcessPageStep("Step1", Guid.Empty, "userQuestion", "process", null, "exact", "Page", null, "classic",
 					null, null, null, true)
 			])
@@ -131,8 +131,8 @@ public sealed class FindProcessPageUsagesToolTests {
 
 		// Assert
 		usage.EnumerateObject().Select(property => property.Name).Should().Equal(
-			["kind", "code", "caption", "uid", "version", "active-version", "package", "writable", "steps"],
-			because: "a null writable means not checked, so it must be visible");
+			["kind", "code", "caption", "uid", "version", "active-version", "enabled", "package", "writable", "steps"],
+			because: "a null enabled or writable means not known, so it must be visible");
 		usage.GetProperty("steps")[0].EnumerateObject().Select(property => property.Name).Should().Equal(
 			["name", "uid", "type", "container", "match", "page", "page-ui-type", "has-result-branches"],
 			because: "an absent optional field costs no tokens");

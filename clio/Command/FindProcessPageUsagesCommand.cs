@@ -30,6 +30,11 @@ public class FindProcessPageUsagesOptions : EnvironmentOptions {
 			+ "verificationAction. With page-names or object-names, narrows them")]
 	public IEnumerable<string> ElementTypes { get; set; }
 
+	/// <summary>Whether to read only the versions that can start now.</summary>
+	[Option("active-only", Required = false,
+		HelpText = "Search only the active versions of the processes and cases that are switched on")]
+	public bool ActiveOnly { get; set; }
+
 	/// <summary>Where a stopped search goes on.</summary>
 	[Option("continue-from", Required = false,
 		HelpText = "The continue-from value of the previous reply, to search the rest")]
@@ -62,6 +67,7 @@ public class FindProcessPageUsagesCommand(IProcessPageUsageFinder finder, ILogge
 			}
 			return finder.Find(new ProcessPageUsageRequest(options.PageNames?.ToList(), options.ObjectNames?.ToList(),
 				options.ElementTypes?.ToList(), options.ContinueFrom) {
+				ActiveOnly = options.ActiveOnly,
 				Budget = options.MaxSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
 				Fits = options.Fits
 			});

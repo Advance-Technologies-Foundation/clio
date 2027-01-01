@@ -30,7 +30,7 @@ public sealed class GetRelatedPageAddonTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Read an object's current RelatedPage configuration: which Freedom UI pages are bound as the default and the add page, per audience (role) and per record type.  Returns entitySchemaUId as the base/root entity identity resolved by Creatio, shared across replacing layers." +
+	[Description("Reads the Freedom UI pages of an object. Returns its current RelatedPage configuration: which Freedom UI pages are bound as the default and the add page, per audience (role) and per record type.  Returns entitySchemaUId as the base/root entity identity resolved by Creatio, shared across replacing layers." +
 		"Returns each entry's page-schema-uid + resolved page-schema-name, the role uid + resolved role-name (any role; absent when the role no longer exists), the is-default / is-add / is-ssp-default flags, and any type-column-value, plus the top-level type-column-uid and the bound record preview page (previewPageSchemaUId + resolved previewPageSchemaName; absent when none). " +
 		"Read-only — makes no changes. Use this BEFORE create-related-page-addon for a safe read-modify-write: create REPLACES the whole configuration, so read the current pages first, modify, then send the full set back (otherwise the omitted entries are lost). The returned pages array is accepted by create-related-page-addon without changes; pass typeColumnUId as type-column-uid. The order of the entries is their priority: the first entry with a role of the user wins. " +
 		"Prefer environment-name; keep direct connection args for emergency fallback only.")]

@@ -58,7 +58,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsage usage = result.Usages[0];
 		usage.Should().BeEquivalentTo(new {
 			Kind = "process", Code = "UsrProcess", Caption = "UsrProcess caption", UId = process, Version = 3,
-			ActiveVersion = "active", Package = "UsrPackage", Writable = true
+			ActiveVersion = "active", Enabled = (bool?)true, Package = "UsrPackage", Writable = true
 		}, because: "a later change needs the exact version and whether it can be edited");
 		usage.Steps.Should().ContainSingle(because: "it has one step").Which.Should().BeEquivalentTo(new {
 			Name = "Review", UId = step, Type = "preconfiguredPage", Container = "process", Match = "exact",
@@ -206,6 +206,26 @@ public sealed class ProcessPageUsageFinderTests {
 		usage.Steps.Single().ContainerName.Should().Be("Stage1", because: "the stage is named");
 	}
 
+	[TestCase(FakeSchemaSite.Processes)]
+	[TestCase(FakeSchemaSite.Cases)]
+	[Description("The active version of a disabled process or case says that it is disabled: it does not start, although it is the active one.")]
+	public void Find_ShouldSayDisabled_WhenTheProcessOrCaseIsSwitchedOff(string manager) {
+		// Arrange
+		string metadata = manager == FakeSchemaSite.Processes
+			? Process(PreconfiguredStep("Review", _page))
+			: Case("Stage1", PreconfiguredStep("Review", _page));
+		AddProcess("UsrOther");
+		_site.Add(manager, "UsrDisabled", metadata, enabled: false);
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage());
+
+		// Assert
+		ProcessPageUsage usage = result.Usages.Should().ContainSingle(because: "a disabled one still opens the page").Which;
+		(usage.ActiveVersion, usage.Enabled).Should().Be(("active", false),
+			because: "the active version alone would read as a process that runs");
+	}
+
 	[Test]
 	[Description("A version the version list has no row for is unknown, with a notice, and never inactive.")]
 	public void Find_ShouldReportUnknownVersion_WhenVersionListHasNoRow() {
@@ -216,7 +236,8 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult result = _sut.Find(ByPage());
 
 		// Assert
-		(result.Usages.Single().ActiveVersion, result.Usages.Single().Version).Should().Be(("unknown", null),
+		ProcessPageUsage usage = result.Usages.Single();
+		(usage.ActiveVersion, usage.Version, usage.Enabled).Should().Be(("unknown", null, null),
 			because: "the version that runs could be exactly this one");
 		result.Notices.Should().Contain(notice => notice.Contains("active-version is unknown"),
 			because: "a reader could otherwise skip the version");
@@ -275,7 +296,7 @@ public sealed class ProcessPageUsageFinderTests {
 	[Description("The scan stops when the next page would run over the budget, and the following calls go on without a repeat or a gap.")]
 	public void Find_ShouldContinueWithoutRepeats_WhenTheBudgetStopsTheScan() {
 		// Arrange
-		for (int i = 0; i < 120; i++) {
+		for (int i = 0; i < 25; i++) {
 			AddProcess($"UsrProcess{i:D3}", PreconfiguredStep("Review", _page));
 		}
 		_site.Add(FakeSchemaSite.Cases, "UsrCase", Case("Stage1", PreconfiguredStep("Review", _page)));
@@ -290,13 +311,13 @@ public sealed class ProcessPageUsageFinderTests {
 		} while (continueFrom is not null && replies.Count < 10);
 
 		// Assert
-		replies.Select(reply => reply.SchemasSearched).Should().Equal([50, 50, 20, 1],
+		replies.Select(reply => reply.SchemasSearched).Should().Equal([10, 10, 5, 1],
 			because: "a page of 30 seconds leaves no room for a second one in 45 seconds");
 		replies.Select(reply => reply.Complete).Should().Equal([false, false, false, true],
 			because: "only the last reply reached the end");
 		_site.MetadataRead.Should().OnlyHaveUniqueItems(because: "a continued scan reads no schema again").And
-			.HaveCount(121, because: "and leaves none out");
-		replies.SelectMany(reply => reply.Usages).Should().HaveCount(121, because: "every usage is in exactly one reply");
+			.HaveCount(26, because: "and leaves none out");
+		replies.SelectMany(reply => reply.Usages).Should().HaveCount(26, because: "every usage is in exactly one reply");
 		replies[0].Summary.Should().Contain("not complete", because: "the rest is not known yet");
 		replies[3].Summary.Should().Contain("only the schemas after continue-from",
 			because: "the last reply alone does not speak for the site");
@@ -427,7 +448,8 @@ public sealed class ProcessPageUsageFinderTests {
 
 		// Assert
 		ProcessPageUsage usage = result.Usages.Should().ContainSingle(because: "the scan itself succeeded").Which;
-		(usage.ActiveVersion, usage.Writable, usage.Steps.Single().PageUiType).Should().Be(("unknown", null, "unknown"),
+		(usage.ActiveVersion, usage.Enabled, usage.Writable, usage.Steps.Single().PageUiType).Should().Be(
+			("unknown", null, null, "unknown"),
 			because: "a fact that could not be read is not guessed");
 		result.Notices.Should().Contain(notice => notice.Contains("VwProcessLib"), because: "each lost fact is explained")
 			.And.Contain(notice => notice.Contains("page-ui-type"), because: "each lost fact is explained")
@@ -504,9 +526,170 @@ public sealed class ProcessPageUsageFinderTests {
 		(rest.Complete, rest.Usages.Count).Should().Be((true, 10), because: "the search goes on at the failed page");
 	}
 
+	[Test]
+	[Description("active-only reads the metadata of the versions that can start now and of those the version list does not know, and nothing else.")]
+	public void Find_ShouldReadOnlyVersionsThatCanStart_WhenActiveOnly() {
+		// Arrange
+		string metadata = Process(PreconfiguredStep("Review", _page));
+		_site.Add(FakeSchemaSite.Processes, "UsrActive", metadata);
+		_site.Add(FakeSchemaSite.Processes, "UsrInactive", metadata, active: false);
+		_site.Add(FakeSchemaSite.Processes, "UsrDisabled", metadata, enabled: false);
+		_site.Add(FakeSchemaSite.Processes, "UsrUnknown", metadata, active: null);
+		_site.Add(FakeSchemaSite.Cases, "UsrInactiveCase", active: false);
+		_site.Add(FakeSchemaSite.Cases, "UsrActiveCase");
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		_site.MetadataRead.Should().BeEquivalentTo(["UsrActive", "UsrUnknown", "UsrActiveCase"],
+			because: "reading the metadata is what takes the time");
+		result.Usages.Select(usage => usage.Code).Should().Equal(["UsrActive", "UsrUnknown"],
+			because: "a version the site has no row for may be the one that runs");
+		(result.Complete, result.UnreadableCount, result.SchemasSearched).Should().Be((true, 0, 6),
+			because: "a version left out on purpose is neither unread nor unreadable");
+		result.Summary.Should().Contain("switched on", because: "the summary must not speak for the versions left out");
+		result.Notices.Should().Contain(ProcessPageUsageFinder.ActiveOnly, because: "running instances keep an old version");
+	}
+
+	[Test]
+	[Description("active-only never says that no process or case at all has the step.")]
+	public void Find_ShouldNotSpeakForInactiveVersions_WhenActiveOnlyFindsNothing() {
+		// Arrange
+		_site.Add(FakeSchemaSite.Processes, "UsrInactive", Process(PreconfiguredStep("Review", _page)), active: false);
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		result.Usages.Should().BeEmpty(because: "the only step is in an inactive version");
+		result.Summary.Should().Be("No matching step in any active version of a process or case that is switched on the user can see.",
+			because: "an inactive version still uses the page");
+	}
+
+	[Test]
+	[Description("active-only stops at the budget and goes on from there, without a repeat or a gap.")]
+	public void Find_ShouldContinueWithoutRepeats_WhenActiveOnlyStopsAtTheBudget() {
+		// Arrange
+		for (int i = 0; i < 120; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D3}", Process(PreconfiguredStep("Review", _page)), active: i % 2 == 0);
+		}
+		_site.OnMetadataPage = _ => _time.Advance(TimeSpan.FromSeconds(30));
+		ProcessPageUsageRequest request = ByPage() with { ActiveOnly = true, Budget = TimeSpan.FromSeconds(45) };
+		var codes = new List<string>();
+		ProcessPageUsageResult result = null;
+
+		// Act
+		for (int call = 0; call < 20 && result?.Complete != true; call++) {
+			result = _sut.Find(request with { ContinueFrom = result?.ContinueFrom });
+			codes.AddRange(result.Usages.Select(usage => usage.Code));
+		}
+
+		// Assert
+		result!.Complete.Should().BeTrue(because: "the calls together reach the last schema");
+		codes.Should().Equal(Enumerable.Range(0, 60).Select(i => $"UsrProcess{i * 2:D3}"),
+			because: "every active version is found once");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("On a site so slow that fifty schemas never fit into one call, a call keeps the small pages it read and the next one goes on after them.")]
+	public void Find_ShouldKeepWhatWasRead_WhenALaterPageRunsOutOfTime(bool activeOnly) {
+		// Arrange
+		for (int i = 0; i < 50; i++) {
+			AddProcess($"UsrProcess{i:D2}", PreconfiguredStep("Review", _page));
+		}
+		int pages = 0;
+		_site.OnMetadataPage = _ => {
+			bool isFirst = pages++ == 0;
+			_time.Advance(TimeSpan.FromSeconds(isFirst ? 10 : 45));
+			if (!isFirst) {
+				throw new TimeoutException("timed out");
+			}
+		};
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with {
+			ActiveOnly = activeOnly, Budget = TimeSpan.FromSeconds(45)
+		});
+
+		// Assert
+		result.SchemasSearched.Should().Be(10, because: "the first page was read, although the second one was not");
+		result.ContinueFrom.Should().NotBeNull(because: "the next call goes on after it instead of starting again");
+		result.Usages.Should().HaveCount(10, because: "what was read is reported");
+	}
+
+	[Test]
+	[Description("active-only fills every page with versions that can start, so skipped versions cost no request.")]
+	public void Find_ShouldReadFullPages_WhenActiveOnlySkipsVersions() {
+		// Arrange
+		for (int i = 0; i < 50; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D2}", Process(PreconfiguredStep("Review", _page)), active: i % 2 == 0);
+		}
+		var pageStarts = new List<int>();
+		_site.OnMetadataPage = _ => pageStarts.Add(_site.MetadataRead.Count);
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true, Budget = TimeSpan.FromSeconds(45) });
+
+		// Assert
+		pageStarts.Should().Equal([0, 10, 20], because: "25 versions can start, and a page takes ten of them");
+		result.Usages.Should().HaveCount(25, because: "every version that can start is read");
+		result.Complete.Should().BeTrue(because: "the search reached the last schema");
+	}
+
+	[Test]
+	[Description("An active version whose metadata does not come back is named as not read.")]
+	public void Find_ShouldReportTheSchema_WhenActiveOnlyMissesARow() {
+		// Arrange
+		AddProcess("UsrProcess", PreconfiguredStep("Review", _page));
+		AddProcess("UsrRead");
+		_site.HiddenFromScan.Add("UsrProcess");
+
+		// Act
+		ProcessPageUsageResult result = _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		result.UnreadableSchemas.Select(schema => schema.Code).Should().Equal(["UsrProcess"],
+			because: "a version that can start and was not read may have the step");
+	}
+
+	[Test]
+	[Description("The rights problem is named with active-only too: a version it skips was not asked for its metadata, so it does not show that the user may read it.")]
+	public void Find_ShouldFail_WhenActiveOnlyMayNotReadTheMetadata() {
+		// Arrange
+		for (int i = 0; i < 60; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D2}", string.Empty, active: i % 3 != 0);
+		}
+
+		// Act
+		Action act = () => _sut.Find(ByPage() with { ActiveOnly = true });
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "nothing that was asked for could be read")
+			.WithMessage("The metadata of none of the 40 *MetaData column*");
+	}
+
+	[Test]
+	[Description("A call that stops early is refused for missing rights as well, although versions after the point it stopped at were skipped.")]
+	public void Find_ShouldFail_WhenActiveOnlyStopsEarlyAndReadNoMetadata() {
+		// Arrange
+		for (int i = 0; i < 50; i++) {
+			_site.Add(FakeSchemaSite.Processes, $"UsrProcess{i:D2}", string.Empty, active: i % 2 == 0);
+		}
+		_site.OnMetadataPage = _ => _time.Advance(TimeSpan.FromSeconds(30));
+
+		// Act
+		Action act = () => _sut.Find(ByPage() with { ActiveOnly = true, Budget = TimeSpan.FromSeconds(45) });
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the first ten versions had no metadata")
+			.WithMessage("The metadata of none of the 10 *MetaData column*");
+	}
+
 	[TestCase("MetaData")]
 	[TestCase("SysSchema")]
-	[Description("When the time runs out before the first page is read, the error names the command line, because a retry would fail the same way.")]
+	[Description("When the time runs out before the first page is read, the error names the command line and says not to repeat the call at once.")]
 	public void Find_ShouldPointToTheCommandLine_WhenNothingWasReadInTime(string slowRead) {
 		// Arrange
 		AddProcess("UsrProcess");
@@ -524,7 +707,7 @@ public sealed class ProcessPageUsageFinderTests {
 		Action act = () => _sut.Find(ByPage() with { Budget = TimeSpan.FromSeconds(45) });
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "nothing was read").WithMessage("*command line*");
+		act.Should().Throw<InvalidOperationException>(because: "nothing was read").WithMessage("*Do not repeat the call at once*command line*");
 	}
 
 	[Test]
@@ -540,7 +723,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult result = _sut.Find(ByPage() with { Budget = TimeSpan.FromSeconds(45) });
 
 		// Assert
-		result.SchemasSearched.Should().Be(100, because: "19 seconds are left, and a page took 20 before");
+		result.SchemasSearched.Should().Be(20, because: "19 seconds are left, and a page took 20 before");
 	}
 
 	[Test]
@@ -561,7 +744,7 @@ public sealed class ProcessPageUsageFinderTests {
 		ProcessPageUsageResult second = _sut.Find(limited with { ContinueFrom = first.ContinueFrom });
 
 		// Assert
-		second.Usages.Select(usage => usage.Code).Should().Equal(Enumerable.Range(50, 10).Select(i => $"UsrProcess{i:D2}"),
+		second.Usages.Select(usage => usage.Code).Should().Equal(Enumerable.Range(10, 10).Select(i => $"UsrProcess{i:D2}"),
 			because: "the call goes on after the last schema covered, wherever it is in the list now");
 	}
 
