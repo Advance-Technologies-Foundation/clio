@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,7 +41,7 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 		factory.CreateEnvironmentClient(env).Returns(client);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyProcessAsNewVersion, env).Returns(VersionUrl);
-		return new ModifyProcessAsNewVersionService(settings, factory, urlBuilder,
+		return new ModifyProcessAsNewVersionService(TargetEnvironments.Registered(settings), factory, urlBuilder,
 			Substitute.For<IProcessPageFactsChecker>(), Substitute.For<ILogger>());
 	}
 

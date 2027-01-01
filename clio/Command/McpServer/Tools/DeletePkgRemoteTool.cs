@@ -16,8 +16,9 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class DeletePkgRemoteTool(
 	DeletePackageCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<DeletePkgOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<DeletePkgOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>
 	/// Stable MCP tool name for deleting a package from an environment.
@@ -99,7 +100,7 @@ public sealed class DeletePkgRemoteTool(
 	public DeletePkgRemoteResponse DeletePkgRemote(
 		[Description("Parameters: environment-name, package-name (both required).")]
 		[Required] DeletePkgRemoteArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return Failure(args.PackageName, "environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.PackageName)) {

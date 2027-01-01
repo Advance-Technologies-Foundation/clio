@@ -13,12 +13,14 @@ public class RestoreDbTool(
 	RestoreDbCommand command,
 	ILogger logger,
 	IToolCommandResolver commandResolver,
-	IDbOperationLogContextAccessor dbOperationLogContextAccessor)
+	IDbOperationLogContextAccessor dbOperationLogContextAccessor,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
 	: BaseTool<RestoreDbCommandOptions>(
 		command,
 		logger,
 		commandResolver,
-		dbOperationLogContextAccessor) {
+		dbOperationLogContextAccessor,
+		passthroughGuard) {
 	/// <summary>
 	/// Stable MCP tool name for restoring a database by configured environment.
 	/// </summary>
@@ -49,6 +51,11 @@ public class RestoreDbTool(
 	[Description("Restores a database by using a configured clio environment and returns the temp database-operation log path.")]
 	public CommandExecutionResult RestoreByEnvironment(
 		[Description("Restore parameters")] [Required] RestoreDbByEnvironmentArgs args) {
+		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(RestoreDbByEnvironmentToolName,
+			PassthroughRefusalGuidance.LocalInstallation);
+		if (rejection is not null) {
+			return rejection;
+		}
 		RestoreDbCommandOptions options = new() {
 			Environment = args.EnvironmentName,
 			BackupPath = args.BackupPath,

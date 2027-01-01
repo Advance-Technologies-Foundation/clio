@@ -47,7 +47,7 @@ public sealed class RequiredFieldAggregationTests {
 	public void MissingRequestFieldsError_WhenEverythingMissing_NamesEveryFieldInOneMessage() {
 		// Act
 		string? error = BusinessRuleBatchValidation.MissingRequestFieldsError(
-			null, null, null, "page-schema-name", "rules", 0);
+			true, null, null, "page-schema-name", "rules", 0);
 
 		// Assert
 		error.Should().Be(
@@ -63,7 +63,7 @@ public sealed class RequiredFieldAggregationTests {
 	public void MissingRequestFieldsError_WhenOnlyRuleNamesEmpty_KeepsTheDeleteWording() {
 		// Act
 		string? error = BusinessRuleBatchValidation.MissingRequestFieldsError(
-			"dev", "UsrPkg", "UsrOrder_FormPage", "page-schema-name", "rule-names", 0);
+			false, "UsrPkg", "UsrOrder_FormPage", "page-schema-name", "rule-names", 0);
 
 		// Assert
 		error.Should().Be("rule-names is required and must contain at least one rule name.",
@@ -75,7 +75,7 @@ public sealed class RequiredFieldAggregationTests {
 	public void MissingRequestFieldsError_WhenRequestIsComplete_ReturnsNull() {
 		// Act & Assert
 		BusinessRuleBatchValidation.MissingRequestFieldsError(
-			"dev", "UsrPkg", "UsrOrder_FormPage", "page-schema-name", "rules", 1)
+			false, "UsrPkg", "UsrOrder_FormPage", "page-schema-name", "rules", 1)
 			.Should().BeNull(because: "a well-formed request must reach the service");
 	}
 
@@ -84,7 +84,7 @@ public sealed class RequiredFieldAggregationTests {
 	public void MissingRequestFieldsError_WhenToolHasNoCollectionField_IgnoresTheCount() {
 		// Act & Assert
 		BusinessRuleBatchValidation.MissingRequestFieldsError(
-			"dev", "UsrPkg", "UsrOrder_FormPage", "page-schema-name", null, 0)
+			false, "UsrPkg", "UsrOrder_FormPage", "page-schema-name", null, 0)
 			.Should().BeNull(because: "read-page-business-rules carries no rules array to be empty");
 	}
 }

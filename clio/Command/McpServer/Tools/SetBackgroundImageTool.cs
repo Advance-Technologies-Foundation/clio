@@ -18,7 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 public class SetBackgroundImageTool(
 	SetBackgroundImageCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<SetBackgroundImageOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<SetBackgroundImageOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "set-background-image";
 
@@ -61,8 +62,11 @@ public class SetBackgroundImageTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return SetBackgroundImageResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return SetBackgroundImageResult.Failure("environment-name is required and cannot be empty.");
+		}
+		if (FindHostArgumentError(ToolName, ("file", args.File)) is { } refusal) {
+			return SetBackgroundImageResult.Failure(refusal);
 		}
 		bool hasFile = !string.IsNullOrWhiteSpace(args.File);
 		bool hasImageId = !string.IsNullOrWhiteSpace(args.ImageId);

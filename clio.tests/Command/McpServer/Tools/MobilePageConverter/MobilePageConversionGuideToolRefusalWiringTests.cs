@@ -12,7 +12,6 @@ using Clio.Command.AddonSchemaDesigner;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.MobilePageConverter;
 using Clio.Common;
-using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -301,7 +300,7 @@ public sealed class MobilePageConversionGuideToolRefusalWiringTests {
 			: base(Substitute.For<IToolCommandResolver>(), Substitute.For<ILogger>(),
 				MobileCatalog(failingCatalog), WebCatalog(failingCatalog),
 				MobileRequestCatalogStub(failingCatalog, rules), RulesCatalog(rules),
-				Substitute.For<IPlatformVersionResolverFactory>(), Substitute.For<ISettingsRepository>()) {
+				Substitute.For<IPlatformVersionResolverFactory>()) {
 			_unreadable = unreadable;
 			_templateWithoutViewConfig = templateWithoutViewConfig;
 			_readFailureError = readFailureError;
@@ -333,7 +332,7 @@ public sealed class MobilePageConversionGuideToolRefusalWiringTests {
 			: base(BuildEntityProbeResolver(existingMobilePageName), Substitute.For<ILogger>(),
 				MobileCatalog(failingCatalog: null), WebCatalog(failingCatalog: null),
 				MobileRequestCatalogStub(failingCatalog: null, rules: RulesFlavor.Minimal), RulesCatalog(RulesFlavor.Minimal),
-				Substitute.For<IPlatformVersionResolverFactory>(), Substitute.For<ISettingsRepository>()) {
+				Substitute.For<IPlatformVersionResolverFactory>()) {
 		}
 
 		internal override PageGetResponse ReadPageUnderTenantLock(PageGetOptions options) =>

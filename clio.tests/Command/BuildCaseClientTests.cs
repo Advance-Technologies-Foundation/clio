@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Collections.Generic;
 using System.Net;
@@ -44,7 +45,7 @@ public sealed class BuildCaseClientTests {
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyCase, _env).Returns(ModifyCaseUrl);
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.ModifyCaseAsNewVersion, _env).Returns(ModifyCaseAsNewVersionUrl);
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.SetActiveCaseVersion, _env).Returns(SetActiveCaseVersionUrl);
-		_sut = new BuildCaseClient(settings, _factory, urlBuilder);
+		_sut = new BuildCaseClient(TargetEnvironments.Registered(settings), _factory, urlBuilder);
 	}
 
 	[TearDown]

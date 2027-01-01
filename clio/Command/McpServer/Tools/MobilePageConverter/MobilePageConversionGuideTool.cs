@@ -42,7 +42,7 @@ public class MobilePageConversionGuideTool {
 	private readonly IMobileRequestInfoCatalog _mobileRequestCatalog;
 	private readonly IWebToMobilePageConversionRulesCatalog _rulesCatalog;
 	private readonly IPlatformVersionResolverFactory _versionResolverFactory;
-	private readonly ISettingsRepository _settingsRepository;
+	private readonly ICredentialPassthroughToolGuard _passthroughGuard;
 
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 		Justification = "The tool resolves three registry catalogs, the rules catalog and three ambient services; " +
@@ -57,7 +57,7 @@ public class MobilePageConversionGuideTool {
 		IMobileRequestInfoCatalog mobileRequestCatalog,
 		IWebToMobilePageConversionRulesCatalog rulesCatalog,
 		IPlatformVersionResolverFactory versionResolverFactory,
-		ISettingsRepository settingsRepository) {
+		ICredentialPassthroughToolGuard passthroughGuard = null) {
 		_commandResolver = commandResolver;
 		_logger = logger;
 		_mobileCatalog = mobileCatalog;
@@ -65,7 +65,7 @@ public class MobilePageConversionGuideTool {
 		_mobileRequestCatalog = mobileRequestCatalog;
 		_rulesCatalog = rulesCatalog;
 		_versionResolverFactory = versionResolverFactory;
-		_settingsRepository = settingsRepository;
+		_passthroughGuard = passthroughGuard;
 	}
 
 	internal const string ToolName = "get-mobile-page-conversion-guide";
@@ -370,8 +370,9 @@ public class MobilePageConversionGuideTool {
 		if (!string.IsNullOrWhiteSpace(args.Version)) {
 			return new PlatformVersionResolution(args.Version.Trim(), VersionResolutionSource.Environment);
 		}
-		if (!string.IsNullOrWhiteSpace(args.EnvironmentName) || !string.IsNullOrWhiteSpace(args.Uri)) {
-			EnvironmentSettings settings = _settingsRepository.GetEnvironment(new EnvironmentOptions {
+		if (_passthroughGuard?.IsPassthroughActive == true || !string.IsNullOrWhiteSpace(args.EnvironmentName)
+			|| !string.IsNullOrWhiteSpace(args.Uri)) {
+			EnvironmentSettings settings = _commandResolver.Resolve<EnvironmentSettings>(new EnvironmentOptions {
 				Environment = args.EnvironmentName,
 				Uri = args.Uri,
 				Login = args.Login,

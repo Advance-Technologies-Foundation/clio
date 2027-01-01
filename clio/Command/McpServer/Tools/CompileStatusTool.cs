@@ -20,7 +20,7 @@ namespace Clio.Command.McpServer.Tools;
 /// </summary>
 [McpServerToolType]
 public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolCommandResolver commandResolver,
-	TimeProvider clock = null) {
+	TimeProvider clock = null, ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -278,9 +278,8 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	[Description("Returns the status of the most recent compile-creatio operation tracked for an environment, or of a specific operation-id from a compile-creatio in-progress response. Use this after compile-creatio returns an in-progress note, AND after your MCP client stopped waiting for compile-creatio (for example 'Request timed out'): the compile may still be running, and while this MCP server has not restarted it is tracked here. Do not re-run compile-creatio just to check. " + HistoryAvailability + " A not-found answer means this MCP server session holds no record, not that nothing ran: " + HistoryRuleSummary)]
 	public CompileStatusResponse GetStatus(
 		[Description("Status query parameters")] [Required] CompileStatusArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return new CompileStatusResponse(false, "invalid-request",
-				Note: "environment-name is required and cannot be empty.");
+		if (passthroughGuard.FindTargetSiteError(args.EnvironmentName) is { } siteError) {
+			return new CompileStatusResponse(false, "invalid-request", Note: siteError);
 		}
 
 		string callerTenantKey = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = args.EnvironmentName });

@@ -32,8 +32,9 @@ public sealed class PageUpdateTool(
 	IPageDataSourceReferenceValidator dataSourceValidator,
 	IPlatformVersionResolverFactory? resolverFactory = null,
 	ISettingsRepository? settingsRepository = null,
-	IDocumentedRequestCatalog? documentedRequests = null)
-	: BaseTool<PageUpdateOptions>(command, logger, commandResolver) {
+	IDocumentedRequestCatalog? documentedRequests = null,
+	ICredentialPassthroughToolGuard? passthroughGuard = null)
+	: BaseTool<PageUpdateOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	// BaseTool takes these two and exposes neither, so read them from fields: reading the primary-constructor
 	// parameters in the body instead makes the compiler capture them again alongside the base's copy (CS9107/CS9124).
@@ -648,9 +649,7 @@ public sealed class PageUpdateTool(
 		if (configs.Count == 0) {
 			return (null, null);
 		}
-		bool hasEnvironment = !string.IsNullOrWhiteSpace(options.Environment)
-			|| !string.IsNullOrWhiteSpace(options.Uri);
-		if (!hasEnvironment) {
+		if (IsTargetSiteMissing(options.Environment) && string.IsNullOrWhiteSpace(options.Uri)) {
 			return (null, [
 				"Run-process button parameter codes were not validated because no environment was provided. "
 				+ "Pass environment-name so update-page can verify codes against the process signature."

@@ -17,7 +17,8 @@ namespace Clio.Command.McpServer.Tools;
 /// not duplicated - both tools validate, run and parse through <see cref="ExecuteEsqTool.Run"/>.
 /// </remarks>
 [McpServerToolType]
-public sealed class ExecuteEsqToFileTool(IToolCommandResolver commandResolver, IMcpOutputFileWriter outputFileWriter) {
+public sealed class ExecuteEsqToFileTool(IToolCommandResolver commandResolver, IMcpOutputFileWriter outputFileWriter,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "execute-esq-to-file";
 
@@ -68,7 +69,8 @@ public sealed class ExecuteEsqToFileTool(IToolCommandResolver commandResolver, I
 			return ExecuteEsqResponse.FailureWithoutGuidance(
 				pathError + " Use execute-esq when the rows should be returned inline.");
 		}
-		ExecuteEsqResponse response = ExecuteEsqTool.Run(commandResolver, args, MaxResponseSizeBytes, suggestFileTwin: false);
+		ExecuteEsqResponse response = ExecuteEsqTool.Run(commandResolver, passthroughGuard, args, MaxResponseSizeBytes,
+			suggestFileTwin: false);
 		if (!response.Success || response.Rows is null) {
 			return response;
 		}

@@ -9,6 +9,7 @@ using Clio.Common;
 using ErrorOr;
 using FluentAssertions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -309,15 +310,17 @@ public sealed class CreateBusinessProcessCommandTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Returns a failure exit code and logs a readable error when the call omits environment-name.")]
+	[Description("Reports the refusal of a call that names no environment and brings no credentials of its own.")]
 	public void Execute_ShouldFail_WhenEnvironmentIsMissing() {
+		// Arrange
+		_createBusinessProcessService.BuildProcess(default!, default!).ThrowsForAnyArgs(new ArgumentException("Environment name is required."));
+
 		// Act
 		int result = _command.Execute(new CreateBusinessProcessOptions { DescriptorJson = SampleDescriptor });
 
 		// Assert
 		result.Should().Be(1,
-			because: "the command should fail fast when the environment is missing");
-		_createBusinessProcessService.DidNotReceiveWithAnyArgs().BuildProcess(default!, default!);
+			because: "a call that reaches no site must not look like a success");
 		_logger.Received(1).WriteError(Arg.Is<string>(message => message.Contains("Environment name is required")));
 	}
 

@@ -14,7 +14,8 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class DescribeDynamicCaseTool(
 	DescribeDynamicCaseCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<DescribeDynamicCaseOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<DescribeDynamicCaseOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string DescribeDynamicCaseToolName = "describe-dynamic-case";
 
@@ -70,7 +71,7 @@ public class DescribeDynamicCaseTool(
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return CommandExecutionResult.FromValidationError(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromError("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.CaseName) && string.IsNullOrWhiteSpace(args.CaseUId)

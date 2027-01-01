@@ -43,9 +43,6 @@ public class DescribeDynamicCaseCommand(IDynamicCaseService dynamicCaseService, 
 	public override int Execute(DescribeDynamicCaseOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("environment-name is required and cannot be empty.");
-			}
 			DescribeDynamicCaseResult result = dynamicCaseService.Describe(options);
 			Report(result);
 			return result.Success ? 0 : 1;

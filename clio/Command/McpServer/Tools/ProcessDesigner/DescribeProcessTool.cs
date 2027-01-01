@@ -17,8 +17,9 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public sealed class DescribeProcessTool(
 	DescribeProcessCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<DescribeProcessOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<DescribeProcessOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>Stable MCP tool name.</summary>
 	internal const string ToolName = "describe-business-process";
@@ -81,7 +82,7 @@ public sealed class DescribeProcessTool(
 		// FromValidationError rather than the siblings' FromError: this is caller-actionable input, and the
 		// two new guards above already answer with it, so describe stays internally consistent (ENG-99100
 		// tracks unifying the rest of the family).
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError(
 				"environment-name is required and cannot be empty.");
 		}

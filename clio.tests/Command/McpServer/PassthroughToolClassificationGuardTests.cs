@@ -82,7 +82,7 @@ public sealed class PassthroughToolClassificationGuardTests {
 	[Test]
 	[Description("AC-03/AC-06: every Routed/Guarded tool's HAND-AUTHORED RequiredCoverage entry (independent of what " +
 		"Coverage happens to contain) has, for each required (dependency-path, scenario) tuple, at least one Coverage " +
-		"row whose FixtureType.GetMethod(MethodName) resolves to a real method carrying [Test] or [TestCase].")]
+		"row whose FixtureType.GetMethod(MethodName) resolves to a real method carrying [Test], [TestCase] or [TestCaseSource].")]
 	public void MappingPresence_ShouldResolveNamedTestMethod_WhenTupleIsRequiredByRealRegistry() {
 		// Arrange — the REAL registry, with the postures tools declare on [McpToolDeclaration] laid over it, so a
 		// migrated Routed/Guarded tool still has to name its coverage.
@@ -126,14 +126,16 @@ public sealed class PassthroughToolClassificationGuardTests {
 	public void OutOfScopeTools_ShouldBeExcludedFromRequiredCoverage_WhenClassified() {
 		// Arrange — PRD "Out of scope — not environment-sensitive" audit, matched to CURRENT tool names
 		// (see PassthroughToolClassificationRegistry.Classification's inline notes for the PRD→actual-name
-		// reconciliation, e.g. "install-creatio" → deploy-creatio).
+		// reconciliation, e.g. "install-creatio" → deploy-creatio). The audit lists uninstall-creatio here too; it
+		// opens no site, but it removes the installation of a registered environment it is given by name, so it is
+		// Guarded.
 		string[] outOfScopeToolNames = [
 			"get-telemetry-consent", "send-telemetry", "withdraw-telemetry-consent",
 			"get-guidance", "get-tool-contract",
 			"assert-infrastructure", "show-passing-infrastructure", "list-environments", "find-empty-iis-port",
 			"list-creatio-builds",
 			"advise-theme-palette", "reg-web-app",
-			"deploy-creatio", "uninstall-creatio",
+			"deploy-creatio",
 			"install-toolkit", "update-toolkit", "delete-toolkit",
 			"add-data-binding-row", "remove-data-binding-row",
 			"check-settings-health"
@@ -339,7 +341,7 @@ public sealed class PassthroughToolClassificationGuardTests {
 	/// same <see cref="ToolMethodFlags"/>) so this guard's notion of "discovered" cannot silently diverge
 	/// from what the MCP server itself would register.
 	/// </summary>
-	private static IReadOnlyList<string> DiscoverToolNames() {
+	internal static IReadOnlyList<string> DiscoverToolNames() {
 		Assembly assembly = typeof(McpFeatureToggleFilter).Assembly;
 		Type[] toolTypes = McpFeatureToggleFilter.GetAttributedTypes(assembly, typeof(McpServerToolTypeAttribute));
 		return toolTypes
@@ -389,12 +391,13 @@ public sealed class PassthroughToolClassificationGuardTests {
 						continue;
 					}
 					bool isTest = method.GetCustomAttributes<TestAttribute>(inherit: true).Any()
-						|| method.GetCustomAttributes<TestCaseAttribute>(inherit: true).Any();
+						|| method.GetCustomAttributes<TestCaseAttribute>(inherit: true).Any()
+						|| method.GetCustomAttributes<TestCaseSourceAttribute>(inherit: true).Any();
 					if (!isTest) {
 						failures.Add(
 							$"Coverage row for tool '{toolName}', path '{path.DependencyPath}', scenario '{scenario}' " +
-							$"names method '{match.MethodName}' on {match.FixtureType.FullName}, which carries neither " +
-							"[Test] nor [TestCase].");
+							$"names method '{match.MethodName}' on {match.FixtureType.FullName}, which carries none of " +
+							"[Test], [TestCase] and [TestCaseSource].");
 					}
 				}
 			}

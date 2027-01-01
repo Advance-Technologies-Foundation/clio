@@ -4,6 +4,7 @@ using Clio.Command;
 using Clio.Common;
 using FluentAssertions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -104,15 +105,17 @@ public sealed class ListUserTasksCommandTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Returns a failure exit code and logs a readable error when the call omits environment-name.")]
+	[Description("Reports the refusal of a call that names no environment and brings no credentials of its own.")]
 	public void Execute_ShouldFail_WhenEnvironmentIsMissing() {
+		// Arrange
+		_listUserTasksService.GetUserTasks(default!).ThrowsForAnyArgs(new ArgumentException("Environment name is required."));
+
 		// Act
 		int result = _command.Execute(new ListUserTasksOptions());
 
 		// Assert
 		result.Should().Be(1,
-			because: "the command should fail fast when the environment is missing");
-		_listUserTasksService.DidNotReceiveWithAnyArgs().GetUserTasks(default!);
+			because: "a call that reaches no site must not look like a success");
 		_logger.Received(1).WriteError(Arg.Is<string>(message => message.Contains("Environment name is required")));
 	}
 

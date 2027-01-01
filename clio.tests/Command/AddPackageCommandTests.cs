@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.IO.Abstractions.TestingHelpers;
 using Clio.Command;
 using Clio.Command.ChainItems;
 using Clio.Common;
 using Clio.Package;
+using Clio.Workspaces;
 using ErrorOr;
 using FluentAssertions;
 using NSubstitute;
@@ -46,39 +47,56 @@ public class AddPackageCommandTests : BaseCommandTests<AddPackageOptions> {
 
 	[TestCase(false)]
 	[TestCase(true)]
-	[Description("Uses the explicit workspace path for add-package execution when MCP supplies one.")]
-	public void Execute_Should_Use_Explicit_Workspace_Path_When_Provided(bool asApp) {
+	[Description("Works in the explicit workspace that MCP supplies, for the package and for the follow-up, and leaves the working directory of the process alone.")]
+	public void Execute_Should_Use_Explicit_Workspace_Path_When_Provided(bool isWorkspace) {
 		// Arrange
 		string originalCurrentDirectory = Environment.CurrentDirectory;
-		string explicitWorkspacePath = Directory.CreateDirectory(
-			Path.Combine(Path.GetTempPath(), $"add-package-{Guid.NewGuid():N}")).FullName;
+		string workspace = FileSystem.Path.Combine(FileSystem.Path.GetTempPath(), "explicit-workspace");
+		FileSystem.AddDirectory(workspace);
+		if (isWorkspace) {
+			FileSystem.AddFile(FileSystem.Path.Combine(workspace, ".clio", "workspaceSettings.json"), new MockFileData("{}"));
+		}
+		IWorkspacePathBuilder pathBuilder = Container.GetRequiredService<IWorkspacePathBuilder>();
+		string rootBefore = pathBuilder.RootPath;
+		string followUpRoot = null;
+		_chainItem.OnExecute = () => followUpRoot = pathBuilder.RootPath;
+		AddPackageOptions options = new() { Name = "MyPackage", AsApp = true, WorkspacePath = workspace };
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the command should complete when follow-up execution succeeds");
+		_packageCreator.CapturedPackagesPath.Should().Be(
+			isWorkspace ? FileSystem.Path.Combine(workspace, "packages") : workspace,
+			because: "a workspace keeps its packages in a folder of their own, and a plain folder holds the package itself");
+		_packageCreator.CapturedPackageName.Should().Be(options.Name,
+			because: "the command must forward the requested package name unchanged");
+		_packageCreator.CapturedAsApp.Should().BeTrue(
+			because: "the command must forward application-package intent unchanged");
+		followUpRoot.Should().Be(workspace, because: "the configuration belongs to the same workspace as the package");
+		pathBuilder.RootPath.Should().Be(rootBefore,
+			because: "the path builder outlives the call, and the next one names a workspace of its own");
+		_packageCreator.CapturedCurrentDirectory.Should().Be(originalCurrentDirectory,
+			because: "other callers of an MCP host read the working directory while this one runs");
+	}
+
+	[Test]
+	[Description("Refuses a workspace folder that does not exist instead of creating it.")]
+	public void Execute_ShouldReturnValidationError_WhenWorkspacePathDoesNotExist() {
+		// Arrange
 		AddPackageOptions options = new() {
-			Name = "MyPackage",
-			AsApp = asApp,
-			WorkspacePath = explicitWorkspacePath
+			Name = "MyPackage", WorkspacePath = FileSystem.Path.Combine(FileSystem.Path.GetTempPath(), "no-such-workspace")
 		};
 
-		try {
-			// Act
-			int result = _command.Execute(options);
+		// Act
+		int result = _command.Execute(options);
 
-			// Assert
-			result.Should().Be(0, "because the command should complete when follow-up execution succeeds");
-			NormalizeTempPathAlias(_packageCreator.CapturedCurrentDirectory).Should().Be(NormalizeTempPathAlias(explicitWorkspacePath),
-				"because package creation should run inside the explicit workspace path");
-			_packageCreator.CapturedPackageName.Should().Be(options.Name,
-				because: "the command must forward the requested package name unchanged");
-			_packageCreator.CapturedAsApp.Should().Be(asApp,
-				because: "the command must forward application-package intent unchanged");
-			Environment.CurrentDirectory.Should().Be(originalCurrentDirectory,
-				"because the command should restore process-global current directory after execution");
-			_chain.ReceivedItems.Should().ContainSingle().Which.Should().BeSameAs(_chainItem,
-				"because the configured follow-up item should still be added to the chain");
-		}
-		finally {
-			Environment.CurrentDirectory = originalCurrentDirectory;
-			Directory.Delete(explicitWorkspacePath, recursive: true);
-		}
+		// Assert
+		result.Should().Be(1, because: "a mistyped path is a caller-correctable command failure");
+		_logger.Received(1).WriteError($"Workspace path not found: {options.WorkspacePath}");
+		_packageCreator.CreateCallCount.Should().Be(0,
+			because: "a package in a folder nobody has would look like success");
 	}
 
 	[Test]
@@ -201,13 +219,9 @@ public class AddPackageCommandTests : BaseCommandTests<AddPackageOptions> {
 			message.Contains("--schema-name-prefix has no effect without --as-app")));
 	}
 
-	private static string? NormalizeTempPathAlias(string? path) =>
-		path is not null && path.StartsWith("/private/var/", StringComparison.Ordinal)
-			? path[8..]
-			: path;
-
 	private sealed class FakePackageCreator : IPackageCreator {
 		public string CapturedCurrentDirectory { get; private set; }
+		public string CapturedPackagesPath { get; private set; }
 		public string CapturedPackageName { get; private set; }
 		public bool? CapturedAsApp { get; private set; }
 		public string CapturedSchemaNamePrefix { get; private set; }
@@ -221,16 +235,23 @@ public class AddPackageCommandTests : BaseCommandTests<AddPackageOptions> {
 			CapturedSchemaNamePrefix = schemaNamePrefix;
 		}
 
-		public void Create(string packagesPath, string packageName) {
-			CreateCallCount++;
-			CapturedCurrentDirectory = Environment.CurrentDirectory;
+		public void Create(string packagesPath, string packageName) => Create(packagesPath, packageName, null);
+
+		public void Create(string packagesPath, string packageName, bool? asApp, string schemaNamePrefix = null) {
+			CapturedPackagesPath = packagesPath;
+			Create(packageName, asApp, schemaNamePrefix);
 		}
 	}
 
 	private sealed class FakeChainItem : IFollowupUpChainItem {
+		public Action OnExecute { get; set; }
+
 		public ErrorOr<int> Execute() => 0;
 
-		public ErrorOr<int> Execute(IDictionary<string, object> context) => 0;
+		public ErrorOr<int> Execute(IDictionary<string, object> context) {
+			OnExecute?.Invoke();
+			return 0;
+		}
 	}
 
 	private sealed class FakeFollowUpChain : IFollowUpChain, IExecutableChain {
@@ -245,6 +266,7 @@ public class AddPackageCommandTests : BaseCommandTests<AddPackageOptions> {
 
 		public ErrorOr<int> Execute() => 0;
 
-		public ErrorOr<int> Execute(IDictionary<string, object> context) => 0;
+		public ErrorOr<int> Execute(IDictionary<string, object> context) =>
+			ReceivedItems.Count == 0 ? 0 : ReceivedItems[^1].Execute(context);
 	}
 }

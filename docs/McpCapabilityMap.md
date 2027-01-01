@@ -172,9 +172,8 @@ rather than an MCP tool argument. Missing or non-boolean values are rejected wit
 before target validation, client creation, or outbound calls; clio never defaults or probes the
 tenant runtime. The runtime is part of the in-memory cache and lock identity.
 Most of the registered tool surface then executes against an **ephemeral, in-memory** per-tenant
-container (nothing persisted; pooled with idle-TTL / LRU eviction) — but not every tool honors
-the header yet: see "Per-tool passthrough support (ENG-93347)" immediately below for the audited
-exceptions.
+container (nothing persisted; pooled with idle-TTL / LRU eviction). See "Per-tool passthrough
+support (ENG-93347)" immediately below for the tools that refuse it.
 
 `mcp-http` also supports **standard MCP OAuth 2.1 Resource-Server authorization**
 (`--auth-authority`; off by default): when configured, EVERY request to the endpoint —
@@ -191,57 +190,47 @@ shapes, SSRF allowlist, the mode-gated plaintext-arg policy, and the OAuth optio
 
 #### Per-tool passthrough support (ENG-93347)
 
-ENG-93347 audited every resident tool that reaches — or derives target-specific information
-from — a Creatio environment, and brought each into one of two states below. This is **not**
-the PRD's full out-of-scope audit; the remaining ~135 tools were already passthrough-capable
-before this feature (class a/b in the PRD's classification: they already resolve their
-target-scoped service per request through `IToolCommandResolver`) or are not
-environment-sensitive at all (telemetry, guidance, local infra, `list-environments`, etc.).
+Every tool that works on a Creatio environment is in one of two states under credential passthrough.
+`PassthroughSiteReachTests` calls each of them with a request's own credentials and with a registered environment
+as a trap, and a new tool fails it until it has a row in `PassthroughSiteReachCatalog`.
 
-**Passthrough-supported** — executes against the header tenant; `environment-name` (and, where
-the tool accepts them, `uri`/`login`/`password`) becomes optional, and supplying it **together**
-with an active passthrough header is rejected ("not accepted when credential passthrough is
-enabled") rather than silently honored:
+**Passthrough-supported** — executes against the header tenant, nested lookups included. This is the state of every
+tool that is not listed below. The caller leaves `environment-name` out (`environmentName` for tools with flat
+parameters), and `uri`/`login`/`password` where the tool accepts them. Supplying one of them **together** with an
+active passthrough header is rejected ("not accepted when credential passthrough is enabled") rather than silently
+honored. The input schema is one for all callers, so most schemas still list `environment-name` as required:
+required means "from a caller without its own credentials". A few answers differ from a call by name:
 
-- `list-apps`, `get-app-info`, `create-app`, `create-app-section`, `update-app-section`,
-  `delete-app-section`, `list-app-sections` — the application-lifecycle family, including every
-  nested lookup each tool performs (caption-culture resolution, polling/readback).
-- `get-user-culture` — profile-culture lookup; previously the one real active-tenant data leak
-  in this audit (a header-only call with no active environment configured would silently read
-  the configured active environment's culture with its stored credentials), now closed.
-- `update-page`, `sync-pages` — the platform-version probe that scopes chart-widget/component
-  validation to the target's real version. Each tool's page-write path was already
-  passthrough-capable before this feature.
-- `get-component-info` — the `environment-name`/`uri` (mixed-input) path. The header-only,
-  no-argument path was already compliant before this feature (documented `latest-fallback`).
-- `export-component-registry` — the `environment-name`/`uri` (mixed-input) path, mirroring
-  `get-component-info` exactly. The header-only and explicit-`version` paths never resolve an
-  environment at all (documented `latest-fallback` / authoritative version).
-- `build-theme` — the version-resolution probe only. Falls back **soft** (not an error) to the
-  newest bundled template when no header-derived tenant is available, and on mixed input (a
-  header plus an explicit `environment-name`) — never a header-blind name lookup. When the caller
-  explicitly named an `environment-name` that could not be resolved, the fallback is disclosed in
-  a non-fatal `warnings` entry rather than applied silently.
+- Messages that name the environment name the site's address instead.
+- `build-theme` falls back **soft** on mixed input (a header plus an explicit `environment-name`): it builds
+  against the newest bundled template, contacts no site, and says so in a `warnings` entry.
+- `restart-status` and `compile-status` find an operation by the credentials it was started with, so poll with the
+  same ones.
 
 **Passthrough-unsupported** — fails fast with one uniform error naming the tool and the
 alternative (register the target environment and use the stdio path, or a non-passthrough
 `mcp-http` request), returned **before** any Creatio-reaching call:
 
-- `link-from-repository-by-environment`
-- `link-from-repository-unlocked`
-- `link-from-repository-by-env-package-path` — **except** its local-only `skip-preparation=true`
-  branch, which never reaches Creatio and is unaffected by passthrough.
+- `start-creatio`, `stop-creatio`, `uninstall-creatio`, `restore-db-by-environment`, `add-custom-logging`,
+  `set-fsm-mode`, `deploy-identity`, `uninstall-identity` — they work on a Creatio installation on the clio host
+  (its folder, service, database or configuration files), which only a registered environment describes. The header
+  carries an address and credentials and says nothing about an installation.
+- `link-from-repository-by-environment`, `link-from-repository-unlocked`,
+  `link-from-repository-by-env-package-path` — the environment name doubles as a local package-directory selector
+  with no passthrough equivalent. The last one works with its local-only `skip-preparation=true`, which never
+  reaches Creatio.
+- `upload-file`, `upload-image`, `set-logo`, `upload-printable-template`, `download-printable-template`,
+  `generate-printable`, `download-sys-setting-file`, `download-package` — their work is a file on the clio host. A path
+  the caller names would read the files of whoever runs clio, its settings included, or write among them.
+  `execute-sql-script` (`file`, `destination-path`), `set-background-image` (`file`) and `page-smoke` (`browser`,
+  `browser-path`) serve the request and refuse only these arguments.
+- `restart-by-credentials`, `clear-redis-db-by-credentials` — they take the site and the credentials as arguments,
+  which passthrough does not accept. Use `restart-by-environment-name` and `clear-redis-db-by-environment` without a
+  name.
 
-These three remain unsupported by design: the environment name doubles as a local
-package-directory selector with no passthrough equivalent, and routing was judged
-disproportionate for v1 (see the ADR's decision matrix for `link-from-repository-*`).
-
-`create-theme` is unreachable over passthrough for a different reason, so it is in neither list:
-it hard-requires `environment-name`, so a missing one fails the tool's own validation and a
-supplied one trips the uniform explicit-environment rejection above. Its brand mode runs the same
-version-resolution probe as `build-theme`, through the same per-request resolver as the create call
-itself, so the build and the theme write always target the same tenant — but that tenant is always
-the named environment, never a header-derived one.
+Tools that take no environment at all (telemetry, guidance, knowledge sources, local infrastructure, workspace files,
+`list-environments`, `reg-web-app`) behave the same with and without the header. `list-environments` and `reg-web-app`
+read and change the host's own registrations.
 
 ## What An AI Learns About Execution Semantics
 

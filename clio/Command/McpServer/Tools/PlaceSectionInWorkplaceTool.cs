@@ -15,8 +15,8 @@ namespace Clio.Command.McpServer.Tools;
 /// every row as a package data binding — the whole <c>workplaces</c> recipe in one call.
 /// </summary>
 [McpServerToolType]
-public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandResolver commandResolver)
-	: BaseTool<EnvironmentOptions>(null, logger, commandResolver) {
+public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandResolver commandResolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<EnvironmentOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>Stable MCP tool name.</summary>
 	internal const string ToolName = "place-section-in-workplace";
@@ -87,7 +87,7 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return Failure("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.SectionCode)) {

@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -36,7 +37,7 @@ public sealed class CreateBusinessProcessServiceTests {
 		factory.CreateEnvironmentClient(env).Returns(client);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildProcess, env).Returns(BuildUrl);
-		return new CreateBusinessProcessService(settings, factory, urlBuilder, pageButtonChecker,
+		return new CreateBusinessProcessService(TargetEnvironments.Registered(settings), factory, urlBuilder, pageButtonChecker,
 			Substitute.For<ILogger>());
 	}
 
@@ -85,7 +86,7 @@ public sealed class CreateBusinessProcessServiceTests {
 		factory.CreateEnvironmentClient(env).Returns(client);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildProcess, env).Returns(BuildUrl);
-		return new CreateBusinessProcessService(settings, factory, urlBuilder, Substitute.For<IProcessPageFactsChecker>(), Substitute.For<ILogger>());
+		return new CreateBusinessProcessService(TargetEnvironments.Registered(settings), factory, urlBuilder, Substitute.For<IProcessPageFactsChecker>(), Substitute.For<ILogger>());
 	}
 
 	[TestCase(200, "{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Element 'Start1' has no outgoing flow\"}}",
@@ -479,7 +480,7 @@ public sealed class CreateBusinessProcessServiceTests {
 		ISettingsRepository settings = Substitute.For<ISettingsRepository>();
 		settings.FindEnvironment(Env).Returns((EnvironmentSettings)null);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
-		var service = new CreateBusinessProcessService(settings,
+		var service = new CreateBusinessProcessService(TargetEnvironments.Registered(settings),
 			Substitute.For<IApplicationClientFactory>(), urlBuilder, Substitute.For<IProcessPageFactsChecker>(), Substitute.For<ILogger>());
 
 		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));

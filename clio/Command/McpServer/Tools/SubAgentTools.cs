@@ -11,7 +11,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Creates a Workflows-mode Creatio.ai Sub-agent, as the Sub-agent page creates one.</summary>
 [McpServerToolType]
-public sealed class CreateSubAgentTool(IToolCommandResolver commandResolver) {
+public sealed class CreateSubAgentTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "create-sub-agent";
 
@@ -38,13 +39,14 @@ public sealed class CreateSubAgentTool(IToolCommandResolver commandResolver) {
 		[Description("Parameters: environment-name, package-name, code, caption, prompt, description (required); status, inputs, outputs, culture (optional)")]
 		[Required]
 		CreateSubAgentArgs args) =>
-		SubAgentToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData, ValidHint,
+		SubAgentToolRunner.Run(commandResolver, passthroughGuard, args?.EnvironmentName, args?.ExtensionData, ValidHint,
 			designer => designer.Create(args));
 }
 
 /// <summary>Changes a Workflows-mode Creatio.ai Sub-agent: read, merge the fields sent, save the whole schema.</summary>
 [McpServerToolType]
-public sealed class ModifySubAgentTool(IToolCommandResolver commandResolver) {
+public sealed class ModifySubAgentTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "modify-sub-agent";
 
@@ -71,13 +73,14 @@ public sealed class ModifySubAgentTool(IToolCommandResolver commandResolver) {
 		[Description("Parameters: environment-name, code (required); package-name, caption, prompt, description, status, inputs, outputs, culture (optional)")]
 		[Required]
 		ModifySubAgentArgs args) =>
-		SubAgentToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData, ValidHint,
+		SubAgentToolRunner.Run(commandResolver, passthroughGuard, args?.EnvironmentName, args?.ExtensionData, ValidHint,
 			designer => designer.Modify(args));
 }
 
 /// <summary>Reads a Workflows-mode Creatio.ai Sub-agent by code, or lists them, without touching the designer.</summary>
 [McpServerToolType]
-public sealed class GetSubAgentTool(IToolCommandResolver commandResolver) {
+public sealed class GetSubAgentTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "get-sub-agent";
 
@@ -110,8 +113,8 @@ public sealed class GetSubAgentTool(IToolCommandResolver commandResolver) {
 		[Description("Parameters: environment-name (required); code, or the list filters search, package-name, status (optional)")]
 		[Required]
 		GetSubAgentArgs args) =>
-		SubAgentToolRunner.Run<ISubAgentReader, SubAgentReadResult>(commandResolver, args?.EnvironmentName,
-			args?.ExtensionData, ValidHint, reader => SubAgentReplyBudget.Fit(reader.Get(args, CallerScanBudget)),
+		SubAgentToolRunner.Run<ISubAgentReader, SubAgentReadResult>(commandResolver, passthroughGuard,
+			args?.EnvironmentName, args?.ExtensionData, ValidHint, reader => SubAgentReplyBudget.Fit(reader.Get(args, CallerScanBudget)),
 			error => new SubAgentReadResult(false, error));
 }
 
@@ -125,19 +128,22 @@ internal static class SubAgentToolRunner {
 		("package", "package-name"), ("packageName", "package-name"));
 
 	/// <summary>Refuses unknown arguments, resolves the designer for the environment and runs the action.</summary>
-	internal static SubAgentResult Run(IToolCommandResolver resolver, string environmentName,
+	internal static SubAgentResult Run(IToolCommandResolver resolver,
+		ICredentialPassthroughToolGuard passthroughGuard, string environmentName,
 		IReadOnlyDictionary<string, JsonElement> extensionData, string validHint,
 		Func<ISubAgentDesigner, SubAgentResult> action) =>
-		Run(resolver, environmentName, extensionData, validHint, action, error => new SubAgentResult(false, error));
+		Run(resolver, passthroughGuard, environmentName, extensionData, validHint, action,
+			error => new SubAgentResult(false, error));
 
 	/// <summary>Refuses unknown arguments, resolves the service for the environment and runs the action.</summary>
 	/// <param name="failed">The answer for a refusal or a failure, from the redacted message.</param>
-	internal static TResult Run<TService, TResult>(IToolCommandResolver resolver, string environmentName,
+	internal static TResult Run<TService, TResult>(IToolCommandResolver resolver,
+		ICredentialPassthroughToolGuard passthroughGuard, string environmentName,
 		IReadOnlyDictionary<string, JsonElement> extensionData, string validHint, Func<TService, TResult> action,
 		Func<string, TResult> failed) {
 		try {
 			WebServiceToolRunner.RejectUnknownArguments(extensionData, validHint, CodeAliases);
-			if (string.IsNullOrWhiteSpace(environmentName)) {
+			if (passthroughGuard.IsTargetSiteMissing(environmentName)) {
 				throw new ArgumentException("environment-name is required.");
 			}
 			return action(resolver.Resolve<TService>(new EnvironmentOptions { Environment = environmentName }));

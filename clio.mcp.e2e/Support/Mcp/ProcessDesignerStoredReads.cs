@@ -87,12 +87,24 @@ internal static class ProcessDesignerStoredReads {
 	}
 
 	/// <summary>
+	/// The resource rows an element may have after the first builder save of its process: all of
+	/// <paramref name="before"/>, or <paramref name="before"/> without the template parameter captions of the inactive
+	/// cultures. Which of the two it is depends on the Creatio build: up to 10.3.1636 the save dropped those captions,
+	/// on 10.3.1645 it was first seen to keep them. Nothing in between is accepted.
+	/// </summary>
+	internal static IReadOnlyList<string> ExpectedRowsAfterFirstSave(IReadOnlyList<string> before,
+			IReadOnlyList<string> after, IReadOnlySet<string> activeCultures) =>
+		after.SequenceEqual(before, StringComparer.Ordinal)
+			? before
+			: WithoutInactiveTemplateCaptions(before, activeCultures);
+
+	/// <summary>
 	/// The resource rows (<c>key | culture | value</c>) without the template parameter captions
 	/// (<c>BaseElements.&lt;El&gt;.Parameters.&lt;P&gt;[.&lt;Item&gt;].Caption</c>) of the cultures that are not active, in
-	/// their order: what the first builder save after the designer or a builder create wrote an element keeps. Both
-	/// write those captions in every culture; the platform save keeps only the active cultures' rows.
+	/// their order. The designer and a builder create write those captions in every culture; a platform save that
+	/// drops some of them drops exactly these.
 	/// </summary>
-	internal static IReadOnlyList<string> WithoutInactiveTemplateCaptions(IReadOnlyList<string> rows,
+	private static IReadOnlyList<string> WithoutInactiveTemplateCaptions(IReadOnlyList<string> rows,
 			IReadOnlySet<string> activeCultures) =>
 		rows.Where(row => {
 			string[] parts = row.Split(" | ");
