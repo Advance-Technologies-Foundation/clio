@@ -130,6 +130,7 @@ internal static class PassthroughSiteReachCatalog {
 			["find-app"] = RequestSite("""{}"""),
 			["find-entity-schema"] = RequestSite("""{"schema-name":"Contact"}"""),
 			["find-process-page-usages"] = RequestSite("""{"page-names":["UsrProbe"]}"""),
+			["find-process-page-usages-to-file"] = RequestSite("""{"page-names":["UsrProbe"],"output-file":"$TEMP/page-usages.json"}"""),
 			["finish-hotfix"] = RequestSite("""{"package-name":"UsrProbe"}"""),
 			["generate-printable"] = Refusal("""{"printable-id":"11111111-1111-1111-1111-111111111111","record-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/printable.docx"}"""),
 			["generate-process-model"] = RequestSite("""{"code":"UsrProbe"}"""),
