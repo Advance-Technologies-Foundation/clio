@@ -12,7 +12,9 @@ namespace Clio.Mcp.E2E;
 [TestFixture]
 [AllureNUnit]
 [AllureFeature("process-designer stored reads")]
+[Category("Unit")]
 [Category("McpE2E.NoEnvironment")]
+[Property("Module", "McpServer")]
 public sealed class ProcessDesignerStoredReadsTests {
 	private const string Caption = "BaseElements.SE1.Caption | en-US | SE1";
 	private const string ActiveTemplateCaption = "BaseElements.SE1.Parameters.Body.Caption | en-US | Body";

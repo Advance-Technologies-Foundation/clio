@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -643,6 +644,10 @@ internal sealed class LookupRegistrationService(
 
 }
 
+[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
+	Justification = "The service composes independent DI collaborators (client, URL builder, binding writer, localizer, "
+		+ "column type resolver, snapshot reader, passthrough guard, logger); a parameter object would hide the injected "
+		+ "contract without changing behaviour, as in the other commands with many collaborators.")]
 internal sealed class DataBindingDbService(
 	IApplicationClient applicationClient,
 	IServiceUrlBuilder serviceUrlBuilder,
