@@ -15,7 +15,7 @@ namespace Clio.Mcp.E2E;
 /// against the configured sandbox stand.
 /// </summary>
 /// <remarks>
-/// The two stand tests build their signal process with <c>create-business-process</c>, so they need CrtProcessBuilder
+/// The stand tests build their processes with <c>create-business-process</c>, so they need CrtProcessBuilder
 /// and carry <see cref="McpE2ECategories.ProcessDesigner"/>: they run on the process-designer lane, the one stand that
 /// installs it.
 /// </remarks>
@@ -211,7 +211,9 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 			// Assert
 			response.GetProperty("success").GetBoolean().Should().BeTrue(because: response.ToString());
 			response.GetProperty("processes").EnumerateArray().Should().ContainSingle(
-				because: "the run of the active version belongs to the family the root's code names");
+					because: "the run of the active version belongs to the family the root's code names")
+				.Which.GetProperty("code").GetString().Should().Be(versionCode,
+					because: "the versions share the caption, so the code is what says the new one ran (APD-21431)");
 		}
 		finally {
 			try {
@@ -226,6 +228,181 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 			}
 		}
 	}
+
+	[Test]
+	[Category("McpE2E.Sandbox")]
+	[Category(McpE2ECategories.ProcessDesigner)]
+	[Description("A sub-process of the named signal process fails: its run is listed in processes next to the root's, with its own code and error, and not in unrelated. The server names the root run in SysProcessLog.Root, so only a real stand proves the column clio reads (APD-21431).")]
+	[AllureTag(ToolName)]
+	[AllureName("trigger-smoke counts a failed sub-process of the named process")]
+	public async Task TriggerSmoke_Should_Count_A_Failed_Sub_Process_Of_The_Named_Process() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run trigger-smoke against the sandbox stand.");
+		}
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			"trigger-smoke MCP E2E requires the configured sandbox environment to be set and reachable.");
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+		string suffix = Guid.NewGuid().ToString("N")[..12];
+		string calleeCode = $"UsrClioSmokeCallee{suffix}";
+		string rootCode = $"UsrClioSmokeCaller{suffix}";
+		string namePrefix = $"clio-sub-{suffix}";
+		// Deleted in finally, newest first: the caller before the process it calls.
+		List<string> builtProcesses = [];
+		try {
+			await CreateProcessAsync(arrange, environmentName, FailingCalleeDescriptor(calleeCode));
+			builtProcesses.Add(calleeCode);
+			await CreateProcessAsync(arrange, environmentName, SignalCallerDescriptor(rootCode, calleeCode, namePrefix));
+			builtProcesses.Add(rootCode);
+
+			// Act
+			JsonElement response = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}",
+				process: rootCode);
+
+			// Assert
+			response.GetProperty("success").GetBoolean().Should().BeFalse(because: response.ToString());
+			List<JsonElement> runs = [.. response.GetProperty("processes").EnumerateArray()];
+			runs.Select(run => run.GetProperty("code").GetString()).Should().BeEquivalentTo([rootCode, calleeCode],
+				because: "the sub-process run belongs to the root run of the named process: " + response);
+			JsonElement subProcess = runs.Single(run => run.GetProperty("code").GetString() == calleeCode);
+			subProcess.GetProperty("status").GetString().Should().Be("error", because: "its only element fails");
+			subProcess.GetProperty("error").GetString().Should().Contain("Account",
+				because: "the logged reason names the column with the missing record");
+			if (response.TryGetProperty("unrelated", out JsonElement unrelated)) {
+				unrelated.EnumerateArray().Should().NotContain(run => run.GetProperty("name").GetString() == calleeCode,
+					because: "a sub-process of the named process is not an unrelated run");
+			}
+		}
+		finally {
+			for (int index = builtProcesses.Count - 1; index >= 0; index--) {
+				await ProcessDesignerE2ESupport.DeleteProcessAsync(environmentName, builtProcesses[index]);
+			}
+		}
+	}
+
+	[Test]
+	[Category("McpE2E.Sandbox")]
+	[Category(McpE2ECategories.ProcessDesigner)]
+	[Description("The named signal process calls a sub-process that parks on a Perform task about the trigger: cleanup cancels the ROOT run, which stops the sub-process too, and then deletes the task and the trigger. The platform ignores a cancel of the sub-process's own run, which only a real stand shows (APD-21431).")]
+	[AllureTag(ToolName)]
+	[AllureName("trigger-smoke cleanup cancels the root of a parked sub-process")]
+	public async Task TriggerSmoke_Should_Cancel_The_Root_Of_A_Parked_Sub_Process_And_Clean_Up() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run trigger-smoke against the sandbox stand.");
+		}
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			"trigger-smoke MCP E2E requires the configured sandbox environment to be set and reachable.");
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+		string suffix = Guid.NewGuid().ToString("N")[..12];
+		string calleeCode = $"UsrClioSmokeParked{suffix}";
+		string rootCode = $"UsrClioSmokeCaller{suffix}";
+		string namePrefix = $"clio-park-{suffix}";
+		List<string> builtProcesses = [];
+		try {
+			await CreateProcessAsync(arrange, environmentName, ParkingCalleeDescriptor(calleeCode));
+			builtProcesses.Add(calleeCode);
+			await CreateProcessAsync(arrange, environmentName, SignalCallerDescriptor(rootCode, calleeCode, namePrefix,
+				recordIdParameter: "ContactId"));
+			builtProcesses.Add(rootCode);
+
+			// Act
+			JsonElement response = await RunAsync(arrange, environmentName, $"{namePrefix}-{Guid.NewGuid():N}",
+				process: rootCode);
+
+			// Assert
+			List<JsonElement> runs = [.. response.GetProperty("processes").EnumerateArray()];
+			runs.Select(run => (Code: run.GetProperty("code").GetString(), Status: run.GetProperty("status").GetString()))
+				.Should().BeEquivalentTo([(rootCode, "cancelled"), (calleeCode, "cancelled")],
+					because: "cancelling the root run stops its parked sub-process: " + response);
+			string? rootRunId = runs.Single(run => run.GetProperty("code").GetString() == rootCode)
+				.GetProperty("processId").GetString();
+			response.GetProperty("cancelled").EnumerateArray().Select(run => run.GetString()).Should().Equal([rootRunId],
+				because: "the root is the only run the platform can cancel");
+			JsonElement cleanup = response.GetProperty("cleanup");
+			cleanup.GetProperty("deleted").EnumerateArray().Select(record => record.GetProperty("entity").GetString())
+				.Should().BeEquivalentTo(["Activity", "Contact"],
+					because: "nothing holds the task and the trigger once the root run is cancelled: " + response);
+			cleanup.GetProperty("failed").EnumerateArray().Should().BeEmpty(because: response.ToString());
+		}
+		finally {
+			for (int index = builtProcesses.Count - 1; index >= 0; index--) {
+				await ProcessDesignerE2ESupport.DeleteProcessAsync(environmentName, builtProcesses[index]);
+			}
+		}
+	}
+
+	private static string ParkingCalleeDescriptor(string processCode) =>
+		$$"""
+		{
+		  "name": "{{processCode}}",
+		  "caption": "{{processCode}}",
+		  "packageName": "Custom",
+		  "parameters": [ { "name": "ContactId", "type": "Guid", "direction": "In" } ],
+		  "elements": [
+		    { "name": "Start1", "type": "startEvent" },
+		    { "name": "Task1", "type": "performTask", "caption": "{{ActivityTitle}}" },
+		    { "name": "End1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "Start1", "target": "Task1" },
+		    { "source": "Task1", "target": "End1" }
+		  ],
+		  "mappings": [ { "elementName": "Task1", "elementParameter": "Contact", "processParameter": "ContactId" } ]
+		}
+		""";
+
+	// Its only element adds an activity for an account that does not exist, which fails at run time on every platform
+	// and needs no compile, unlike a script task that throws. The caption is the code, so `unrelated` can be checked.
+	private static string FailingCalleeDescriptor(string processCode) =>
+		$$"""
+		{
+		  "name": "{{processCode}}",
+		  "caption": "{{processCode}}",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "Start1", "type": "startEvent" },
+		    { "name": "AddActivity", "type": "addData", "caption": "Add activity",
+		      "addData": { "source": "Activity", "values": [
+		        { "column": "Title", "value": "{{ActivityTitle}}" },
+		        { "column": "Account", "expression": "Guid.NewGuid()" } ] } },
+		    { "name": "End1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "Start1", "target": "AddActivity" },
+		    { "source": "AddActivity", "target": "End1" }
+		  ]
+		}
+		""";
+
+	// recordIdParameter: the callee's parameter that receives the id of the triggering contact.
+	private static string SignalCallerDescriptor(string processCode, string calleeCode, string namePrefix,
+		string? recordIdParameter = null) =>
+		$$"""
+		{
+		  "name": "{{processCode}}",
+		  "caption": "{{processCode}}",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "Start1", "type": "signalStart", "caption": "Contact added",
+		      "signal": { "entity": "Contact", "on": "added" },
+		      "filter": { "logicalOperation": "and", "conditions": [
+		        { "column": "Name", "comparison": "startWith", "value": "{{namePrefix}}" } ] } },
+		    { "name": "SubProcess1", "type": "subProcess", "caption": "Call the process",
+		      "subProcess": { "processName": "{{calleeCode}}" } },
+		    { "name": "End1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "Start1", "target": "SubProcess1" },
+		    { "source": "SubProcess1", "target": "End1" }
+		  ],
+		  "mappings": [ {{(recordIdParameter is null ? string.Empty : $$"""{ "elementName": "SubProcess1", "elementParameter": "{{recordIdParameter}}", "sourceElement": "Start1", "sourceElementParameter": "RecordId" }""")}} ]
+		}
+		""";
 
 	private static async Task<CallToolResult> ClioRunAsync(ArrangeContext arrange, string command,
 		Dictionary<string, object?> args) =>
@@ -286,6 +463,10 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 				new Dictionary<string, object?> { ["source"] = "AddActivity", ["target"] = "End1" }
 			}
 		});
+		await CreateProcessAsync(arrange, environmentName, descriptor);
+	}
+
+	private static async Task CreateProcessAsync(ArrangeContext arrange, string environmentName, string descriptor) {
 		CallToolResult result = await arrange.Session.CallToolAsync(ClioRunDestructiveTool.ToolName,
 			new Dictionary<string, object?> {
 				["command"] = "create-business-process",
@@ -297,7 +478,7 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 			return;
 		}
 		ProcessDesignerE2ESupport.IgnoreUnlessProcessBuilderIsRequired(
-			$"The signal process could not be prepared on '{environmentName}' (CrtProcessBuilder missing or "
+			$"The process could not be prepared on '{environmentName}' (CrtProcessBuilder missing or "
 			+ $"outdated?): {text}");
 	}
 }

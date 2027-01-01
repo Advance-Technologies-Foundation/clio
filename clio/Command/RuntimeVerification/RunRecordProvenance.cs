@@ -25,7 +25,7 @@ public interface IRunRecordProvenance {
 	/// <param name="runIds">Process runs (SysProcessLog ids) the action started.</param>
 	/// <param name="timeoutMs">Bound of each request, in milliseconds.</param>
 	/// <param name="stopAt">No request starts past this instant; what is not read by then stays untied.</param>
-	/// <returns>The tied ids, the run holding each record that names one, and why some records could not be checked.</returns>
+	/// <returns>The tied ids, the run holding each record that names one with its root run, and why some records could not be checked.</returns>
 	RecordProvenance Resolve(IReadOnlyList<CreatedRecord> candidates, IReadOnlyCollection<string> seedIds,
 		IReadOnlyCollection<string> runIds, int timeoutMs, DateTimeOffset? stopAt = null);
 }
@@ -39,6 +39,12 @@ public sealed class RecordProvenance {
 	/// <summary>Per record id, the run whose live element data its <c>ProcessElementId</c> names.</summary>
 	public Dictionary<string, string> HoldingRun { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+	/// <summary>
+	/// Per record id, the top run of the call chain <see cref="HoldingRun"/> belongs to: that run itself when nothing
+	/// called it. This is the run to cancel, because the platform ignores a cancel of a sub-process's run.
+	/// </summary>
+	public Dictionary<string, string> HoldingRoot { get; } = new(StringComparer.OrdinalIgnoreCase);
+
 	/// <summary>One line per entity or step that could not be read.</summary>
 	public List<string> Warnings { get; } = [];
 }
@@ -50,7 +56,6 @@ internal sealed class RunRecordProvenance(
 	: IRunRecordProvenance {
 
 	private const int GuidDataValueType = 0;
-	private const int MaxSubProcesses = 100;
 	internal const string ProcessElementColumn = "ProcessElementId";
 	// Every row has them, and they point at the user, never at what the action created.
 	private static readonly HashSet<string> AuditColumns = new(StringComparer.Ordinal) { "CreatedBy", "ModifiedBy" };
@@ -68,8 +73,9 @@ internal sealed class RunRecordProvenance(
 				provenance);
 		}
 		ReadHoldingRuns(elementOf, timeoutMs, stopAt, provenance);
-		HashSet<string> runs = ExpandRuns(runIds ?? [], timeoutMs, stopAt, provenance);
-		provenance.Tied.UnionWith(provenance.HoldingRun.Where(pair => runs.Contains(pair.Value)).Select(pair => pair.Key));
+		HashSet<string> runs = new(runIds ?? [], StringComparer.OrdinalIgnoreCase);
+		provenance.Tied.UnionWith(provenance.HoldingRun.Keys
+			.Where(id => runs.Contains(provenance.HoldingRun[id]) || runs.Contains(provenance.HoldingRoot[id])));
 		List<string> linked;
 		do {
 			linked = records.Select(record => record.Id)
@@ -105,7 +111,7 @@ internal sealed class RunRecordProvenance(
 				provenance.Warnings.Add($"The new {entity} records could not be tied to the run: the time ran out first.");
 				return;
 			}
-			foreach (JToken row in SelectByIds(entity, columns, ids, timeoutMs, stopAt)) {
+			foreach (JToken row in SelectByIds(entity, columns.Select(column => (column, column)), ids, timeoutMs, stopAt)) {
 				string id = row["Id"]?.ToString() ?? string.Empty;
 				pointsAt[id] = lookups.Select(column => LookupValue(row[column]))
 					.Where(value => value is not null)
@@ -122,8 +128,9 @@ internal sealed class RunRecordProvenance(
 		}
 	}
 
-	// A record's ProcessElementId names an element data row while that element is live; the row names its run. The row
-	// is deleted when the element completes, so a run must be read for this before it is cancelled.
+	// A record's ProcessElementId names an element data row while that element is live; the row names its run, and that
+	// run's process data names the root (a Perform task inside a sub-process names the sub-process's run). The row is
+	// deleted when the element completes, so a run must be read for this before it is cancelled.
 	private void ReadHoldingRuns(Dictionary<string, string> elementOf, int timeoutMs, DateTimeOffset? stopAt,
 		RecordProvenance provenance) {
 		if (elementOf.Count == 0) {
@@ -134,15 +141,22 @@ internal sealed class RunRecordProvenance(
 			return;
 		}
 		try {
-			Dictionary<string, string> runOf = SelectByIds("SysProcessElementData", ["SysProcess"],
-					elementOf.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), timeoutMs, stopAt)
-				.Select(row => (Element: row["Id"]?.ToString(), Run: LookupValue(row["SysProcess"])))
-				.Where(pair => pair.Element is not null && pair.Run is not null)
-				.GroupBy(pair => pair.Element, StringComparer.OrdinalIgnoreCase)
-				.ToDictionary(group => group.Key, group => group.First().Run, StringComparer.OrdinalIgnoreCase);
-			foreach (KeyValuePair<string, string> pair in elementOf) {
-				if (runOf.TryGetValue(pair.Value, out string run)) {
-					provenance.HoldingRun[pair.Key] = run;
+			ILookup<string, string> recordsOf = elementOf.ToLookup(pair => pair.Value, pair => pair.Key,
+				StringComparer.OrdinalIgnoreCase);
+			JArray rows = SelectByIds("SysProcessElementData", [("Run", "SysProcess"), ("Root", "SysProcess.Root")],
+				recordsOf.Select(records => records.Key).ToList(), timeoutMs, stopAt);
+			if (rows.Any(ProcessRunMonitor.LacksRoot)) {
+				provenance.Warnings.Add("This platform version does not name the root run of a sub-process, so a record a "
+					+ "sub-process holds is not tied to the run that called it.");
+			}
+			foreach (JToken row in rows) {
+				string run = LookupValue(row["Run"]);
+				if (run is null) {
+					continue;
+				}
+				foreach (string record in recordsOf[row["Id"]?.ToString() ?? string.Empty]) {
+					provenance.HoldingRun[record] = run;
+					provenance.HoldingRoot[record] = LookupValue(row["Root"]) ?? run;
 				}
 			}
 		}
@@ -152,36 +166,13 @@ internal sealed class RunRecordProvenance(
 		}
 	}
 
-	// The runs and their sub-processes: a Perform task inside a sub-process names the sub-process's run.
-	private HashSet<string> ExpandRuns(IReadOnlyCollection<string> runIds, int timeoutMs, DateTimeOffset? stopAt,
-		RecordProvenance provenance) {
-		HashSet<string> runs = runIds.Where(id => Guid.TryParse(id, out Guid run) && run != Guid.Empty)
-			.ToHashSet(StringComparer.OrdinalIgnoreCase);
-		if (runs.Count == 0 || provenance.HoldingRun.Count == 0
-				|| provenance.HoldingRun.Values.All(runs.Contains) || TimeIsUp(stopAt)) {
-			return runs;
-		}
-		try {
-			JObject query = ClassicEntitySchemaQuery.Query("SysProcessLog",
-				new JObject { ["Id"] = ClassicEntitySchemaQuery.Column("Id") },
-				ClassicEntitySchemaQuery.Group(("byRoot", ClassicEntitySchemaQuery.InFilter("RootId", runs, GuidDataValueType))),
-				MaxSubProcesses);
-			runs.UnionWith(Select(query, timeoutMs, stopAt).Select(row => row["Id"]?.ToString()).Where(id => id is not null));
-		}
-		catch (Exception exception) when (exception is not OutOfMemoryException) {
-			provenance.Warnings.Add("The run's sub-processes could not be read, so a record a sub-process holds is not tied "
-				+ "to the run: " + (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name));
-		}
-		return runs;
-	}
-
 	private static bool TimeIsUp(DateTimeOffset? stopAt) => stopAt is not null && DateTimeOffset.UtcNow >= stopAt;
 
-	private JArray SelectByIds(string entity, IEnumerable<string> columns, IReadOnlyCollection<string> ids, int timeoutMs,
-		DateTimeOffset? stopAt) {
+	private JArray SelectByIds(string entity, IEnumerable<(string Alias, string Path)> columns, IReadOnlyCollection<string> ids,
+		int timeoutMs, DateTimeOffset? stopAt) {
 		JObject selected = new() { ["Id"] = ClassicEntitySchemaQuery.Column("Id") };
-		foreach (string column in columns) {
-			selected[column] = ClassicEntitySchemaQuery.Column(column);
+		foreach ((string alias, string path) in columns) {
+			selected[alias] = ClassicEntitySchemaQuery.Column(path);
 		}
 		return Select(ClassicEntitySchemaQuery.Query(entity, selected,
 			ClassicEntitySchemaQuery.Group(("ids", ClassicEntitySchemaQuery.InFilter("Id", ids, GuidDataValueType))),
