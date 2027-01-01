@@ -45,7 +45,7 @@ internal static class BusinessRuleBatchValidation {
 	/// on an unresolvable environment never learned which identity fields were missing at all. One shared
 	/// aggregate, used by all four, removes the asymmetry instead of adding a fourth variant of it.
 	/// </remarks>
-	/// <param name="environmentName">The registered environment name the request targets.</param>
+	/// <param name="isTargetSiteMissing">Whether the request says nothing about the site it targets.</param>
 	/// <param name="packageName">The target package name.</param>
 	/// <param name="schemaName">The effective page schema name (canonical field or its alias).</param>
 	/// <param name="schemaFieldName">The caller-facing label for the schema field.</param>
@@ -54,14 +54,14 @@ internal static class BusinessRuleBatchValidation {
 	/// <param name="collectionCount">How many entries that collection carries.</param>
 	/// <returns>The aggregated error message, or <c>null</c> when the request shape is complete.</returns>
 	internal static string? MissingRequestFieldsError(
-		string? environmentName,
+		bool isTargetSiteMissing,
 		string? packageName,
 		string? schemaName,
 		string schemaFieldName,
 		string? collectionFieldName,
 		int collectionCount) {
 		List<string> missing = [];
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (isTargetSiteMissing) {
 			missing.Add("environment-name");
 		}
 

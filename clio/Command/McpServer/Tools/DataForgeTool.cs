@@ -17,7 +17,8 @@ public sealed class DataForgeTool(
 	IDataForgeMaintenanceClient maintenanceClient,
 	IDataForgeContextService contextService,
 	IRuntimeEntitySchemaReader runtimeEntitySchemaReader,
-	IToolCommandResolver commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 	internal const string DataForgeStatusToolName = "dataforge-status";
 	internal const string DataForgeFindTablesToolName = "dataforge-find-tables";
 	internal const string DataForgeFindLookupsToolName = "dataforge-find-lookups";
@@ -310,7 +311,9 @@ public sealed class DataForgeTool(
 	}
 
 	private T Execute<T>(DataForgeConnectionArgsBase args, Func<DataForgeTargetOptions, T> action) {
-		EnsureRequired(args.EnvironmentName, "environment-name");
+		if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
+			throw new ArgumentException("environment-name is required.");
+		}
 		DataForgeTargetOptions options = CreateTargetOptions(args);
 		return action(options);
 	}

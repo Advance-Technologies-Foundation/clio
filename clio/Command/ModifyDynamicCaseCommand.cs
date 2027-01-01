@@ -110,9 +110,6 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 	public override int Execute(ModifyDynamicCaseOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("environment-name is required and cannot be empty.");
-			}
 			ModifyDynamicCaseResult result = dynamicCaseService.Modify(options);
 			Report(result, options.IsColumnChange ? options.EntitySchemaName?.Trim() : null);
 			return result.Success ? 0 : 1;

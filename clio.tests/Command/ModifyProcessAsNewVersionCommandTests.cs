@@ -6,6 +6,7 @@ using Clio.Command.ProcessModel;
 using Clio.Common;
 using FluentAssertions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -182,14 +183,16 @@ public sealed class ModifyProcessAsNewVersionCommandTests {
 	}
 
 	[Test]
-	[Description("Returns a failure exit code and a readable error when the call omits environment-name.")]
+	[Description("Reports the refusal of a call that names no environment and brings no credentials of its own.")]
 	public void Execute_ShouldFail_WhenEnvironmentIsMissing() {
+		// Arrange
+		_service.ModifyAsNewVersion(default!, default!).ThrowsForAnyArgs(new ArgumentException("Environment name is required."));
+
 		// Act
 		int result = _command.Execute(new ModifyProcessAsNewVersionOptions { ProcessName = ProcessName });
 
 		// Assert
 		result.Should().Be(1, because: "the command must fail fast rather than reach an unnamed environment");
-		_service.DidNotReceiveWithAnyArgs().ModifyAsNewVersion(default!, default!);
 		_logger.Received(1).WriteError(Arg.Is<string>(message =>
 			message.Contains("Environment name is required")));
 	}

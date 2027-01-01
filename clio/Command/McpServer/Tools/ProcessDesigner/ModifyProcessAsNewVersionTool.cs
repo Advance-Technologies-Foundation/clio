@@ -15,8 +15,9 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class ModifyProcessAsNewVersionTool(
 	ModifyProcessAsNewVersionCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<ModifyProcessAsNewVersionOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<ModifyProcessAsNewVersionOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ModifyProcessAsNewVersionToolName = "modify-business-process-as-new-version";
 
@@ -127,7 +128,7 @@ public class ModifyProcessAsNewVersionTool(
 		};
 
 		CommandExecutionResult targetError = ProcessTargetArguments.Validate(
-			args.ExtensionData, ValidArgsHint, args.EnvironmentName, args.ProcessName, args.ProcessUid);
+			args.ExtensionData, ValidArgsHint, IsTargetSiteMissing(args.EnvironmentName), args.ProcessName, args.ProcessUid);
 		if (targetError is not null) {
 			return targetError;
 		}

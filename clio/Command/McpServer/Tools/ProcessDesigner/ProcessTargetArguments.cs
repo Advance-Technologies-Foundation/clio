@@ -50,13 +50,13 @@ internal static class ProcessTargetArguments {
 	/// </summary>
 	/// <param name="extensionData">The args record's <c>[JsonExtensionData]</c> overflow bag.</param>
 	/// <param name="validArgsHint">The calling tool's canonical field list, echoed on an unknown key.</param>
-	/// <param name="environmentName">The requested environment.</param>
+	/// <param name="isTargetSiteMissing">The calling tool's answer to whether the call said which site it works with.</param>
 	/// <param name="processName">The process schema code, when the caller addressed it by name.</param>
 	/// <param name="processUid">The process schema UId, when the caller addressed it by uid.</param>
 	internal static CommandExecutionResult Validate(
 			IReadOnlyDictionary<string, JsonElement> extensionData,
 			string validArgsHint,
-			string environmentName,
+			bool isTargetSiteMissing,
 			string processName,
 			string processUid) {
 		// The only unknown-key defence these two tools have; the helper's docs say why. ENG-98566.
@@ -66,7 +66,7 @@ internal static class ProcessTargetArguments {
 			return CommandExecutionResult.FromValidationError(argumentError);
 		}
 
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (isTargetSiteMissing) {
 			return CommandExecutionResult.FromError(MissingEnvironmentError);
 		}
 

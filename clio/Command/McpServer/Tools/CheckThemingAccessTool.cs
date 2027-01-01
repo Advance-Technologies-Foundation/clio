@@ -18,7 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class CheckThemingAccessTool(
 	CheckThemingAccessCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<CheckThemingAccessOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<CheckThemingAccessOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "check-theming-access";
 
@@ -50,7 +51,7 @@ public sealed class CheckThemingAccessTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return ThemingAccessResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return ThemingAccessResult.Failure("environment-name is required and cannot be empty.");
 		}
 		CheckThemingAccessOptions options = new() {

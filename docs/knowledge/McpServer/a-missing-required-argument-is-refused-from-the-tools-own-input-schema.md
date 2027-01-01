@@ -3,10 +3,11 @@ description: a call that leaves out a required argument is refused before the SD
 applies-to:
   - clio/Command/McpServer/McpToolErrorFilter.MissingArgument.cs
   - clio/Command/McpServer/McpToolErrorFilter.cs
+  - clio/Command/McpServer/RequiredOutsidePassthroughAttribute.cs
   - clio/Command/McpServer/Tools/ClioRunTool.cs
   - clio/Command/McpServer/Tools/McpToolRegistrySchemaContract.cs
   - clio.tests/Command/McpServer/McpToolErrorFilterMissingArgumentTests.cs
-date: 2026-11-12
+date: 2026-12-31
 ---
 
 **What is true** — `McpToolErrorFilter.TryCreateMissingArgumentError` refuses a call whose arguments leave out
@@ -33,8 +34,11 @@ Two facts about the SDK (ModelContextProtocol on Microsoft.Extensions.AI) make t
    dictionary, so `EnvironmentName` does not bind `environmentName`. An args record's MEMBERS are matched
    case-insensitively by System.Text.Json; that is a different layer.
 
-So the refusal fires exactly where the SDK would have thrown "The arguments dictionary is missing a value for
-the required parameter '<name>'. (Parameter 'arguments')", and nowhere else. A parameter the SDK fills from
+So the refusal fires where the SDK would have thrown "The arguments dictionary is missing a value for
+the required parameter '<name>'. (Parameter 'arguments')", with one addition. The environment name of a flat tool
+is optional in the schema, because a credential-passthrough request has to leave it out. It is marked
+`[RequiredOutsidePassthrough]`, and every other caller gets the same refusal for it. The SDK would drop the
+misspelled key and run the tool without a name. A parameter the SDK fills from
 services or the request context is not in the schema and is never reported missing. An explicit JSON `null`
 is a present key: the SDK binds it as null, and so the refusal leaves it to the null-argument check.
 

@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,7 +33,7 @@ public sealed class ListUserTasksServiceTests {
 		factory.CreateEnvironmentClient(env).Returns(client);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.ListUserTasks, env).Returns(ListUrl);
-		return new ListUserTasksService(settings, factory, urlBuilder, Substitute.For<ILogger>());
+		return new ListUserTasksService(TargetEnvironments.Registered(settings), factory, urlBuilder, Substitute.For<ILogger>());
 	}
 
 	[Test]
@@ -161,7 +162,7 @@ public sealed class ListUserTasksServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		ISettingsRepository settings = Substitute.For<ISettingsRepository>();
 		settings.FindEnvironment(Env).Returns((EnvironmentSettings)null);
-		var service = new ListUserTasksService(settings,
+		var service = new ListUserTasksService(TargetEnvironments.Registered(settings),
 			Substitute.For<IApplicationClientFactory>(), Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>());
 
 		Action act = () => service.GetUserTasks(Env);

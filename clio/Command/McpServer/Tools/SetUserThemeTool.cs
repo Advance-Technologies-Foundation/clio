@@ -22,7 +22,8 @@ namespace Clio.Command.McpServer.Tools;
 public class SetUserThemeTool(
 	SetUserThemeCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<SetUserThemeOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<SetUserThemeOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "set-user-theme";
 
@@ -55,7 +56,7 @@ public class SetUserThemeTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return SetUserThemeResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return SetUserThemeResult.Failure("environment-name is required and cannot be empty.");
 		}
 		bool hasTheme = !string.IsNullOrWhiteSpace(args.Theme);

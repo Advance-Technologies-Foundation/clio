@@ -9,8 +9,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Environment-aware adapter for sequence discovery.</summary>
 [McpServerToolType]
-public sealed class SequenceContextTool(SequenceContextCommand command, ILogger logger, IToolCommandResolver resolver)
-	: BaseTool<SequenceContextOptions>(command, logger, resolver) {
+public sealed class SequenceContextTool(SequenceContextCommand command, ILogger logger, IToolCommandResolver resolver, ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<SequenceContextOptions>(command, logger, resolver, passthroughGuard: passthroughGuard) {
 	internal const string ToolName = "get-sequence-context";
 
 	/// <summary>Reads effective fields and bounded choices without changing the environment.</summary>
@@ -23,7 +23,7 @@ public sealed class SequenceContextTool(SequenceContextCommand command, ILogger 
 		"Check each section state: missing, failed or truncated sections are not complete context. " +
 		"Schema presence does not prove lifecycle-service availability or write permissions. Read get-guidance name=sequences before sequence work.")]
 	public SequenceContextResult GetContext([Required] SequenceContextArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
 		SequenceContextOptions options = new() { Environment = args.EnvironmentName, SequenceId = args.SequenceId };

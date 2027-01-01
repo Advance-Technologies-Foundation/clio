@@ -30,8 +30,9 @@ internal static class IdentityToolFormat
 public class GetIdentityAssertionTool(
 	GetIdentityAssertionCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<GetIdentityAssertionOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<GetIdentityAssertionOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "get-identity-assertion";
 
@@ -47,11 +48,11 @@ public class GetIdentityAssertionTool(
 		"This is the token the Creatio frontend passes to the AI chat to start the Identity Service V3 " +
 		"token-exchange flow. Requires the EnableIdentityAssertionIssuer feature on the environment.")]
 	public CommandExecutionResult GetIdentityAssertion(
-		[Description("Target Environment name")] [Required] string environmentName,
+		[Description("Target Environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[DefaultValue(IdentityToolFormat.DefaultFormat)]
 		[Description("Output format: 'text' (assertion token) or 'json' (full payload)")]
 		string format = IdentityToolFormat.DefaultFormat) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (IsTargetSiteMissing(environmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		GetIdentityAssertionOptions options = new() {
@@ -74,8 +75,9 @@ public class GetIdentityAssertionTool(
 public class GetIdentityPublicJwkTool(
 	GetIdentityPublicJwkCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<GetIdentityPublicJwkOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<GetIdentityPublicJwkOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "get-identity-public-jwk";
 
@@ -91,11 +93,11 @@ public class GetIdentityPublicJwkTool(
 		"Register this key once with Identity Service V3 at onboarding. Requires the " +
 		"EnableIdentityAssertionIssuer feature and the CanManageIdentityAssertionIssuer permission.")]
 	public CommandExecutionResult GetIdentityPublicJwk(
-		[Description("Target Environment name")] [Required] string environmentName,
+		[Description("Target Environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[DefaultValue(IdentityToolFormat.DefaultFormat)]
 		[Description("Output format: 'text' (compact JWK) or 'json' (indented JWK)")]
 		string format = IdentityToolFormat.DefaultFormat) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (IsTargetSiteMissing(environmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		GetIdentityPublicJwkOptions options = new() {
@@ -118,8 +120,9 @@ public class GetIdentityPublicJwkTool(
 public class RegenerateIdentitySigningKeyTool(
 	RegenerateIdentitySigningKeyCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<RegenerateIdentitySigningKeyOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<RegenerateIdentitySigningKeyOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "regenerate-identity-signing-key";
 
@@ -136,11 +139,11 @@ public class RegenerateIdentitySigningKeyTool(
 		"Service V3. Requires the EnableIdentityAssertionIssuer feature and the " +
 		"CanManageIdentityAssertionIssuer permission.")]
 	public CommandExecutionResult RegenerateIdentitySigningKey(
-		[Description("Target Environment name")] [Required] string environmentName,
+		[Description("Target Environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[DefaultValue(IdentityToolFormat.DefaultFormat)]
 		[Description("Output format: 'text' (OK) or 'json' (status object)")]
 		string format = IdentityToolFormat.DefaultFormat) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (IsTargetSiteMissing(environmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		RegenerateIdentitySigningKeyOptions options = new() {
@@ -163,8 +166,9 @@ public class RegenerateIdentitySigningKeyTool(
 public class CheckAuthCodeFlowTool(
 	CheckAuthCodeFlowCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<CheckAuthCodeFlowOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<CheckAuthCodeFlowOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "check-auth-code-flow";
 
@@ -179,11 +183,11 @@ public class CheckAuthCodeFlowTool(
 	 Description("Check whether the environment can use the OAuth authorization code flow with the Identity " +
 		"Service. Useful as a quick diagnostic when setting up the AI chat identity flow.")]
 	public CommandExecutionResult CheckAuthCodeFlow(
-		[Description("Target Environment name")] [Required] string environmentName,
+		[Description("Target Environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null,
 		[DefaultValue(IdentityToolFormat.DefaultFormat)]
 		[Description("Output format: 'text' (true/false) or 'json' (flag object)")]
 		string format = IdentityToolFormat.DefaultFormat) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (IsTargetSiteMissing(environmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		CheckAuthCodeFlowOptions options = new() {

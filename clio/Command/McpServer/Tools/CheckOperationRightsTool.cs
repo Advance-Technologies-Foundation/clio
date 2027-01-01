@@ -17,7 +17,8 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class CheckOperationRightsTool(
 	CheckOperationRightsCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<CheckOperationRightsOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<CheckOperationRightsOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "check-operation-rights";
 
@@ -48,7 +49,7 @@ public sealed class CheckOperationRightsTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return OperationRightsResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return OperationRightsResult.Failure("environment-name is required and cannot be empty.");
 		}
 		string? refusal = CheckOperationRightsCommand.Validate(args.Codes);

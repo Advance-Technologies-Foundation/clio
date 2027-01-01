@@ -13,8 +13,9 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public sealed class SetBusinessProcessEnabledTool(
 	SetBusinessProcessEnabledCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<SetBusinessProcessEnabledOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<SetBusinessProcessEnabledOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "set-business-process-enabled";
 
@@ -58,7 +59,7 @@ public sealed class SetBusinessProcessEnabledTool(
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return CommandExecutionResult.FromValidationError(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		// The command checks the rest, so the CLI and MCP refuse the same calls with the same words.

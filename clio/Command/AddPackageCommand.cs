@@ -1,8 +1,8 @@
-using System;
 using System.Collections.Generic;
 using Clio.Command.ChainItems;
 using Clio.Common;
 using Clio.Package;
+using Clio.Workspaces;
 using CommandLine;
 using ErrorOr;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,12 +66,12 @@ public class AddPackageOptions : EnvironmentOptions{
 #region Class: AddPackageCommand
 
 public class AddPackageCommand(IPackageCreator packageCreator, ILogger logger, IFollowUpChain chain, 
-	[FromKeyedServices(nameof(DconfChainItem))] IFollowupUpChainItem dconfChainItem) : Command<AddPackageOptions>{
+	[FromKeyedServices(nameof(DconfChainItem))] IFollowupUpChainItem dconfChainItem,
+	IWorkspacePathBuilder workspacePathBuilder, IFileSystem fileSystem) : Command<AddPackageOptions>{
 
 	#region Methods: Public
 
 	public override int Execute(AddPackageOptions options) {
-		string originalCurrentDirectory = Environment.CurrentDirectory;
 		try {
 			if (!PackageCreator.IsValidPackageName(options.Name)) {
 				logger.WriteError(PackageCreator.InvalidPackageNameMessage);
@@ -82,13 +82,21 @@ public class AddPackageCommand(IPackageCreator packageCreator, ILogger logger, I
 				return 1;
 			}
 			WarnWhenPrefixCannotApply(options);
-			ApplyWorkspacePath(options);
-			packageCreator.Create(options.Name, options.AsApp, options.SchemaNamePrefix);
+			if (string.IsNullOrWhiteSpace(options.WorkspacePath)) {
+				packageCreator.Create(options.Name, options.AsApp, options.SchemaNamePrefix);
+			}
+			else if (fileSystem.ExistsDirectory(options.WorkspacePath)) {
+				CreateInWorkspace(options);
+			}
+			else {
+				logger.WriteError($"Workspace path not found: {options.WorkspacePath}");
+				return 1;
+			}
 			logger.WriteInfo("Done");
 			return FollowUp(options);
 		}
 		finally {
-			Environment.CurrentDirectory = originalCurrentDirectory;
+			workspacePathBuilder.RootPath = null;
 		}
 	}
 
@@ -118,11 +126,14 @@ public class AddPackageCommand(IPackageCreator packageCreator, ILogger logger, I
 		}
 	}
 
-	private static void ApplyWorkspacePath(AddPackageOptions options) {
-		if (string.IsNullOrWhiteSpace(options.WorkspacePath)) {
-			return;
-		}
-		Environment.CurrentDirectory = options.WorkspacePath;
+	// The path builder carries the workspace to the creator and to the follow-up download. The working directory of the
+	// process does not: other callers of an MCP host read it at the same time.
+	private void CreateInWorkspace(AddPackageOptions options) {
+		workspacePathBuilder.RootPath = fileSystem.GetFullPath(options.WorkspacePath);
+		string packagesPath = workspacePathBuilder.IsWorkspace
+			? workspacePathBuilder.PackagesFolderPath
+			: workspacePathBuilder.RootPath;
+		packageCreator.Create(packagesPath, options.Name, options.AsApp, options.SchemaNamePrefix);
 	}
 
 	#endregion

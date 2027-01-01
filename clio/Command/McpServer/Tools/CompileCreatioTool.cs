@@ -106,10 +106,12 @@ public sealed class CompileCreatioTool(
 		// routed to a worker and install-process-builder is not, a tenant-keyed reservation here would stop
 		// excluding it entirely.
 		string buildKey = commandResolver.GetTargetKey(new EnvironmentOptions { Environment = args.EnvironmentName });
+		// A request that brought its own credentials names no environment; the site's address stands in for the name.
+		string siteName = string.IsNullOrWhiteSpace(args.EnvironmentName) ? buildKey : args.EnvironmentName;
 		if (!McpToolExecutionLock.TryReserveConfigurationBuild(buildKey, out McpToolExecutionLock.BuildReservation reservation))
 		{
 			return new CommandExecutionResult(1, [
-				new ErrorMessage(CompileAlreadyInProgressMessage(args.EnvironmentName))
+				new ErrorMessage(CompileAlreadyInProgressMessage(siteName))
 			]);
 		}
 
@@ -164,7 +166,7 @@ public sealed class CompileCreatioTool(
 		catch (McpResponseDeadlineExceededException)
 		{
 			return CommandExecutionResult.FromInfo(
-				BuildInProgressMessage(args.EnvironmentName, operation.OperationId, operation.StartedUtc));
+				BuildInProgressMessage(siteName, operation.OperationId, operation.StartedUtc));
 		}
 	}
 

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
-using Clio.UserEnvironment;
+using Clio.Command.McpServer.Tools;
 
 namespace Clio.Common;
 
@@ -13,7 +13,7 @@ public interface IFsmModeStatusService
 	/// <summary>
 	/// Gets the current FSM mode for the specified registered environment.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <returns>Structured FSM mode status.</returns>
 	FsmModeStatusResult GetStatus(string environmentName);
 }
@@ -23,22 +23,22 @@ public interface IFsmModeStatusService
 /// </summary>
 public sealed class FsmModeStatusService : IFsmModeStatusService
 {
-	private readonly ISettingsRepository _settingsRepository;
+	private readonly ITargetEnvironmentResolver _targetEnvironmentResolver;
 	private readonly IApplicationClientFactory _applicationClientFactory;
 	private readonly IServiceUrlBuilderFactory _serviceUrlBuilderFactory;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="FsmModeStatusService"/> class.
 	/// </summary>
-	/// <param name="settingsRepository">Repository used to resolve registered environments.</param>
+	/// <param name="targetEnvironmentResolver">Finds the site of the call.</param>
 	/// <param name="applicationClientFactory">Factory used to create environment clients.</param>
 	/// <param name="serviceUrlBuilderFactory">Factory used to create service URL builders for runtime-resolved environments.</param>
 	public FsmModeStatusService(
-		ISettingsRepository settingsRepository,
+		ITargetEnvironmentResolver targetEnvironmentResolver,
 		IApplicationClientFactory applicationClientFactory,
 		IServiceUrlBuilderFactory serviceUrlBuilderFactory)
 	{
-		_settingsRepository = settingsRepository ?? throw new ArgumentNullException(nameof(settingsRepository));
+		_targetEnvironmentResolver = targetEnvironmentResolver ?? throw new ArgumentNullException(nameof(targetEnvironmentResolver));
 		_applicationClientFactory = applicationClientFactory ?? throw new ArgumentNullException(nameof(applicationClientFactory));
 		_serviceUrlBuilderFactory = serviceUrlBuilderFactory ?? throw new ArgumentNullException(nameof(serviceUrlBuilderFactory));
 	}
@@ -46,17 +46,9 @@ public sealed class FsmModeStatusService : IFsmModeStatusService
 	/// <inheritdoc />
 	public FsmModeStatusResult GetStatus(string environmentName)
 	{
-		if (string.IsNullOrWhiteSpace(environmentName))
-		{
-			throw new ArgumentException("Environment name is required.", nameof(environmentName));
-		}
-
-		EnvironmentSettings environmentSettings = _settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(
-				$"Environment with key '{environmentName}' not found. Check your clio configuration.");
-
-		using IOwnedApplicationClient client = _applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
-		string requestUrl = _serviceUrlBuilderFactory.Create(environmentSettings)
+		TargetEnvironment target = _targetEnvironmentResolver.Resolve(environmentName);
+		using IOwnedApplicationClient client = _applicationClientFactory.CreateOwnedEnvironmentClient(target.Settings);
+		string requestUrl = _serviceUrlBuilderFactory.Create(target.Settings)
 			.Build(ServiceUrlBuilder.KnownRoute.GetApplicationInfo);
 		string response = client.ExecutePostRequest(requestUrl, string.Empty);
 
@@ -89,7 +81,7 @@ public sealed class FsmModeStatusService : IFsmModeStatusService
 		FsmMode mode = DetectMode(useStaticFileContent, staticFileContentElement);
 
 		return new FsmModeStatusResult(
-			environmentName,
+			target.DisplayName,
 			mode.ToString().ToLowerInvariant(),
 			useStaticFileContent,
 			staticFileContentElement.ValueKind == JsonValueKind.Null

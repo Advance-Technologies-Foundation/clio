@@ -30,7 +30,8 @@ public sealed class ComponentInfoTool(
 	IMobileComponentInfoCatalog mobileCatalog,
 	IComponentRegistryDocsClient docsClient,
 	IPlatformVersionResolverFactory resolverFactory,
-	IToolCommandResolver commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "get-component-info";
 
@@ -195,7 +196,8 @@ public sealed class ComponentInfoTool(
 			};
 		}
 
-		PlatformVersionResolution versionResolution = await ResolveVersionAsync(args, hasExplicitVersion, hasEnvironment, cancellationToken)
+		PlatformVersionResolution versionResolution = await ResolveVersionAsync(
+				args, hasExplicitVersion, hasEnvironment || passthroughGuard?.IsPassthroughActive == true, cancellationToken)
 			.ConfigureAwait(false);
 		ComponentCatalogState state = isMobile
 			? await mobileCatalog.LoadAsync(versionResolution.ResolvedVersion, cancellationToken).ConfigureAwait(false)

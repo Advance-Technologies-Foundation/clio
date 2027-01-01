@@ -18,7 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class GetTargetPackageTool(
 	GetTargetPackageCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<GetTargetPackageOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<GetTargetPackageOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "get-target-package";
 
@@ -69,7 +70,7 @@ public sealed class GetTargetPackageTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return ArgumentRefusal(aliasError, warnings);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return ArgumentRefusal("environment-name is required and cannot be empty.", warnings);
 		}
 		GetTargetPackageOptions options = new() {

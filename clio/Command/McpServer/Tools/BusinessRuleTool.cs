@@ -653,8 +653,9 @@ public sealed record PageMakeOptionalBusinessRuleActionMcpContract : PageElement
 [McpServerToolType]
 public sealed class CreatePageBusinessRuleTool(
 	IToolCommandResolver commandResolver,
-	ILogger logger)
-	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver) {
+	ILogger logger,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string BusinessRuleCreateToolName = "create-page-business-rules";
 
@@ -690,8 +691,8 @@ public sealed class CreatePageBusinessRuleTool(
 		// name would answer ahead of the identity fields and hide which ones the caller forgot — and checking
 		// only the collection field cost the caller one failed call per field (issue #1305, point 3).
 		string? requestShapeError = BusinessRuleBatchValidation.MissingRequestFieldsError(
-			args.EnvironmentName, args.PackageName, args.EffectivePageSchemaName, "page-schema-name",
-			"rules", args.Rules?.Count ?? 0);
+			IsTargetSiteMissing(args.EnvironmentName), args.PackageName, args.EffectivePageSchemaName,
+			"page-schema-name", "rules", args.Rules?.Count ?? 0);
 		if (requestShapeError is not null) {
 			return BusinessRuleBatchResponse.RequestError(requestShapeError);
 		}
@@ -868,8 +869,9 @@ public sealed record ReadEntityBusinessRulesArgs {
 [McpServerToolType]
 public sealed class ReadPageBusinessRuleTool(
 	IToolCommandResolver commandResolver,
-	ILogger logger)
-	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver) {
+	ILogger logger,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "read-page-business-rules";
 
@@ -895,8 +897,8 @@ public sealed class ReadPageBusinessRuleTool(
 			// round trip per field (issue #1305, point 3). The same aggregate the other three page tools use,
 			// so all four report one message and none of them omits `environment-name` (PR #1352 review).
 			string? missingFieldsError = BusinessRuleBatchValidation.MissingRequestFieldsError(
-				args.EnvironmentName, args.PackageName, args.EffectivePageSchemaName, "page-schema-name",
-				null, 0);
+				IsTargetSiteMissing(args.EnvironmentName), args.PackageName, args.EffectivePageSchemaName,
+				"page-schema-name", null, 0);
 			return missingFieldsError is not null
 				? BusinessRulesReadResponse.RequestError(missingFieldsError)
 				: BusinessRuleToolExecutor.Execute<IPageBusinessRuleService>(
@@ -992,8 +994,9 @@ public sealed record UpdateEntityBusinessRulesArgs {
 [McpServerToolType]
 public sealed class UpdatePageBusinessRuleTool(
 	IToolCommandResolver commandResolver,
-	ILogger logger)
-	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver) {
+	ILogger logger,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "update-page-business-rules";
 
@@ -1023,8 +1026,8 @@ public sealed class UpdatePageBusinessRuleTool(
 		// name would answer ahead of the identity fields and hide which ones the caller forgot — and checking
 		// only the collection field cost the caller one failed call per field (issue #1305, point 3).
 		string? requestShapeError = BusinessRuleBatchValidation.MissingRequestFieldsError(
-			args.EnvironmentName, args.PackageName, args.EffectivePageSchemaName, "page-schema-name",
-			"rules", args.Rules?.Count ?? 0);
+			IsTargetSiteMissing(args.EnvironmentName), args.PackageName, args.EffectivePageSchemaName,
+			"page-schema-name", "rules", args.Rules?.Count ?? 0);
 		if (requestShapeError is not null) {
 			return BusinessRuleBatchResponse.RequestError(requestShapeError);
 		}
@@ -1128,8 +1131,9 @@ public sealed record DeleteEntityBusinessRulesArgs {
 [McpServerToolType]
 public sealed class DeletePageBusinessRuleTool(
 	IToolCommandResolver commandResolver,
-	ILogger logger)
-	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver) {
+	ILogger logger,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<EnvironmentNameOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "delete-page-business-rules";
 
@@ -1158,8 +1162,8 @@ public sealed class DeletePageBusinessRuleTool(
 		// name would answer ahead of the identity fields and hide which ones the caller forgot — and checking
 		// only the collection field cost the caller one failed call per field (issue #1305, point 3).
 		string? requestShapeError = BusinessRuleBatchValidation.MissingRequestFieldsError(
-			args.EnvironmentName, args.PackageName, args.EffectivePageSchemaName, "page-schema-name",
-			"rule-names", args.RuleNames?.Count ?? 0);
+			IsTargetSiteMissing(args.EnvironmentName), args.PackageName, args.EffectivePageSchemaName,
+			"page-schema-name", "rule-names", args.RuleNames?.Count ?? 0);
 		if (requestShapeError is not null) {
 			return BusinessRuleBatchResponse.RequestError(requestShapeError);
 		}

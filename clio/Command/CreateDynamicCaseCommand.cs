@@ -103,7 +103,6 @@ public class CreateDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 	public override int Execute(CreateDynamicCaseOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			EnsureRequired(options.Environment, "environment-name");
 			EnsureRequired(options.PackageName, "package-name");
 			EnsureRequired(options.EntitySchemaName, "entity-schema-name");
 			EnsureRequired(options.StageColumnName, "stage-column-name");
