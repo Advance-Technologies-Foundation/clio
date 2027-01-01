@@ -191,10 +191,7 @@ public sealed class RunProcessTool(
 			Password = args.Password,
 			// The same deadline the race below uses, so a failed run's log read never outlives it.
 			ResponseDeadline = DateTimeOffset.UtcNow + (ResponseDeadlineOverride ?? RunProcessResponseDeadline),
-			LaunchGate = new RunProcessLaunchGate(),
-			// The work below runs detached from this request, so the token is carried to it: once the caller cancels,
-			// the wait stops and no cancel or delete starts.
-			CallerCancellation = cancellationToken
+			LaunchGate = new RunProcessLaunchGate()
 		};
 
 		try {
@@ -202,7 +199,12 @@ public sealed class RunProcessTool(
 				server,
 				requestContext?.Params?.ProgressToken,
 				ToolName,
-				() => Launch(options),
+				(_, workToken) => {
+					// The work runs detached from this request: once the caller cancels, the wait stops and no cancel or
+					// delete starts.
+					options.CallerCancellation = workToken;
+					return Launch(options);
+				},
 				deadline: ResponseDeadlineOverride ?? RunProcessResponseDeadline,
 				cancellationToken: cancellationToken).ConfigureAwait(false);
 		}

@@ -1,4 +1,5 @@
 using System.Linq;
+using Microsoft.AspNetCore.Http;
 
 namespace Clio.Command.McpServer.Tools;
 
@@ -20,6 +21,13 @@ public interface ICredentialPassthroughToolGuard {
 	bool IsPassthroughActive { get; }
 
 	/// <summary>
+	/// Gets a value indicating whether a request with its own credentials may name files and programs of the machine
+	/// clio runs on. Only the one who starts the host can say so (<c>mcp-http --allow-host-files</c>): the header
+	/// tells whose site this is, not who sits at that machine.
+	/// </summary>
+	bool AllowsHostFiles { get; }
+
+	/// <summary>
 	/// Builds the single, uniform "not supported under credential passthrough" message shared by
 	/// every tool-level fail-fast path. The message names the rejected tool and the supported
 	/// alternative and never echoes header/credential material.
@@ -29,6 +37,13 @@ public interface ICredentialPassthroughToolGuard {
 	/// <returns>The uniform rejection message.</returns>
 	string BuildUnsupportedMessage(string toolName, string alternativeGuidance);
 }
+
+/// <summary>
+/// Whether requests with their own credentials may name files and programs of the machine clio runs on. The shared
+/// container forbids it; the <c>mcp-http</c> host replaces the policy with what it was started with.
+/// </summary>
+/// <param name="AllowsHostFiles"><see langword="true"/> when the caller runs on this machine as the same person.</param>
+public sealed record HostFilePolicy(bool AllowsHostFiles);
 
 /// <summary>
 /// What a tool that cannot work with a request's own credentials tells the caller to do instead.
@@ -102,14 +117,27 @@ internal static class CredentialPassthroughToolGuardExtensions {
 	}
 
 	/// <summary>
+	/// True when a file the call names is out of the caller's reach: the call came over HTTP, so the caller may sit at
+	/// another machine or be another person at this one. Only a request with its own credentials can be the caller this
+	/// host was started for, because the host accepts those with its key alone.
+	/// </summary>
+	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (shares no files).</param>
+	/// <param name="httpContextAccessor">Accessor of the HTTP request, absent on the stdio transport.</param>
+	/// <returns><see langword="true"/> when the tool has to refuse the file.</returns>
+	internal static bool IsHostFileOutOfReach(this ICredentialPassthroughToolGuard? passthroughGuard,
+		IHttpContextAccessor? httpContextAccessor) =>
+		httpContextAccessor?.HttpContext is not null
+			&& passthroughGuard is not { IsPassthroughActive: true, AllowsHostFiles: true };
+
+	/// <summary>
 	/// Why a tool that reads or writes a file of the clio host cannot serve the request, or <see langword="null"/>
-	/// when the request brought no credentials of its own.
+	/// when the request brought no credentials of its own or this host was started for a caller on the same machine.
 	/// </summary>
 	/// <param name="passthroughGuard">The guard, or <see langword="null"/> when none is wired (never active).</param>
 	/// <param name="toolName">The MCP tool name.</param>
 	/// <returns>The refusal for the caller, or <see langword="null"/>.</returns>
 	internal static string? FindHostFileError(this ICredentialPassthroughToolGuard? passthroughGuard, string toolName) =>
-		passthroughGuard?.IsPassthroughActive == true
+		passthroughGuard is { IsPassthroughActive: true, AllowsHostFiles: false }
 			? passthroughGuard.BuildUnsupportedMessage(toolName, PassthroughRefusalGuidance.HostFile)
 			: null;
 
@@ -122,7 +150,7 @@ internal static class CredentialPassthroughToolGuardExtensions {
 	/// <returns>The refusal, naming the first argument that was given, or <see langword="null"/>.</returns>
 	internal static string? FindHostArgumentError(this ICredentialPassthroughToolGuard? passthroughGuard, string toolName,
 		params (string Name, string? Value)[] hostArguments) {
-		if (passthroughGuard?.IsPassthroughActive != true) {
+		if (passthroughGuard is not { IsPassthroughActive: true, AllowsHostFiles: false }) {
 			return null;
 		}
 		string? given = hostArguments.FirstOrDefault(argument => !string.IsNullOrWhiteSpace(argument.Value)).Name;
@@ -140,11 +168,15 @@ internal static class CredentialPassthroughToolGuardExtensions {
 /// <c>mcp-http</c> host swaps in the real per-request accessor, so the guard fires only on
 /// authorized passthrough requests.
 /// </summary>
-public sealed class CredentialPassthroughToolGuard(ICredentialContextAccessor credentialContextAccessor)
+public sealed class CredentialPassthroughToolGuard(
+	ICredentialContextAccessor credentialContextAccessor, HostFilePolicy hostFilePolicy)
 	: ICredentialPassthroughToolGuard {
 
 	/// <inheritdoc />
 	public bool IsPassthroughActive => credentialContextAccessor.Current is not null;
+
+	/// <inheritdoc />
+	public bool AllowsHostFiles => hostFilePolicy.AllowsHostFiles;
 
 	/// <inheritdoc />
 	public string BuildUnsupportedMessage(string toolName, string alternativeGuidance) =>

@@ -220,8 +220,8 @@ public class RestartTool(
 			return requestResult;
 		}
 		requestPhase.MarkAccepted();
-		// Credentials that came with the call end with its response, which the deadline may have sent by now, so such a
-		// wait goes on with the command that is already signed in to the site.
+		// A cancelled call takes the credentials it brought away from its work, but the restart it asked for goes on. Its
+		// wait only reads, so it uses the command that is already signed in to the site.
 		return RunReadinessWait(options, requestResult, waitContext, tenantKey, operationId,
 			waitContext.IsPassthrough ? requestCommand : null);
 	}

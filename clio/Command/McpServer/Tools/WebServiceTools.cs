@@ -214,10 +214,11 @@ public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpCont
 			if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 				throw new ArgumentException("environment-name is required.");
 			}
-			// Over HTTP the caller is not on the machine whose files wsdl-files would read.
-			if (args.WsdlFiles is { Count: > 0 } && httpContextAccessor?.HttpContext is not null) {
-				throw new ArgumentException("wsdl-files reads files on the machine running clio, which an HTTP client cannot "
-					+ "point at; give wsdl-url instead.");
+			// Over HTTP the caller may sit at another machine than the one whose files wsdl-files would read.
+			if (args.WsdlFiles is { Count: > 0 } && passthroughGuard.IsHostFileOutOfReach(httpContextAccessor)) {
+				throw new ArgumentException("wsdl-files reads files on the machine running clio, so it is supported only by the "
+					+ "local stdio MCP transport, or for a request with its own credentials by mcp-http --allow-host-files. Give "
+					+ "wsdl-url instead.");
 			}
 			IWsdlReader reader = commandResolver.Resolve<IWsdlReader>(
 				new EnvironmentOptions { Environment = args.EnvironmentName });

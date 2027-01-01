@@ -1858,7 +1858,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			bodyFile.Description.Should().Contain("files.bodyFile",
 				because: "callers should pass the exact path returned by get-page"));
 		AllureApi.Step("Assert the transport boundary is named", () =>
-			bodyFile.Description.Should().Contain("Unavailable over mcp-http",
+			bodyFile.Description.Should().Contain("Over mcp-http only with request credentials",
 				because: "remote callers must not mistake body-file for a server-side arbitrary-file API"));
 		AllureApi.Step("Assert a body-file example is included", () =>
 			contract.Examples.Should().Contain(example => example.Arguments.ContainsKey("body-file"),

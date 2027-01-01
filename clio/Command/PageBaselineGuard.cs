@@ -163,6 +163,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 
 	private readonly IFileSystem _fileSystem;
 	private readonly IInterprocessFileGate _fileGate;
+	private readonly IPageBaselineRequestIdentity _requestIdentity;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PageBaselineGuard"/> class.
@@ -174,9 +175,14 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 	/// target-typed test instantiations across the page-tool fixtures keep compiling; in production the
 	/// container always supplies it, and a <c>null</c> gate degrades to the pre-gate direct write.
 	/// </param>
-	public PageBaselineGuard(IFileSystem fileSystem, IInterprocessFileGate fileGate = null) {
+	/// <param name="requestIdentity">
+	/// Tells whose baseline a call may use when it brought its own credentials; <c>null</c> means that no call does.
+	/// </param>
+	public PageBaselineGuard(IFileSystem fileSystem, IInterprocessFileGate fileGate = null,
+		IPageBaselineRequestIdentity requestIdentity = null) {
 		_fileSystem = fileSystem;
 		_fileGate = fileGate;
+		_requestIdentity = requestIdentity;
 	}
 
 	// A design-package UId read from a local file in canonical GUID form, or null when it is not a GUID.
@@ -275,7 +281,8 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		// failure detail above: it travels to the MCP caller verbatim.
 		AddWarning(warnings, SensitiveErrorTextRedactor.Redact(resolveWarning));
 		bool baselineMatchesEnvironment =
-			PageBaselineStore.MatchesEnvironment(baseline, options.Environment, options.Uri);
+			PageBaselineStore.MatchesEnvironment(
+				baseline, options.Environment, options.Uri, _requestIdentity?.Current);
 		if (baseline is null || !baselineMatchesEnvironment) {
 			if (callerPinnedChecksum) {
 				// The pin still GOVERNS the save on this path: TryCheckForExternalModification gates on
@@ -430,7 +437,8 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		}
 		PageBaselineInfo baseline = meta?.Baseline;
 		bool baselineMatchesEnvironment =
-			PageBaselineStore.MatchesEnvironment(baseline, options.Environment, options.Uri);
+			PageBaselineStore.MatchesEnvironment(
+				baseline, options.Environment, options.Uri, _requestIdentity?.Current);
 		if (baselineMatchesEnvironment && !string.IsNullOrWhiteSpace(baseline.EditableSchemaUId)) {
 			options.ConditionalBaselineSchemaUId = baseline.EditableSchemaUId;
 			return CarryConditionalBaseline(options, metaFilePath, baseline, callerPinnedChecksum, selectorWarnings,
@@ -586,7 +594,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 	/// Names the reason no on-disk baseline exists for this page and environment, or returns <c>null</c> when
 	/// an environment-matched baseline was read.
 	/// </summary>
-	private static string DescribeMissingBaseline(
+	private string DescribeMissingBaseline(
 		string metaFilePath,
 		string readWarning,
 		PageBaselineInfo baseline,
@@ -601,7 +609,9 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 			return "no .clio-pages baseline from get-page was found for this page and workspace anchor";
 		}
 		if (!baselineMatchesEnvironment) {
-			return "the .clio-pages baseline for this page was captured for another environment";
+			return baseline.RequestIdentity is not null || _requestIdentity?.Current is not null
+				? "the .clio-pages baseline for this page was captured for another site or by another sign-in"
+				: "the .clio-pages baseline for this page was captured for another environment";
 		}
 		return null;
 	}
@@ -614,7 +624,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 	/// A missing baseline leaves the same save unchecked without the selector as well; the trace says so,
 	/// because that is what tells the caller the selector is not the cause.
 	/// </remarks>
-	private static string DescribeWhyNoBaselineApplies(
+	private string DescribeWhyNoBaselineApplies(
 		string metaFilePath,
 		string readWarning,
 		PageBaselineInfo baseline,
@@ -754,7 +764,8 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		}
 		PageBaselineInfo baseline = PageBaselineStore.TryReadBaseline(
 			_fileSystem, _fileGate, metaFilePath, out string readWarning);
-		if (baseline is null || !PageBaselineStore.MatchesEnvironment(baseline, identity.Environment, identity.Uri)) {
+		if (baseline is null || !PageBaselineStore.MatchesEnvironment(
+				baseline, identity.Environment, identity.Uri, _requestIdentity?.Current)) {
 			return string.IsNullOrWhiteSpace(readWarning) ? null : readWarning.Trim();
 		}
 		if (string.IsNullOrWhiteSpace(preSaveChecksum)) {
@@ -790,6 +801,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 				SchemaName = options.SchemaName,
 				EnvironmentName = string.IsNullOrWhiteSpace(options.Environment) ? null : options.Environment,
 				EnvironmentUri = string.IsNullOrWhiteSpace(options.Uri) ? null : options.Uri,
+				RequestIdentity = _requestIdentity?.Current,
 				EditableSchemaExists = true,
 				EditableSchemaUId = response.SavedSchemaUId,
 				Checksum = response.NewChecksum,

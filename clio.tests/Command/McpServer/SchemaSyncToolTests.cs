@@ -639,21 +639,17 @@ public sealed class SchemaSyncToolTests {
 	[Test]
 	[Category("Unit")]
 	[Property("Module", "McpServer")]
-	[Description("Inline seed-rows are SKIPPED when the create converged to already-satisfied (ENG-93807 review, AC-2): a verbatim replay of a create+inline-seed batch whose schema already fully existed must not re-run the seed, because no-Name/no-Id rows mint a fresh Id and would double-insert. The skip is surfaced as an explicit, replay-safe result note, not a silent drop.")]
-	public async Task SchemaSync_InlineSeed_ShouldSkip_WhenCreateAlreadySatisfied() {
-		// Arrange - the create classifies AlreadySatisfied (the schema already exists, e.g. on a verbatim replay
-		// of a previously-successful create+seed batch). The inline seed row carries no Name/Id, so re-running it
-		// would double-insert. The guard must skip the seed and never resolve/execute the seeding command.
-		var fakeCreateCommand = new FakeCreateEntitySchemaCommand();
-		var fakeSeedCommand = new FakeCreateDataBindingDbCommand();
+	[Description("A create that found its schema already there asks for its inline seed-rows as rows an earlier run may have written, so the command writes only what is missing; SchemaSyncRepeatedSeedTests runs the real row code.")]
+	public async Task SchemaSync_InlineSeed_ShouldAskForTheMissingRowsOnly_WhenCreateAlreadySatisfied() {
+		// Arrange
+		FakeCreateDataBindingDbCommand fakeSeedCommand = new();
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
-		ILookupRegistrationService registrationService = Substitute.For<ILookupRegistrationService>();
 		commandResolver.Resolve<CreateEntitySchemaCommand>(Arg.Any<CreateEntitySchemaOptions>())
-			.Returns(fakeCreateCommand);
+			.Returns(new FakeCreateEntitySchemaCommand());
 		commandResolver.Resolve<CreateDataBindingDbCommand>(Arg.Any<CreateDataBindingDbOptions>())
 			.Returns(fakeSeedCommand);
 		commandResolver.Resolve<ILookupRegistrationService>(Arg.Any<EnvironmentOptions>())
-			.Returns(registrationService);
+			.Returns(Substitute.For<ILookupRegistrationService>());
 		SchemaSyncTool tool = new(commandResolver, ConsoleLogger.Instance, new OptionSuggestionService(), Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
 		SchemaSyncArgs args = new(
 			"dev", "UsrPkg",
@@ -661,7 +657,7 @@ public sealed class SchemaSyncToolTests {
 				TitleLocalizations: Localizations("Todo Status"),
 				SeedRows: [
 					new SchemaSyncSeedRow(new Dictionary<string, System.Text.Json.JsonElement> {
-						["Caption"] = ToJsonElement("New")
+						["Name"] = ToJsonElement("New")
 					})
 				])]);
 
@@ -669,79 +665,12 @@ public sealed class SchemaSyncToolTests {
 		SchemaSyncResponse response = await tool.SchemaSync(args);
 
 		// Assert
-		response.Success.Should().BeTrue(
-			because: "skipping a replay-unsafe inline seed on an already-satisfied create is a success, not a failure");
-		fakeSeedCommand.CapturedOptions.Should().BeNull(
-			because: "the inline seed must NOT execute when the create converged to already-satisfied, or a verbatim replay would double-insert the no-Name rows");
-		response.Results.Should().HaveCount(2,
-			because: "the create result and an explicit seed-skipped result are both surfaced");
-		response.Results[0].Outcome.Should().Be("already-satisfied",
-			because: "the create observed an existing schema, so it converges to already-satisfied");
-		response.Results[1].Type.Should().Be("seed-data",
-			because: "the skipped inline seed is reported under the canonical seed-data type");
-		response.Results[1].Success.Should().BeTrue(
-			because: "the seed was intentionally skipped for replay-safety, not failed");
-		GetMessageValues(response.Results[1]).Should().Contain(
-			message => message.Contains("SKIPPED", StringComparison.Ordinal) && message.Contains("standalone seed-data", StringComparison.Ordinal),
-			because: "the skip must be observable and steer a genuine seed-an-existing-schema intent to a standalone seed-data op");
-		response.ResumePlan.Should().NotBeNull(
-			because: "a skipped inline seed must still hand the caller a recovery affordance — an already-satisfied "
-				+ "create may also come from a landed-but-lost-response attempt of THIS call, where the rows were never seeded");
-		response.ResumePlan!.FailedOperation.Should().BeNull(
-			because: "nothing failed: the plan is a deferred-seed affordance, not an abort report");
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Property("Module", "McpServer")]
-	[Description("A fully-successful batch whose inline seed was skipped (already-satisfied create) emits a resume-plan carrying the equivalent STANDALONE seed-data operation (ENG-93807 review, AC-2/AC-3): the already-satisfied outcome cannot distinguish 'rows already there' from 'attempt 1 of this call committed and lost its response', so a success-keyed consumer must still get a keyed, replay-safe way to apply the rows instead of silently losing them.")]
-	public async Task SchemaSync_InlineSeed_Skipped_Should_Emit_DeferredSeed_ResumePlan() {
-		// Arrange - same shape as the skip test, but asserting the recovery affordance: the create converges to
-		// already-satisfied, the inline seed is skipped, and the response must carry a resume-plan whose single
-		// operation is a standalone seed-data op (which reconciles rows by key) for the same schema and rows.
-		var fakeCreateCommand = new FakeCreateEntitySchemaCommand();
-		var fakeSeedCommand = new FakeCreateDataBindingDbCommand();
-		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
-		commandResolver.Resolve<CreateEntitySchemaCommand>(Arg.Any<CreateEntitySchemaOptions>())
-			.Returns(fakeCreateCommand);
-		commandResolver.Resolve<CreateDataBindingDbCommand>(Arg.Any<CreateDataBindingDbOptions>())
-			.Returns(fakeSeedCommand);
-		commandResolver.Resolve<ILookupRegistrationService>(Arg.Any<EnvironmentOptions>())
-			.Returns(Substitute.For<ILookupRegistrationService>());
-		SchemaSyncTool tool = new(commandResolver, ConsoleLogger.Instance, new OptionSuggestionService(), Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
-		SchemaSyncSeedRow seedRow = new(new Dictionary<string, System.Text.Json.JsonElement> {
-			["Caption"] = ToJsonElement("New")
-		});
-		SchemaSyncArgs args = new(
-			"dev", "UsrPkg",
-			[new SchemaSyncOperation("create-lookup", "UsrTodoStatus",
-				TitleLocalizations: Localizations("Todo Status"),
-				SeedRows: [seedRow])]);
-
-		// Act
-		SchemaSyncResponse response = await tool.SchemaSync(args);
-
-		// Assert
-		response.Success.Should().BeTrue(
-			because: "the batch itself completed — the deferred seed is an affordance, not a failure");
-		response.ResumePlan.Should().NotBeNull(
-			because: "the skipped inline seed must be recoverable, so a resume-plan is emitted even on full success");
-		response.ResumePlan!.FailedOperation.Should().BeNull(
-			because: "no operation failed, so the plan carries no failed-operation");
-		response.ResumePlan.Operations.Should().HaveCount(1,
-			because: "only the one skipped inline seed is deferred");
-		response.ResumePlan.Operations[0].Type.Should().Be("seed-data",
-			because: "the deferred operation must be a STANDALONE seed-data op, which reconciles rows by key, not a re-submitted create");
-		response.ResumePlan.Operations[0].SchemaName.Should().Be("UsrTodoStatus",
-			because: "the deferred seed must target the schema whose inline seed was skipped");
-		response.ResumePlan.Operations[0].SeedRows.Should().BeEquivalentTo([seedRow],
-			because: "the deferred seed must carry the original rows so it is ready to resubmit verbatim");
-		response.ResumePlan.NotRunOperationIndexes.Should().Equal([0],
-			because: "the plan must name which operation's inline seed was deferred");
-		response.ResumePlan.Instruction.Should().Contain("SKIPPED",
-			because: "the instruction must explain that the seed was deliberately skipped, not lost");
-		fakeSeedCommand.CapturedOptions.Should().BeNull(
-			because: "emitting the affordance must not itself run the replay-unsafe inline seed");
+		fakeSeedCommand.CapturedOptions.Should().NotBeNull(
+			because: "an earlier run may have been cut off before its last row, so the rows are not taken for written");
+		fakeSeedCommand.CapturedOptions!.MayBeRepeated.Should().BeTrue(
+			because: "a row the table does not show must not be inserted a second time");
+		response.Success.Should().BeTrue(because: "every row is in place");
+		response.ResumePlan.Should().BeNull(because: "nothing is left to send");
 	}
 
 	[Test]
@@ -789,6 +718,8 @@ public sealed class SchemaSyncToolTests {
 			because: "a reconcile is a first application, not a verbatim replay, so its inline seed must actually run");
 		fakeSeedCommand.CapturedOptions!.SchemaName.Should().Be("UsrTodoStatus",
 			because: "the inline seed must target the reconciled schema");
+		fakeSeedCommand.CapturedOptions.MayBeRepeated.Should().BeFalse(
+			because: "the batch got no further than the schema before, so none of its rows can be there");
 		response.Results[1].Type.Should().Be("seed-data",
 			because: "the executed inline seed is reported as its own seed-data result");
 		response.Results[1].Success.Should().BeTrue(

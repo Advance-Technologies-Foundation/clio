@@ -205,7 +205,8 @@ required means "from a caller without its own credentials". A few answers differ
 - `build-theme` falls back **soft** on mixed input (a header plus an explicit `environment-name`): it builds
   against the newest bundled template, contacts no site, and says so in a `warnings` entry.
 - `restart-status` and `compile-status` find an operation by the credentials it was started with, so poll with the
-  same ones.
+  same ones. The same holds for the stored result of a `sync-schemas` batch.
+- Work that goes on after an "in progress" answer stays signed in with the credentials of its request until it ends.
 
 **Passthrough-unsupported** — fails fast with one uniform error naming the tool and the
 alternative (register the target environment and use the stdio path, or a non-passthrough
@@ -223,7 +224,10 @@ alternative (register the target environment and use the stdio path, or a non-pa
   `generate-printable`, `download-sys-setting-file`, `download-package` — their work is a file on the clio host. A path
   the caller names would read the files of whoever runs clio, its settings included, or write among them.
   `execute-sql-script` (`file`, `destination-path`), `set-background-image` (`file`) and `page-smoke` (`browser`,
-  `browser-path`) serve the request and refuse only these arguments.
+  `browser-path`) serve the request and refuse only these arguments. `mcp-http --allow-host-files` lifts both for a
+  caller on the same machine, on a loopback `--host` only. With it such a
+  request may also give `body-file` of `validate-page` and `create-user-task` and `wsdl-files` of `read-wsdl`, which
+  every other HTTP request is refused.
 - `restart-by-credentials`, `clear-redis-db-by-credentials` — they take the site and the credentials as arguments,
   which passthrough does not accept. Use `restart-by-environment-name` and `clear-redis-db-by-environment` without a
   name.
@@ -692,7 +696,7 @@ add-only-missing-columns, per-column add/modify/remove; unlisted columns untouch
 the identical batch after an ambiguous failure is safe. Details an external AI relies on:
 
 - **`outcome` discriminator** on each per-operation result: `created` | `reconciled` |
-  `already-satisfied` | `collision` (additive; omitted for `seed-data`). `reconciled` and
+  `already-satisfied` | `collision` (additive; for `seed-data` only on rows of a schema that was already there). `reconciled` and
   `already-satisfied` are successes, not failures.
 - **Collision failure** is pre-emptive: a same-name schema in a DIFFERENT package (or a same-package
   schema whose parent/kind is incompatible with the request) fails that op with `success: false`,
@@ -705,7 +709,10 @@ the identical batch after an ambiguous failure is safe. Details an external AI r
 - **Seed-data replay contract**: a row is bound to the existing record instead of inserted again when
   the target schema has a `Name` column and a record with the row's `Name` exists, or when the row's
   `Id` is already in the table; a row with neither a `Name` nor an `Id` gets a new `Id` and is
-  inserted again on every run.
+  inserted again on every run of a `seed-data` operation.
+- **Inline `seed-rows` of a create whose schema was already there** (the batch was cut off and is sent
+  again) are finished: missing rows are written, and none twice. A row with neither key is left out; the
+  answer is then `success: false` and starts with `not-done`, which names the rows and the next call.
 
 **Per-operation `status`, transient retry, and resume-plan.** Each entry in `results` carries a
 machine-readable `status` (`completed` | `failed`), an `operation-index` (zero-based index into the
@@ -731,7 +738,7 @@ compile. It works against the environment and needs no workspace, except to stor
 - `create-user-task`
   Create a process user task in a package, with its C# code (`body` or `body-file`) and parameters, in one call. The body is
   a `partial class <final task name>` in namespace `Terrasoft.Core.Process.Configuration` that overrides `InternalExecute`;
-  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read only over the local stdio transport, from a full
+  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read over the local stdio transport, or with request credentials over `mcp-http --allow-host-files`, from a full
   local path. Without a body the task does nothing when it runs.
 - `modify-user-task-parameters`
   Add or remove parameters of an existing user task, or set their direction. The code and everything the call does not name

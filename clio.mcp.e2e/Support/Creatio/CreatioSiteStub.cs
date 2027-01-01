@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -14,10 +15,11 @@ namespace Clio.Mcp.E2E.Support.Creatio;
 /// <param name="User">Who the request was signed in as, or <see langword="null"/> when it carried no session.</param>
 /// <param name="Method">The HTTP method.</param>
 /// <param name="Path">The requested path with its query.</param>
-internal sealed record CreatioSiteRequest(string? User, string Method, string Path) {
+/// <param name="Table">The table a data query reads or writes, or <see langword="null"/> for any other request.</param>
+internal sealed record CreatioSiteRequest(string? User, string Method, string Path, string? Table = null) {
 
 	/// <inheritdoc />
-	public override string ToString() => $"{Method} {Path} as {User ?? "nobody"}";
+	public override string ToString() => $"{Method} {Path} {Table} as {User ?? "nobody"}";
 }
 
 /// <summary>
@@ -42,6 +44,7 @@ internal sealed class CreatioSiteStub : IDisposable {
 	private const string EmptyAnswer = """{"success":true,"value":null,"errorInfo":null,"rowConfig":{},"rows":[],"rowsAffected":0}""";
 
 	private readonly HttpListener _listener;
+	private readonly ManualResetEventSlim _answers = new(initialState: true);
 	private readonly List<CreatioSiteRequest> _requests = [];
 	private readonly Dictionary<string, TaskCompletionSource> _arrivals = new(StringComparer.Ordinal);
 
@@ -53,6 +56,31 @@ internal sealed class CreatioSiteStub : IDisposable {
 
 	/// <summary>The site's address, without a trailing slash.</summary>
 	public string Url { get; }
+
+	/// <summary>A page the site has, for tests that read and save one; without it no page is found.</summary>
+	public FreedomPageStub? Page { get; set; }
+
+	/// <summary>An object the site has with its rows, for tests that write some; without it no object is found.</summary>
+	public EntityTableStub? Table { get; set; }
+
+	/// <summary>
+	/// The objects of the users who have one of their own instead of <see cref="Table"/>, so a call that comes under
+	/// somebody else's sign-in shows in the wrong table.
+	/// </summary>
+	public Dictionary<string, EntityTableStub> TablesByUser { get; } = new(StringComparer.Ordinal);
+
+	/// <summary>While <see langword="false"/>, requests are counted and get no answer.</summary>
+	public bool Answers {
+		get => _answers.IsSet;
+		set {
+			if (value) {
+				_answers.Set();
+			}
+			else {
+				_answers.Reset();
+			}
+		}
+	}
 
 	/// <summary>Takes the requests answered since the last call, in the order they came.</summary>
 	/// <returns>The requests; empty when nobody called.</returns>
@@ -78,7 +106,10 @@ internal sealed class CreatioSiteStub : IDisposable {
 	}
 
 	/// <inheritdoc />
-	public void Dispose() => _listener.Close();
+	public void Dispose() {
+		_answers.Set();
+		_listener.Close();
+	}
 
 	// HttpListener takes no port 0, so a free port is asked of the OS first; another process can take it in
 	// between, hence the retry.
@@ -121,17 +152,18 @@ internal sealed class CreatioSiteStub : IDisposable {
 			bool signsIn = context.Request.Url!.AbsolutePath.EndsWith(LoginPath, StringComparison.OrdinalIgnoreCase);
 			string? user = signsIn ? ReadUserName(body) : context.Request.Cookies[AuthCookieName]?.Value;
 			lock (_requests) {
-				_requests.Add(new CreatioSiteRequest(user, context.Request.HttpMethod, context.Request.RawUrl!));
+				_requests.Add(new CreatioSiteRequest(user, context.Request.HttpMethod, context.Request.RawUrl!, ReadTable(body)));
 				if (user is not null && !signsIn && _arrivals.Remove(user, out TaskCompletionSource? arrival)) {
 					arrival.TrySetResult();
 				}
 			}
+			_answers.Wait();
 			if (signsIn) {
 				foreach (string cookie in (string[])[$"{AuthCookieName}={user}", "BPMCSRF=stub", "BPMSESSIONID=stub"]) {
 					context.Response.Headers.Add(HttpResponseHeader.SetCookie, $"{cookie}; path=/");
 				}
 			}
-			byte[] answer = Encoding.UTF8.GetBytes(signsIn ? LoginAnswer : AnswerTo(context.Request.Url.AbsolutePath, body));
+			byte[] answer = Encoding.UTF8.GetBytes(signsIn ? LoginAnswer : AnswerTo(context.Request.Url.AbsolutePath, body, user));
 			context.Response.ContentType = "application/json";
 			context.Response.ContentLength64 = answer.Length;
 			context.Response.OutputStream.Write(answer);
@@ -142,11 +174,20 @@ internal sealed class CreatioSiteStub : IDisposable {
 		}
 	}
 
-	private static string AnswerTo(string path, string body) =>
-		path.EndsWith(VersionPath, StringComparison.OrdinalIgnoreCase) ? VersionAnswer
+	private string AnswerTo(string path, string body, string? user) =>
+		(Page?.AnswerTo(path, body) ?? TableOf(user)?.AnswerTo(path, body)) is { } answer ? answer
+		: path.EndsWith(VersionPath, StringComparison.OrdinalIgnoreCase) ? VersionAnswer
 		: path.EndsWith("/SelectQuery", StringComparison.OrdinalIgnoreCase)
 			&& body.Contains("\"rootSchemaName\":\"SysPackage\"", StringComparison.Ordinal) ? PackagesAnswer
 		: EmptyAnswer;
+
+	private EntityTableStub? TableOf(string? user) =>
+		user is not null && TablesByUser.TryGetValue(user, out EntityTableStub? own) ? own : Table;
+
+	private static string? ReadTable(string body) {
+		Match table = Regex.Match(body, "\"rootSchemaName\":\"(\\w+)\"");
+		return table.Success ? table.Groups[1].Value : null;
+	}
 
 	private static string? ReadUserName(string body) {
 		using JsonDocument login = JsonDocument.Parse(body);

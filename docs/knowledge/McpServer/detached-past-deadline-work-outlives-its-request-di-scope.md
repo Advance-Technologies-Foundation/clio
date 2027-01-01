@@ -54,7 +54,9 @@ section is there but clio reported an error". The only trace either way is one l
 `ObserveInBackground`, which no MCP client reads.
 
 The request's `CancellationToken` ends the same way:
-[detached-work-must-not-wait-on-the-request-token.md](detached-work-must-not-wait-on-the-request-token.md).
+[detached-work-must-not-wait-on-the-request-token.md](detached-work-must-not-wait-on-the-request-token.md). So do the
+credentials it brought:
+[credentials-of-a-request-end-with-its-answer.md](credentials-of-a-request-end-with-its-answer.md).
 
 Before adding any lazily-resolving factory, or any new tool that detaches past its deadline, assume the
 request scope is gone by the time the work needs anything: resolve eagerly, or resolve through

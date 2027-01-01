@@ -15,6 +15,11 @@
 > the seed path does not bind by `Id`, and that a stable-`Id`, no-`Name` row PK-conflicts on replay,
 > describe the state before that change.
 
+> **Update (ENG-93347):** a create that converges to `already-satisfied` no longer skips its inline
+> `seed-rows`. The skip protected rows without a key from a second insert, but it also dropped the missing
+> rows of a batch that had been cut off, under `success: true`. Rows with a `Name` or an `Id` are now
+> finished; a row with neither is left out, and the answer is `success: false` with `not-done`.
+
 ## Context
 
 `sync-schemas` (`clio/Command/McpServer/Tools/SchemaSyncTool.cs`, MCP-only, no CLI verb) batches

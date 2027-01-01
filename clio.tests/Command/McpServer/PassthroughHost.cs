@@ -9,7 +9,9 @@ using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Mcp.E2E.Support.Creatio;
 using Clio.UserEnvironment;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using IFileSystem = System.IO.Abstractions.IFileSystem;
 
 namespace Clio.Tests.Command.McpServer;
@@ -25,6 +27,9 @@ namespace Clio.Tests.Command.McpServer;
 /// </remarks>
 internal sealed class PassthroughHost : IAsyncDisposable {
 
+	/// <summary>The password every request brings.</summary>
+	internal const string RequestPassword = "request-password";
+
 	/// <summary>The name of the registered, active environment.</summary>
 	internal const string RegisteredName = "registered";
 
@@ -33,14 +38,18 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	// A closed port: the component registry is not a site, and a unit test does not go to the internet for it.
 	private const string NoRegistry = "http://127.0.0.1:9";
 
-	private readonly RequestIdentity _identity = new();
+	private readonly HttpContextAccessor _request = new();
+	private readonly AsyncLocal<CancellationTokenSource> _requestEnd = new();
+	private readonly ICredentialContextAccessor _credentials;
 	private readonly ServiceProvider _services;
 	private readonly Action _restoreProcess;
 
 	/// <summary>Starts both sites and builds the host's services.</summary>
 	/// <param name="homeFolder">The folder that stands for clio's home.</param>
 	/// <param name="fileSystem">clio's file system; the settings with the registered environment are added to it.</param>
-	internal PassthroughHost(string homeFolder, MockFileSystem fileSystem) {
+	/// <param name="allowHostFiles">Whether the host was started with <c>--allow-host-files</c>.</param>
+	internal PassthroughHost(string homeFolder, MockFileSystem fileSystem, bool allowHostFiles = false) {
+		_credentials = new CredentialContextAccessor(_request);
 		_restoreProcess = RedirectProcess(homeFolder, fileSystem);
 		fileSystem.AddFile(SettingsRepository.AppSettingsFile, new MockFileData(JsonSerializer.Serialize(new {
 			ActiveEnvironmentKey = RegisteredName,
@@ -55,7 +64,10 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 		ServiceCollection services = new();
 		ISettingsRepository settings = new BindingsModule(fileSystem).RegisterInto(services);
 		BindingsModule.RegisterMcpServer(services, settings);
-		services.AddSingleton<ICredentialContextAccessor>(_identity);
+		services.AddSingleton(_credentials);
+		services.AddSingleton(new HostFilePolicy(allowHostFiles));
+		// clio's files are in memory here, where no owner can be set on them.
+		services.AddSingleton(Substitute.For<IFileSecurityHardening>());
 		services.AddSingleton<ITargetUrlValidator>(new TargetUrlValidator("127.0.0.1", [RequestSite.Url]));
 		services.AddSingleton<ISessionContainerCache>(new SessionContainerCache(TimeSpan.FromMinutes(5), 300));
 		_services = services.BuildServiceProvider();
@@ -70,17 +82,33 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	/// <summary>The host's services.</summary>
 	internal IServiceProvider Services => _services;
 
+	/// <summary>The token a tool gets with the current request of this asynchronous flow.</summary>
+	internal CancellationToken RequestToken => _requestEnd.Value.Token;
+
 	/// <summary>
-	/// Makes what the caller runs next, in this asynchronous flow, a request with its own credentials.
+	/// Makes what the caller runs next, in this asynchronous flow, a request with its own credentials. The request
+	/// before it in this flow is over.
 	/// </summary>
 	/// <param name="user">The user of the request.</param>
 	/// <param name="path">A path under <see cref="RequestSite"/>, for tests that tell their calls apart by it.</param>
 	/// <returns>The address of the request's site.</returns>
 	internal string ReceiveCredentials(string user, string path = "") {
 		string url = RequestSite.Url + path;
-		_identity.Current = new CredentialContext(url, CredentialMaterial.FromLoginPassword(user, "request-password"),
+		EndRequest();
+		_requestEnd.Value = new CancellationTokenSource();
+		_request.HttpContext = new DefaultHttpContext();
+		_credentials.Current = new CredentialContext(url, CredentialMaterial.FromLoginPassword(user, RequestPassword),
 			true, McpTransport.Http, true);
 		return url;
+	}
+
+	/// <summary>
+	/// Ends the request of this asynchronous flow as the web server does once it is answered: also what the request
+	/// left running finds no <see cref="HttpContext"/> any more, and <see cref="RequestToken"/> is cancelled.
+	/// </summary>
+	internal void EndRequest() {
+		_request.HttpContext = null;
+		_requestEnd.Value?.Cancel();
 	}
 
 	/// <inheritdoc />
@@ -106,18 +134,5 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 			Environment.SetEnvironmentVariable(HomeVariable, home);
 			Environment.SetEnvironmentVariable(ComponentRegistryClient.CdnBaseUrlEnvironmentVariable, registry);
 		};
-	}
-
-	/// <summary>
-	/// The credentials of the current request. Like the HTTP host's, they follow the call they came with: a tool that
-	/// outlives its call does not see the next one's.
-	/// </summary>
-	private sealed class RequestIdentity : ICredentialContextAccessor {
-		private readonly AsyncLocal<CredentialContext> _current = new();
-
-		public CredentialContext Current {
-			get => _current.Value;
-			set => _current.Value = value;
-		}
 	}
 }

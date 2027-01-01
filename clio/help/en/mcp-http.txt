@@ -148,6 +148,15 @@ OPTIONS
         exposes every registered environment's stored credentials to anyone who
         can reach the port. Not recommended outside a fully trusted network.
 
+    --allow-host-files
+        Let a request with its own credentials use the tools and arguments that
+        name files or programs of this machine: upload-file, download-package,
+        body-file of validate-page and others (also a truthy
+        CLIO_MCP_HTTP_ALLOW_HOST_FILES). For an
+        application that starts clio on the computer of the person it works for.
+        clio REFUSES TO START with it on a --host that other computers can
+        reach.
+
     --auth-allow-any-audience
         Allow enabling authorization (--auth-authority) with NEITHER
         --auth-audience NOR --auth-required-scopes configured (also a truthy
@@ -228,6 +237,11 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
     Nothing is persisted: clio builds an ephemeral, in-memory container per
     tenant (never written to settings/disk), pooled with idle-TTL / LRU
     eviction (--session-idle-ttl / --max-sessions).
+    get-page marks the conflict baseline in .clio-pages with a digest of the
+    site and the person; it holds no address, login or credential.
+    A long call answers "in progress" at the response deadline (45 s by
+    default) and its work goes on with the credentials of its request, kept
+    in memory until the work ends. Ask for the outcome with the same ones.
 
     While passthrough is active for a request, supplying uri/login/password/
     client-id/client-secret or an environment name as tool ARGS is rejected —
@@ -248,7 +262,13 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
     generate-printable, download-sys-setting-file and download-package. Three
     more tools serve the request and refuse only the arguments about the host:
     file and destination-path of execute-sql-script, file of
-    set-background-image, browser and browser-path of page-smoke.
+    set-background-image, browser and browser-path of page-smoke. An
+    application that starts clio on the computer of the person it works for
+    lifts both with --allow-host-files.
+
+    With the flag such a request may also give body-file of validate-page and
+    create-user-task and wsdl-files of read-wsdl, which every other HTTP
+    request is refused.
 
     Residual: a hostname that passes --allowed-base-urls but resolves to a
     blocked IP AFTER validation (DNS-rebinding TOCTOU) is out of scope for v1.
