@@ -255,13 +255,14 @@ public sealed class McpProgressHeartbeatTests {
 		// Act
 		await request.CancelAsync();
 		bool isStopped = workToken.WaitHandle.WaitOne(TimeSpan.Zero);
-		read.Set();
 
 		// Assert
 		isStopped.Should().Be(!answersFirst, because: "an answer that calls the work still running must stay true");
 		if (!answersFirst) {
+			// The work is held until the call has ended: work that is done first gives its result instead.
 			await call.Invoking(cancelled => cancelled).Should().ThrowAsync<OperationCanceledException>(because: "nobody waits any more");
 		}
+		read.Set();
 	}
 
 	[Test]

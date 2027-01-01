@@ -1856,7 +1856,7 @@ public sealed class SchemaSyncTool(
 			};
 
 	private static SchemaSyncOperation BuildLeftOutRowsOperation(LeftOutSeedRows left) =>
-		BuildSeedResumeOperation(left.Operation, [.. left.Operation.SeedRows!.Where((_, row) => left.Rows.Contains(row))]);
+		BuildSeedResumeOperation(left.Operation, [.. left.Operation.SeedRows.Where((_, row) => left.Rows.Contains(row))]);
 
 	/// <summary>The inline seed rows of one create that were not written, because they may be on the site already.</summary>
 	/// <param name="Index">The operation's index in the batch.</param>
