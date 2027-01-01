@@ -613,6 +613,30 @@ public sealed class ValidatePageToolTests {
 	}
 
 	[Test]
+	[Description("Reads body-file over MCP HTTP when the host was started for a caller on the same machine.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReadBodyFile_WhenHttpHostSharesItsFiles() {
+		// Arrange
+		string bodyFile = BodyFilePath();
+		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(true);
+		guard.AllowsHostFiles.Returns(true);
+		var tool = new PageValidateTool(
+			Substitute.For<IMobileComponentInfoCatalog>(),
+			Substitute.For<IComponentInfoCatalog>(),
+			new MockFileSystem(new Dictionary<string, MockFileData> { [bodyFile] = new(ValidWebBody) }),
+			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
+			TestDocumentedRequests.Unavailable(),
+			new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+			guard);
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(BodyFile: bodyFile));
+
+		// Assert
+		response.Valid.Should().BeTrue(because: "the caller sits at the machine whose file it names");
+	}
+
+	[Test]
 	[Description("Accepts a regular body-file with a non-link reparse attribute, as used by cloud-backed files.")]
 	public async System.Threading.Tasks.Task ValidatePage_ShouldAcceptBodyFile_WhenReparsePointIsNotLink() {
 		// Arrange

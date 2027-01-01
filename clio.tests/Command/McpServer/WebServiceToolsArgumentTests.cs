@@ -327,7 +327,30 @@ public sealed class WebServiceToolsArgumentTests {
 		// Assert
 		result.Success.Should().BeFalse(because: "an HTTP client cannot point at the server's files");
 		result.Error.Should().Contain("wsdl-url", because: "the refusal names the way that works over HTTP");
+		result.Error.Should().ContainAll(["stdio", "its own credentials", "--allow-host-files"],
+			because: "the refusal states the rule body-file states: who may name a file, and on which host");
 		resolver.DidNotReceiveWithAnyArgs().Resolve<IWsdlReader>(default);
+	}
+
+	[Test]
+	[Description("Over HTTP, read-wsdl reads wsdl-files when the host was started for a caller on the same machine.")]
+	public void ReadWsdl_Should_Read_Local_Files_Over_Http_When_The_Host_Shares_Its_Files() {
+		// Arrange
+		IWsdlReader reader = Substitute.For<IWsdlReader>();
+		reader.Read(default).ReturnsForAnyArgs(new WsdlReadResult(true, null));
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<IWsdlReader>(default).ReturnsForAnyArgs(reader);
+		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
+		guard.IsPassthroughActive.Returns(true);
+		guard.AllowsHostFiles.Returns(true);
+		var tool = new ReadWsdlTool(resolver, new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, guard);
+
+		// Act
+		WsdlReadResult result = tool.ReadWsdl(new ReadWsdlArgs("dev", null, ["/work/erp.wsdl"]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the caller sits at the machine whose file it names");
+		reader.Received(1).Read(Arg.Is<WsdlReadRequest>(request => request.WsdlFiles.Single() == "/work/erp.wsdl"));
 	}
 
 	[Test]

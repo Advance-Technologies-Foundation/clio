@@ -18,7 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 [McpServerToolType]
 public sealed class TriggerSmokeTool(
 	IToolCommandResolver commandResolver,
-	IOperationCorrelationIdProvider correlationIds) {
+	IOperationCorrelationIdProvider correlationIds,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "trigger-smoke";
 
@@ -37,12 +38,14 @@ public sealed class TriggerSmokeTool(
 		"Tests a record-triggered process. Verifies a signal-start process in ONE call - the check run-process cannot do, because a " +
 		"signal start cannot be launched directly. Creates the triggering record from `values`, waits up to `timeout` " +
 		"seconds for the process runs it starts (from SysProcessLog) to finish or park, and returns `processes` " +
-		"[{processId, name, status, error, waitingOn, stateBeforeCancel}] - only runs attributable to this call: the " +
-		"caller's own, and with `process` only that process's - `unrelated` [{processId, name, reason}] for the other " +
+		"[{processId, name, code, status, error, waitingOn, stateBeforeCancel}] - only runs attributable to this call: " +
+		"the caller's own, and with `process` only that process's and its sub-processes'; `code` names the version that " +
+		"ran, which the caption in `name` does not - `unrelated` [{processId, name, reason}] for the other " +
 		"runs of the window, which never count, and `created` [{entity, id, title}] - the records that appeared in the " +
 		"`watch` entities. Then, unless cleanup=false, it deletes only what it can tie to this call: the trigger, and " +
 		"the caller's new records whose lookup points at the trigger (or at another such record), children first; it " +
-		"cancels a still-running attributable run only when that run holds one of those records. A record the process " +
+		"cancels a still-running attributable run, with all its sub-processes, only when it or one of them holds one of " +
+		"those records. A record the process " +
 		"created with no lookup to the trigger is NOT deleted: it stays in cleanup.skipped, so the stand is not " +
 		"necessarily clean afterwards. success=false when the trigger could not be created, no attributable run " +
 		"started, one ended in error, or the state of one could not be read. " +
@@ -63,7 +66,9 @@ public sealed class TriggerSmokeTool(
 		}
 		string argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(args.ExtensionData, ValidArgsHint);
 		if (string.IsNullOrWhiteSpace(argumentError)) {
-			argumentError = Validate(args);
+			argumentError = passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)
+				? "environment-name is required."
+				: Validate(args);
 		}
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return TriggerSmokeResponse.Failure(argumentError);
@@ -86,9 +91,6 @@ public sealed class TriggerSmokeTool(
 	}
 
 	internal static string Validate(TriggerSmokeArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return "environment-name is required.";
-		}
 		if (!CreatedRecordWatcher.IsValidEntityName(args.Entity?.Trim())) {
 			return "entity must be an entity schema name (letters, digits, underscore).";
 		}
@@ -122,11 +124,11 @@ public sealed record TriggerSmokeArgs {
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Entity of the triggering record.</summary>
 	[JsonPropertyName("entity")]
@@ -164,8 +166,8 @@ public sealed record TriggerSmokeArgs {
 	/// <summary>Whether to clean up.</summary>
 	[JsonPropertyName("cleanup")]
 	[Description("Default true: delete the trigger and the caller's new records that point at it through a lookup, "
-		+ "children first, cancelling first a still-running run of this call that holds one of them. Nothing else is "
-		+ "cancelled or deleted - a created record with no lookup to the trigger stays and is listed in cleanup.skipped. "
+		+ "children first, cancelling first a still-running run of this call, with all its sub-processes, when it or one of them holds one. "
+		+ "Nothing else is cancelled or deleted - a created record with no lookup to the trigger stays and is listed in cleanup.skipped. "
 		+ "false keeps everything for inspection.")]
 	public bool? Cleanup { get; init; }
 }

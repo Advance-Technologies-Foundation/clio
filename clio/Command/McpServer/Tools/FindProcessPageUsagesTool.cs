@@ -20,8 +20,9 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class FindProcessPageUsagesTool(
 	FindProcessPageUsagesCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<FindProcessPageUsagesOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<FindProcessPageUsagesOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "find-process-page-usages";
 
@@ -78,7 +79,7 @@ public sealed class FindProcessPageUsagesTool(
 		if (!string.IsNullOrWhiteSpace(unknownArgument)) {
 			return new ProcessPageUsageResult(false, unknownArgument);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return new ProcessPageUsageResult(false, "environment-name is required.");
 		}
 		FindProcessPageUsagesOptions options = new() {

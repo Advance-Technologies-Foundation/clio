@@ -19,7 +19,8 @@ namespace Clio.Command.McpServer.Tools;
 public class ListThemesTool(
 	ListThemesCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<ListThemesOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<ListThemesOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "list-themes";
 
@@ -46,7 +47,7 @@ public class ListThemesTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return ListThemesResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return ListThemesResult.Failure("environment-name is required and cannot be empty.");
 		}
 		ListThemesOptions options = new() {

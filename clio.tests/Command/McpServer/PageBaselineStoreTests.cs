@@ -513,4 +513,45 @@ public class PageBaselineStoreTests {
 		gate.ReceivedCalls().Should().BeEmpty(
 			because: "the store promises never to materialise a .clio-pages tree as a side effect of looking for a baseline that does not exist");
 	}
+
+	[TestCase("mark", "mark", true)]
+	[TestCase("mark", "MARK", false)]
+	[TestCase("mark", "other", false)]
+	[TestCase("mark", null, false)]
+	[TestCase(null, "mark", false)]
+	[Description("A mark of a request's own credentials on either side alone decides whether a baseline applies, also when the environment names agree.")]
+	public void MatchesEnvironment_ShouldFollowTheRequestIdentityAlone_WhenEitherSideHasOne(
+		string stored, string current, bool expected) {
+		// Arrange
+		PageBaselineInfo baseline = new() {
+			EnvironmentName = "local", EnvironmentUri = "https://a.example.com", RequestIdentity = stored
+		};
+
+		// Act
+		bool matches = PageBaselineStore.MatchesEnvironment(baseline, "local", "https://a.example.com", current);
+
+		// Assert
+		matches.Should().Be(expected,
+			because: "what one sign-in read says nothing about another one, nor about a registered environment");
+	}
+
+	[TestCase("mark", null)]
+	[TestCase(null, "mark")]
+	[TestCase("mark", "other")]
+	[Description("A refresh takes over no environment name or address when either baseline belongs to a request with its own credentials.")]
+	public void MergeEnvironmentIdentity_ShouldTakeOverNothing_WhenEitherSideHasARequestIdentity(string previous, string refreshed) {
+		// Arrange
+		PageBaselineInfo stored = new() {
+			EnvironmentName = "local", EnvironmentUri = "https://a.example.com", RequestIdentity = previous
+		};
+		PageBaselineInfo incoming = new() { Checksum = "new", RequestIdentity = refreshed };
+
+		// Act
+		PageBaselineInfo merged = PageBaselineStore.MergeEnvironmentIdentity(incoming, stored);
+
+		// Assert
+		merged.EnvironmentName.Should().BeNull(because: "the new checksum may be of another site than the named environment");
+		merged.EnvironmentUri.Should().BeNull(because: "the new checksum may be of another site than the stored address");
+		merged.RequestIdentity.Should().Be(refreshed, because: "a baseline belongs to the sign-in that captured it");
+	}
 }

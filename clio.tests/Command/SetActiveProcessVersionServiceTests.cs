@@ -1,3 +1,4 @@
+using Clio.Tests.Command.McpServer;
 using System;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,7 +41,7 @@ public sealed class SetActiveProcessVersionServiceTests {
 		factory.CreateEnvironmentClient(env).Returns(client);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.SetActiveProcessVersion, env).Returns(ActivateUrl);
-		return new SetActiveProcessVersionService(settings, factory, urlBuilder, Substitute.For<ILogger>());
+		return new SetActiveProcessVersionService(TargetEnvironments.Registered(settings), factory, urlBuilder, Substitute.For<ILogger>());
 	}
 
 	[Test]

@@ -412,14 +412,17 @@ the response was lost) — **for a schema-only batch**. Already-applied schema o
 `already-satisfied`/`reconciled` with no duplicate mutation. Within 24 hours the identical batch first
 answers the stored result of its earlier run; `"run-again": true` applies it again (see
 [Progress](#progress)). Do **not** hand-compose a catch-up batch
-of only the operations that failed or did not run. When the batch also carries `seed-data` (inline
-`seed-rows` or a standalone `seed-data` op), a whole-batch replay is **only** safe when every seed row
-carries a `Name` or an `Id` (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise
-resubmit `resume-plan.operations` instead, because a row with neither is inserted again.
+of only the operations that failed or did not run. Inline `seed-rows` of a create replay safely too: the
+missing rows are written and none is written twice. When the batch carries a standalone `seed-data` op, a
+whole-batch replay is **only** safe when every one of its rows carries a `Name` or an `Id` (see
+[Seed Data Replay Contract](#seed-data-replay-contract)); otherwise resubmit `resume-plan.operations`
+instead, because a row with neither is inserted again.
 
 ### `outcome` discriminator
 
-Each per-operation result carries an additive `outcome` field (omitted for `seed-data`):
+Each per-operation result carries an additive `outcome` field. It is omitted for `seed-data`, except for
+the inline `seed-rows` of a create whose schema was already there: `reconciled` when rows were missing and
+were written, `already-satisfied` when none was.
 
 | `outcome` | Meaning |
 |---|---|
@@ -493,6 +496,12 @@ already in the table. A row with neither a `Name` nor an `Id` gets a new `Id` an
 every time it runs, so seed-data is not replay-safe for such rows. Running a batch again (a changed
 batch, or the same batch with `"run-again": true`) skips the rows already present by `Name` or `Id`
 and creates no duplicates of them.
+
+Inline `seed-rows` are safer than a standalone `seed-data` operation. When the schema of their create
+was already there before the call, for example because an earlier run of the same batch was cut off,
+clio writes only the rows it can prove missing. A row it cannot look up is not written: one with neither
+a `Name` nor an `Id`, or one with only a `Name` that is not among the first 10,000 records of a larger
+table. See [Seed rows left out](#seed-rows-left-out).
 
 ## File System Development Mode
 
@@ -602,14 +611,14 @@ the call answers the stored failure and applies nothing (see [Progress](#progres
 field name, a missing `schema-name`, a `type` that binds to no operation, or a virtual `create-entity`
 that carries `seed-rows`), it is deliberately **omitted** from `resume-plan.operations`, and
 `instruction` says so: correct what `failed-operation.error` reports, then resubmit that operation together with the operations the plan does
-list. When that rejected operation was the last (or only) one and nothing was deferred,
+list. When that rejected operation was the last (or only) one and no seed row was left out,
 `resume-plan.operations` comes back as an **empty array** — the plan is still emitted, because
 `failed-operation` and `not-run-operation-indexes` are what a recovering caller reads. An empty
 `operations` means "nothing here is resubmittable as sent", not "the plan is missing".
 
-**Presence.** `resume-plan` is present whenever the batch aborted, and also on a fully successful batch
-that deferred an inline seed (the deferred `seed-data` operations are carried in `operations`). Its
-presence is therefore not a failure signal — read `success` and `results[*].status` for that.
+**Presence.** `resume-plan` is present whenever the batch aborted, and also when the batch ran to its end but
+left seed rows out (they are carried in `operations` as `seed-data`). `success` is false in both
+cases.
 
 **`operation-index` on a whole-call rejection.** When the arguments are rejected before the
 `operations` array is even read (a mis-keyed, missing or empty `operations`, an unbindable top-level field),
@@ -618,46 +627,45 @@ the single result in `results` describes the CALL, not an operation, and carries
 be mistaken for one. No `resume-plan` is sent: nothing ran, so fix the call and submit it whole.
 
 When a create succeeded but its inline seeding failed, the resume operation for that step is a standalone `seed-data` operation (not another
-create), so resuming never recreates the already-created schema.
+create), so resuming never recreates the already-created schema. When the schema was there before the call,
+the plan carries the create itself, because only the create recognises the rows that are already written.
 
-#### Deferred inline seed (successful batch)
+#### Seed rows left out
 
-A **fully successful** batch also carries a `resume-plan` in one case: an inline `seed-rows` step was
-deliberately skipped because its create converged to `already-satisfied` (the verbatim-replay signal —
-inline rows without a `Name`/`Id` are not replay-safe, so re-running them would double-insert). That
-plan has **no** `failed-operation`; `not-run-operation-indexes` names the operations whose inline seed
-was deferred, and `operations` carries the equivalent standalone `seed-data` ops (which reconcile rows
-by key):
+When a batch is sent again after it was cut off, clio finishes the inline `seed-rows` of a create whose
+schema is already there: it writes the rows that are missing and keeps the ones it finds by `Name` or `Id`.
+A row it cannot look up may have been written by the earlier run, so it is left out. The rest of the batch
+still runs, `success` is `false`, and the answer starts with `not-done`:
 
 ```json
 {
-  "success": true,
+  "success": false,
+  "not-done": "NOT DONE — operations[0] UsrTodoStatus: seed-rows[1] was not written. Why: ... Next: read the rows of these tables (for example with odata-read), add the Id of the record to every row of resume-plan.operations that is already there, and send resume-plan.operations as a new sync-schemas call. ...",
   "results": [
     {"type": "create-lookup", "schema-name": "UsrTodoStatus", "success": true, "status": "completed", "outcome": "already-satisfied", "operation-index": 0},
-    {"type": "seed-data", "schema-name": "UsrTodoStatus", "success": true, "status": "completed", "outcome": "already-satisfied", "operation-index": 0, "messages": ["... inline seed-rows were SKIPPED ..."]}
+    {"type": "seed-data", "schema-name": "UsrTodoStatus", "success": false, "status": "failed", "operation-index": 0, "error": "seed-rows[1] was not written: ..."}
   ],
   "resume-plan": {
-    "instruction": "Batch completed, but the inline seed-rows of the operations listed in resume-plan.not-run-operation-indexes were SKIPPED ...",
+    "instruction": "Every other operation is applied; only the seed rows in resume-plan.operations are not written. ...",
     "not-run-operation-indexes": [0],
     "operations": [
-      {"type": "seed-data", "schema-name": "UsrTodoStatus", "seed-rows": [/* ... */]}
+      {"type": "seed-data", "schema-name": "UsrTodoStatus", "seed-rows": [/* only the rows left out */]}
     ]
   }
 }
 ```
 
-Resubmit those operations **only if the rows are not yet on the server**. This matters because
-`already-satisfied` cannot distinguish "the schema and its rows already existed" from "an earlier retry
-attempt of *this* call created the schema but lost its response" — in the second case the rows were
-never seeded, so the plan is the recovery affordance. Never resubmit the create ops: they are already
-satisfied.
+This plan has **no** `failed-operation`: nothing failed on the site. Read the table first and add the
+record's `Id` to every row that is already there: such a row is kept and becomes part of the package data. A
+row without a key is inserted every time a `seed-data` operation runs. When every row has an `Id` or a
+`Name`, the batch itself can be sent again safely.
 
 A failed operation carries `success: false` and a user-friendly `error`. A durable collision
 additionally carries `outcome: "collision"`, and a schema collision also `collision-info` (owning package). The safe recovery
 after an ambiguous failure is to fix the real cause (if any) and **re-submit the identical batch** when
 it is schema-only — the convergent ops replay already-applied work as `already-satisfied`/`reconciled`.
-If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row carries a
-`Name` or an `Id`, since a row with neither is inserted again.
+If the batch has a standalone `seed-data` operation, resubmit `resume-plan.operations` instead unless every
+row of it carries a `Name` or an `Id`, since a row with neither is inserted again.
 
 ## See Also
 

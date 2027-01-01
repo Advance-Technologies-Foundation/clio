@@ -56,9 +56,15 @@ public sealed class VerifyOAuthAppTool(
 				ClientSecret = args.ClientSecret,
 				IdentityServerUrl = args.IdentityServerUrl
 			};
-			VerifyOAuthAppCommand resolvedCommand = ResolveCommand<VerifyOAuthAppCommand>(options);
+			// The client id and secret are what the call checks, not how it signs in to the site, so they stay out of
+			// the resolution: under credential passthrough it accepts no credentials besides the request's own.
+			VerifyOAuthAppCommand resolvedCommand = ResolveCommand<VerifyOAuthAppCommand>(
+				new VerifyOAuthAppOptions { Environment = args.EnvironmentName });
 			VerifyOAuthAppResult result = resolvedCommand.Verify(options);
 			return new VerifyOAuthAppResponse(true, result, null);
+		}
+		catch (EnvironmentResolutionException exception) {
+			return new VerifyOAuthAppResponse(false, null, SensitiveErrorTextRedactor.Redact(exception.Message));
 		}
 		catch (Exception) {
 			return new VerifyOAuthAppResponse(false, null, VerifyOAuthAppCommand.VerificationFailureMessage);

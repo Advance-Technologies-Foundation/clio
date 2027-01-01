@@ -38,9 +38,14 @@ public static class DescribeProcessPrompt {
 		   `branchesOnActivityResult`, `results` and `resultsActivity`), and process `parameters` (a merged one
 		   reports `mergeFrom` instead of its formula, and replays as is) — not raw
 		   metadata. A graph whose reply would exceed 18000 bytes comes back as `mode: summary` (elements, flows as
-		   `from -> to`, start signals, start timers, parameters - a merged one with its `mergeFrom` - version, checksum) unless you
+		   `from -> to`, start signals, start timers, parameters - a merged one with its `mergeFrom` - version, checksum, warnings) unless you
 		   pass `mode: full`; ask
 		   `element: <name>` for one element in full, which is usually what a narration step needs.
+		   When the reply carries `warnings` (every mode but `versions` reports them), read them before the values:
+		   they say what limits this answer, for example that the process was read from its generated class, so a
+		   value can be older or less complete than the saved one. An edit whose save answered success and that is
+		   missing in such an answer is saved: do not repeat it. No `warnings` key means the server reported none; an
+		   older CrtProcessBuilder never reports any.
 		   Each element also carries its diagram placement as `position` (the shape's TOP-LEFT corner) and
 		   `size`; each flow carries `geometry` - `start`, `points[]`, `end`, `exitSide`, `entrySide` - which
 		   is where the connector runs and the only way to answer a question about the PICTURE. Read `size`

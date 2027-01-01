@@ -25,6 +25,7 @@ public sealed class TriggerSmokeRunnerTests {
 	private const string CreateUrl = "http://sandbox/0/odata/UsrRequest";
 	private const string SelectUrl = "http://sandbox/0/DataService/json/SyncReply/SelectQuery";
 	private const string ElementId = "0c1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b";
+	private const string SubRunId = "7f0d6a52-3c1e-4b7a-9d25-6e8f1a2b3c4d";
 
 	private sealed record Harness(
 		TriggerSmokeRunner Runner,
@@ -51,17 +52,14 @@ public sealed class TriggerSmokeRunnerTests {
 		client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(call => {
 				JObject query = JObject.Parse(call.ArgAt<string>(1));
-				JObject columns = (JObject)query["columns"]["items"];
 				string rows = query.Value<string>("rootSchemaName") switch {
 					"Activity" => $"[{{\"Id\":\"{ActivityId}\",\"ProcessElementId\":\"{ElementId}\","
 						+ $"\"UsrRequest\":{{\"value\":\"{activityPointsAt}\",\"displayValue\":\"x\"}}}}]",
-					"SysProcessElementData" => $"[{{\"Id\":\"{ElementId}\",\"SysProcess\":{{\"value\":\"{RunId}\"}}}}]",
-					"SysProcessLog" when columns.ContainsKey("Code") => $"[{{\"Id\":\"{RunId}\",\"Code\":\"UsrRequestHandling\","
-						+ $"\"RootId\":\"{RunId}\"}}]",
 					_ => "[]"
 				};
 				return "{\"success\":true,\"rows\":" + rows + "}";
 			});
+		SetProcessLog(client, RunId, new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling"));
 		IServiceUrlBuilder urls = Substitute.For<IServiceUrlBuilder>();
 		urls.Build(Arg.Any<string>()).Returns(call => "http://sandbox/0/" + call.Arg<string>());
 		urls.Build(ServiceUrlBuilder.KnownRoute.Select).Returns(SelectUrl);
@@ -109,11 +107,23 @@ public sealed class TriggerSmokeRunnerTests {
 		return new Harness(runner, client, monitor, watcher, cleaner);
 	}
 
+	// holder: the run the activity's element belongs to.
+	private static void SetProcessLog(IApplicationClient client, string holder, params ProcessLogTable.Run[] rows) =>
+		SetProcessLog(client, new ProcessLogTable(rows) { Elements = new Dictionary<string, string> { [ElementId] = holder } });
+
+	private static void SetProcessLog(IApplicationClient client, ProcessLogTable table) {
+		client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"SysProcessLog\"")
+				|| body.Contains("\"SysProcessElementData\"")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => table.Answer(JObject.Parse(call.ArgAt<string>(1))));
+	}
+
 	private static TriggerSmokeRequest Request(bool cleanup = true, string process = null, int timeout = 5) =>
 		new("UsrRequest", new Dictionary<string, JsonElement> { ["UsrName"] = JsonSerializer.SerializeToElement("Smoke") },
 			["Activity"], timeout, cleanup, process);
 
 	private static CreatedRecord Run() => new("SysProcessLog", RunId, "Request handling") { CreatedById = Me };
+
+	private static CreatedRecord SubRun() => new("SysProcessLog", SubRunId, "Notify the owner") { CreatedById = Me };
 
 	private static CreatedRecord Trigger() => new("UsrRequest", TriggerId, "Smoke") { CreatedById = Me };
 
@@ -290,35 +300,30 @@ public sealed class TriggerSmokeRunnerTests {
 	public void Run_Should_Attribute_A_Run_Of_A_Newer_Version_By_The_Family_Root_Code() {
 		// Arrange
 		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
-		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("FamilyCode")), Arg.Any<int>(),
-				Arg.Any<int>(), Arg.Any<int>())
-			.Returns("{\"success\":true,\"rows\":[{\"Id\":\"" + RunId + "\",\"Code\":\"UsrRequestHandlingCustom1\","
-				+ "\"FamilyCode\":\"UsrRequestHandling\",\"RootId\":\"" + RunId + "\"}]}");
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandlingCustom1", "UsrRequestHandling"));
 
 		// Act
 		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
 
 		// Assert
 		result.Success.Should().BeTrue(because: "the run of the family's active version completed");
-		result.Processes.Should().ContainSingle(because: "the family root's code matches the run's version");
+		result.Processes.Should().ContainSingle(because: "the family root's code matches the run's version")
+			.Which.Code.Should().Be("UsrRequestHandlingCustom1", because: "the versions share the caption, so only the "
+				+ "code says which one ran (APD-21431)");
 		result.Unrelated.Should().BeEmpty(because: "the run of the newer version is not unrelated");
 	}
 
 	[Test]
 	[Description("A sub-process of a newer version's run is attributed by the family root's code: its own code and "
-		+ "family differ from `process`, and only the run its RootId names belongs to the family (APD-21214).")]
+		+ "family differ from `process`, and only the run its Root names, which is not in the window, belongs to the "
+		+ "family (APD-21214).")]
 	public void Run_Should_Attribute_A_Sub_Process_Of_A_Newer_Versions_Run_By_The_Family_Root_Code() {
 		// Arrange
-		const string rootRunId = "7f0d6a52-3c1e-4b7a-9d25-6e8f1a2b3c4d";
-		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
-		// The first read asks for the sub-process run, the second for the root run its RootId names.
-		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("FamilyCode")), Arg.Any<int>(),
-				Arg.Any<int>(), Arg.Any<int>())
-			.Returns(call => call.ArgAt<string>(1).Contains(rootRunId)
-				? "{\"success\":true,\"rows\":[{\"Id\":\"" + rootRunId + "\",\"Code\":\"UsrRequestHandlingCustom1\","
-					+ "\"FamilyCode\":\"UsrRequestHandling\",\"RootId\":\"" + rootRunId + "\"}]}"
-				: "{\"success\":true,\"rows\":[{\"Id\":\"" + RunId + "\",\"Code\":\"UsrNotify\","
-					+ "\"FamilyCode\":\"\",\"RootId\":\"" + rootRunId + "\"}]}");
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandlingCustom1", "UsrRequestHandling"),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
 
 		// Act
 		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
@@ -330,14 +335,231 @@ public sealed class TriggerSmokeRunnerTests {
 	}
 
 	[Test]
+	[Description("A failed sub-process of the named process fails the check, whether `process` is the root's code or its "
+		+ "caption: SysProcessLog names the root run in the Root lookup, and reading it as RootId left the sub-process in "
+		+ "unrelated with no warning (APD-21431).")]
+	[TestCase("UsrRequestHandling")]
+	[TestCase("Request handling")]
+	public void Run_Should_Fail_When_A_Sub_Process_Of_The_Named_Process_Failed(string process) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run(), SubRun()], [Trigger()]);
+		harness.Monitor.Read(Guid.Parse(RunId), Arg.Any<int>()).Returns(new ProcessRunState(true, 2, null, []));
+		harness.Monitor.Read(Guid.Parse(SubRunId), Arg.Any<int>())
+			.Returns(new ProcessRunState(true, 3, "System.Exception: boom", []));
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling"),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 3));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: process));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a sub-process of the process under test ended in error");
+		result.Processes.Select(run => run.ProcessId).Should().Equal([RunId, SubRunId],
+			because: "the root run and its sub-process both belong to the process under test");
+		result.Processes[1].Error.Should().Contain("System.Exception: boom", because: "the sub-process's error is reported");
+		result.Unrelated.Should().BeEmpty(because: "the sub-process is not an unrelated run");
+	}
+
+	[Test]
+	[Description("A record held by a parked sub-process is released by cancelling the ROOT run: the platform answers a "
+		+ "cancel of a sub-process's own run and does nothing (APD-21431). Both runs are reported as cancelled with the "
+		+ "state they had, and a sub-process that had already completed keeps its status.")]
+	public void Run_Should_Cancel_The_Root_Run_When_A_Sub_Process_Holds_A_Record() {
+		// Arrange
+		const string doneRunId = "3b9e1f70-52c4-4a8d-b6e3-0d1c2b3a4f55";
+		CreatedRecord doneRun = new("SysProcessLog", doneRunId, "Check the request") { CreatedById = Me };
+		WaitingElement task = new("Notify", "ProcessSchemaUserTask");
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run(), SubRun(), doneRun], [Trigger(), Activity()]);
+		SetProcessLog(harness.Client, SubRunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Status: 1),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 1),
+			new ProcessLogTable.Run(doneRunId, RunId, "Check the request", "UsrCheck"));
+		bool rootCancelled = false;
+		harness.Monitor.When(monitor => monitor.Cancel(Guid.Parse(RunId), Arg.Any<int>())).Do(_ => rootCancelled = true);
+		harness.Monitor.Read(Guid.Parse(RunId), Arg.Any<int>()).Returns(_ => rootCancelled
+			? new ProcessRunState(true, 4, null, [])
+			: new ProcessRunState(true, 1, null, [new WaitingElement("Call notify", "ProcessSchemaSubProcess")]));
+		harness.Monitor.Read(Guid.Parse(SubRunId), Arg.Any<int>()).Returns(new ProcessRunState(true, 1, null, [task]));
+		harness.Monitor.Read(Guid.Parse(doneRunId), Arg.Any<int>()).Returns(new ProcessRunState(true, 2, null, []));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(process: "UsrRequestHandling"));
+
+		// Assert
+		harness.Monitor.DidNotReceive().Cancel(Guid.Parse(SubRunId), Arg.Any<int>());
+		result.Cancelled.Should().Equal([RunId], because: "only the root run can be cancelled");
+		result.Processes.Select(run => run.Status).Should().Equal(["cancelled", "cancelled", "completed"],
+			because: "cancelling the root stops its running sub-process and changes nothing about a finished one");
+		result.Processes[1].StateBeforeCancel.Should().BeEquivalentTo(new SmokeRunState("running", [task]),
+			because: "the answer keeps what the sub-process was parked on");
+		result.Warnings.Should().NotContain(warning => warning.Contains("left running"),
+			because: "the sub-process stops with its root");
+		result.Cleanup.Deleted.Select(record => record.Id).Should().BeEquivalentTo([ActivityId, TriggerId],
+			because: "nothing holds the records once the root run is cancelled");
+	}
+
+	[Test]
+	[Description("A sub-process whose root is not a run of this call - `process` names the sub-process itself, or the root "
+		+ "started before the call - is not stopped by cancelling that root: cleanup says which run holds the records "
+		+ "instead of only failing to delete them (APD-21431).")]
+	[TestCase("UsrNotify", true)]
+	[TestCase(null, false)]
+	public void Run_Should_Name_The_Root_Run_That_Holds_A_Record_When_It_Is_Not_Of_This_Call(string process, bool rootInWindow) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", rootInWindow ? [Run(), SubRun()] : [SubRun()],
+			[Trigger(), Activity()],
+			new ProcessRunState(true, 1, null, [new WaitingElement("Notify", "ProcessSchemaUserTask")]));
+		SetProcessLog(harness.Client, SubRunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Status: 1),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 1));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(process: process));
+
+		// Assert
+		harness.Monitor.DidNotReceive().Cancel(Arg.Any<Guid>(), Arg.Any<int>());
+		result.Processes.Select(run => run.ProcessId).Should().Equal([SubRunId],
+			because: "only the sub-process is a run of this call");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains(SubRunId) && warning.Contains(RunId),
+			because: "the caller has to know which run to cancel before the records can be deleted");
+		result.Warnings.Should().NotContain(warning => warning.Contains("left running"),
+			because: "that warning says nothing ties the runs to the trigger, and this one holds a record");
+	}
+
+	[Test]
+	[Description("A root run of this call whose state could not be read is not cancelled blindly: cleanup names it as the run "
+		+ "that holds the records (APD-21431).")]
+	public void Run_Should_Not_Cancel_A_Root_Run_Whose_State_Could_Not_Be_Read() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run(), SubRun()], [Trigger(), Activity()],
+			new ProcessRunState(true, 1, null, [new WaitingElement("Notify", "ProcessSchemaUserTask")]));
+		harness.Monitor.Read(Guid.Parse(RunId), Arg.Any<int>()).Returns(_ => throw new InvalidOperationException("denied"));
+		SetProcessLog(harness.Client, SubRunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Status: 1),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 1));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(process: "UsrRequestHandling"));
+
+		// Assert
+		harness.Monitor.DidNotReceive().Cancel(Arg.Any<Guid>(), Arg.Any<int>());
+		result.Warnings.Should().ContainSingle(warning => warning.Contains($"Run {RunId} holds records")
+				&& warning.Contains($"sub-process {SubRunId}"),
+			because: "the caller has to know which run holds the records and that it still runs");
+	}
+
+	[Test]
+	[Description("On a platform that does not name the root run the sub-processes of `process` cannot be recognized: they stay "
+		+ "in unrelated, and a warning says so once (APD-21431).")]
+	public void Run_Should_Say_That_The_Platform_Does_Not_Name_Root_Runs() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run(), SubRun()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		SetProcessLog(harness.Client, new ProcessLogTable(
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling"),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify")) { WithoutRoot = true });
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Unrelated.Select(run => run.ProcessId).Should().Equal([SubRunId],
+			because: "nothing shows whose sub-process it is");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("does not name the root run"),
+			because: "a verdict that leaves sub-processes out must say so");
+	}
+
+	[Test]
+	[Description("A sub-process of another process's run stays unrelated: its Root names a run that is not of `process`.")]
+	public void Run_Should_Not_Attribute_A_Sub_Process_Of_Another_Process() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Other handling", "UsrOther"),
+			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "no run of the named process started");
+		result.Unrelated.Select(run => run.ProcessId).Should().Equal([SubRunId],
+			because: "a sub-process belongs to the process its root run executes");
+	}
+
+	[Test]
+	[Description("Without `process` the runs still carry the code of the version that ran, read once and not on every poll "
+		+ "(APD-21431).")]
+	public void Run_Should_Name_The_Code_Of_A_Run_Without_A_Named_Process() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 1, null, []),
+			new ProcessRunState(true, 1, null, []), new ProcessRunState(true, 2, null, []));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false));
+
+		// Assert
+		result.Processes.Single().Code.Should().Be("UsrRequestHandling", because: "the version that ran is always named");
+		harness.Client.ReceivedCalls()
+			.Count(call => call.GetArguments().OfType<string>().Any(body => body.Contains("SysSchema.Name")))
+			.Should().Be(1, because: "one read after the wait is enough, whatever the number of polls");
+	}
+
+	[Test]
+	[Description("A process log that cannot be read for the codes is reported once. Without `process` it only leaves the "
+		+ "code out; with `process` the warning also says that only the caption is matched and that its sub-processes are "
+		+ "not recognized (APD-21431).")]
+	[TestCase(null, "processes[].code is missing: ")]
+	[TestCase("Request handling", "its sub-processes stay in `unrelated`")]
+	public void Run_Should_Explain_Once_That_The_Codes_Could_Not_Be_Read(string process, string expected) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("SysSchema.Name")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => throw new InvalidOperationException("denied"));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: process));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the run counts whatever its code is");
+		result.Processes.Single().Code.Should().BeNull(because: "the code could not be read");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("denied"),
+				because: "the failure is explained once, not on every poll")
+			.Which.Should().Contain(expected, because: "the caller has to know what the missing codes change");
+	}
+
+	[Test]
+	[Description("The root of the run that holds a record comes with the holder, so the root is cancelled even when the "
+		+ "process log says nothing about the sub-process: its logging is off, or its row came after the last poll "
+		+ "(APD-21431).")]
+	public void Run_Should_Cancel_The_Root_Run_When_The_Holding_Sub_Process_Is_Not_In_The_Log() {
+		// Arrange
+		bool cancelled = false;
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger(), Activity()]);
+		harness.Monitor.When(monitor => monitor.Cancel(Guid.Parse(RunId), Arg.Any<int>())).Do(_ => cancelled = true);
+		harness.Monitor.Read(Guid.Parse(RunId), Arg.Any<int>()).Returns(_ => cancelled
+			? new ProcessRunState(true, 4, null, [])
+			: new ProcessRunState(true, 1, null, [new WaitingElement("Call notify", "ProcessSchemaSubProcess")]));
+		SetProcessLog(harness.Client, SubRunId, new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling"),
+			new ProcessLogTable.Run(SubRunId, RunId));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request());
+
+		// Assert
+		result.Cancelled.Should().Equal([RunId], because: "the root run holds the record through its sub-process");
+		result.Warnings.Should().NotContain(warning => warning.Contains("left running"),
+			because: "the only running run was cancelled");
+	}
+
+	[Test]
 	[Description("A run whose own code and family root's code both differ from `process` stays unrelated.")]
 	public void Run_Should_Not_Attribute_A_Run_Of_Another_Family() {
 		// Arrange
 		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
-		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("FamilyCode")), Arg.Any<int>(),
-				Arg.Any<int>(), Arg.Any<int>())
-			.Returns("{\"success\":true,\"rows\":[{\"Id\":\"" + RunId + "\",\"Code\":\"UsrOtherCustom1\","
-				+ "\"FamilyCode\":\"UsrOther\",\"RootId\":\"" + RunId + "\"}]}");
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Other handling", "UsrOtherCustom1", "UsrOther"));
 
 		// Act
 		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));

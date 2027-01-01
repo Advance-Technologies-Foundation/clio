@@ -194,7 +194,7 @@ public sealed class CreateBusinessProcessResolveOnlyTests {
 		factory = Substitute.For<IApplicationClientFactory>();
 		checker = Substitute.For<IProcessPageFactsChecker>();
 		checker.CheckPreconfiguredPages(Env, Arg.Any<JsonNode>()).Returns(new ProcessPageCheckResult(null, []));
-		return new CreateBusinessProcessService(settings, factory, Substitute.For<IServiceUrlBuilder>(), checker,
+		return new CreateBusinessProcessService(TargetEnvironments.Registered(settings), factory, Substitute.For<IServiceUrlBuilder>(), checker,
 			Substitute.For<ILogger>());
 	}
 }

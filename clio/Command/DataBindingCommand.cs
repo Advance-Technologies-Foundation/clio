@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using Clio.Common.EntitySchema;
@@ -242,6 +243,7 @@ internal sealed class DataBindingService(
 	IFileSystem fileSystem,
 	IDataBindingSnapshotReader snapshotReader,
 	IBindingBinaryColumnTypeResolver binaryColumnTypeResolver,
+	ICredentialPassthroughToolGuard passthroughGuard,
 	ILogger logger) : IDataBindingService {
 	private const string PackagesFolderName = "packages";
 	private const string DataFolderName = "Data";
@@ -310,8 +312,7 @@ internal sealed class DataBindingService(
 				values!,
 				allowEmptyPrimaryKey: false,
 				autoGeneratePrimaryKey: true,
-				allowRemoteDisplayValueResolution:
-				!string.IsNullOrWhiteSpace(options.Environment) || !string.IsNullOrWhiteSpace(options.Uri),
+				allowRemoteDisplayValueResolution: !passthroughGuard.IsTargetSiteMissing(options),
 				valueFileBasePath: workspaceRoot);
 
 		string descriptorContent = serializer.SerializeDescriptor(descriptor);
@@ -487,9 +488,7 @@ internal sealed class DataBindingService(
 			throw new InvalidOperationException("--schema is required unless --from-environment is set.");
 		}
 		bool requiresEnvironment = !templateCatalog.HasTemplate(options.SchemaName);
-		if (requiresEnvironment &&
-			string.IsNullOrWhiteSpace(options.Environment) &&
-			string.IsNullOrWhiteSpace(options.Uri)) {
+		if (requiresEnvironment && passthroughGuard.IsTargetSiteMissing(options)) {
 			throw new InvalidOperationException("create-data-binding requires --environment or --uri.");
 		}
 		if (string.IsNullOrWhiteSpace(options.PackageName)) {
@@ -503,8 +502,8 @@ internal sealed class DataBindingService(
 			string.IsNullOrWhiteSpace(options.BindingName) ? DefaultBindingNameLabel : BindingNameLabel);
 	}
 
-	private static void ValidateFromEnvironmentOptions(CreateDataBindingOptions options) {
-		if (string.IsNullOrWhiteSpace(options.Environment) && string.IsNullOrWhiteSpace(options.Uri)) {
+	private void ValidateFromEnvironmentOptions(CreateDataBindingOptions options) {
+		if (passthroughGuard.IsTargetSiteMissing(options)) {
 			throw new InvalidOperationException("create-data-binding --from-environment requires --environment or --uri.");
 		}
 		if (string.IsNullOrWhiteSpace(options.PackageName)) {

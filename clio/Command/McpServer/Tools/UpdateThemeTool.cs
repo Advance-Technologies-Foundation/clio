@@ -17,7 +17,8 @@ namespace Clio.Command.McpServer.Tools;
 public class UpdateThemeTool(
 	UpdateThemeCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<UpdateThemeOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<UpdateThemeOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "update-theme";
 
@@ -69,7 +70,7 @@ public class UpdateThemeTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return CommandExecutionResult.FromValidationError(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.Id)) {

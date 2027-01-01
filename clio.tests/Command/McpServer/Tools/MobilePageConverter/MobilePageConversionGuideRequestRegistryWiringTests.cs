@@ -10,7 +10,6 @@ using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.MobilePageConverter;
 using Clio.Common;
-using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -91,18 +90,12 @@ public sealed class MobilePageConversionGuideRequestRegistryWiringTests {
 		internal StubbedTool(IReadOnlyList<string> publishedRequests)
 			: base(Substitute.For<IToolCommandResolver>(), Substitute.For<ILogger>(),
 				MobileCatalog(), WebCatalog(), MobileRequestCatalog(publishedRequests), RulesCatalog(),
-				VersionResolverFactory(), SettingsRepository()) { }
+				VersionResolverFactory()) { }
 
 		internal override PageGetResponse ReadPageUnderTenantLock(PageGetOptions options) =>
 			string.Equals(options.SchemaName, SourcePage, StringComparison.OrdinalIgnoreCase)
 				? SourcePageResponse()
 				: TemplateResponse();
-	}
-
-	private static ISettingsRepository SettingsRepository() {
-		ISettingsRepository repository = Substitute.For<ISettingsRepository>();
-		repository.GetEnvironment(Arg.Any<EnvironmentOptions>()).Returns(new EnvironmentSettings());
-		return repository;
 	}
 
 	private static IPlatformVersionResolverFactory VersionResolverFactory() {

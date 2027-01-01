@@ -78,7 +78,7 @@ internal sealed class EntitySchemaCaptionCultureResolver : IEntitySchemaCaptionC
 
 	/// <summary>
 	/// Options that name no site belong to a command already connected to one: under MCP per-request credentials the
-	/// site arrives in a header, and the settings repository would answer with the default registered site instead.
+	/// site arrives in a header.
 	/// </summary>
 	private EnvironmentSettings ResolveTargetSettings(EnvironmentOptions environmentOptions) =>
 		string.IsNullOrWhiteSpace(environmentOptions.Environment) && string.IsNullOrWhiteSpace(environmentOptions.Uri)

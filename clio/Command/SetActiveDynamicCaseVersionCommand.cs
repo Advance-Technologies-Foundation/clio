@@ -50,9 +50,6 @@ public class SetActiveDynamicCaseVersionCommand(IDynamicCaseService dynamicCaseS
 	public override int Execute(SetActiveDynamicCaseVersionOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("environment-name is required and cannot be empty.");
-			}
 			SetActiveDynamicCaseVersionResult result = dynamicCaseService.SetActiveVersion(options);
 			Report(result);
 			return result.Success ? 0 : 1;

@@ -28,10 +28,21 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 /// </summary>
 internal sealed class McpHttpServerSession : IAsyncDisposable {
 	private readonly Process _process;
+	private readonly StringBuilder _output;
 
-	private McpHttpServerSession(Process process, int port) {
+	private McpHttpServerSession(Process process, int port, StringBuilder output) {
 		_process = process;
+		_output = output;
 		Port = port;
+	}
+
+	/// <summary>What the process has written to its standard output and standard error so far.</summary>
+	public string Output {
+		get {
+			lock (_output) {
+				return _output.ToString();
+			}
+		}
 	}
 
 	/// <summary>The loopback port the spawned <c>clio mcp-http</c> process is listening on.</summary>
@@ -86,6 +97,18 @@ internal sealed class McpHttpServerSession : IAsyncDisposable {
 
 		Process process = Process.Start(startInfo)
 			?? throw new InvalidOperationException("Failed to start the clio mcp-http process.");
+		// Few tests look at this output, but it has to be read: a tool that logs waits for good once the pipe is full.
+		// Windows gives a pipe 4 KB, less than a dozen tool calls write.
+		StringBuilder output = new();
+		DataReceivedEventHandler keep = (_, line) => {
+			lock (output) {
+				output.AppendLine(line.Data);
+			}
+		};
+		process.OutputDataReceived += keep;
+		process.ErrorDataReceived += keep;
+		process.BeginOutputReadLine();
+		process.BeginErrorReadLine();
 		try {
 			await WaitUntilListeningAsync(port, process, cancellationToken);
 		}
@@ -93,7 +116,7 @@ internal sealed class McpHttpServerSession : IAsyncDisposable {
 			await KillAsync(process);
 			throw;
 		}
-		return new McpHttpServerSession(process, port);
+		return new McpHttpServerSession(process, port, output);
 	}
 
 	/// <summary>

@@ -23,7 +23,8 @@ public interface IEmailTemplateContentService {
 
 /// <summary>MCP tools for Creatio marketing-email and message-template content.</summary>
 [McpServerToolType]
-public sealed class EmailTemplateTool(IEmailTemplateContentService service) {
+public sealed class EmailTemplateTool(IEmailTemplateContentService service,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 	internal const string GetToolName = "get-email-template";
 	internal const string UpdateToolName = "update-email-template";
 
@@ -49,7 +50,7 @@ public sealed class EmailTemplateTool(IEmailTemplateContentService service) {
 		if (!Guid.TryParse(args.EmailId, out Guid emailId)) {
 			return EmailTemplateContentResponse.Failure("email-id must be a GUID.");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 			return EmailTemplateContentResponse.Failure("environment-name is required.");
 		}
 		if (!string.IsNullOrWhiteSpace(args.LanguageId) && !Guid.TryParse(args.LanguageId, out _)) {
@@ -89,11 +90,11 @@ public sealed record EmailTemplateGetArgs {
 	[Required]
 	public required string EmailId { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Optional Beefree language whose absence should receive a guarded placeholder; empty selects the default variant.</summary>
 	[JsonPropertyName("language")]
@@ -114,11 +115,11 @@ public sealed record EmailTemplateUpdateArgs {
 	[Required]
 	public required string EmailId { get; init; }
 
-	/// <summary>Registered clio environment name.</summary>
+	/// <summary>Registered clio environment name; absent when the request brings its own credentials.</summary>
 	[JsonPropertyName("environment-name")]
 	[Description(McpToolDescriptions.EnvironmentName)]
 	[Required]
-	public required string EnvironmentName { get; init; }
+	public string EnvironmentName { get; init; }
 
 	/// <summary>Content storage format.</summary>
 	[JsonPropertyName("format")]
@@ -238,7 +239,8 @@ public sealed record EmailTemplateUpdateResponse(
 }
 
 /// <summary>OData-backed email-content implementation.</summary>
-public sealed class EmailTemplateContentService(IToolCommandResolver commandResolver) : IEmailTemplateContentService {
+public sealed class EmailTemplateContentService(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : IEmailTemplateContentService {
 	private const int RequestTimeout = 30_000;
 	private const string BeefreeFormat = "beefree";
 	private const string LegacyFormat = "legacy";
@@ -264,7 +266,7 @@ public sealed class EmailTemplateContentService(IToolCommandResolver commandReso
 		if (!Guid.TryParse(args.EmailId, out Guid emailId)) {
 			return EmailTemplateUpdateResponse.Failure("email-id must be a GUID.");
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 			return EmailTemplateUpdateResponse.Failure("environment-name is required.");
 		}
 		if (!args.Confirm) {

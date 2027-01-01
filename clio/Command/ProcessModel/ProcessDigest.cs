@@ -34,7 +34,8 @@ internal static class ProcessDigest {
 
 	/// <summary>
 	/// The UTF-8 size the whole summary REPLY aims to stay within - the <c>mode</c>, <c>fullChars</c> and <c>more</c>
-	/// envelope included; above it captions go first, then list tails, then the header's free text.
+	/// envelope included; above it captions go first, then list tails, then the header's free text. The server's
+	/// <c>warnings</c> come on top of it: they are never shortened and push nothing of the graph out.
 	/// </summary>
 	internal const int SummaryBudgetBytes = 3_072;
 
@@ -69,6 +70,7 @@ internal static class ProcessDigest {
 
 	/// <summary>The graph and summary member that lists the process elements.</summary>
 	private const string ElementsMember = "elements";
+	private const string WarningsMember = "warnings";
 	private const string SequenceKind = "sequence";
 	private const string ConditionalKind = "conditional";
 
@@ -98,6 +100,10 @@ internal static class ProcessDigest {
 	// off by itself: family state, like the version facts, that changes while this schema's content does not.
 	private static readonly string[] FamilyStateMembers = ["tracing"];
 
+	// The server's notices say how the process was read, not what it does: hashing them would let a reworded notice
+	// change the checksum of an unchanged process.
+	private static readonly string[] ReadNoticeMembers = [WarningsMember];
+
 	// The element counterpart of FamilyStateMembers (ENG-91849): a timer start's 'scheduled' is read from the platform
 	// scheduler, not from the schema. It moves when the timer fires and when the process is enabled or another version
 	// is activated, while the element's content does not, so hashing it would change the checksum of an unchanged
@@ -112,8 +118,8 @@ internal static class ProcessDigest {
 
 	/// <summary>
 	/// A short content checksum of the graph: 12 hex characters of SHA-256 over the compact JSON of everything
-	/// except the version-family facts and tracing state, a timer start's live scheduler state (<c>timer.scheduled</c>),
-	/// the schema's own name and UId, every member named <c>uid</c> (element and parameter identities), the
+	/// except the version-family facts and tracing state, the server's <c>warnings</c>, a timer start's live scheduler
+	/// state (<c>timer.scheduled</c>), the schema's own name and UId, every member named <c>uid</c> (element and parameter identities), the
 	/// <c>ModifiedInSchemaUId</c> stamp inside a value stored as text, the diagram layout, and the
 	/// culture-resolved text clio reports as its own members
 	/// (captions, descriptions, flow labels, display values, result captions, page and email texts - see
@@ -130,7 +136,8 @@ internal static class ProcessDigest {
 	/// <returns>The checksum, lower-case hex.</returns>
 	internal static string Checksum(DescribeProcessResult result) {
 		JsonObject graph = ToNode(result);
-		foreach (string member in VersionFactMembers.Concat(FamilyStateMembers).Concat(["name", SchemaUIdMember])) {
+		foreach (string member in VersionFactMembers.Concat(FamilyStateMembers).Concat(ReadNoticeMembers)
+			.Concat(["name", SchemaUIdMember])) {
 			graph.Remove(member);
 		}
 		StripMembers(graph[ElementsMember] as JsonArray, ElementLayoutMembers);
@@ -154,26 +161,35 @@ internal static class ProcessDigest {
 	/// <param name="checksum">Its <see cref="Checksum"/>.</param>
 	/// <returns>The summary object, without a reply envelope.</returns>
 	internal static JsonObject BuildSummary(DescribeProcessResult result, string checksum) =>
-		FitSummary(result, checksum, envelope: null);
+		FitSummary(result, checksum, envelope: null, SummaryBudgetBytes);
 
 	/// <summary>
-	/// The summary REPLY of a describe: <c>mode</c> first, the summary, then <c>fullChars</c> and the <c>more</c>
-	/// pointer - the whole object fitted to <see cref="SummaryBudgetBytes"/>.
+	/// The summary REPLY of a describe: <c>mode</c> first, the summary, then the server's <c>warnings</c> when it
+	/// gave any, <c>fullChars</c> and the <c>more</c> pointer - everything but the warnings fitted to
+	/// <see cref="SummaryBudgetBytes"/>.
 	/// </summary>
+	/// <remarks>
+	/// The warnings sit in the envelope because the fitting never shortens it: what a notice tells the caller to do
+	/// can be its last sentence. The budget grows by their size, so a notice costs the caller no element, flow or
+	/// parameter.
+	/// </remarks>
 	/// <param name="result">The described process.</param>
 	/// <param name="checksum">Its <see cref="Checksum"/>.</param>
 	/// <param name="fullChars">Length of the full graph, reported so the caller sees what mode=full costs.</param>
 	/// <returns>The reply object.</returns>
 	internal static JsonObject BuildSummaryReply(DescribeProcessResult result, string checksum, int fullChars) {
-		JsonObject envelope = new() {
-			["fullChars"] = fullChars,
-			["more"] = $"mode=full returns the whole graph ({fullChars} chars); element=<name> returns one element "
-				+ "in full (mappings, filters, formulas, its flows); mode=versions returns the version list."
-		};
-		return FitSummary(result, checksum, envelope);
+		JsonObject envelope = new();
+		AddWarnings(envelope, result);
+		// The member with its comma: the measured object has two braces around the member instead.
+		int warningsBytes = envelope.Count == 0 ? 0 : Size(envelope) - 1;
+		envelope["fullChars"] = fullChars;
+		envelope["more"] = $"mode=full returns the whole graph ({fullChars} chars); element=<name> returns one element "
+			+ "in full (mappings, filters, formulas, its flows); mode=versions returns the version list.";
+		return FitSummary(result, checksum, envelope, SummaryBudgetBytes + warningsBytes);
 	}
 
-	private static JsonObject FitSummary(DescribeProcessResult result, string checksum, JsonObject envelope) {
+	private static JsonObject FitSummary(DescribeProcessResult result, string checksum, JsonObject envelope,
+		int budgetBytes) {
 		List<DescribedElement> elements = result.Elements?.Where(element => element is not null).ToList() ?? [];
 		List<string> flows = result.Flows?.Where(flow => flow is not null).Select(FlowLine).ToList() ?? [];
 		List<DescribedParameter> parameters = result.Parameters?.Where(parameter => parameter is not null).ToList() ?? [];
@@ -182,11 +198,11 @@ internal static class ProcessDigest {
 			Enveloped(ComposeSummary(result, checksum, keptElements, keptFlows, keptParameters, withCaptions,
 				compactHeader), envelope);
 		JsonObject summary = Build(elements, flows, parameters, withCaptions: true, compactHeader: false);
-		if (Size(summary) <= SummaryBudgetBytes) {
+		if (Size(summary) <= budgetBytes) {
 			return summary;
 		}
 		summary = Build(elements, flows, parameters, withCaptions: false, compactHeader: false);
-		if (Size(summary) <= SummaryBudgetBytes) {
+		if (Size(summary) <= budgetBytes) {
 			return summary;
 		}
 		// Still over: keep the same leading share of every list - elements, flows and parameters alike, so no
@@ -209,14 +225,14 @@ internal static class ProcessDigest {
 		}
 		double low = 0, high = 1;
 		JsonObject best = Cut(0);
-		if (Size(best) > SummaryBudgetBytes) {
+		if (Size(best) > budgetBytes) {
 			compact = true;
 			best = Cut(0);
 		}
 		for (int step = 0; step < BisectionSteps; step++) {
 			double middle = (low + high) / 2;
 			JsonObject candidate = Cut(middle);
-			if (Size(candidate) <= SummaryBudgetBytes) {
+			if (Size(candidate) <= budgetBytes) {
 				best = candidate;
 				low = middle;
 			} else {
@@ -244,7 +260,8 @@ internal static class ProcessDigest {
 
 	/// <summary>
 	/// One element in full - every member describe reports for it, mappings, filters and formulas included -
-	/// with the flows that enter and leave it, or an empty object when the process has no element by that name.
+	/// with the flows that enter and leave it and the server's <c>warnings</c> when it gave any, or an empty object
+	/// when the process has no element by that name.
 	/// </summary>
 	/// <param name="result">The described process.</param>
 	/// <param name="elementName">The element's name (case-insensitive).</param>
@@ -261,15 +278,17 @@ internal static class ProcessDigest {
 			return new JsonObject();
 		}
 		List<DescribedFlow> flows = result.Flows ?? [];
-		return new JsonObject {
+		JsonObject view = new() {
 			["mode"] = ElementMode,
 			["name"] = result.Name,
 			[SchemaUIdMember] = result.SchemaUId,
-			["checksum"] = checksum,
-			["element"] = JsonSerializer.SerializeToNode(element, DescribeProcessCommand.OutputOptions),
-			["flowsIn"] = ToArray(flows.Where(flow => IsNamed(flow?.Target, element.Name))),
-			["flowsOut"] = ToArray(flows.Where(flow => IsNamed(flow?.Source, element.Name)))
+			["checksum"] = checksum
 		};
+		AddWarnings(view, result);
+		view["element"] = JsonSerializer.SerializeToNode(element, DescribeProcessCommand.OutputOptions);
+		view["flowsIn"] = ToArray(flows.Where(flow => IsNamed(flow?.Target, element.Name)));
+		view["flowsOut"] = ToArray(flows.Where(flow => IsNamed(flow?.Source, element.Name)));
+		return view;
 	}
 
 	/// <summary>
@@ -475,6 +494,13 @@ internal static class ProcessDigest {
 	private static void AddIfPresent<T>(JsonObject target, string member, T value) {
 		if (value is not null) {
 			target[member] = JsonValue.Create(value);
+		}
+	}
+
+	private static void AddWarnings(JsonObject target, DescribeProcessResult result) {
+		if (result.Warnings is { Count: > 0 } warnings) {
+			target[WarningsMember] = new JsonArray(warnings.Select(warning => (JsonNode)JsonValue.Create(warning))
+				.ToArray());
 		}
 	}
 

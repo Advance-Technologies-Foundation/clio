@@ -116,7 +116,8 @@ Both the CLI verb and the MCP `get-page` tool write `body.js`, `bundle.json` and
 `meta.json` into `.clio-pages/{schema-name}/` (anchored at the workspace root, or at
 `--output-directory`). The `meta.json` persists this state as a `baseline` block
 (together with the environment identity), so a later `update-page` / `sync-pages` for the
-same environment arms the conflict check from it automatically — no need to pass
+same environment (over `mcp-http` with a credential header: for the same site and person) arms the
+conflict check from it automatically — no need to pass
 `--expected-checksum` by hand. Pass `--expected-checksum` explicitly only to override the
 on-disk baseline.
 

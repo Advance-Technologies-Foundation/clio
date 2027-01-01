@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Clio.Common;
 using ModelContextProtocol.Protocol;
 
 namespace Clio.Command.McpServer.Tools;
@@ -221,6 +222,15 @@ internal static class McpProgressHeartbeat {
 	/// <paramref name="cancellationToken"/>) wins, the abandoned task's exception is observed in a
 	/// continuation so it never surfaces as an <c>UnobservedTaskException</c>.
 	/// <para>
+	/// Credentials that came with the request stay with the work until it ends, and only with it; a cancelled call
+	/// takes them away at once. See <see cref="DetachedWorkCredentials"/>.
+	/// </para>
+	/// <para>
+	/// A cancel reaches the work only until the call is answered, through the token the work is given. Work must not
+	/// use the request's own token: over HTTP the end of the request can cancel it, which would stop work that the answer
+	/// has just called still running.
+	/// </para>
+	/// <para>
 	/// <strong>Concurrency assumption (intentionally unbounded).</strong> Each over-deadline call
 	/// detaches its <paramref name="work"/> with no semaphore, queue, or fan-out cap. This is safe
 	/// under clio's current execution model: the MCP server is a single-session, single-client
@@ -259,24 +269,24 @@ internal static class McpProgressHeartbeat {
 		CancellationToken cancellationToken = default,
 		TimeSpan? interval = null) {
 		ArgumentNullException.ThrowIfNull(work);
-		// The explicit `Action<string>` parameter type is load-bearing (see the non-deadline overload):
-		// it routes to the reporter overload below. Simplifying it to `() => work()` would rebind to
-		// THIS SAME Func<TResult> overload and recurse forever — a runtime stack overflow, NOT a compile
-		// error. The ProgressChannel counter reproduces the old per-beat counter unchanged.
+		// The two parameters are load-bearing (see the non-deadline overload): they route to the reporter overload
+		// below. Simplifying it to `() => work()` would rebind to THIS SAME Func<TResult> overload and recurse
+		// forever — a runtime stack overflow, NOT a compile error.
 		return RunWithProgressAndDeadlineAsync(
-			server, progressToken, operationName, (Action<string> _) => work(), deadline, cancellationToken, interval);
+			server, progressToken, operationName, (_, _) => work(), deadline, cancellationToken, interval);
 	}
 
 	/// <summary>
 	/// Reporter-aware overload of
 	/// <see cref="RunWithProgressAndDeadlineAsync{TResult}(ModelContextProtocol.Server.McpServer, ProgressToken?, string, Func{TResult}, TimeSpan?, CancellationToken, TimeSpan?)"/>:
-	/// same deadline semantics, plus a stage reporter passed to <paramref name="work"/>.
+	/// same deadline semantics, plus a stage reporter and the token that stops the work, both passed to
+	/// <paramref name="work"/>.
 	/// </summary>
 	internal static Task<TResult> RunWithProgressAndDeadlineAsync<TResult>(
 		ModelContextProtocol.Server.McpServer server,
 		ProgressToken? progressToken,
 		string operationName,
-		Func<Action<string>, TResult> work,
+		Func<Action<string>, CancellationToken, TResult> work,
 		TimeSpan? deadline = null,
 		CancellationToken cancellationToken = default,
 		TimeSpan? interval = null) {
@@ -303,7 +313,7 @@ internal static class McpProgressHeartbeat {
 	internal static async Task<TResult> RunWithProgressAndDeadlineAsync<TResult>(
 		ProgressChannel channel,
 		string operationName,
-		Func<Action<string>, TResult> work,
+		Func<Action<string>, CancellationToken, TResult> work,
 		TimeSpan? deadline = null,
 		CancellationToken cancellationToken = default,
 		TimeSpan? interval = null) {
@@ -311,6 +321,14 @@ internal static class McpProgressHeartbeat {
 		TimeSpan effectiveInterval = interval ?? DefaultInterval;
 		TimeSpan effectiveDeadline = deadline ?? DefaultResponseDeadline;
 		Action<string> reportStage = BuildStageReporter(channel);
+
+		// The request ends with its answer and its credentials with it, so the work takes them along while it is open.
+		DetachedWorkCredentials credentials = CredentialContextAccessor.TakeForDetachedWork();
+
+		// Not disposed: the work may wait on this token after the call was answered, and nothing else holds the source.
+		CancellationTokenSource workCancellation = new();
+		using CancellationTokenRegistration callCancellation = cancellationToken.UnsafeRegister(
+			static source => ((CancellationTokenSource)source).Cancel(), workCancellation);
 
 		// Lease the operation BEFORE scheduling it. This overload is the only mechanism by which the four
 		// long-running families detach work past the response deadline, so it is also the only place that
@@ -324,7 +342,9 @@ internal static class McpProgressHeartbeat {
 
 		// Start the work detached from the request lifetime so it can outlive both the deadline and a
 		// client disconnect (see the McpServer deadline overload's remarks).
-		Task<TResult> workTask = Task.Run(() => operationLease.Run(() => work(reportStage)), CancellationToken.None);
+		Task<TResult> workTask = Task.Run(
+			() => operationLease.Run(() => credentials.Run(() => work(reportStage, workCancellation.Token))),
+			CancellationToken.None);
 
 		using CancellationTokenSource heartbeatCts =
 			CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -345,12 +365,20 @@ internal static class McpProgressHeartbeat {
 			// exception so it cannot crash the process, and surface it to stderr for diagnostics.
 			ObserveInBackground(workTask, operationName);
 
+			// The request ends with this answer, and that must not stop the work.
+			await callCancellation.DisposeAsync().ConfigureAwait(false);
+
 			// Distinguish genuine cancellation/shutdown from a real deadline: if the request was
 			// cancelled, Task.Delay won the race only because heartbeatCts is linked to
 			// cancellationToken — the deadline never elapsed, and on server shutdown the detached
 			// Task.Run dies with the process, so the "work continues, keep polling" guidance would be
 			// false. Propagate cancellation distinctly instead of fabricating a deadline.
-			cancellationToken.ThrowIfCancellationRequested();
+			if (cancellationToken.IsCancellationRequested) {
+				// Nobody waits for the work any more: a step it has not begun gets no credentials.
+				credentials.Drop();
+				await workCancellation.CancelAsync().ConfigureAwait(false);
+				cancellationToken.ThrowIfCancellationRequested();
+			}
 			throw new McpResponseDeadlineExceededException(operationName, effectiveDeadline);
 		}
 		finally {
@@ -378,7 +406,8 @@ internal static class McpProgressHeartbeat {
 
 				try {
 					Console.Error.WriteLine(
-						$"[{operationName}] background operation faulted after the response deadline: {exception.GetBaseException()}");
+						$"[{operationName}] background operation faulted after the response deadline: "
+						+ SensitiveErrorTextRedactor.Redact(exception.GetBaseException().ToString()));
 				}
 				catch {
 					// stderr diagnostics are best-effort: a closed/redirected stream must never

@@ -281,9 +281,19 @@ internal static class PageBaselineStore {
 	/// either side is NOT a match — the conflict check is then skipped, because a baseline from a
 	/// different environment is not evidence of an external modification.
 	/// </summary>
-	internal static bool MatchesEnvironment([NotNullWhen(true)] PageBaselineInfo baseline, string environmentName, string uri) {
+	/// <param name="baseline">The stored baseline.</param>
+	/// <param name="environmentName">The registered environment the call names.</param>
+	/// <param name="uri">The direct URI the call names.</param>
+	/// <param name="requestIdentity">The mark of a call that brought its own credentials
+	/// (<see cref="IPageBaselineRequestIdentity"/>). When either side has one, it alone decides: such a call names no
+	/// environment, and a baseline of a registered one was read with other credentials.</param>
+	internal static bool MatchesEnvironment([NotNullWhen(true)] PageBaselineInfo baseline, string environmentName,
+		string uri, string requestIdentity = null) {
 		if (baseline is null) {
 			return false;
+		}
+		if (requestIdentity is not null || baseline.RequestIdentity is not null) {
+			return string.Equals(baseline.RequestIdentity, requestIdentity, StringComparison.Ordinal);
 		}
 		if (!string.IsNullOrWhiteSpace(baseline.EnvironmentName) && !string.IsNullOrWhiteSpace(environmentName)) {
 			return string.Equals(baseline.EnvironmentName, environmentName, StringComparison.OrdinalIgnoreCase);
@@ -357,8 +367,13 @@ internal static class PageBaselineStore {
 	/// get-page captured, so a later URI-mode update-page could no longer match the environment and
 	/// conflict detection would silently disarm for that page.
 	/// </summary>
+	/// <remarks>
+	/// Nothing is carried over to or from a baseline of a call that brought its own credentials: it may be of another
+	/// site, and its checksum would then answer for the environment whose name it got.
+	/// </remarks>
 	internal static PageBaselineInfo MergeEnvironmentIdentity(PageBaselineInfo refreshed, PageBaselineInfo previous) {
-		if (refreshed is null || previous is null) {
+		if (refreshed is null || previous is null
+			|| refreshed.RequestIdentity is not null || previous.RequestIdentity is not null) {
 			return refreshed;
 		}
 		bool nameMissing = string.IsNullOrWhiteSpace(refreshed.EnvironmentName)

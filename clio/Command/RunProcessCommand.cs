@@ -53,9 +53,9 @@ public sealed class RunProcessOptions : EnvironmentOptions {
 	// still-running answer can name the version too. Null until then.
 	internal Task<ProcessVersionFacts> VersionFacts { get; set; }
 
-	// Set by the MCP tool: the request's own token. The work runs detached from the request, so a caller that cancelled
-	// the call (notifications/cancelled, or the server shutting down) is never told what happens next; no cancel or
-	// delete may start after that.
+	// Set by the MCP tool: cancelled together with the call. The work runs detached from the request, so a caller that
+	// cancelled the call (notifications/cancelled, or the server shutting down) is never told what happens next; no
+	// cancel or delete may start after that.
 	internal CancellationToken CallerCancellation { get; set; }
 
 	// Whether the caller has stopped waiting for this answer.

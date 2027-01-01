@@ -603,6 +603,34 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	[Test]
+	[Description("A switch call whose turn comes after it answered IN PROGRESS still writes, although the end of its request has cancelled the request's token by then.")]
+	public async System.Threading.Tasks.Task SetObjectRights_ShouldWrite_WhenItsTurnComesAfterItsRequestEnded() {
+		// Arrange
+		using System.Threading.ManualResetEventSlim isItsTurn = new(false);
+		using System.Threading.ManualResetEventSlim saved = new(false);
+		_resolver.Resolve<SetObjectRightsCommand>(Arg.Any<EnvironmentOptions>()).Returns(_ => {
+			isItsTurn.Wait(TimeSpan.FromSeconds(10));
+			return SetCommand();
+		});
+		_writer.When(writer => writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectPermissionSwitches>(),
+			Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>())).Do(_ => saved.Set());
+		using System.Threading.CancellationTokenSource request = new();
+		SetObjectRightsTool tool = SetTool();
+		tool.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(100);
+		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", EnableOperationPermissions: true);
+
+		// Act
+		ObjectRightsToolResponse response = await tool.SetObjectRights(args, cancellationToken: request.Token);
+		await request.CancelAsync();
+		isItsTurn.Set();
+		bool wrote = saved.Wait(TimeSpan.FromSeconds(10));
+
+		// Assert
+		response.Error.Should().StartWith("IN PROGRESS", because: "the call was answered before its turn came");
+		wrote.Should().BeTrue(because: "the answer said that the work goes on");
+	}
+
+	[Test]
 	[Description("Round 5 item 4: a client cancel after the call started writing answers the IN PROGRESS note (the work cannot be stopped), not a bare cancellation error.")]
 	public void SetObjectRights_ShouldAnswerInProgress_WhenCancelledAfterWritingStarted() {
 		// Arrange

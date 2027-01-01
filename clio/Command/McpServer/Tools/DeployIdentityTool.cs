@@ -15,8 +15,9 @@ namespace Clio.Command.McpServer.Tools;
 [FeatureToggle("deploy-identity")]
 public sealed class DeployIdentityTool(
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<DeployIdentityOptions>(null, logger, commandResolver)
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<DeployIdentityOptions>(null, logger, commandResolver, passthroughGuard: passthroughGuard)
 {
 	/// <summary>
 	/// Stable MCP tool name for IdentityService deployment.
@@ -56,6 +57,11 @@ public sealed class DeployIdentityTool(
 		[Required]
 		DeployIdentityArgs args)
 	{
+		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(DeployIdentityToolName,
+			PassthroughRefusalGuidance.LocalInstallation);
+		if (rejection is not null) {
+			return rejection;
+		}
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError(
 				"environment-name is required and cannot be empty.");

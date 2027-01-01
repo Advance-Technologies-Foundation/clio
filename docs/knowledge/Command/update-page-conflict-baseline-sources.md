@@ -7,8 +7,9 @@ applies-to:
   - clio/Command/McpServer/Tools/PageUpdateTool.cs
   - clio/Command/McpServer/Tools/PageSyncTool.cs
   - clio/Command/LocalizePageCommand.cs
-ticket: GH-1320, GH-1464, GH-1538, ENG-90576, GH-1741, ENG-103500, ENG-103711
-date: 2026-10-07
+  - clio/Command/PageBaselineRequestIdentity.cs
+ticket: GH-1320, GH-1464, GH-1538, ENG-90576, GH-1741, ENG-103500, ENG-103711, ENG-93347
+date: 2026-12-31
 ---
 
 **What is true** — what `PageBaselineGuard.TryArm` arms depends on how the save was addressed, and
@@ -122,6 +123,16 @@ second trim at the mapper could only drift from `update-page`'s rule. Every case
 applies per page. Until GH-1464 that tool — the one clio calls the canonical write path, and the one
 `update-page`'s own `ToolDeprecation` points callers at — had no checksum member at all, so every
 `sync-pages` write was on the unpinned path with `force: true` as its only escape.
+
+**A request that brings its own credentials is matched by `requestIdentity`, and by nothing else.** Under
+`mcp-http` credential passthrough a call names no environment and no URI, so the name and URI rules matched
+nothing and every save went unchecked, with only a warning (ENG-93347). `PageBaselineRequestIdentity` marks the
+baseline with a digest of the site and the person. When either side has the mark, it alone decides, and
+`MergeEnvironmentIdentity` carries nothing over: the name of a registered environment on a checksum of another
+site would raise a false conflict there. Three choices are easy to undo by accident. The password is not in the
+digest, because a guess at it could be checked against the file. An access token counts by its account (`iss` and
+`sub`, else `client_id`), because the host renews it while the person works; only a token that names no account
+counts by itself. `/0` at the end of the address is dropped, because callers write the same site both ways.
 
 **A pinned save always leaves a trace.** `TryArm` warns whenever the caller pinned a checksum and no
 on-disk baseline corroborates it - both when the baseline diverges and when none was matched at all

@@ -435,7 +435,7 @@ public sealed class SendEmailAttachmentsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-06: describe, then send the described entries back VERBATIM in a setElement - read-back members included, which the server names in its one warning and nobody refuses - and the Send email element's stored node is byte-identical before and after, and so is every resource row except the template parameter captions of the inactive cultures, which the create writes in every culture and the platform's first re-save of the process drops; none is added.")]
+	[Description("TC-I-06: describe, then send the described entries back VERBATIM in a setElement - read-back members included, which the server names in its one warning and nobody refuses - and the Send email element's stored node is byte-identical before and after, and so is every resource row except the template parameter captions of the inactive cultures, which the create writes in every culture and the platform's first re-save of the process may drop; none is added.")]
 	[AllureTag(ModifyToolName)]
 	[AllureName("modify-business-process changes no stored byte when the described list is sent back")]
 	public async Task ModifyBusinessProcess_Should_ChangeNoStoredByte_WhenTheDescribedListIsSentBack() {
@@ -472,11 +472,11 @@ public sealed class SendEmailAttachmentsToolE2ETests {
 			(await ReadLastElementNodeAsync(context, processName, elementUId)).Should().Be(nodeBefore,
 				because: "every entry matches its own row, so the replace keeps every row as it is");
 			// The create writes the Send email template's parameter captions in every culture; this modify is the
-			// process's first re-save, and the platform save keeps only the active cultures' rows (measured: 1356 rows in
-			// 28 cultures -> 252 in the 4 active ones, no value changed, none added). The tolerance is exactly those rows.
-			resourcesAfter.Should().Equal(WithoutInactiveTemplateCaptions(resourcesBefore, activeCultures),
-				because: "no row was rebuilt, so no resource row changed beyond the platform's first-save drop of the "
-					+ "inactive cultures' template captions; the rows it removed and added: {0}",
+			// process's first re-save, and some Creatio builds then drop the inactive cultures' captions (measured: 1356
+			// rows in 28 cultures -> 252 in the 4 active ones, no value changed, none added). Only that drop is tolerated.
+			resourcesAfter.Should().Equal(ExpectedRowsAfterFirstSave(resourcesBefore, resourcesAfter, activeCultures),
+				because: "no row was rebuilt, so the resource rows are the same, or the platform's first save dropped the "
+					+ "inactive cultures' template captions and nothing else; the rows it removed and added: {0}",
 				RowDifference(resourcesBefore, resourcesAfter));
 		} finally {
 			await DeleteProcessesAsync(context, created);

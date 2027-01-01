@@ -8,7 +8,8 @@ namespace Clio.Command.McpServer.Tools;
 public class ClearRedisTool(
 	RedisCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<ClearRedisOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<ClearRedisOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ClearRedisByCredentialsToolName = "clear-redis-db-by-credentials";
 	internal const string ClearRedisByEnvironmentName = "clear-redis-db-by-environment";
@@ -27,9 +28,9 @@ public class ClearRedisTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	public CommandExecutionResult ClearRedisByName(
-		[Description("Target Environment name")] [Required] string environmentName
+		[Description("Target Environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null
 	) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+		if (IsTargetSiteMissing(environmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		ClearRedisOptions options = new() {

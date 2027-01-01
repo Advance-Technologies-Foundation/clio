@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Clio.Command.McpServer.Tools;
 using Clio.Common;
-using Clio.UserEnvironment;
 
 namespace Clio.Command;
 
@@ -38,7 +38,7 @@ public interface IListUserTasksService {
 	/// Returns the user tasks registered in the environment's process designer palette or, with
 	/// <paramref name="search"/>, every user task that the search finds, on the palette or not.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <param name="search">Words that must all occur in the name or the caption (in the culture of the connection or the default one); blank reads the palette.</param>
 	/// <returns>The tasks: name and UId, and with a search also caption, package and whether it is on the palette.</returns>
 	IReadOnlyList<UserTaskInfoResult> GetUserTasks(string environmentName, string search = null);
@@ -48,7 +48,7 @@ public interface IListUserTasksService {
 /// Default ProcessDesignService-backed implementation of <see cref="IListUserTasksService"/>.
 /// </summary>
 public sealed class ListUserTasksService(
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilder serviceUrlBuilder,
 	ILogger logger)
@@ -64,16 +64,10 @@ public sealed class ListUserTasksService(
 
 	/// <inheritdoc />
 	public IReadOnlyList<UserTaskInfoResult> GetUserTasks(string environmentName, string search = null) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
-			throw new ArgumentException("Environment name is required.", nameof(environmentName));
-		}
-
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(
-				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
-		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
-		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.ListUserTasks, environmentSettings);
-		logger.WriteInfo($"Reading user task catalog from '{environmentName}'...");
+		TargetEnvironment target = targetEnvironmentResolver.Resolve(environmentName);
+		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(target.Settings);
+		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.ListUserTasks, target.Settings);
+		logger.WriteInfo($"Reading user task catalog from '{target.DisplayName}'...");
 
 		// ProcessDesignService uses BodyStyle=Wrapped: an operation called without its argument takes an empty JSON object.
 		bool isSearch = !string.IsNullOrWhiteSpace(search);
@@ -158,10 +152,6 @@ public class ListUserTasksCommand(
 	public override int Execute(ListUserTasksOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("Environment name is required.");
-			}
-
 			IReadOnlyList<UserTaskInfoResult> userTasks = listUserTasksService.GetUserTasks(options.Environment, options.Search);
 			foreach (UserTaskInfoResult userTask in userTasks) {
 				logger.WriteInfo(options.IsSearch ? DescribeFound(userTask) : $"{userTask.Name}\t{userTask.UId}");

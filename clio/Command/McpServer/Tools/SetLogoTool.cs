@@ -19,7 +19,8 @@ namespace Clio.Command.McpServer.Tools;
 public class SetLogoTool(
 	SetLogoCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<SetLogoOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<SetLogoOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "set-logo";
 
@@ -68,13 +69,16 @@ public class SetLogoTool(
 	public SetLogoToolResult SetLogo(
 		[Description("Parameters: environment-name (required); at least one of logo (all slots), login-logo, menu-logo, configuration-logo, dark-logo, favicon (local image paths); package (optional, the environment's CurrentPackageId when omitted).")]
 		[Required] SetLogoArgs args) {
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return SetLogoToolResult.Failure(refusal);
+		}
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
 			"Valid: environment-name, logo, login-logo, menu-logo, configuration-logo, dark-logo, favicon, package.");
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return SetLogoToolResult.Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return SetLogoToolResult.Failure("environment-name is required and cannot be empty.");
 		}
 		bool anyImage = !string.IsNullOrWhiteSpace(args.Logo)
