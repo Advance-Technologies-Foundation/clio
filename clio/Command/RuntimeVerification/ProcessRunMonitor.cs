@@ -64,6 +64,15 @@ public interface IProcessRunMonitor {
 internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IServiceUrlBuilder serviceUrlBuilder)
 	: IProcessRunMonitor {
 
+	// The SysProcessLog lookup naming the top run of a sub-process's call chain; a run nothing called names itself. Its
+	// database column is RootId, but DataService knows only the lookup: a filter by RootId fails, and a selected RootId is
+	// dropped from the rows with success: true.
+	internal const string ProcessLogRootColumn = "Root";
+
+	// True for a row selected with the alias Root on a platform older than that lookup: DataService leaves the
+	// column out, which must not read as a run nothing called.
+	internal static bool LacksRoot(JToken row) => row is JObject columns && !columns.ContainsKey("Root");
+
 	private const string ErrorDescriptionColumn = "ErrorDescription";
 	private const string StatusAlias = "StatusValue";
 	private const string StatusValuePath = "Status.Value";
@@ -328,14 +337,14 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 			+ (UntrustedText.Fenced(response.Length > 300 ? response[..300] : response) ?? "no detail");
 	}
 
-	// A sub-process failure leaves the root's own ErrorDescription empty; RootId ties the sub-process rows to it. A
-	// platform without RootId fails this read, which only loses the sub-process detail.
+	// Read only when the failed root logged no text of its own (on 10.3.1314 it repeats the sub-process's): the reason is
+	// then in the row of the failed sub-process. A read that fails only loses that detail.
 	private string ReadSubProcessError(string rootId, int timeoutMs) {
 		try {
 			JArray rows = Select(ClassicEntitySchemaQuery.Query("SysProcessLog",
 				new JObject { [ErrorDescriptionColumn] = ClassicEntitySchemaQuery.Column(ErrorDescriptionColumn) },
 				ClassicEntitySchemaQuery.Group(
-					("byRoot", ClassicEntitySchemaQuery.Eq("RootId", rootId, GuidDataValueType)),
+					("byRoot", ClassicEntitySchemaQuery.Eq(ProcessLogRootColumn, rootId, GuidDataValueType)),
 					("failed", ClassicEntitySchemaQuery.Eq(StatusValuePath, ErrorStatusValue.ToString(),
 						IntegerDataValueType))),
 				5), timeoutMs);
