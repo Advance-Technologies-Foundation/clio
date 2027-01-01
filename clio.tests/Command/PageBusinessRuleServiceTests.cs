@@ -303,6 +303,44 @@ public sealed class PageBusinessRuleServiceTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("Saves a show-element rule on an element the page shows anyway and returns an already-visible warning on its result.")]
+	public void Create_Batch_Should_Warn_When_Rule_Shows_Element_That_Is_Visible_Anyway() {
+		// Arrange
+		PageBusinessRuleService service = BuildBatchService(out IBusinessRuleAddonService addonService,
+			new JsonArray { new JsonObject { ["name"] = "Input_One", ["type"] = "crt.Input" } });
+		addonService.ReadRules(Arg.Any<AddonGetRequestDto>()).Returns([]);
+
+		// Act
+		IReadOnlyList<BusinessRuleBatchItemResult> results = service.Create(new BusinessRulesBatchRequest(
+			"UsrPkg", "UsrPage", [CreatePageRule(caption: "Show input")]));
+
+		// Assert
+		results[0].Success.Should().BeTrue(because: "the finding is advisory and never blocks the save");
+		results[0].Warnings.Should().ContainSingle(because: "the element is visible with and without the rule")
+			.Which.Should().Contain(PageBusinessRuleVisibility.RuleAlreadyVisible,
+				because: "the warning names its rule id");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Skips the visibility check when the stored rules cannot be read, because one of them may hide the element.")]
+	public void Create_Batch_Should_Not_Warn_About_Visibility_When_Stored_Rules_Unreadable() {
+		// Arrange
+		PageBusinessRuleService service = BuildBatchService(out IBusinessRuleAddonService addonService,
+			new JsonArray { new JsonObject { ["name"] = "Input_One", ["type"] = "crt.Input" } });
+		addonService.ReadRules(Arg.Any<AddonGetRequestDto>()).Returns(_ => throw new InvalidOperationException("read failed"));
+
+		// Act
+		IReadOnlyList<BusinessRuleBatchItemResult> results = service.Create(new BusinessRulesBatchRequest(
+			"UsrPkg", "UsrPage", [CreatePageRule(caption: "Show input")]));
+
+		// Assert
+		results[0].Success.Should().BeTrue(because: "a read failure must not fail the save");
+		results[0].Warnings.Should().BeNull(because: "a rule nobody could read may hide the element");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Re-reads the stored rules after the save, so the batch's own saved rules come back too; each one replaces its stored copy by its generated name, and only the second rule of an inverse pair is flagged.")]
 	public void Create_Batch_Should_Flag_Only_Second_Rule_Of_Inverse_Pair_When_Saved_Rules_Are_Read_Back() {
 		// Arrange
@@ -1135,14 +1173,15 @@ public sealed class PageBusinessRuleServiceTests {
 			Substitute.For<ISysSettingConditionOperandResolver>());
 	}
 
-	private static PageBusinessRuleService BuildBatchService(out IBusinessRuleAddonService addonService) {
+	private static PageBusinessRuleService BuildBatchService(out IBusinessRuleAddonService addonService,
+		JsonArray? viewConfig = null) {
 		IBusinessRulePackageResolver packageResolver = Substitute.For<IBusinessRulePackageResolver>();
 		IPageBusinessRuleSchemaProvider schemaProvider = Substitute.For<IPageBusinessRuleSchemaProvider>();
 		IPageBusinessRuleAttributeProvider attributeProvider = Substitute.For<IPageBusinessRuleAttributeProvider>();
 		IPageBusinessRuleElementProvider elementProvider = Substitute.For<IPageBusinessRuleElementProvider>();
 		IBusinessRuleLookupReferenceValidator lookupReferenceValidator = Substitute.For<IBusinessRuleLookupReferenceValidator>();
 		Guid packageUId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-		PageBundleInfo bundle = new();
+		PageBundleInfo bundle = viewConfig is null ? new() : new() { ViewConfig = viewConfig };
 		packageResolver.ResolveUId("UsrPkg").Returns(packageUId);
 		schemaProvider.GetSchema("UsrPage", packageUId).Returns(new PageBusinessRuleSchemaContext(
 			"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
