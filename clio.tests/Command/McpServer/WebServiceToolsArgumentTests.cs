@@ -327,6 +327,8 @@ public sealed class WebServiceToolsArgumentTests {
 		// Assert
 		result.Success.Should().BeFalse(because: "an HTTP client cannot point at the server's files");
 		result.Error.Should().Contain("wsdl-url", because: "the refusal names the way that works over HTTP");
+		result.Error.Should().ContainAll(["stdio", "its own credentials", "--allow-host-files"],
+			because: "the refusal states the rule body-file states: who may name a file, and on which host");
 		resolver.DidNotReceiveWithAnyArgs().Resolve<IWsdlReader>(default);
 	}
 
