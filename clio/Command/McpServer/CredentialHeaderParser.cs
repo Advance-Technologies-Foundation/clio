@@ -62,7 +62,7 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 		error = null;
 
 		if (string.IsNullOrWhiteSpace(headerValue)) {
-			error = "credential header is empty";
+			error = "credentials are empty";
 			return false;
 		}
 
@@ -71,7 +71,7 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 			decoded = Convert.FromBase64String(headerValue.Trim());
 		} catch (FormatException) {
 			// Do not echo the header value — it may embed secret material (FR-11).
-			error = "credential header is not valid base64";
+			error = "credentials are not valid base64";
 			return false;
 		}
 
@@ -82,12 +82,12 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 		} catch (JsonException) {
 			// Never surface the JSON exception message — it can carry a snippet of
 			// the payload, which may include secret values (FR-11).
-			error = "credential header is not valid JSON";
+			error = "credentials are not valid JSON";
 			return false;
 		}
 
 		if (payload is null) {
-			error = "credential header is not valid JSON";
+			error = "credentials are not valid JSON";
 			return false;
 		}
 

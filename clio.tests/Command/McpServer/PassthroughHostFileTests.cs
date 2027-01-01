@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Mcp.E2E.Support.Creatio;
 using FluentAssertions;
@@ -8,11 +9,13 @@ namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
 /// The tools that work with files of the clio host, on a host started with <c>--allow-host-files</c>: an application
-/// started clio on the computer of the person it works for. Without the flag they refuse; see
-/// <see cref="PassthroughSiteReachTests"/>.
+/// started clio on the computer of the person it works for, which over stdio is always so. Without the flag an HTTP host
+/// refuses; see <see cref="PassthroughSiteReachTests"/>.
 /// </summary>
-[TestFixture]
-public sealed class PassthroughHostFileTests() : PassthroughToolCallFixture(allowHostFiles: true) {
+[TestFixture(McpTransport.Http)]
+[TestFixture(McpTransport.Stdio)]
+public sealed class PassthroughHostFileTests(McpTransport transport)
+	: PassthroughToolCallFixture(transport, allowHostFiles: true) {
 
 	[TestCase(UploadFileTool.ToolName)]
 	[TestCase(UploadImageTool.ToolName)]

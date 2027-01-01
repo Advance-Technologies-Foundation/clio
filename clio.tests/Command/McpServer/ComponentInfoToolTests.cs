@@ -942,9 +942,7 @@ public sealed class ComponentInfoToolTests {
 	public async Task ComponentInfoTool_Should_RejectMixedInput_BeforeNamedTenantProbe() {
 		// Arrange
 		const string rejectionMessage =
-			"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
-			+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
-			+ "and credentials via the X-Integration-Credentials header, not tool arguments.";
+			ToolCommandResolver.ExplicitTargetRefusal;
 		ComponentInfoCatalog catalog = new(new InMemoryRegistryClient(TestRegistryJson));
 		InMemoryMobileCatalog mobileCatalog = new(TestMobileRegistryJson);
 		IPlatformVersionResolverFactory factory = Substitute.For<IPlatformVersionResolverFactory>();
@@ -961,8 +959,8 @@ public sealed class ComponentInfoToolTests {
 		// Assert
 		response.Success.Should().BeFalse(
 			because: "mixed header + environment-name input must be rejected instead of silently succeeding against the named tenant");
-		response.Error.Should().Contain("X-Integration-Credentials",
-			because: "the rejection must teach the caller the correct credential channel, matching the sibling matrix tools' fail-soft error shape");
+		response.Error.Should().Contain(ToolCommandResolver.ExplicitTargetRefusal,
+			because: "the rejection must tell the caller to leave the arguments out, matching the sibling matrix tools' fail-soft error shape");
 		factory.DidNotReceiveWithAnyArgs().Create(Arg.Any<EnvironmentSettings>());
 	}
 

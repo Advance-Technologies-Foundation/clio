@@ -139,9 +139,9 @@ public class McpHttpServerCommand : Command<McpHttpServerCommandOptions>
 
 	internal static int Run(McpHttpServerCommandOptions options) {
 		// ENG-95262 Stage 6 — declared FIRST, before any container is built or any request is served. The
-		// worker execution boundary is stdio-only while Stage 5 is deferred: on stdio no secret crosses the
-		// parent/child boundary (the child reads appsettings.json itself and receives only the environment
-		// NAME), whereas here the caller's credentials live in this host's HttpContext and the channel that
+		// worker execution boundary is stdio-only while Stage 5 is deferred: on stdio the child reads
+		// appsettings.json itself or gets the credentials of the call in the _meta that is relayed to it,
+		// whereas here the caller's credentials live in this host's HttpContext and the channel that
 		// would hand them down does not exist. A cohort tool relayed from here would therefore either fail
 		// or run under a DIFFERENT identity, so the router refuses to relay at all — see IMcpWorkerPathGate.
 		// Reviving mcp-http (OQ-9) means BUILDING that channel and then lifting the gate deliberately.
@@ -184,7 +184,8 @@ public class McpHttpServerCommand : Command<McpHttpServerCommandOptions>
 		// null-object defaults (NullCredentialContextAccessor / NullTargetUrlValidator) so the
 		// credential resolver's ctor deps resolve in BOTH hosts; the REAL accessor + validator
 		// are registered here, AFTER the shared build, so last-registration-wins gives the real
-		// ones in HTTP and the null objects in stdio / ephemeral containers.
+		// ones in HTTP and the null objects in ephemeral containers. The stdio host registers an accessor of
+		// its own (CallCredentialContextAccessor).
 		builder.Services.AddHttpContextAccessor();
 		builder.Services.AddSingleton<ICredentialHeaderParser, CredentialHeaderParser>();
 		builder.Services.AddSingleton<ICredentialContextAccessor, CredentialContextAccessor>();

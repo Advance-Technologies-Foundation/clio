@@ -60,8 +60,8 @@ public sealed class GetUserCultureTool(
 	public async Task<GetUserCultureResponse> GetUserCulture(
 		[Description("Parameters: environment-name (PREFERRED — the registered environment to read the profile culture from). " +
 			"uri/login/password: emergency fallback only when no environment is registered. " +
-			"Optional under credential passthrough — omit all four so the header-supplied tenant is used; " +
-			"supplying any of them together with an active passthrough header is rejected, not silently honored.")]
+			"Optional under credential passthrough — omit all four so the site of the request is used; " +
+			"supplying any of them in such a request is rejected, not silently honored.")]
 		[Required] GetUserCultureArgs args,
 		CancellationToken cancellationToken = default) {
 		string? legacyAliasError = McpToolArgumentSupport.BuildLegacyAliasError(

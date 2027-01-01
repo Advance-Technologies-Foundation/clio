@@ -25,9 +25,7 @@ public sealed class ApplicationGetInfoToolPassthroughTests {
 	private const string LegacyRequirednessMessage = "Environment name is required. (Parameter 'environmentName')";
 
 	private const string MixedInputRejectionMessage =
-		"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
-		+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
-		+ "and credentials via the X-Integration-Credentials header, not tool arguments.";
+		ToolCommandResolver.ExplicitTargetRefusal;
 
 	private const string ResolverRequirednessMessage =
 		"Either a configured environment name or an explicit URI is required for MCP command execution. "
@@ -101,8 +99,8 @@ public sealed class ApplicationGetInfoToolPassthroughTests {
 		// Assert
 		result.Success.Should().BeFalse(
 			because: "mixed header + environment-name input must be rejected by the existing transport policy");
-		result.Error.Should().Contain("X-Integration-Credentials",
-			because: "the rejection must teach the caller the correct credential channel");
+		result.Error.Should().Contain(ToolCommandResolver.ExplicitTargetRefusal,
+			because: "the rejection must tell the caller to leave the arguments out");
 		_applicationInfoService.DidNotReceiveWithAnyArgs()
 			.GetApplicationInfo(default(EnvironmentSettings)!, default, default);
 		_applicationInfoService.DidNotReceiveWithAnyArgs().GetApplicationInfo(default(string)!, default, default);

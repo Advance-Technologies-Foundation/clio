@@ -291,8 +291,8 @@ next operation. After the answer nothing cancels the work.
 While passthrough is active for a request, supplying `uri` / `login` / `password` /
 `client-id` / `client-secret` or an environment name as tool **arguments** is **rejected** —
 they would otherwise be silently ignored (the header wins). Credentials must ride the header,
-not the arguments. Stdio mode and default (non-passthrough) HTTP requests keep honoring these
-arguments unchanged.
+not the arguments. Requests without credentials of their own keep honoring these arguments
+unchanged, over stdio and over HTTP.
 
 So leave `environment-name` out of the arguments, also where the tool's input schema lists it as required: the schema is
 one for all callers, and the header names the site instead. A request never falls back to the active registered

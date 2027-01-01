@@ -80,7 +80,7 @@ public sealed class LastCompilationLogTool(
 /// <param name="EnvironmentName">Optional registered target environment name.</param>
 public sealed record LastCompilationLogArgs(
 	[property: JsonPropertyName("environment-name")]
-	[property: Description("Registered clio environment name. Preferred for stdio; omit when HTTP credential passthrough supplies the target.")]
+	[property: Description("Registered clio environment name. Omit it under credential passthrough, which supplies the target.")]
 	string? EnvironmentName = null) {
 
 	/// <summary>Overflow bag for unknown JSON fields; drives legacy-alias rename hints.</summary>

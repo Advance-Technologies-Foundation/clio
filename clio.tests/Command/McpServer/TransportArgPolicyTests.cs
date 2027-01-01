@@ -13,13 +13,12 @@ using NUnit.Framework;
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// FR-19 (ENG-93208): on the multi-tenant HTTP edge with credential passthrough enabled, explicit
-/// plaintext credential/environment tool-args must be REJECTED (they are a smuggling vector — the
-/// credential belongs in the <c>X-Integration-Credentials</c> header, and the passthrough branch would
-/// otherwise drop them silently). The check is mode-scoped: it fires only when the per-request
-/// <see cref="ICredentialContextAccessor.Current"/> reports <see cref="McpTransport.Http"/> with
-/// passthrough enabled, so stdio and default HTTP (no per-request context) keep honoring args exactly as
-/// 8.1.0.72 (AC-02/AC-03). Rejection messages are secret-free (AC-ERR/FR-11).
+/// FR-19 (ENG-93208): for a call that brings its own credentials (a header over HTTP, <c>_meta</c> over stdio),
+/// explicit plaintext credential/environment tool-args must be REJECTED (they are a smuggling vector, and the
+/// passthrough branch would otherwise drop them silently). The check is mode-scoped: it fires only when the per-request
+/// <see cref="ICredentialContextAccessor.Current"/> has credentials with passthrough enabled, so a call without
+/// credentials of its own keeps honoring args exactly as 8.1.0.72 (AC-02/AC-03). Rejection messages are secret-free
+/// (AC-ERR/FR-11).
 /// </summary>
 [TestFixture]
 [Property("Module", "McpServer")]
@@ -47,12 +46,13 @@ public sealed class TransportArgPolicyTests {
 		return accessor;
 	}
 
-	[Test]
+	[TestCase(McpTransport.Http)]
+	[TestCase(McpTransport.Stdio)]
 	[Category("Unit")]
-	[Description("Rejects explicit plaintext uri/login/password tool-args on the HTTP passthrough edge with a header-pointing, secret-free error rather than silently dropping them (AC-01/AC-ERR).")]
-	public void Resolve_ShouldRejectPlaintextCredentialArgs_WhenPassthroughEnabledOverHttp() {
+	[Description("Rejects explicit plaintext uri/login/password tool-args next to the credentials of the call with a secret-free error rather than silently dropping them (AC-01/AC-ERR).")]
+	public void Resolve_ShouldRejectPlaintextCredentialArgs_WhenPassthroughEnabled(McpTransport transport) {
 		// Arrange
-		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
+		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor(transport));
 		EnvironmentOptions options = new() {
 			Uri = "https://attacker.creatio.com",
 			Login = "smuggled-login",
@@ -64,21 +64,22 @@ public sealed class TransportArgPolicyTests {
 
 		// Assert
 		EnvironmentResolutionException exception = act.Should().Throw<EnvironmentResolutionException>(
-				because: "on the passthrough HTTP edge the credential must come from the X-Integration-Credentials header, so plaintext args are a smuggling vector that must be rejected, not silently dropped (AC-01)")
+				because: "the call has brought its credentials, so plaintext args are a smuggling vector that must be rejected, not silently dropped (AC-01)")
 			.Which;
-		exception.Message.Should().Contain("X-Integration-Credentials",
-			because: "the error must point the caller at the correct credential channel");
+		exception.Message.Should().Contain(ToolCommandResolver.ExplicitTargetRefusal,
+			because: "the error must tell the caller to leave the arguments out");
 		exception.Message.Should().NotContainAny(
 			["smuggled-login", "smuggled-password-value", "https://attacker.creatio.com"],
 			"because the rejection message must never echo any supplied credential value (AC-ERR/FR-11)");
 	}
 
-	[Test]
+	[TestCase(McpTransport.Http)]
+	[TestCase(McpTransport.Stdio)]
 	[Category("Unit")]
-	[Description("Rejects an explicit environment NAME on the HTTP passthrough edge, since the passthrough branch ignores it — leaving it unflagged would let a caller believe a named environment took effect (AC-01).")]
-	public void Resolve_ShouldRejectExplicitEnvironmentName_WhenPassthroughEnabledOverHttp() {
+	[Description("Rejects an explicit environment NAME next to the credentials of the call, since the passthrough branch ignores it — leaving it unflagged would let a caller believe a named environment took effect (AC-01).")]
+	public void Resolve_ShouldRejectExplicitEnvironmentName_WhenPassthroughEnabled(McpTransport transport) {
 		// Arrange
-		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
+		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor(transport));
 		EnvironmentOptions options = new() {
 			Environment = "production-tenant"
 		};
@@ -88,20 +89,21 @@ public sealed class TransportArgPolicyTests {
 
 		// Assert
 		EnvironmentResolutionException exception = act.Should().Throw<EnvironmentResolutionException>(
-				because: "on the passthrough path the environment name is ignored (the header context wins), so it must be rejected rather than silently dropped (AC-01)")
+				because: "on the passthrough path the environment name is ignored (the credentials of the call win), so it must be rejected rather than silently dropped (AC-01)")
 			.Which;
-		exception.Message.Should().Contain("X-Integration-Credentials",
-			because: "the error must direct the caller to supply the target via the header, not tool arguments");
+		exception.Message.Should().Contain(ToolCommandResolver.ExplicitTargetRefusal,
+			because: "the error must say that the call already names its site");
 		exception.Message.Should().NotContain("production-tenant",
 			because: "the rejection message must never echo the supplied environment name (AC-ERR/FR-11)");
 	}
 
-	[Test]
+	[TestCase(McpTransport.Http)]
+	[TestCase(McpTransport.Stdio)]
 	[Category("Unit")]
-	[Description("Rejects explicit OAuth client-id/client-secret tool-args on the HTTP passthrough edge (AC-01).")]
-	public void Resolve_ShouldRejectExplicitOAuthArgs_WhenPassthroughEnabledOverHttp() {
+	[Description("Rejects explicit OAuth client-id/client-secret tool-args next to the credentials of the call (AC-01).")]
+	public void Resolve_ShouldRejectExplicitOAuthArgs_WhenPassthroughEnabled(McpTransport transport) {
 		// Arrange
-		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
+		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor(transport));
 		EnvironmentOptions options = new() {
 			ClientId = "smuggled-client-id",
 			ClientSecret = "smuggled-client-secret-value"
@@ -136,12 +138,12 @@ public sealed class TransportArgPolicyTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("With no per-request credential context (stdio / default HTTP), the SAME explicit uri/login/password args are honored exactly as 8.1.0.72 — the mode-scoped guard never fires and the shared MCP primitives are unmodified (AC-02/AC-03).")]
+	[Description("With no per-request credential context, over stdio or HTTP, the SAME explicit uri/login/password args are honored exactly as 8.1.0.72 — the mode-scoped guard never fires and the shared MCP primitives are unmodified (AC-02/AC-03).")]
 	public void Resolve_ShouldHonorExplicitArgs_WhenNoCredentialContextPresent() {
 		// Arrange
 		System.IO.Abstractions.IFileSystem originalFileSystem = SettingsRepository.FileSystem;
 		SettingsRepository.FileSystem = TestFileSystem.MockFileSystem();
-		// A default (null-object) accessor returns null Current — the stdio host / default-HTTP behavior.
+		// A default (null-object) accessor returns null Current, as for a call that brings no credentials.
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		ToolCommandResolver resolver = CreateResolver(accessor);
 		EnvironmentOptions options = new() {
@@ -156,7 +158,7 @@ public sealed class TransportArgPolicyTests {
 
 			// Assert
 			act.Should().NotThrow(
-				because: "without a passthrough context the explicit-URI path must keep working exactly as 8.1.0.72 — the FR-19 guard is scoped to authorized HTTP passthrough only (AC-02), and it never strips args from the shared primitives (AC-03)");
+				because: "without a passthrough context the explicit-URI path must keep working exactly as 8.1.0.72 — the FR-19 guard is scoped to calls that bring credentials (AC-02), and it never strips args from the shared primitives (AC-03)");
 		}
 		finally {
 			SettingsRepository.FileSystem = originalFileSystem;

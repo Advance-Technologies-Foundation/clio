@@ -503,7 +503,7 @@ public sealed class StickyWorkerSupervisionTests {
 
 		// Assert
 		unknownCredential.Should().Be(spawnedAt + StickyWorkerLifetimeBound.ExplicitMaximum,
-			because: "on stdio no credential crosses the boundary at all, so T-8's 'where validity is unknown, an explicit maximum applies' IS the whole bound rather than a fallback");
+			because: "on stdio the parent never knows how long a credential lives, so T-8's 'where validity is unknown, an explicit maximum applies' IS the whole bound rather than a fallback");
 		shortCredential.Should().Be(spawnedAt.AddMinutes(5),
 			because: "a credential that expires before the maximum must shorten the worker's life, or work would continue under revoked authority — the threat stickiness creates and per-call workers do not have");
 		longCredential.Should().Be(spawnedAt + StickyWorkerLifetimeBound.ExplicitMaximum,

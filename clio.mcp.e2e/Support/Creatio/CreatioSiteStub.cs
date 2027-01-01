@@ -23,10 +23,11 @@ internal sealed record CreatioSiteRequest(string? User, string Method, string Pa
 }
 
 /// <summary>
-/// In-process stand-in for a Creatio site on a loopback port. It signs in anyone, answers every other call with
-/// an empty success, and remembers who called what, so a test can tell which of several sites a call reached and
-/// under whose identity. Its version and its installed packages meet every requirement of a tool, and it has an
-/// editable package <c>UsrProbe</c>, so a tool goes on to its own work instead of stopping at a check.
+/// In-process stand-in for a Creatio site on a loopback port. It signs in anyone, answers an OData read with a row that
+/// names the reader and every other call with an empty success, and remembers who called what, so a test can tell which
+/// of several sites a call reached and under whose identity. Its version and its installed packages meet every
+/// requirement of a tool, and it has an editable package <c>UsrProbe</c>, so a tool goes on to its own work instead of
+/// stopping at a check.
 /// </summary>
 internal sealed class CreatioSiteStub : IDisposable {
 
@@ -179,7 +180,12 @@ internal sealed class CreatioSiteStub : IDisposable {
 		: path.EndsWith(VersionPath, StringComparison.OrdinalIgnoreCase) ? VersionAnswer
 		: path.EndsWith("/SelectQuery", StringComparison.OrdinalIgnoreCase)
 			&& body.Contains("\"rootSchemaName\":\"SysPackage\"", StringComparison.Ordinal) ? PackagesAnswer
+		: path.Contains("/odata/", StringComparison.OrdinalIgnoreCase) ? ODataAnswerTo(path, user)
 		: EmptyAnswer;
+
+	// One row that tells who reads, so a test sees whose answer a call got.
+	private static string ODataAnswerTo(string path, string? user) =>
+		$$"""{"@odata.context":"$metadata#{{path[(path.LastIndexOf('/') + 1)..]}}","value":[{"ReadBy":"{{user}}"}]}""";
 
 	private EntityTableStub? TableOf(string? user) =>
 		user is not null && TablesByUser.TryGetValue(user, out EntityTableStub? own) ? own : Table;

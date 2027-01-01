@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Mcp.E2E.Support.Creatio;
@@ -19,11 +20,12 @@ namespace Clio.Tests.Command.McpServer;
 /// Long tools that answer at their response deadline and go on working, for requests that bring their own credentials:
 /// the rest of the work reaches the site of the request under its user; see <see cref="PassthroughHost"/>.
 /// </summary>
-[TestFixture]
+[TestFixture(McpTransport.Http)]
+[TestFixture(McpTransport.Stdio)]
 [Category("Unit")]
 [Property("Module", "McpServer")]
 [NonParallelizable] // PassthroughHost and the standard error stream are process-wide
-public sealed class PassthroughPastDeadlineTests {
+public sealed class PassthroughPastDeadlineTests(McpTransport transport) {
 
 	private const string SchemaName = "UsrProbeStatus";
 	private const string Author = "author";
@@ -39,7 +41,7 @@ public sealed class PassthroughPastDeadlineTests {
 	[SetUp]
 	public void StartHost() {
 		_fileSystem = new MockFileSystem();
-		_host = new PassthroughHost(_fileSystem.Path.Combine(_fileSystem.Path.GetTempPath(), "clio-home"), _fileSystem);
+		_host = new PassthroughHost(_fileSystem.Path.Combine(_fileSystem.Path.GetTempPath(), "clio-home"), _fileSystem, transport: transport);
 		_table = new EntityTableStub(SchemaName);
 		_host.RequestSite.Table = _table;
 	}
@@ -89,7 +91,7 @@ public sealed class PassthroughPastDeadlineTests {
 		// Arrange
 		_host.ReceiveCredentials(Author);
 		using ManualResetEventSlim isDone = new();
-		Task otherCall = OccupyTheSite(isDone);
+		Task otherCall = OccupyTheSite(await GetKeyAsync(), isDone);
 
 		// Act
 		string answer = JsonSerializer.Serialize(await StartAsync(toolName));
@@ -143,7 +145,7 @@ public sealed class PassthroughPastDeadlineTests {
 		// Arrange
 		_host.ReceiveCredentials(Author);
 		using ManualResetEventSlim isDone = new();
-		Task otherCall = OccupyTheSite(isDone);
+		Task otherCall = OccupyTheSite(await GetKeyAsync(), isDone);
 		await StartAsync(RestartTool.RestartByEnvironmentNameToolName);
 		_host.EndRequest();
 		isDone.Set();
@@ -152,19 +154,29 @@ public sealed class PassthroughPastDeadlineTests {
 
 		// Act
 		_host.ReceiveCredentials(Author);
-		SpinWait.SpinUntil(() => status.GetStatus(new RestartStatusArgs(null)).Status != "running", Patience);
-		RestartStatusResponse own = status.GetStatus(new RestartStatusArgs(null));
+		RestartStatusResponse own;
+		using CancellationTokenSource patience = new(Patience);
+		do {
+			await Task.Delay(20, patience.Token);
+			own = await AskAsync(operationId: null);
+		} while (own.Status == "running");
 		_host.ReceiveCredentials(OtherUser);
-		RestartStatusResponse ofAnother = status.GetStatus(new RestartStatusArgs(null, own.OperationId));
+		RestartStatusResponse ofAnother = await AskAsync(own.OperationId);
 
 		// Assert
 		own.Status.Should().Be("ready", because: "the site restarted and answers again");
 		ofAnother.Status.Should().Be("not-found", because: "a restart is told only to the credentials it was asked with, also when somebody knows its id");
+
+		Task<RestartStatusResponse> AskAsync(string operationId) =>
+			_host.RunCallAsync(() => Task.FromResult(status.GetStatus(new RestartStatusArgs(null, operationId))));
 	}
 
+	// What the calls of the current person on the site wait for.
+	private Task<string> GetKeyAsync() => _host.RunCallAsync(() =>
+		Task.FromResult(_host.Services.GetRequiredService<IToolCommandResolver>().GetTenantKey(new EnvironmentOptions())));
+
 	// Another call of the same person works on the site until the test says that it is done.
-	private Task OccupyTheSite(ManualResetEventSlim isDone) {
-		string key = _host.Services.GetRequiredService<IToolCommandResolver>().GetTenantKey(new EnvironmentOptions());
+	private static Task OccupyTheSite(string key, ManualResetEventSlim isDone) {
 		using ManualResetEventSlim isWorking = new();
 		Task call = Task.Factory.StartNew(() => {
 			lock (McpToolExecutionLock.GetLock(key)) {
@@ -176,7 +188,7 @@ public sealed class PassthroughPastDeadlineTests {
 		return call;
 	}
 
-	private async Task<object> StartAsync(string toolName) => toolName switch {
+	private Task<object> StartAsync(string toolName) => _host.RunCallAsync<object>(async () => toolName switch {
 		SetObjectRightsTool.ToolName => await CreateSetObjectRights().SetObjectRights(
 			new SetObjectRightsArgs(null, "Contact", EnableOperationPermissions: true), cancellationToken: _host.RequestToken),
 		RestartTool.RestartByEnvironmentNameToolName =>
@@ -186,7 +198,7 @@ public sealed class PassthroughPastDeadlineTests {
 		InstallDashboardsMigratorTool.InstallDashboardsMigratorToolName =>
 			await CreateInstallDashboardsMigrator().InstallDashboardsMigrator(new(null), cancellationToken: _host.RequestToken),
 		_ => throw new ArgumentOutOfRangeException(nameof(toolName), toolName, null)
-	};
+	});
 
 	private SetObjectRightsTool CreateSetObjectRights() {
 		SetObjectRightsTool tool = Create<SetObjectRightsTool>();
@@ -223,8 +235,8 @@ public sealed class PassthroughPastDeadlineTests {
 			: $$$"""{"type":"seed-data","schema-name":"{{{SchemaName}}}","seed-rows":[{"values":{"Name":"{{{row}}}"}}]}"""));
 		SchemaSyncTool tool = Create<SchemaSyncTool>();
 		tool.ResponseDeadlineOverride = Deadline;
-		return tool.SchemaSync(
-			JsonSerializer.Deserialize<SchemaSyncArgs>($$"""{"package-name":"UsrProbe","operations":[{{operations}}]}"""), null, null, _host.RequestToken);
+		SchemaSyncArgs batch = JsonSerializer.Deserialize<SchemaSyncArgs>($$"""{"package-name":"UsrProbe","operations":[{{operations}}]}""");
+		return _host.RunCallAsync(() => tool.SchemaSync(batch, null, null, _host.RequestToken));
 	}
 
 	private async Task<SchemaSyncResponse> SyncUntilDoneAsync(string user, IReadOnlyList<string> rows) {

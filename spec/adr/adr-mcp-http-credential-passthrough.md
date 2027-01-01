@@ -123,6 +123,8 @@ This is a single design unit. Sequence: **isolate capture first, then narrow the
 - Token/cookie clients use `NoReauthExecutor` (see OQ-01): **no** `Login()` attempt. An expired/invalid token/cookie surfaces as Creatio's own auth failure, mapped to a clean caller-actionable error ("Provided access token/cookie was rejected by Creatio (expired or invalid); obtain a fresh credential and retry."). No fallback to another tenant is even reachable because FR-07 keys each tenant to its own container (AC-15). The `{login,password}` fallback leg keeps the existing `Login()`-based `ReauthExecutor`.
 
 ### FR-19 — mode-gated plaintext-arg rejection
+> Since [adr-mcp-stdio-call-credentials.md](adr-mcp-stdio-call-credentials.md) a stdio call may bring credentials too; then the same rejection applies to it.
+
 - When `PassthroughModeEnabled && Transport == Http` (both read from the per-request context seam), a tool call carrying explicit `uri/login/password` args is rejected with an error pointing to the header. When passthrough is off, or on stdio, args behave exactly as today (AC-16). Enforced where options are consumed for resolution (BaseTool resolution path / `ToolCommandResolver`), reading the mode flag from `ICredentialContextAccessor.Current` — **not** by removing args from the shared MCP primitives (HTTP and stdio register the same primitives).
 
 ### FR-12/FR-13 — bug fixes

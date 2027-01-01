@@ -54,8 +54,9 @@ public enum McpWorkerPathAvailability {
 /// <remarks>
 /// <para>
 /// <b>The stdio-only rule is a correctness requirement, not a preference</b> (ADR §5; Stage 5, which
-/// would build the credential channel, is deferred). On stdio no secret crosses the parent/child boundary: the child reads
-/// <c>appsettings.json</c> itself and is given only the environment NAME. On <c>mcp-http</c> the caller's
+/// would build the credential channel, is deferred). On stdio the child reads <c>appsettings.json</c> itself and is
+/// given the environment NAME, or the credentials the call brought in its <c>_meta</c>, which the relay passes on as
+/// they came (<see cref="CallCredentials"/>). On <c>mcp-http</c> the caller's
 /// credentials live in the parent's <c>HttpContext</c>, and the channel that would hand them down is
 /// exactly the thing Stage 5 was going to build and did not. A cohort tool relayed over <c>mcp-http</c>
 /// would therefore either fail outright or fall back to whatever identity the child could find on its

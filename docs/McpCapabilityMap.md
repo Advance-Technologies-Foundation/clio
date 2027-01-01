@@ -54,7 +54,7 @@ is discovered through `get-tool-contract`, not `tools/list`:
 
 Important shape of the surface:
 
-- Two transports: **stdio** (`clio mcp` / `mcp-server`) and **Streamable HTTP** (`clio mcp-http`), sharing the same tool surface. The HTTP host additionally offers the credential-passthrough edge (see the targeting-mode note above). The durable unmatched-name handling described below is registered on the stdio transport only.
+- Two transports: **stdio** (`clio mcp` / `mcp-server`) and **Streamable HTTP** (`clio mcp-http`), sharing the same tool surface. Both take the credentials of a site with a single call: the HTTP host in a header, behind its gate, and the stdio host in the `_meta` of the call (section 4). The durable unmatched-name handling described below is registered on the stdio transport only.
 - Registration goes through `McpFeatureToggleFilter.RegisterEnabledPrimitives` (feature-toggle-aware; `IEnumerable<Type>` into `WithTools`/`WithPrompts`/`WithResources`) — the assembly-wide `*FromAssembly` helpers are no longer used. Discovery returns only the enabled surface: feature-gated tools, prompts, and resources are omitted while their feature flag is off, so the advertised counts reflect the default flag state.
 - The tool layer is mixed-generation:
   - newer tools are strongly typed and usually expose `ReadOnly`, `Destructive`, `Idempotent`, and `OpenWorld`
@@ -188,33 +188,39 @@ is never forwarded to Creatio; the tenant credential is a separate, distinct pla
 [`docs/commands/mcp-http.md`](../clio/docs/commands/mcp-http.md) for the full contract (header
 shapes, SSRF allowlist, the mode-gated plaintext-arg policy, and the OAuth option reference).
 
+The **stdio** host (`mcp-server`) takes the same base64 JSON in the `_meta` member `com.creatio.clio/credentials` of a
+`tools/call`, from the program that started clio. There is no gate and no address allowlist: whoever starts clio over
+stdio runs it as themselves. clio keeps the password or the token in memory only. See
+[`docs/commands/mcp-server.md`](../clio/docs/commands/mcp-server.md) and
+[`adr-mcp-stdio-call-credentials.md`](../spec/adr/adr-mcp-stdio-call-credentials.md).
+
 #### Per-tool passthrough support (ENG-93347)
 
 Every tool that works on a Creatio environment is in one of two states under credential passthrough.
-`PassthroughSiteReachTests` calls each of them with a request's own credentials and with a registered environment
+`PassthroughSiteReachTests` calls each of them, over both transports, with a request's own credentials and with a registered environment
 as a trap, and a new tool fails it until it has a row in `PassthroughSiteReachCatalog`.
 
-**Passthrough-supported** — executes against the header tenant, nested lookups included. This is the state of every
+**Passthrough-supported** — executes against the site of the request, nested lookups included. This is the state of every
 tool that is not listed below. The caller leaves `environment-name` out (`environmentName` for tools with flat
-parameters), and `uri`/`login`/`password` where the tool accepts them. Supplying one of them **together** with an
-active passthrough header is rejected ("not accepted when credential passthrough is enabled") rather than silently
+parameters), and `uri`/`login`/`password` where the tool accepts them. Supplying one of them **together** with the
+request's own credentials is rejected ("not accepted when credential passthrough is enabled") rather than silently
 honored. The input schema is one for all callers, so most schemas still list `environment-name` as required:
 required means "from a caller without its own credentials". A few answers differ from a call by name:
 
 - Messages that name the environment name the site's address instead.
-- `build-theme` falls back **soft** on mixed input (a header plus an explicit `environment-name`): it builds
+- `build-theme` falls back **soft** on mixed input (credentials plus an explicit `environment-name`): it builds
   against the newest bundled template, contacts no site, and says so in a `warnings` entry.
 - `restart-status` and `compile-status` find an operation by the credentials it was started with, so poll with the
   same ones. The same holds for the stored result of a `sync-schemas` batch.
 - Work that goes on after an "in progress" answer stays signed in with the credentials of its request until it ends.
 
 **Passthrough-unsupported** — fails fast with one uniform error naming the tool and the
-alternative (register the target environment and use the stdio path, or a non-passthrough
-`mcp-http` request), returned **before** any Creatio-reaching call:
+alternative (register the target environment and name it in a call without credentials of its own), returned **before**
+any Creatio-reaching call:
 
 - `start-creatio`, `stop-creatio`, `uninstall-creatio`, `restore-db-by-environment`, `add-custom-logging`,
   `set-fsm-mode`, `deploy-identity`, `uninstall-identity` — they work on a Creatio installation on the clio host
-  (its folder, service, database or configuration files), which only a registered environment describes. The header
+  (its folder, service, database or configuration files), which only a registered environment describes. The request
   carries an address and credentials and says nothing about an installation.
 - `link-from-repository-by-environment`, `link-from-repository-unlocked`,
   `link-from-repository-by-env-package-path` — the environment name doubles as a local package-directory selector
@@ -224,7 +230,8 @@ alternative (register the target environment and use the stdio path, or a non-pa
   `generate-printable`, `download-sys-setting-file`, `download-package` — their work is a file on the clio host. A path
   the caller names would read the files of whoever runs clio, its settings included, or write among them.
   `execute-sql-script` (`file`, `destination-path`), `set-background-image` (`file`) and `page-smoke` (`browser`,
-  `browser-path`) serve the request and refuse only these arguments. `mcp-http --allow-host-files` lifts both for a
+  `browser-path`) serve the request and refuse only these arguments. Over stdio nothing of this is refused, because
+  the caller is the user of this computer. `mcp-http --allow-host-files` lifts both for a
   caller on the same machine, on a loopback `--host` only. With it such a
   request may also give `body-file` of `validate-page` and `create-user-task` and `wsdl-files` of `read-wsdl`, which
   every other HTTP request is refused.
@@ -233,7 +240,7 @@ alternative (register the target environment and use the stdio path, or a non-pa
   name.
 
 Tools that take no environment at all (telemetry, guidance, knowledge sources, local infrastructure, workspace files,
-`list-environments`, `reg-web-app`) behave the same with and without the header. `list-environments` and `reg-web-app`
+`list-environments`, `reg-web-app`) behave the same with and without credentials. `list-environments` and `reg-web-app`
 read and change the host's own registrations.
 
 ## What An AI Learns About Execution Semantics

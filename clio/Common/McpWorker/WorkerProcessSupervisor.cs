@@ -107,8 +107,9 @@ public sealed class WorkerProcessSupervisor : IWorkerProcessSupervisor, IWorkerP
 	/// </para>
 	/// <para>
 	/// <b>Exclusion class 2 — secrets and transport-only configuration.</b> The credential threat model's
-	/// stdio property is that NO secret crosses the parent→worker channel: the child reads
-	/// <c>appsettings.json</c> itself and is handed only an environment NAME. So
+	/// stdio property is that the START of a worker hands it NO secret: the child reads
+	/// <c>appsettings.json</c> itself, and the credentials a call brought come with the relayed call over its
+	/// standard input. So
 	/// <c>CLIO_OIDC_CLIENT_SECRET</c>, <c>CLIO_MCP_HTTP_PLATFORM_API_KEY</c>, <c>CLIO_TELEMETRY_INGEST_KEY</c>
 	/// and the <c>CLIO_KNOWLEDGE_TRUSTED_*</c> trust anchors stay out. The whole <c>CLIO_MCP_HTTP_AUTH*</c>
 	/// family configures the parent's HTTP transport, which no worker serves — the worker path is

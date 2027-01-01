@@ -39,7 +39,7 @@ public static class CurrentUserCultureResolverFactoryExtensions {
 /// <see cref="IServiceUrlBuilderFactory"/>, but constructs a fresh resolver per call. The cache,
 /// in contrast, is the singleton <see cref="ICurrentUserCultureCache"/> injected here, so resolved
 /// cultures survive across calls and the <c>GetApplicationInfo</c> round-trip happens at most once
-/// per environment per TTL window.
+/// per site and sign-in per TTL window.
 /// </summary>
 public sealed class CurrentUserCultureResolverFactory : ICurrentUserCultureResolverFactory
 {

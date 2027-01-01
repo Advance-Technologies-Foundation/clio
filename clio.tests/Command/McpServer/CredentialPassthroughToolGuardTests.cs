@@ -19,8 +19,7 @@ namespace Clio.Tests.Command.McpServer;
 public class CredentialPassthroughToolGuardTests {
 
 	private const string ToolName = "link-from-repository-by-environment";
-	private const string AlternativeGuidance =
-		"Register the target environment and use the stdio path, or a non-passthrough mcp-http request.";
+	private const string AlternativeGuidance = PassthroughRefusalGuidance.RegisteredEnvironment;
 
 	private static CredentialContext CreatePassthroughContext() =>
 		new(
@@ -101,7 +100,7 @@ public class CredentialPassthroughToolGuardTests {
 		message.Should().Contain("not supported under credential passthrough",
 			because: "every tool-level fail-fast path must reuse the single uniform message shape");
 		message.Should().Contain(AlternativeGuidance,
-			because: "the message must point the caller at the supported alternative (register the environment / stdio path)");
+			because: "the message must point the caller at the supported alternative (a registered environment, in a request without credentials)");
 	}
 
 	[Test]

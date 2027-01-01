@@ -287,7 +287,7 @@ public sealed class CredentialHeaderParserTests
 		// Assert
 		ok.Should().BeFalse(because: "the header could not be base64-decoded");
 		result.Should().BeNull(because: "decoding failed before any parsing");
-		error.Should().Be("credential header is not valid base64", because: "the defect names the base64 failure");
+		error.Should().Be("credentials are not valid base64", because: "the defect names the base64 failure");
 	}
 
 	[Test]
@@ -302,7 +302,7 @@ public sealed class CredentialHeaderParserTests
 		// Assert
 		ok.Should().BeFalse(because: "the decoded bytes are not valid JSON");
 		result.Should().BeNull(because: "JSON parsing failed");
-		error.Should().Be("credential header is not valid JSON", because: "the defect names the JSON failure");
+		error.Should().Be("credentials are not valid JSON", because: "the defect names the JSON failure");
 	}
 
 	[Test]
@@ -316,7 +316,7 @@ public sealed class CredentialHeaderParserTests
 
 		// Assert
 		ok.Should().BeFalse(because: "an empty header carries no credentials");
-		error.Should().Be("credential header is empty", because: "the defect names the empty header");
+		error.Should().Be("credentials are empty", because: "the defect names the empty header");
 	}
 
 	[Test]

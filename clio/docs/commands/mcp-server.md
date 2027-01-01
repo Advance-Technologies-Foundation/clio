@@ -211,6 +211,47 @@ Reading a URI no active library resolves is refused with the protocol's resource
 topic whose `requiredFeatures` are not all enabled is refused identically to an identifier nobody
 publishes, so a read cannot be used to discover that gated content exists.
 
+### Credentials of a call
+
+A program that starts `clio mcp-server` can send the sign-in of a site with each `tools/call` instead of
+registering the site. It adds one member to the `_meta` of the request:
+
+```jsonc
+{
+  "method": "tools/call",
+  "params": {
+    "name": "list-pages",
+    "arguments": { "args": {} },
+    "_meta": { "com.creatio.clio/credentials": "<base64 JSON>" }
+  }
+}
+```
+
+The value is a string in the format of the `X-Integration-Credentials` header of `mcp-http`, described in
+[its header contract](mcp-http.md#header-contract): `url`, `isNetCore`, and `accessToken` or `login` with `password`.
+
+- The call works with the site in `url`, signed in with these credentials. They serve this call only, so send the member
+  every time. Calls for different sites and users can run at the same time.
+- clio keeps the password or the token in memory only, not in `appsettings.json`, its log or an answer. A worker process
+  gets them over its standard input, not as an argument or an environment variable. The agent does not see them either,
+  because it writes only the `arguments`. The signed-in client stays in memory after the answer, and only a call with the
+  same credentials uses it again.
+- Tools that open the site in a browser (`get-browser-session`, `page-smoke`) and the message `update-page` sends to an
+  open designer keep the cookies of their session, without the password, in an owner-only file in the `sessions` folder
+  of clio's home, as they do for a registered environment. Whoever has that file can use the site as this user until the
+  session ends, also without clio. `get-browser-session` gives the agent its path, and an agent that runs as the same
+  person as clio can read the file after the other two as well.
+- Leave out `environment-name` and `uri`/`login`/`password`: a call that has them as well is refused.
+- Ask `compile-status` and `restart-status`, and send a `sync-schemas` batch again, with the same credentials that
+  started the work. A renewed access token counts as another sign-in: the operation is then not found, and the batch
+  runs a second time.
+- A value that cannot be read ends the call with an error that names the member. Such a call never goes to a
+  registered environment.
+- A few tools work on a Creatio installation on this computer, such as the `link-from-repository-*` tools. They need a
+  registered environment and refuse such a call.
+
+A call without the member works with registered environments as before.
+
 ## Synopsis
 
 ```bash

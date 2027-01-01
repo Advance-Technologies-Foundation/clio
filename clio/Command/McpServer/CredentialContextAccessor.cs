@@ -4,17 +4,16 @@ namespace Clio.Command.McpServer;
 
 /// <summary>
 /// Provides per-request access to the current <see cref="CredentialContext"/>.
-/// Backed by <see cref="IHttpContextAccessor"/> so each in-flight HTTP request
-/// reads its own context on an independent async flow. Returns <see langword="null"/>
-/// when there is no active HTTP request (stdio transport, or an HTTP request that
-/// carried no credential header).
+/// Each call reads its own context on an independent async flow: over HTTP it comes from a request header
+/// (<see cref="CredentialContextAccessor"/>), over stdio from the <c>_meta</c> of the call
+/// (<see cref="CallCredentialContextAccessor"/>). Returns <see langword="null"/> when the call brought no credentials.
 /// </summary>
 public interface ICredentialContextAccessor
 {
 	/// <summary>
 	/// Gets or sets the credential context for the current request. The getter
-	/// returns <see langword="null"/> when there is no active <c>HttpContext</c>
-	/// (stdio / no request); the setter is a no-op in that case. Work that goes on after its request was answered
+	/// returns <see langword="null"/> when the request brought no credentials; the setter is a no-op
+	/// without an active <c>HttpContext</c>. Work that goes on after its request was answered
 	/// reads the credentials of that request until it ends; see <see cref="DetachedWorkCredentials"/>.
 	/// </summary>
 	CredentialContext Current { get; set; }

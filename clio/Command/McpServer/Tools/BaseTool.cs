@@ -39,9 +39,9 @@ public abstract class BaseTool<T>(
 
 	/// <summary>
 	/// True when a credential-passthrough context is active for the current request, meaning the target
-	/// environment comes from the accepted <c>X-Integration-Credentials</c> header and an explicit
-	/// <c>environment</c> argument is refused. <see langword="false"/> on stdio, on an HTTP request carrying
-	/// no credential header, and when no guard is wired.
+	/// environment comes from the credentials the request brought (a header over HTTP, <c>_meta</c> over stdio) and an
+	/// explicit <c>environment</c> argument is refused. <see langword="false"/> for a request without credentials of
+	/// its own, and when no guard is wired.
 	/// </summary>
 	private protected bool IsPassthroughActive => passthroughGuard?.IsPassthroughActive == true;
 

@@ -9,8 +9,8 @@ ticket: ENG-93347
 date: 2026-12-31
 ---
 
-**What is true** — Under `mcp-http` credential passthrough the site and the credentials arrive in the
-`X-Integration-Credentials` header, and the command options stay empty. `ToolCommandResolver` builds a container for
+**What is true** — Under credential passthrough the site and the credentials arrive with the request (the
+`X-Integration-Credentials` header over `mcp-http`, `_meta` over stdio), and the command options stay empty. `ToolCommandResolver` builds a container for
 them and tells its settings repository to answer every lookup without a name with that site. The same call on the
 host's repository, which a tool class gets by constructor injection, answers the active registered site.
 

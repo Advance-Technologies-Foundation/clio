@@ -84,9 +84,9 @@ public sealed record CredentialMaterial(
 }
 
 /// <summary>
-/// The per-request credential context for MCP credential passthrough. Built by
-/// the <c>mcp-http</c> middleware from a parsed <c>X-Integration-Credentials</c>
-/// payload and exposed to tool handlers via <see cref="ICredentialContextAccessor"/>.
+/// The per-request credential context for MCP credential passthrough. Built from a parsed payload by
+/// the <c>mcp-http</c> middleware (<c>X-Integration-Credentials</c>) or by <see cref="CallCredentials"/> (the
+/// <c>_meta</c> of a stdio call), and exposed to tool handlers via <see cref="ICredentialContextAccessor"/>.
 /// This is a pure data carrier (DTO/record).
 /// </summary>
 /// <param name="Url">The target Creatio environment URL the credentials apply to (always required).</param>

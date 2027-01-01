@@ -27,8 +27,8 @@ DESCRIPTION
     (field applicationInfo.sysValues.userCulture.displayValue). It requires
     only an authenticated session — cliogate is NOT required.
 
-    The value is cached per environment for a few minutes, so repeated calls
-    within a session do not re-probe the server.
+    The value is cached per site and sign-in for a few minutes, so repeated
+    calls within a session do not re-probe the server.
 
 OPTIONS
     -e, --environment

@@ -35,7 +35,7 @@ The culture is read from the standard Creatio service
 `ServiceModel/ApplicationInfoService.svc/GetApplicationInfo`
 (`applicationInfo.sysValues.userCulture.displayValue`). It requires only an
 authenticated session — **cliogate is not required**. The resolved value is
-validated as a real .NET culture name and cached per environment for a few
+validated as a real .NET culture name and cached per site and sign-in for a few
 minutes, so repeated calls within a session do not re-probe the server.
 
 ## Options

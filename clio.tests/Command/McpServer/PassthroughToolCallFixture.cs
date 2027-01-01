@@ -27,7 +27,10 @@ namespace Clio.Tests.Command.McpServer;
 [Category("Integration")] // listens on loopback and works on real folders
 [Property("Module", "McpServer")]
 [NonParallelizable] // PassthroughHost and the working directory are process-wide
-public abstract class PassthroughToolCallFixture(bool allowHostFiles) {
+public abstract class PassthroughToolCallFixture(McpTransport transport, bool allowHostFiles) {
+
+	/// <summary>The transport the calls of this fixture come over.</summary>
+	protected McpTransport Transport { get; } = transport;
 
 	// How long a tool may go on after its first signed-in request. The few that wait for a site to come back from a
 	// restart have shown by then which site they are on.
@@ -48,7 +51,7 @@ public abstract class PassthroughToolCallFixture(bool allowHostFiles) {
 		_folder = Path.GetDirectoryName(Environment.CurrentDirectory);
 		_fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>(), Environment.CurrentDirectory);
 		AddSampleFiles();
-		_host = new PassthroughHost(Path.Combine(_folder, "home"), _fileSystem, allowHostFiles);
+		_host = new PassthroughHost(Path.Combine(_folder, "home"), _fileSystem, allowHostFiles, Transport);
 	}
 
 	[OneTimeTearDown]
@@ -71,8 +74,8 @@ public abstract class PassthroughToolCallFixture(bool allowHostFiles) {
 		using CancellationTokenSource cut = new();
 		RequestContext<CallToolRequestParams> context = McpRequestContextTestFactory.CreateCallToolContext(ClioRunTool.ToolName);
 		context.Services = _host.Services;
-		Task<CallToolResult> call = Task.Run(async () => await _host.Services.GetRequiredService<IClioRunExecutor>()
-			.RunAsync(toolName, JsonDocument.Parse(json).RootElement, destructiveSurface: true, context, cut.Token));
+		Task<CallToolResult> call = Task.Run(() => _host.RunCallAsync(() => _host.Services.GetRequiredService<IClioRunExecutor>()
+			.RunAsync(toolName, JsonDocument.Parse(json).RootElement, destructiveSurface: true, context, cut.Token).AsTask()));
 		Task signedIn = _host.RequestSite.WaitForRequestAsync(user, cut.Token);
 		if (await Task.WhenAny(call, signedIn, Task.Delay(Patience, cut.Token)) != call) {
 			await Task.WhenAny(call, Task.Delay(Settling, cut.Token));

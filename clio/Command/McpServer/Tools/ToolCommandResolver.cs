@@ -116,8 +116,8 @@ public class ToolCommandResolver(
 	/// </summary>
 	internal const string ExplicitTargetRefusal =
 		"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
-		+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
-		+ "and credentials via the X-Integration-Credentials header, not tool arguments.";
+		+ "are not accepted when credential passthrough is enabled: the call brings its own credentials, and they say "
+		+ "which site it works with. Leave these arguments out.";
 
 	// Placeholder identity/login used when no explicit environment, URI, or login is available: the
 	// unresolved cache-key fallback (GetTenantKey) and the environment-less default settings.
@@ -157,25 +157,21 @@ public class ToolCommandResolver(
 	// branch, which settings snapshot or which cache key a call belongs to.
 	private IServiceProvider AcquireContainer(EnvironmentOptions options) {
 		// Credential-passthrough branch (FR-03/FR-04/FR-12). A per-request CredentialContext, when
-		// present, is authoritative: build an EPHEMERAL EnvironmentSettings straight from the header
+		// present, is authoritative: build an EPHEMERAL EnvironmentSettings straight from these
 		// credentials — no settings repo, no env-name match, no interactive Fill, nothing persisted.
-		// Read Current FIRST so this path has zero coupling to the settings bootstrap / registry. In
-		// the stdio host and the per-environment ephemeral containers the accessor is the null object
-		// (Current == null), so this branch is only ever taken in the mcp-http host on a passthrough
-		// request; every other caller falls through to the unchanged registry / explicit-URI path.
+		// Read Current FIRST so this path has zero coupling to the settings bootstrap / registry. It is
+		// null for a call that brought no credentials, and such a call falls through to the unchanged
+		// registry / explicit-URI path.
 		CredentialContext credentialContext = credentialContextAccessor.Current;
 		if (credentialContext is not null) {
-			// FR-19 (ENG-93208): on the multi-tenant HTTP edge with passthrough mode ON, the credential
-			// arrives EXCLUSIVELY in the X-Integration-Credentials header (which produced this context).
-			// Plaintext credential/environment tool-args on that edge are a smuggling vector: they would be
+			// FR-19 (ENG-93208): with passthrough mode ON the credential arrives EXCLUSIVELY with the request
+			// (the HTTP header, or the _meta of a stdio call), which produced this context.
+			// Plaintext credential/environment tool-args next to it are a smuggling vector: they would be
 			// SILENTLY dropped (the passthrough branch below ignores `options` entirely and resolves from the
-			// header). Reject them explicitly so the caller learns the correct channel instead of having
-			// their input quietly ignored. The check is mode-scoped — it reads Transport + PassthroughModeEnabled
-			// from the per-request context, so stdio and default-HTTP (Current == null, unreachable here) keep
-			// honoring args exactly as 8.1.0.72 (AC-02/AC-03). The message names NO supplied value (AC-ERR/FR-11).
-			if (credentialContext.Transport == McpTransport.Http
-				&& credentialContext.PassthroughModeEnabled
-				&& HasExplicitCredentialArgs(options)) {
+			// context). Reject them explicitly so the caller learns the correct channel instead of having
+			// their input quietly ignored. A call without credentials of its own (Current == null, unreachable
+			// here) keeps honoring args on both transports. The message names NO supplied value (AC-ERR/FR-11).
+			if (credentialContext.PassthroughModeEnabled && HasExplicitCredentialArgs(options)) {
 				throw new EnvironmentResolutionException(ExplicitTargetRefusal);
 			}
 			return AcquirePassthroughContainer(credentialContext);
@@ -219,9 +215,8 @@ public class ToolCommandResolver(
 	public string GetTargetKey(EnvironmentOptions options) {
 		ArgumentNullException.ThrowIfNull(options);
 		// Same branch order as GetTenantKey / Resolve, so the target this returns is the target the call
-		// actually acts on. The passthrough branch is unreachable on the shipped worker path (stdio only,
-		// ADR §5 / OQ-9) but is answered rather than left to fall through, so a future mcp-http revival
-		// does not silently key every passthrough call under one shared target.
+		// actually acts on. The passthrough branch answers for a call that brings its own credentials, so
+		// such calls are not all keyed under one shared target.
 		CredentialContext credentialContext = credentialContextAccessor.Current;
 		if (credentialContext is not null) {
 			return NormalizeOrUnresolved(credentialContext.Url);
@@ -372,7 +367,7 @@ public class ToolCommandResolver(
 		// disk, session, or appsettings.json — only this in-memory container cache.
 		// Skip per-build ValidateOnBuild/ValidateScopes on this rotating-token hot path (review): the
 		// EnvironmentScoped graph SHAPE is invariant across tenants and is validated once at mcp-http host
-		// startup (BindingsModule.ValidateEnvironmentScopedGraph), so re-validating the full ~455-registration
+		// startup and by a unit test (BindingsModule.ValidateEnvironmentScopedGraph), so re-validating the full ~455-registration
 		// graph on every near-continuous rotating-token cache miss is pure startup-grade cost.
 		return sessionContainerCache.Acquire(cacheKey,
 			() => new BindingsModule().Register(settings, services => {
@@ -461,9 +456,8 @@ public class ToolCommandResolver(
 	// would be a credential crossover. Full FR-07 key unification and FR-08 TTL / eviction are
 	// Story 8 — this only prevents the cross-tenant collision.
 	// AC-00 (ENG-95262 story 7) deliberately stops short of this branch: session-target normalisation is
-	// scoped to STDIO, and the passthrough branch is only ever taken in the mcp-http host, which is
-	// deferred with story 5 (ADR §5, OQ-9). Normalising context.Url here would also change a
-	// credential-discriminating key on a surface whose principal component does not exist yet.
+	// scoped to registered environments. Here context.Url stays as the request spelled it, so two spellings
+	// of one site are two sessions; what has to see one site (GetTargetKey) normalises it.
 	internal static string BuildPassthroughCacheKey(CredentialContext context) {
 		CredentialMaterial auth = context.Auth;
 		string material = string.Concat(
@@ -560,7 +554,8 @@ public class ToolCommandResolver(
 	/// <para>
 	/// SCOPE — stdio only, and this method is the seam that keeps it extensible. R-5's sticky key has three
 	/// components: principal + normalised target + credential fingerprint. On stdio the target IS the whole
-	/// key, because the child reads <c>appsettings.json</c> itself and no credential crosses the boundary;
+	/// key, because the child reads <c>appsettings.json</c> itself and no credential crosses the boundary (a call
+	/// with credentials of its own never comes here, see <see cref="BuildPassthroughCacheKey"/>);
 	/// the other two belong to the deferred story 5 (ADR §5, OQ-9). When <c>mcp-http</c> is revived they are
 	/// composed in HERE, alongside the normalised target — the normaliser itself stays a pure target→target
 	/// fold and does not need to change. (The credential hash appended by <see cref="BuildCacheKey"/> is the

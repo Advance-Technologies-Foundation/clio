@@ -6,7 +6,7 @@ namespace Clio.Command.McpServer.Tools;
 /// <summary>
 /// Centralized fail-fast guard for MCP tools (or individual tool branches) that are NOT supported
 /// under credential passthrough (FR-04, ENG-93347). Guard-only tools call it FIRST — before any
-/// Creatio-reaching work — so an authorized <c>X-Integration-Credentials</c> request gets one
+/// Creatio-reaching work — so a request with its own credentials gets one
 /// uniform, tool-owned rejection instead of a confused-deputy call against a registered
 /// environment's stored credentials.
 /// </summary>
@@ -14,16 +14,17 @@ public interface ICredentialPassthroughToolGuard {
 
 	/// <summary>
 	/// Gets a value indicating whether a credential-passthrough context is active for the current
-	/// request (an authorized <c>X-Integration-Credentials</c> header was accepted by the
-	/// <c>mcp-http</c> middleware). Always <see langword="false"/> on stdio and on HTTP requests
-	/// that carried no credential header.
+	/// request: an authorized <c>X-Integration-Credentials</c> header was accepted by the
+	/// <c>mcp-http</c> middleware, or a stdio call brought credentials in its <c>_meta</c>. <see langword="false"/>
+	/// for a request that brought none.
 	/// </summary>
 	bool IsPassthroughActive { get; }
 
 	/// <summary>
 	/// Gets a value indicating whether a request with its own credentials may name files and programs of the machine
-	/// clio runs on. Only the one who starts the host can say so (<c>mcp-http --allow-host-files</c>): the header
-	/// tells whose site this is, not who sits at that machine.
+	/// clio runs on. Over HTTP only the one who starts the host can say so (<c>mcp-http --allow-host-files</c>): the
+	/// header tells whose site this is, not who sits at that machine. Over stdio it is always so: the caller started
+	/// clio on that machine.
 	/// </summary>
 	bool AllowsHostFiles { get; }
 
@@ -33,14 +34,15 @@ public interface ICredentialPassthroughToolGuard {
 	/// alternative and never echoes header/credential material.
 	/// </summary>
 	/// <param name="toolName">The MCP tool name being rejected (e.g. <c>link-from-repository-by-environment</c>).</param>
-	/// <param name="alternativeGuidance">The supported alternative to point the caller at (register the environment / use the stdio path / a passthrough-safe branch).</param>
+	/// <param name="alternativeGuidance">The supported alternative to point the caller at (register the environment / a passthrough-safe branch).</param>
 	/// <returns>The uniform rejection message.</returns>
 	string BuildUnsupportedMessage(string toolName, string alternativeGuidance);
 }
 
 /// <summary>
 /// Whether requests with their own credentials may name files and programs of the machine clio runs on. The shared
-/// container forbids it; the <c>mcp-http</c> host replaces the policy with what it was started with.
+/// container forbids it; the <c>mcp-http</c> host replaces the policy with what it was started with, and the stdio
+/// host with one that allows it.
 /// </summary>
 /// <param name="AllowsHostFiles"><see langword="true"/> when the caller runs on this machine as the same person.</param>
 public sealed record HostFilePolicy(bool AllowsHostFiles);
@@ -56,7 +58,11 @@ internal static class PassthroughRefusalGuidance {
 	/// </summary>
 	internal const string LocalInstallation =
 		"It works on a Creatio installation on the clio host, which only a registered environment describes. "
-		+ "Register the environment and use the stdio path, or a non-passthrough mcp-http request.";
+		+ RegisteredEnvironment;
+
+	/// <summary>What to do instead when only a registered environment will do.</summary>
+	internal const string RegisteredEnvironment =
+		"Register the environment and call the tool with its name, in a request without credentials of its own.";
 
 	/// <summary>
 	/// For a tool whose work is a file of the clio host. The credentials of a request open a site and say nothing
@@ -164,9 +170,8 @@ internal static class CredentialPassthroughToolGuardExtensions {
 /// <summary>
 /// Default <see cref="ICredentialPassthroughToolGuard"/> backed by the ENG-93208 passthrough seam:
 /// passthrough is active exactly when <see cref="ICredentialContextAccessor.Current"/> is non-null.
-/// In the shared/stdio container the accessor is the null object (never active); the
-/// <c>mcp-http</c> host swaps in the real per-request accessor, so the guard fires only on
-/// authorized passthrough requests.
+/// In the shared container the accessor is the null object (never active); each host swaps in its own
+/// per-request accessor, so the guard fires only on requests that bring credentials.
 /// </summary>
 public sealed class CredentialPassthroughToolGuard(
 	ICredentialContextAccessor credentialContextAccessor, HostFilePolicy hostFilePolicy)

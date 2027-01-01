@@ -35,9 +35,7 @@ public sealed class PageUpdateToolTests {
 	private const string SchemaName = "Test_FormPage";
 
 	private const string MixedInputRejectionMessage =
-		"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
-		+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
-		+ "and credentials via the X-Integration-Credentials header, not tool arguments.";
+		ToolCommandResolver.ExplicitTargetRefusal;
 
 	private const string ValidBody =
 		"define(\"Test_FormPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +

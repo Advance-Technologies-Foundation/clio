@@ -7,14 +7,14 @@ namespace Clio.Command.McpServer;
 /// ephemeral containers, where the real <see cref="TargetUrlValidator"/> (built at HTTP Run
 /// time from the bound host + <c>--allowed-base-urls</c> policy) is deliberately absent. The
 /// HTTP host registers the real validator after the shared registration, so last-registration-wins
-/// gives the real validator in HTTP and this null object everywhere else. It is only ever reached
-/// on a passthrough request, and a passthrough request only occurs in the HTTP host — so the
-/// no-op <see cref="EnsureAllowed"/> here is never exercised as an egress guard.
+/// gives the real validator in HTTP and this null object everywhere else. In the stdio host a call
+/// with credentials of its own reaches it, and any address is right there: whoever starts clio over
+/// stdio runs it as themselves and could register the same site.
 /// </summary>
 internal sealed class NullTargetUrlValidator : ITargetUrlValidator
 {
 	/// <inheritdoc />
 	public void EnsureAllowed(string url) {
-		// No-op: the real egress guard only runs in the HTTP host, which registers TargetUrlValidator.
+		// No-op: the egress guard belongs to the HTTP host, which registers TargetUrlValidator.
 	}
 }
