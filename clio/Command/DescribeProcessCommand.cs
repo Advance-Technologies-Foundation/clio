@@ -196,7 +196,10 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 			? $" and {names.Count - ProcessDigest.MaxListedElementNames} more (mode=summary lists them unless it "
 				+ "reports omitted elements; mode=full always does)"
 			: string.Empty;
-		return $"process '{process.Name}' has no element named '{element.Trim()}'. Elements: {listed}{more}.";
+		// An element saved but not compiled is missing from an answer read from the generated class, so the server's
+		// notices belong to this refusal as much as to a reply.
+		string warnings = string.Concat((process.Warnings ?? []).Select(warning => $" {warning}"));
+		return $"process '{process.Name}' has no element named '{element.Trim()}'. Elements: {listed}{more}.{warnings}";
 	}
 
 	/// <summary>
