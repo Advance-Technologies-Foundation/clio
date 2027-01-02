@@ -343,7 +343,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 	[TestCase("""{"success":true,"rows":[]}""",
 		"Schema 'UsrPage' not found", TestName = "GetSchema_ShouldKeepError_WhenPageDoesNotExist")]
 	[Category("Unit")]
-	[Description("The exact text of every page resolution failure reaches the caller of the business-rule provider.")]
+	[Description("An empty hierarchy, a row without a schema UId and a missing page reach the caller of the business-rule provider with their exact texts.")]
 	public void GetSchema_ShouldKeepResolutionError_WhenPageCannotBeResolved(string selectResponse, string expectedError) {
 		// Arrange
 		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();

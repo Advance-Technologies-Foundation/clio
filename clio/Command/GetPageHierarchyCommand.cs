@@ -331,7 +331,7 @@ public class GetPageHierarchyCommand : Command<GetPageHierarchyOptions> {
 		};
 	}
 
-	// NOTE (ENG-93249): mirrors PageGetCommand's chain resolution (metadata -> design package -> full
+	// Mirrors PageGetCommand's chain resolution (metadata -> design package -> full
 	// hierarchy from the root); the root-variant re-read itself is the shared PageHierarchyChain rule.
 	/// <summary>
 	/// Resolves the replacing-schema chain for <paramref name="schemaName"/>, classifying the outcome into three

@@ -571,7 +571,7 @@ public class GetClassicPageSourcesCommand : Command<GetClassicPageSourcesOptions
 		return (schemas, seed, topLayerUId, null);
 	}
 
-	// Mirrors get-page / get-page-hierarchy chain resolution (unifying the copies is tracked as ENG-93249):
+	// Mirrors get-page / get-page-hierarchy chain resolution, but a schema or design package that cannot be resolved is not an error:
 	// resolve name -> UId + package, ask the designer for the design package (fallback to the schema's package),
 	// fetch the full hierarchy, then re-anchor on the ROOT variant of the name (a name->UId lookup can resolve to
 	// an arbitrary replacing layer) and re-fetch. Returned base->top: the service yields leaf-first, reversed here
@@ -604,7 +604,7 @@ public class GetClassicPageSourcesCommand : Command<GetClassicPageSourcesOptions
 		if (initial.Count == 0) {
 			return [];
 		}
-		string rootSchemaUId = FindRootSchemaUId(initial, schemaName) ?? schemaUId;
+		string rootSchemaUId = PageHierarchyChain.FindRootSchemaUId(initial, schemaName) ?? schemaUId;
 		IReadOnlyList<PageDesignerHierarchySchema> leafFirst;
 		if (string.Equals(rootSchemaUId, schemaUId, StringComparison.OrdinalIgnoreCase)) {
 			leafFirst = initial;
@@ -614,17 +614,6 @@ public class GetClassicPageSourcesCommand : Command<GetClassicPageSourcesOptions
 			leafFirst = full.Count > 0 ? full : initial;
 		}
 		return leafFirst.Reverse().ToList(); // leaf-first -> base->top
-	}
-
-	// The root variant is the LAST occurrence of the requested name in the leaf-first hierarchy (the most-base
-	// replacing layer of the page itself), mirroring get-page's normalization.
-	private static string FindRootSchemaUId(IReadOnlyList<PageDesignerHierarchySchema> hierarchy, string schemaName) {
-		for (int i = hierarchy.Count - 1; i >= 0; i--) {
-			if (string.Equals(hierarchy[i].Name, schemaName, StringComparison.OrdinalIgnoreCase)) {
-				return hierarchy[i].UId;
-			}
-		}
-		return null;
 	}
 
 	// Enumerates a schema's replacing-layer chain and loads every layer body, producing the engine-facing
