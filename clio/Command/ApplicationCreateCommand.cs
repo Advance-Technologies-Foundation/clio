@@ -109,6 +109,7 @@ public sealed class CreateAppOptions : EnvironmentOptions
 /// </summary>
 public sealed class CreateAppCommand(
 	IApplicationCreateService applicationCreateService,
+	ICreatedAppColumnCopying createdAppColumnCopying,
 	ILogger logger)
 	: Command<CreateAppOptions>
 {
@@ -132,7 +133,10 @@ public sealed class CreateAppCommand(
 				OptionalTemplateData: options.BuildOptionalTemplateData(),
 				WithMobilePages: options.WithMobilePages);
 
-			ApplicationInfoResult result = applicationCreateService.CreateApplication(options.Environment, request);
+			ApplicationInfoResult result = createdAppColumnCopying.SwitchOnCopying(
+				applicationCreateService.CreateApplication(options.Environment, request),
+				request.OptionalTemplateData,
+				options);
 
 			logger.WriteInfo($"Application created: {result.ApplicationName} ({result.ApplicationCode}) v{result.ApplicationVersion}");
 			logger.WriteInfo($"Package: {result.PackageName}");

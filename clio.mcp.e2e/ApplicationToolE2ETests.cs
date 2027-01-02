@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command;
+using Clio.Command.EntitySchemaDesigner;
 using Clio.Command.McpServer.Tools;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
@@ -389,6 +390,60 @@ public sealed class ApplicationToolE2ETests {
 			because: "the canonical main entity caption should reflect the requested application name instead of the generic template fallback");
 		actResult.Result.Error.Should().BeNullOrWhiteSpace(
 			because: "successful create calls should not include an error payload");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("APD-20255: creates an application through create-app and reads the Name column of its main object back as copied with the record.")]
+	[AllureFeature(CreateToolName)]
+	[AllureTag(CreateToolName)]
+	[AllureName("Application create leaves the Name column copied with the record")]
+	[AllureDescription("Uses the real clio MCP server to call create-app, then reads UsrName of the created main object through get-entity-schema-column-properties and verifies that copying is on. The CreateApp template stores it with copying off, so a copied record came out without a name.")]
+	public async Task ApplicationCreate_Should_Leave_Name_Column_Copied_With_The_Record() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run create-app end-to-end tests.");
+		}
+
+		TestConfiguration.EnsureSandboxIsConfigured(settings);
+		// Same budget as ApplicationCreate_Should_Return_Structured_Metadata: create-app retries a known transient
+		// platform answer, and the copy step publishes the object once more.
+		await using ApplicationArrangeContext arrangeContext = await ArrangeAsync(settings, TimeSpan.FromMinutes(15));
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		string createdApplicationCode = $"UsrCodex{suffix}";
+
+		// Act
+		ApplicationInfoActResult actResult = await ActCreateAsync(
+			arrangeContext.Session,
+			arrangeContext.CancellationTokenSource.Token,
+			arrangeContext.EnvironmentName,
+			$"Codex E2E {suffix}",
+			createdApplicationCode,
+			description: null,
+			ApplicationTemplateCode,
+			ApplicationIconId,
+			ApplicationIconBackground,
+			optionalTemplateDataJson: null);
+		actResult.Result.Success.Should().BeTrue(
+			because: $"create-app has to succeed before its columns can be read. Actual create-app error: '{actResult.Result.Error}'");
+		CallToolResult columnResult = await arrangeContext.Session.CallToolAsync(
+			GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = arrangeContext.EnvironmentName,
+					["package-name"] = actResult.Result.PackageName,
+					["schema-name"] = createdApplicationCode,
+					["column-name"] = "UsrName"
+				}
+			},
+			cancellationToken: arrangeContext.CancellationTokenSource.Token);
+
+		// Assert
+		columnResult.IsError.Should().NotBeTrue(
+			because: $"the Name column of the created object should be readable. Actual result: {DescribeCallResult(columnResult)}");
+		EntitySchemaStructuredResultParser.Extract<EntitySchemaColumnPropertiesInfo>(columnResult).Cloneable.Should().BeTrue(
+			because: "a copied record has to keep its name, as Creatio does for a column it creates itself");
 	}
 
 	[Category("McpE2E.Sandbox")]

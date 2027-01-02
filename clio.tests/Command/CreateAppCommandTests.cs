@@ -15,6 +15,7 @@ public sealed class CreateAppCommandTests : BaseCommandTests<CreateAppOptions>
 {
 	private CreateAppCommand _command;
 	private IApplicationCreateService _service;
+	private ICreatedAppColumnCopying _columnCopying;
 	private ILogger _logger;
 
 	public override void Setup()
@@ -28,7 +29,12 @@ public sealed class CreateAppCommandTests : BaseCommandTests<CreateAppOptions>
 		base.AdditionalRegistrations(containerBuilder);
 		_service = Substitute.For<IApplicationCreateService>();
 		_logger = Substitute.For<ILogger>();
+		_columnCopying = Substitute.For<ICreatedAppColumnCopying>();
+		_columnCopying.SwitchOnCopying(Arg.Any<ApplicationInfoResult>(), Arg.Any<ApplicationOptionalTemplateData>(),
+				Arg.Any<EnvironmentOptions>())
+			.Returns(call => call.Arg<ApplicationInfoResult>());
 		containerBuilder.AddTransient(_ => _service);
+		containerBuilder.AddTransient(_ => _columnCopying);
 		containerBuilder.AddTransient(_ => _logger);
 	}
 
@@ -36,6 +42,7 @@ public sealed class CreateAppCommandTests : BaseCommandTests<CreateAppOptions>
 	public void ClearReceivedCalls()
 	{
 		_service.ClearReceivedCalls();
+		_columnCopying.ClearReceivedCalls();
 		_logger.ClearReceivedCalls();
 	}
 
@@ -74,6 +81,32 @@ public sealed class CreateAppCommandTests : BaseCommandTests<CreateAppOptions>
 				r.TemplateCode == "AppFreedomUIv2" &&
 				r.IconBackground == "#1F5F8B"));
 		_logger.Received(1).WriteInfo(Arg.Is<string>(m => m.Contains("My App") && m.Contains("UsrMyApp")));
+	}
+
+	[Test]
+	[Description("APD-20255: after CreateApp, the created application goes through the column-copying step on the same environment, and its warning is printed.")]
+	public void Execute_Should_SwitchOnColumnCopying_For_CreatedApplication()
+	{
+		// Arrange
+		CreateAppOptions options = new() {
+			Environment = "dev",
+			Name = "My App",
+			Code = "UsrMyApp",
+			TemplateCode = "AppFreedomUI"
+		};
+		ApplicationInfoResult created = new("pkg-uid", "UsrMyApp", [], ApplicationCode: "UsrMyApp");
+		_service.CreateApplication("dev", Arg.Any<ApplicationCreateRequest>()).Returns(created);
+		_columnCopying.SwitchOnCopying(created, Arg.Any<ApplicationOptionalTemplateData>(), Arg.Any<EnvironmentOptions>())
+			.Returns(created with { Warnings = ["copying warning"] });
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the application was created");
+		_columnCopying.Received(1).SwitchOnCopying(created, Arg.Any<ApplicationOptionalTemplateData>(),
+			Arg.Is<EnvironmentOptions>(environment => environment.Environment == "dev"));
+		_logger.Received(1).WriteWarning("copying warning");
 	}
 
 	[Test]

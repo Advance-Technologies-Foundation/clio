@@ -1091,6 +1091,7 @@ public sealed class ApplicationToolTests {
 					[new SimilarLookupResult("lookup-id", "ContactType", "Customer", 0.98m)],
 					["Contact->Account"],
 					[new ApplicationDataForgeColumnHint("Contact", 3, 1, 1)])));
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -1185,6 +1186,7 @@ public sealed class ApplicationToolTests {
 			.Returns(new ApplicationDataForgeResult(
 				Used: false, Health: null, Status: null, Coverage: null,
 				Warnings: Array.Empty<string>(), ContextSummary: null));
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -1227,6 +1229,7 @@ public sealed class ApplicationToolTests {
 				cts.Cancel();
 				throw new OperationCanceledException(cts.Token);
 			});
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -1246,6 +1249,92 @@ public sealed class ApplicationToolTests {
 			because: "cancellation must propagate as MCP cancellation rather than be converted into a normal ApplicationContextResponse error");
 		applicationCreateService.DidNotReceiveWithAnyArgs().CreateApplication(
 			default(EnvironmentSettings)!, default!, default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-20255: after CreateApp, the tool runs the column-copying step on the call's environment with the call's template data, and returns its warning.")]
+	public async Task ApplicationCreate_Should_SwitchOnColumnCopying_For_CreatedApplication() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>()).Returns(resolvedSettings);
+		ApplicationInfoResult created = new("pkg-uid", "UsrCodexApp", [], ApplicationCode: "UsrCodexApp");
+		applicationCreateService.CreateApplication(resolvedSettings, Arg.Any<ApplicationCreateRequest>(),
+				Arg.Any<Action<string>>())
+			.Returns(created);
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		enrichmentService.Enrich(Arg.Any<ApplicationCreateArgs>(), Arg.Any<ApplicationOptionalTemplateData?>(), Arg.Any<CancellationToken>())
+			.Returns(new ApplicationDataForgeResult(
+				Used: false, Health: null, Status: null, Coverage: null,
+				Warnings: Array.Empty<string>(), ContextSummary: null));
+		ICreatedAppColumnCopying columnCopying = commandResolver.PassCreatedAppThroughColumnCopying();
+		columnCopying.SwitchOnCopying(created, Arg.Any<ApplicationOptionalTemplateData>(), Arg.Any<EnvironmentOptions>())
+			.Returns(created with { Warnings = ["copying warning"] });
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox",
+			Name: "Codex App",
+			Code: "UsrCodexApp",
+			Description: null,
+			TemplateCode: "AppFreedomUI",
+			IconId: null,
+			IconBackground: null,
+			ClientTypeId: null,
+			OptionalTemplateDataJson: """{"appSectionDescription":"Loans"}"""));
+
+		// Assert
+		columnCopying.Received(1).SwitchOnCopying(created,
+			Arg.Is<ApplicationOptionalTemplateData>(data => data != null && data.AppSectionDescription == "Loans"),
+			Arg.Is<EnvironmentOptions>(environment => environment.Environment == "sandbox"));
+		commandResolver.Received().Resolve<ICreatedAppColumnCopying>(
+			Arg.Is<EnvironmentOptions>(environment => environment.Environment == "sandbox"));
+		result.Success.Should().BeTrue(because: "the application was created");
+		result.Warnings.Should().Contain("copying warning",
+			because: "a column the step could not change is reported to the caller");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-20255: when the column-copying step cannot be resolved, create-app still reports the created application, with a warning.")]
+	public async Task ApplicationCreate_Should_Warn_When_ColumnCopying_Cannot_Be_Resolved() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>()).Returns(resolvedSettings);
+		commandResolver.Resolve<ICreatedAppColumnCopying>(Arg.Any<EnvironmentOptions>())
+			.Returns(_ => throw new InvalidOperationException("container failed"));
+		applicationCreateService.CreateApplication(resolvedSettings, Arg.Any<ApplicationCreateRequest>(),
+				Arg.Any<Action<string>>())
+			.Returns(new ApplicationInfoResult("pkg-uid", "UsrCodexApp", [], ApplicationCode: "UsrCodexApp"));
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		enrichmentService.Enrich(Arg.Any<ApplicationCreateArgs>(), Arg.Any<ApplicationOptionalTemplateData?>(), Arg.Any<CancellationToken>())
+			.Returns(new ApplicationDataForgeResult(
+				Used: false, Health: null, Status: null, Coverage: null,
+				Warnings: Array.Empty<string>(), ContextSummary: null));
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox",
+			Name: "Codex App",
+			Code: "UsrCodexApp",
+			Description: null,
+			TemplateCode: "AppFreedomUI",
+			IconId: null,
+			IconBackground: null,
+			ClientTypeId: null));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the application exists, so the answer must not say it failed");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("container failed"),
+			because: "the caller is told that copying was not switched on and why");
 	}
 
 	[Test]
@@ -1396,6 +1485,7 @@ public sealed class ApplicationToolTests {
 			.Returns(new ApplicationDataForgeResult(
 				Used: false, Health: null, Status: null, Coverage: null,
 				Warnings: Array.Empty<string>(), ContextSummary: null));
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -1489,6 +1579,7 @@ public sealed class ApplicationToolTests {
 		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
 		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -1522,6 +1613,7 @@ public sealed class ApplicationToolTests {
 			.Returns(resolvedSettings);
 		applicationCreateService.ResolveIdentity(resolvedSettings, Arg.Any<ApplicationCreateRequest>())
 			.Returns(new ResolvedCreationIdentity("UsrCodexApp", "Usr", "Codex App"));
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -1549,6 +1641,7 @@ public sealed class ApplicationToolTests {
 		// Arrange
 		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(Substitute.For<ILogger>(), commandResolver, applicationCreateService,
 			Substitute.For<IApplicationCreateEnrichmentService>());
 
@@ -1573,6 +1666,7 @@ public sealed class ApplicationToolTests {
 			.Returns(new EnvironmentSettings { Uri = "https://sandbox.example.com" });
 		applicationCreateService.ResolveIdentity(Arg.Any<EnvironmentSettings>(), Arg.Any<ApplicationCreateRequest>())
 			.Returns(_ => throw new ArgumentException("icon-background '#123456' is not a Freedom UI palette color."));
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(Substitute.For<ILogger>(), commandResolver, applicationCreateService,
 			Substitute.For<IApplicationCreateEnrichmentService>());
 
@@ -1821,6 +1915,7 @@ public sealed class ApplicationToolTests {
 				Coverage: new DataForgeCoverage(false, false, false, false, false),
 				Warnings: ["dataforge:unavailable"],
 				ContextSummary: new ApplicationDataForgeContextSummary([], [], [], [])));
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
@@ -2343,6 +2438,7 @@ public sealed class ApplicationToolTests {
 		commandResolver.Resolve<EnvironmentSettings>(
 				Arg.Is<EnvironmentOptions>(options => options.Environment == "sandbox"))
 			.Returns(resolvedSettings);
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
 			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 		applicationCreateService.CreateApplication(Arg.Any<EnvironmentSettings>(), Arg.Any<ApplicationCreateRequest>(), Arg.Any<Action<string>>())
@@ -2389,8 +2485,10 @@ public sealed class ApplicationToolTests {
 		enrichmentService.Enrich(Arg.Any<ApplicationCreateArgs>(), Arg.Any<ApplicationOptionalTemplateData?>(), Arg.Any<CancellationToken>())
 			.Returns(new ApplicationDataForgeResult(Used: false, Health: null, Status: null, Coverage: null,
 				Warnings: Array.Empty<string>(), ContextSummary: null));
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.PassCreatedAppThroughColumnCopying();
 		ApplicationCreateTool tool = new(
-			Substitute.For<ILogger>(), Substitute.For<IToolCommandResolver>(), applicationCreateService, enrichmentService);
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
 
 		// Act
 		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
