@@ -35,6 +35,11 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	/// package core-rules asks for a restart on both hosts.
 	/// </summary>
 	internal const string PackageCompiledNote = "The build has ended. If it was for a custom user task, the site can still run the previous code of the task, or not know a new task yet: a .NET Framework site reloads by itself, within a few minutes after a compile with `changed-only`, and after another one only when all its client content is rebuilt, which can take 15 minutes or more; on a .NET site ask the user, then call restart-by-environment-name. Before that, an old result or \"Could not load type\" is no reason to change the code or to compile again.";
+	/// <summary>
+	/// The way out of polling a <c>running</c> compile whose history read fails: a site that is down can keep a full
+	/// compile <c>running</c> until its timeout, and the user has to hear of it before that.
+	/// </summary>
+	internal const string RunningHistoryUnreadableNote = " A site that reloads after a build does not respond for a short time. If compilation-history-error comes back for more than about 5 minutes, tell the user that the site may be down or its history cannot be read, and ask whether to wait longer.";
 	private const string TrackedHistoryUnavailableNote = " The environment's compilation history could not be read (see compilation-history-error).";
 	private const string UnconfirmedHistoryNote = "The compile request ended without a compile verdict. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc. Ask the user before starting another compile or restarting based on these rows.";
 
@@ -370,11 +375,12 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		}
 		return PollAgainNote + (record.PackageName is not null
 			? "`running` beside projects that are all built is normal: clio reports success only after a time in "
-				+ $"which no further project was built: {PackageBuilder.WaitQuietFallback.TotalMinutes:0} minutes while the site has "
-				+ $"not answered the compile request, at least {CompilationSettleTracker.BaseQuietWindowSeconds} seconds after its answer."
+				+ $"which no further project was built: {PackageBuilder.WaitQuietFallback.TotalMinutes:0} minutes while the compile "
+				+ $"request is still open, at least {CompilationSettleTracker.BaseQuietWindowSeconds} seconds once the site has answered it or dropped the connection."
 			: "`running` beside projects that are all built is normal: a successful full compile ends when the site answers or has "
-				+ "reloaded, about two minutes after the last project, or, when neither is seen, after "
-				+ $"{CompileConfigurationCommand.QuietFallback.TotalMinutes:0} minutes without a new project.");
+				+ "reloaded, or, when neither is seen, after "
+				+ $"{CompileConfigurationCommand.QuietFallback.TotalMinutes:0} minutes without a new project. While the site does not respond at all, the "
+				+ $"status can stay `running` for up to {TimeSpan.FromMilliseconds(CompileConfigurationCommand.DeclaredTimeoutMs).TotalMinutes:0} minutes.");
 	}
 
 	private static string NoteFor(CompileOperationRecord record) {
@@ -396,6 +402,8 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			string unavailable = TrackedHistoryUnavailableNote;
 			if (response.Status == "not-found") {
 				unavailable = error == HistoryUnresolvedError ? UnresolvedEnvironmentNote : HistoryUnavailableNote;
+			} else if (response.Status == "running" && error == HistoryUnreadableError) {
+				unavailable += RunningHistoryUnreadableNote;
 			}
 			return response with { Note = failureNote + unavailable, CompilationHistoryError = error };
 		}
