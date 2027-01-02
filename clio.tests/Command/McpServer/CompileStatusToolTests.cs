@@ -96,6 +96,8 @@ public sealed class CompileStatusToolTests {
 		response.ExitCode.Should().BeNull(because: "the compiler has not returned its own verdict");
 		response.CompilationHistory.Should().ContainSingle(because: "the client needs evidence of the completed project");
 		response.Note.Should().Contain("cannot confirm", because: "other builds may have written these rows");
+		response.Note.Should().Contain(CompileStatusTool.RunningNote,
+			because: "a compile whose projects are all built can still be running, and the agent has to poll on");
 	}
 
 	[Test]
@@ -114,6 +116,8 @@ public sealed class CompileStatusToolTests {
 		// Assert
 		response.Status.Should().Be("running", because: "the compiler is still inside the usual response window");
 		response.CompilationHistory.Should().BeNull(because: "early status polls need only the tracked state");
+		response.Note.Should().Be(CompileStatusTool.RunningNote,
+			because: "the agent must be told to poll again itself instead of handing the task back to the user");
 		reader.DidNotReceive().ReadLatest(Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -134,6 +138,21 @@ public sealed class CompileStatusToolTests {
 		response.Status.Should().Be("running", because: "a history timeout is separate from the compile request");
 		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnreadableError,
 			because: "the caller needs to distinguish unavailable history from a history read with zero rows");
+		response.Note.Should().Contain(CompileStatusTool.RunningNote,
+			because: "the compile is still running whether or not its history can be read");
+	}
+
+	[Test]
+	[Description("The running note names the shortest quiet time clio really waits, so it cannot drift from the code.")]
+	public void RunningNote_Should_NameTheQuietTimeOfAPackageCompile() {
+		// Arrange
+		string seconds = $"at least {CompilationSettleTracker.BaseQuietWindowSeconds} seconds for a package";
+
+		// Act
+		string note = CompileStatusTool.RunningNote;
+
+		// Assert
+		note.Should().Contain(seconds, because: "the agent plans its polls by this number");
 	}
 
 	[Test]

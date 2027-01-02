@@ -25,7 +25,16 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
 	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict (marked outcome-unconfirmed: true) can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
-	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check.";
+	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check. ";
+	/// <summary>
+	/// The note of every <c>running</c> answer: when to ask again, and why the status outlives the last built project.
+	/// </summary>
+	/// <remarks>
+	/// The wait after the last project is deliberate (see <see cref="CompilationSettleTracker.BaseQuietWindowSeconds"/>):
+	/// Creatio can answer "success" while later projects are still being built. So the status stays honest, and the
+	/// agent is told not to hand the task back to the user only because of it.
+	/// </remarks>
+	internal const string RunningNote = "Call compile-status again in about 30 seconds, in this same turn, until the status is not `running`; do not end your turn or ask the user to call you again only because the compile is running. `running` beside projects that are all built is normal: clio reports the end only after a quiet time in which no further project was built, at least 45 seconds for a package and several minutes for a full compile.";
 	/// <summary>
 	/// The note of a succeeded <c>package-name</c> compile. It speaks about custom user tasks only: for other code of a
 	/// package core-rules asks for a restart on both hosts.
@@ -311,7 +320,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		}
 
 		CompileStatusResponse withHistory = AddHistory(tracked, args.EnvironmentName, callerTenantKey,
-			PendingHistoryNote, PendingHistoryNote);
+			PendingHistoryNote + RunningNote, PendingHistoryNote + RunningNote);
 		// Prefer a verdict that arrived during the bounded history read.
 		CompileOperationRecord latest = registry.GetById(record.OperationId);
 		if (latest is null || latest.Status == CompileOperationStatus.Running) {
@@ -344,9 +353,16 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			record.FinishedUtc,
 			record.ExitCode,
 			record.MessageTail,
-			Note: IsBuiltPackage(record) ? PackageCompiledNote : null,
+			Note: NoteFor(record),
 			ProcessName: record.ProcessName,
 			OutcomeUnconfirmed: record.OutcomeUnconfirmed ? true : null);
+
+	private static string NoteFor(CompileOperationRecord record) {
+		if (record.Status == CompileOperationStatus.Running) {
+			return RunningNote;
+		}
+		return IsBuiltPackage(record) ? PackageCompiledNote : null;
+	}
 
 	// A package compile that found nothing to build ends with exit code 0 too, and then no new code is on its way.
 	private static bool IsBuiltPackage(CompileOperationRecord record) =>
