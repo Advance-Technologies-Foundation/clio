@@ -43,9 +43,6 @@ public class UploadImageTool(
 	public UploadImageResult UploadImage(
 		[Description("Parameters: environment-name (required), file (required — path to the local image file).")]
 		[Required] UploadImageArgs args) {
-		if (FindHostFileError(ToolName) is { } refusal) {
-			return UploadImageResult.Failure(refusal);
-		}
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
 			"Valid: environment-name, file.");

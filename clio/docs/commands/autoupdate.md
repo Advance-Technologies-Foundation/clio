@@ -32,7 +32,7 @@ are left untouched (see [`update-toolkit`](update-toolkit.md)). It is not starte
 the clio self-update, which replaces the binaries the child would load: the toolkit policy then keeps
 its `next-run` and starts on the next command.
 
-The MCP verbs (`mcp-server`, `mcp-http`) are excluded from that startup check, so the `knowledge`
+The `mcp-server` verb is excluded from that startup check, so the `knowledge`
 policy is additionally evaluated **when guidance is read**: a `get-guidance` lookup answers from the
 active generation and, when the cache is due for verification, starts the refresh beside the answer
 (ENG-99899). Without it, an installation used only through MCP would never refresh its guidance — a
@@ -80,10 +80,10 @@ autoupdate --enable
 - Default frequencies are 480 minutes for clio and 60 minutes for knowledge and toolkit
 - Due policies reuse the existing clio, knowledge, and toolkit update services
 - The `knowledge` policy is evaluated both at CLI startup and on a guidance read inside a running
-  `mcp-server` / `mcp-http` host; disabling it stops both
+  `mcp-server` host; disabling it stops both
 - Manual update commands remain available and bypass the schedule
 - `next-run` is optional: a policy that has never run carries no `next-run`, which means it is due
-- The clio self-update is deferred while an MCP host (`mcp-server` or `mcp-http`) is resident for this
+- The clio self-update is deferred while an MCP host (`mcp-server`) is resident for this
   user — replacing binaries under a running host breaks it for the rest of its session. The marker is
   per user, not per clio home, because the update replaces one per-user tool installation.
   The deferral prints `clio self-update deferred: MCP host pid <N> (version <X>) is running` to

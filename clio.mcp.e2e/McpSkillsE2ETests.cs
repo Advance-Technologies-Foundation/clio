@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Allure.Net.Commons;
+using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
 using Clio.Mcp.E2E.Support.Configuration;
@@ -17,8 +18,7 @@ namespace Clio.Mcp.E2E;
 [TestFixture(false)]
 [Category("E2E")]
 [Category("McpE2E.NoEnvironment")]
-// [AllureNUnit] is intentionally omitted: its async synchronization context deadlocks disposal of
-// the real child HTTP process the HTTP test starts. The metadata and explicit Allure steps remain.
+[AllureNUnit]
 [AllureFeature("mcp-skills")]
 public sealed class McpSkillsE2ETests(bool enabled) : McpContractFixtureBase {
 	private const string Root = "skill://clio-settings-triage/";
@@ -86,39 +86,6 @@ public sealed class McpSkillsE2ETests(bool enabled) : McpContractFixtureBase {
 			(await unknown.Should().ThrowAsync<McpProtocolException>(because: "unknown skills must be rejected"))
 				.Which.ErrorCode.Should().Be(McpErrorCode.InvalidParams, because: "SEP-2640 requires invalid params");
 		});
-	}
-
-	[Test]
-	[AllureTag("mcp-http")]
-	[AllureName("HTTP host publishes Skills only when opted in")]
-	[AllureDescription("Starts the real clio mcp-http process, which validates its container on build and serves discovery-first clients statelessly, then checks the Skills capability, the skill lookup and both file reads with the mcp-skills flag on or off.")]
-	[Description("The mcp-http host advertises Skills and serves both skill files to a discovery-first client only when the feature is enabled.")]
-	public async Task Discover_ShouldRespectOptIn_WhenStartingHttpServer() {
-		// Arrange
-		using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(2));
-		CancellationToken token = timeout.Token;
-		McpE2ESettings settings = TestConfiguration.Load();
-		settings.ProcessEnvironmentVariables["CLIO_HOME"] = CreateIsolatedClioHome(AppSettingsJson, "clio-home-http");
-		await using McpHttpServerSession server = await AllureApi.Step("Arrange a real clio mcp-http process",
-			async () => await McpHttpServerSession.StartAsync(settings, platformApiKey: null, token));
-		await using McpClient client = await AllureApi.Step("Connect a discovery-first HTTP client",
-			async () => await server.ConnectAsync(platformApiKey: null, integrationCredentialsBase64: null, token));
-
-		// Act
-		bool advertised = client.ServerCapabilities.SupportsSkills();
-
-		// Assert
-		AllureApi.Step("Assert the Skills capability follows the flag over HTTP", () =>
-			advertised.Should().Be(enabled, because: "the HTTP host must apply the same opt-in as stdio"));
-		if (!enabled) {
-			await AssertDisabledReadRejectedAsync(async () =>
-				await client.ReadResourceAsync(SkillUri, cancellationToken: token));
-			return;
-		}
-		Skill skill = await AllureApi.Step("Get the skill by URI over HTTP", async () =>
-			await client.GetSkillAsync(SkillUri, cancellationToken: token));
-		AssertManifest(skill);
-		await AssertFilesReadableAsync(client, skill, token);
 	}
 
 	private static async Task AssertDisabledReadRejectedAsync(Func<Task> read) {

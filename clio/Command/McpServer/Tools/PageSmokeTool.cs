@@ -99,8 +99,7 @@ public sealed class PageSmokeTool(
 		if (string.IsNullOrWhiteSpace(argumentError)) {
 			argumentError = passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)
 				? "environment-name is required."
-				: passthroughGuard.FindHostArgumentError(ToolName, ("browser", args.Browser), ("browser-path", args.BrowserPath))
-					?? Validate(args);
+				: Validate(args);
 		}
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return PageSmokeResponse.Failure(argumentError);

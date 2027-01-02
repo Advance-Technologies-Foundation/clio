@@ -54,7 +54,7 @@ public MyResult Run(MyArgs args) { … }
    path is a correctness and security defect, not a style issue: the host cannot resolve or sandbox it.
 4. Choose `Passthrough` deliberately; the values and their meanings are the passthrough registry's own:
    `Routed` when every Creatio-reaching path goes through `IToolCommandResolver`; `Guarded` when the tool
-   fails fast under authorized passthrough (`ICredentialPassthroughToolGuard`); `NotEnvironmentSensitive`
+   fails fast under credential passthrough (`ICredentialPassthroughToolGuard`); `NotEnvironmentSensitive`
    when no Creatio credential is ever involved; `NotApplicable` for any other tool (already resolver-backed,
    or refusing passthrough up front). A `Routed` or `Guarded` tool still needs its per-path coverage:
    a `RequiredCoverage` entry and `Coverage` rows in `PassthroughToolClassificationRegistry` — the guard

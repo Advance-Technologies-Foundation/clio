@@ -18,8 +18,8 @@ namespace Clio.Command.McpServer.Tools;
 /// base of ~60 MCP tool types and <c>ExecuteWithCleanLog</c> has no options in scope, so threading two
 /// extra services through every subclass constructor would be high-churn for no behavioral gain. The
 /// lock provider is the process-wide <see cref="TenantExecutionLockProvider.Shared"/> (also the
-/// DI-registered singleton), so it needs no runtime configuration. The session cache IS host-specific
-/// (stdio default vs the mcp-http run-time-configured instance) and is wired once at host startup via
+/// DI-registered singleton), so it needs no runtime configuration. The session cache belongs to the host's
+/// container and is wired once at host startup via
 /// <see cref="Configure"/>; before that (e.g. in unit tests that new-up tools directly) the mark
 /// operations are safe no-ops.
 /// </remarks>
@@ -62,8 +62,8 @@ internal static class McpToolExecutionLock {
 	/// and any command that defaults an output path to the current directory (compress, download-package)
 	/// — do NOT take this lock and run under only the per-tenant lock. So while tenant A holds
 	/// <see cref="CwdLock"/> across a cwd pin, tenant B's cwd-defaulting command can still read A's pinned
-	/// cwd. This is a KNOWN residual, tolerated because the multi-tenant passthrough edge is an incubation
-	/// feature that is OFF by default (no concurrent tenants on the shipped default). The systemic fix —
+	/// cwd. This is a KNOWN residual: calls that name different environments, or bring the credentials of
+	/// different sites, can run at the same time. The systemic fix —
 	/// thread an explicit working directory instead of mutating/reading process cwd — has landed for the
 	/// workspace push/restore path (above); the remaining tools in this list are tracked as a follow-up.
 	/// Do not rely on this lock for cross-tenant cwd isolation of the transitive readers.
@@ -160,7 +160,7 @@ internal static class McpToolExecutionLock {
 
 	/// <summary>
 	/// Wires the facade to the host's DI-registered lock provider and session cache. Called once at MCP
-	/// host startup (stdio and mcp-http). Passing <see langword="null"/> for either argument leaves the
+	/// host startup. Passing <see langword="null"/> for either argument leaves the
 	/// current value in place.
 	/// </summary>
 	/// <param name="lockProvider">The DI-registered tenant execution lock provider.</param>

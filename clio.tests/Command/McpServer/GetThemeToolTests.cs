@@ -118,7 +118,7 @@ public class GetThemeToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Lets the resolver arbitrate the tenant when credential passthrough is active and environment-name is omitted: under passthrough the target comes from the X-Integration-Credentials header and ToolCommandResolver rejects an explicit environment argument, so a hard pre-resolver check would leave get-theme unreachable in that mode.")]
+	[Description("Lets the resolver arbitrate the tenant when credential passthrough is active and environment-name is omitted: under passthrough the target comes from the credentials of the call and ToolCommandResolver rejects an explicit environment argument, so a hard pre-resolver check would leave get-theme unreachable in that mode.")]
 	public void GetTheme_ShouldNotRequireEnvironmentName_WhenPassthroughIsActive() {
 		// Arrange
 		ConsoleLogger.Instance.ClearMessages();
@@ -139,13 +139,13 @@ public class GetThemeToolTests {
 
 		// Assert
 		result.Success.Should().BeTrue(
-			because: "an omitted environment-name under active passthrough must reach the resolver, which resolves the tenant from the header, instead of being rejected by the tool");
+			because: "an omitted environment-name under active passthrough must reach the resolver, which resolves the tenant from the credentials of the call, instead of being rejected by the tool");
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("Still requires environment-name when a passthrough guard is wired but no passthrough context is active, so the helpful pre-resolver error survives on stdio and on default HTTP.")]
+	[Description("Still requires environment-name when a passthrough guard is wired but no passthrough context is active, so a call without credentials of its own still gets the helpful pre-resolver error.")]
 	public void GetTheme_ShouldStillRequireEnvironmentName_WhenPassthroughIsNotActive() {
 		// Arrange
 		ConsoleLogger.Instance.ClearMessages();

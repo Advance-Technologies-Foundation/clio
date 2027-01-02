@@ -470,7 +470,7 @@ false-conflict. A small race window between the check and the save remains (last
 wins; `--require-checksum` narrows it, see "Mandatory check"). A save with `--target-package-uid` / `--target-schema-uid` uses the `.clio-pages`
 baseline only when the target resolves to the page that baseline describes (see below).
 A save with no applicable baseline (no prior `get-page`, an unreadable `meta.json`, a
-baseline captured for another environment, by another sign-in of the `mcp-http` credential header or for
+baseline captured for another environment, by another sign-in of an MCP call with its own credentials or for
 another anchor), no explicit checksum and no `--force`
 proceeds unchecked; the response warns `External-modification detection did not run ...` and
 names the cause. A `.clio-pages` location that cannot be resolved is reported as

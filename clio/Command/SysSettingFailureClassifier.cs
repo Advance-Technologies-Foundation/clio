@@ -126,10 +126,10 @@ public sealed class SysSettingFailureClassifier : ISysSettingFailureClassifier {
 			//said exactly what to fix. The resolver's text is clio-local (EnvironmentNotFoundError,
 			//settings-file paths), so it is safe as the cause; Error keeps the generic label so an
 			//unregistered name is still not promoted into the headline message.
-			//PR #1373 review: routed on the exception's OWN Reason, not on its type. Four of the resolver's
-			//throw sites are authentication and target-URL rejections, and reporting those as
+			//PR #1373 review: routed on the exception's OWN Reason, not on its type. Three of the resolver's
+			//throw sites are authentication rejections, and reporting those as
 			//Configuration + "register the environment with reg-web-app" is advice a credential-passthrough
-			//caller over mcp-http cannot act on - it has no environment to register - while an agent
+			//caller cannot act on - it has no environment to register - while an agent
 			//branching on the category will not re-authenticate, because the category says the problem is
 			//local configuration. Reason defaults to Configuration, so every unregistered-name site is
 			//unchanged.
@@ -203,7 +203,7 @@ public sealed class SysSettingFailureClassifier : ISysSettingFailureClassifier {
 
 	/// <summary>
 	/// Classifies an <see cref="EnvironmentResolutionException"/> by what it is actually about. The
-	/// resolver's text is clio-local (a settings-file path, an allowlist reason, the missing auth kind), so
+	/// resolver's text is clio-local (a settings-file path, the missing auth kind), so
 	/// it stays safe as the cause; <c>Error</c> keeps the generic label either way, so an unregistered name
 	/// is still not promoted into the headline message.
 	/// </summary>
@@ -212,8 +212,6 @@ public sealed class SysSettingFailureClassifier : ISysSettingFailureClassifier {
 		(string category, string recovery) = resolutionEx.Reason switch {
 			EnvironmentResolutionReason.Authentication => (SysSettingErrorCategories.Authentication,
 				SysSettingFailureTexts.PassthroughAuthenticationRecovery),
-			EnvironmentResolutionReason.Validation => (SysSettingErrorCategories.Validation,
-				SysSettingFailureTexts.RefusedTargetRecovery),
 			var _ => (SysSettingErrorCategories.Configuration,
 				SysSettingFailureTexts.ConfigurationRecovery),
 		};

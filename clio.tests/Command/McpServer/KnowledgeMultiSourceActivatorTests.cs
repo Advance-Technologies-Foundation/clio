@@ -659,7 +659,6 @@ public sealed class KnowledgeMultiSourceActivatorTests {
 
 	[TestCase(McpHostTransportKind.Unknown, false)]
 	[TestCase(McpHostTransportKind.Stdio, true)]
-	[TestCase(McpHostTransportKind.Http, true)]
 	[Description("Only an MCP host waits for the lock. An ordinary command, such as clio config, reads a guide too and must not be delayed on each run.")]
 	public void EnsureActivated_ShouldWaitOnlyInAnMcpHost_WhenTheLockIsBusy(McpHostTransportKind transport, bool waits) {
 		// Arrange

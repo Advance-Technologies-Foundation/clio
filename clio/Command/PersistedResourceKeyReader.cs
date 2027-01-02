@@ -223,8 +223,8 @@ public sealed class PersistedResourceKeyReader(IToolCommandResolver commandResol
 	//    redirect differently read DIFFERENT schemas;
 	//  - the login discriminates two profiles pointed at one URL with different users, whose visible
 	//    localizableStrings can differ.
-	// Under authorized credential passthrough both Environment and Uri are blank by design (the header
-	// carries the tenant). A literal marker keeps the key non-empty and readable; it cannot collide
+	// Under authorized credential passthrough both Environment and Uri are blank by design (the
+	// credentials of the call carry the tenant). A literal marker keeps the key non-empty and readable; it cannot collide
 	// across tenants because the cache lives in the per-call scope, and one call is one tenant.
 	private const string CredentialPassthroughMarker = "(credential-passthrough)";
 

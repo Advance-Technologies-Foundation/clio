@@ -7,7 +7,6 @@ using System.Text.RegularExpressions;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using FluentAssertions;
-using Microsoft.AspNetCore.Http;
 using NSubstitute;
 using NSubstitute.Core;
 using NUnit.Framework;
@@ -583,57 +582,6 @@ public sealed class ValidatePageToolTests {
 		// Assert
 		response.Valid.Should().BeFalse(
 			because: "an absolute path is required to preserve the exact get-page handoff across concurrent calls");
-	}
-
-	[Test]
-	[Description("Rejects body-file over MCP HTTP before touching the filesystem.")]
-	public async System.Threading.Tasks.Task ValidatePage_ShouldRejectBodyFile_WhenHttpRequestIsActive() {
-		// Arrange
-		IFileSystem fileSystem = Substitute.For<IFileSystem>();
-		var httpContextAccessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext() };
-		var tool = new PageValidateTool(
-			Substitute.For<IMobileComponentInfoCatalog>(),
-			Substitute.For<IComponentInfoCatalog>(),
-			fileSystem,
-			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
-			TestDocumentedRequests.Unavailable(),
-			httpContextAccessor);
-		PageValidateArgs args = new(BodyFile: BodyFilePath());
-
-		// Act
-		PageValidateResponse response = await tool.ValidatePage(args);
-
-		// Assert
-		response.Valid.Should().BeFalse(
-			because: "remote MCP callers must not gain a server-side local-file oracle");
-		response.Validation.Errors.Should().ContainSingle(error => error.Contains("local stdio"),
-			because: "the caller needs a stable explanation of the transport boundary");
-		fileSystem.File.ReceivedCalls().Should().NotContain(call => call.GetMethodInfo().Name == nameof(IFile.Open),
-			because: "HTTP body-file requests must be rejected before any filesystem access");
-	}
-
-	[Test]
-	[Description("Reads body-file over MCP HTTP when the host was started for a caller on the same machine.")]
-	public async System.Threading.Tasks.Task ValidatePage_ShouldReadBodyFile_WhenHttpHostSharesItsFiles() {
-		// Arrange
-		string bodyFile = BodyFilePath();
-		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
-		guard.IsPassthroughActive.Returns(true);
-		guard.AllowsHostFiles.Returns(true);
-		var tool = new PageValidateTool(
-			Substitute.For<IMobileComponentInfoCatalog>(),
-			Substitute.For<IComponentInfoCatalog>(),
-			new MockFileSystem(new Dictionary<string, MockFileData> { [bodyFile] = new(ValidWebBody) }),
-			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
-			TestDocumentedRequests.Unavailable(),
-			new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
-			guard);
-
-		// Act
-		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(BodyFile: bodyFile));
-
-		// Assert
-		response.Valid.Should().BeTrue(because: "the caller sits at the machine whose file it names");
 	}
 
 	[Test]

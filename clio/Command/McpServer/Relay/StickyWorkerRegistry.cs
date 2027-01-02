@@ -44,9 +44,9 @@ public sealed record StickyWorkerKey(McpToolOperationFamily Family, string Tenan
 /// <c>appsettings.json</c> itself. A call with credentials of its own (<see cref="CallCredentials"/>) is relayed
 /// with them, and the parent does not read how long its token lives. T-8 anticipates exactly this — "where
 /// validity is unknown … an explicit maximum sticky lifetime applies". The credential term is therefore a PARAMETER of
-/// <see cref="Resolve"/> rather than an absent feature: when <c>mcp-http</c> returns (OQ-9) its
-/// passthrough context supplies it at the call site, the same way AC-00 composed the other two
-/// components of R-5's key at the call site rather than inside the normaliser.
+/// <see cref="Resolve"/> rather than an absent feature: a caller that learns how long the token lives supplies it
+/// at the call site, the same way AC-00 composed the other two components of R-5's key at the call site rather than
+/// inside the normaliser.
 /// </para>
 /// <para>
 /// <b>The maximum is DERIVED from the reservation ceiling rather than picked.</b> A sticky worker of the

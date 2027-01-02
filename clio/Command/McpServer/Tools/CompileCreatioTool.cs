@@ -138,7 +138,7 @@ public sealed class CompileCreatioTool(
 						// FR-11 (ENG-93208): this passthrough-catch bypasses BaseTool's own exception filter, so
 						// scrub the exception chain here too on a credential-passthrough request (same tenant-key
 						// signal). Otherwise the raw text would surface unredacted and then be preserved in the
-						// compile-status message tail. The trusted stdio / -e path stays full-fidelity.
+						// compile-status message tail. A call for a registered environment stays full-fidelity.
 						result = CommandExecutionResult.FromException(
 							exception, redactSensitive: McpPassthroughRedaction.IsPassthroughKey(tenantKey));
 					} finally {
@@ -405,8 +405,7 @@ public sealed class CompileCreatioTool(
 		// CompileCreatioTool builds its result from logger.LogMessages, which ConsoleLogger only
 		// populates while PreserveMessages is true. Set/restore it locally (like BaseTool,
 		// SchemaSyncTool, EntitySchemaTool, AddItemModelTool) so compilation output is captured
-		// regardless of transport: the stdio path sets the flag process-wide, the HTTP transport
-		// does not, so relying on the global flag returns empty output over HTTP.
+		// whatever the process-wide flag is.
 		bool previousPreserveMessages = logger.PreserveMessages;
 		logger.PreserveMessages = true;
 		// Self-captured like the log: the site's answer to a failed build is reported on this result, as

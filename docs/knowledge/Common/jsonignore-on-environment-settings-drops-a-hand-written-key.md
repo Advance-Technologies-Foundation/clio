@@ -16,7 +16,7 @@ issue #1624. It now keeps its runtime value in the ignored property and binds th
 through a private `StoredAccessToken` member with the same JSON name.
 
 **Why it is this way** — the ignore attribute was added so that per-request passthrough secrets
-(mcp-http `AccessToken`, `Cookie`) can never be written to disk or printed by `ShowSettingsTo`. The
+(`AccessToken`, `Cookie` of an MCP call) can never be written to disk or printed by `ShowSettingsTo`. The
 same attribute also blocks reading, and nothing reports a key that was skipped. That guarantee now
 holds only for a token assigned at runtime: a token that came from the file is round-tripped, cloned
 and printed by `show-web-app` the same way `Password` is.

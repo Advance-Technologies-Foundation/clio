@@ -29,8 +29,6 @@ namespace Clio.Mcp.E2E;
 [NonParallelizable]
 public sealed class McpStdioCallCredentialsE2ETests {
 
-	// Written out, not taken from clio: programs that start clio have this name in their code.
-	private const string MetaKey = "com.creatio.clio/credentials";
 	private const string Author = "author";
 	private const string OtherUser = "other-user";
 	private const string Password = "call-password-5f1c";
@@ -182,7 +180,7 @@ public sealed class McpStdioCallCredentialsE2ETests {
 		await StartClioAsync(hasActiveEnvironment: true);
 		JsonObject meta = brokenCredentials is null
 			? MetaOf(_site.Url, Author)
-			: new JsonObject { [MetaKey] = JsonNode.Parse(brokenCredentials) };
+			: new JsonObject { [CallCredentialsMeta.Key] = JsonNode.Parse(brokenCredentials) };
 		Dictionary<string, object?> arguments = namesEnvironment ? new() { ["environment-name"] = RegisteredName } : NoArguments;
 
 		// Act
@@ -240,9 +238,7 @@ public sealed class McpStdioCallCredentialsE2ETests {
 		await _clio.Client.CallToolAsync(toolName, arguments, options: new RequestOptions { Meta = meta },
 			cancellationToken: _patience.Token);
 
-	private static JsonObject MetaOf(string url, string user) => new() {
-		[MetaKey] = McpHttpServerSession.EncodeLoginPasswordCredentials(url, user, Password, isNetCore: true)
-	};
+	private static JsonObject MetaOf(string url, string user) => CallCredentialsMeta.Of(url, user, Password);
 
 	// While the site does not answer, two users at once mean that their calls are open at the same time.
 	private async Task WaitForTwoUsersAsync(CreatioSiteStub site) {
@@ -255,7 +251,7 @@ public sealed class McpStdioCallCredentialsE2ETests {
 
 	// Base64 has signs that JSON writes in another way, so a part without them is looked for.
 	private static string LongestWordOf(JsonObject meta) =>
-		meta[MetaKey]!.GetValue<string>().Split('+', '/', '=').MaxBy(word => word.Length)!;
+		meta[CallCredentialsMeta.Key]!.GetValue<string>().Split('+', '/', '=').MaxBy(word => word.Length)!;
 
 	private static IEnumerable<string> ReadsOf(CreatioSiteStub site) => site.TakeRequests()
 		.Select(request => (request.User, Object: Regex.Match(request.Path, @"UsrOf\d+").Value))

@@ -20,7 +20,6 @@ public class ToolCommandResolverTests {
 		ISettingsRepository settingsRepository,
 		ISettingsBootstrapService settingsBootstrapService,
 		ICredentialContextAccessor credentialContextAccessor = null,
-		ITargetUrlValidator targetUrlValidator = null,
 		ISessionContainerCache sessionContainerCache = null,
 		ISessionTargetNormalizer sessionTargetNormalizer = null) =>
 		new(
@@ -29,7 +28,6 @@ public class ToolCommandResolverTests {
 			// A substitute accessor returns null Current by default → the non-passthrough (existing)
 			// path, matching the stdio host's null-object behavior.
 			credentialContextAccessor ?? Substitute.For<ICredentialContextAccessor>(),
-			targetUrlValidator ?? Substitute.For<ITargetUrlValidator>(),
 			sessionContainerCache
 				?? new SessionContainerCache(SessionContainerCacheDefaults.IdleTtl, SessionContainerCacheDefaults.MaxSessions),
 			// The real normaliser: the cache key it folds the target into is part of what these tests observe.
@@ -108,7 +106,7 @@ public class ToolCommandResolverTests {
 	}
 
 	[Test]
-	[Description("Commands resolved for MCP execution get a NON-interactive console regardless of the host process's stdin, so a warn-and-proceed confirmation (e.g. compile-creatio's, ENG-93157) can never block on Console.ReadKey — closing the mcp-http-at-a-TTY deadlock hole.")]
+	[Description("Commands resolved for MCP execution get a NON-interactive console regardless of the host process's stdin, so a warn-and-proceed confirmation (e.g. compile-creatio's, ENG-93157) can never block on Console.ReadKey.")]
 	[Category("Unit")]
 	public void Resolve_Should_ForceNonInteractiveConsole_InChildContainer() {
 		// Arrange
@@ -144,7 +142,7 @@ public class ToolCommandResolverTests {
 			// even if ForceNonInteractiveConsole were removed (review RC-4). Only BeSameAs proves the child
 			// container actually swapped in the non-interactive console.
 			resolvedConsole.Should().BeSameAs(NonInteractiveConsole.Shared,
-				because: "the per-request MCP child container must force the shared NonInteractiveConsole so a warn-and-proceed confirmation fails open instead of blocking on Console.ReadKey on a TTY-attached mcp-http host, independent of the test host's stdin redirection");
+				because: "the per-request MCP child container must force the shared NonInteractiveConsole so a warn-and-proceed confirmation fails open instead of blocking on Console.ReadKey on a host attached to a TTY, independent of the test host's stdin redirection");
 		}
 		finally {
 			SettingsRepository.FileSystem = originalFileSystem;
@@ -152,7 +150,7 @@ public class ToolCommandResolverTests {
 	}
 
 	[Test]
-	[Description("RC-9: the resolver passes NonInteractiveConsole.Shared into EnvironmentSettings.Fill, so a Safe-flagged environment resolved over an mcp-http host started at a TTY cannot deadlock in Fill on Console.ReadKey. Asserts the exact console captured by a spy Fill, not a proxy that would also hold for a redirected-stdin RealInteractiveConsole.")]
+	[Description("RC-9: the resolver passes NonInteractiveConsole.Shared into EnvironmentSettings.Fill, so a Safe-flagged environment resolved by a host started at a TTY cannot deadlock in Fill on Console.ReadKey. Asserts the exact console captured by a spy Fill, not a proxy that would also hold for a redirected-stdin RealInteractiveConsole.")]
 	[Category("Unit")]
 	public void Resolve_Should_PassNonInteractiveConsole_To_Fill() {
 		// Arrange
@@ -185,7 +183,7 @@ public class ToolCommandResolverTests {
 	}
 
 	[Test]
-	[Description("RC-14: the credential-passthrough resolve path also forces NonInteractiveConsole into its per-request child container, so the mcp-http multi-tenant edge cannot deadlock on Console.ReadKey.")]
+	[Description("RC-14: the credential-passthrough resolve path also forces NonInteractiveConsole into its per-request child container, so a call with its own credentials cannot deadlock on Console.ReadKey.")]
 	[Category("Unit")]
 	public void Resolve_Should_ForceNonInteractiveConsole_InPassthroughChildContainer() {
 		// Arrange
@@ -198,9 +196,7 @@ public class ToolCommandResolverTests {
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("opaque-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true));
+			false));
 		ToolCommandResolver resolver = CreateResolver(settingsRepository, settingsBootstrapService, accessor);
 
 		try {
@@ -209,7 +205,7 @@ public class ToolCommandResolverTests {
 
 			// Assert
 			resolvedConsole.Should().BeSameAs(NonInteractiveConsole.Shared,
-				because: "the credential-passthrough child container must force the non-interactive console too, or the multi-tenant mcp-http edge could reopen the Console.ReadKey deadlock");
+				because: "the credential-passthrough child container must force the non-interactive console too, or a call with its own credentials could reopen the Console.ReadKey deadlock");
 		}
 		finally {
 			SettingsRepository.FileSystem = originalFileSystem;
@@ -287,9 +283,7 @@ public class ToolCommandResolverTests {
 		CredentialContext context = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("opaque-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true);
+			false);
 
 		// Act
 		EnvironmentSettings settings = ToolCommandResolver.BuildEphemeralSettings(context);
@@ -317,8 +311,6 @@ public class ToolCommandResolverTests {
 		CredentialContext context = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("opaque-token", "Bearer"),
-			true,
-			McpTransport.Http,
 			true);
 
 		// Act
@@ -338,9 +330,7 @@ public class ToolCommandResolverTests {
 		CredentialContext context = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("opaque-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true);
+			false);
 
 		// Act
 		EnvironmentSettings settings = ToolCommandResolver.BuildEphemeralSettings(context);
@@ -360,9 +350,7 @@ public class ToolCommandResolverTests {
 		CredentialContext context = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromLoginPassword("Supervisor", "s3cret"),
-			false,
-			McpTransport.Http,
-			true);
+			false);
 
 		// Act
 		EnvironmentSettings settings = ToolCommandResolver.BuildEphemeralSettings(context);
@@ -381,41 +369,6 @@ public class ToolCommandResolverTests {
 	}
 
 	[Test]
-	[Description("Validates the target URL before any settings/container are built, surfaces a blocked URL as an EnvironmentResolutionException (exit code 1), and does not consult the settings repository on the passthrough path.")]
-	[Category("Unit")]
-	public void Resolve_Should_Validate_Target_Url_Before_Resolution_When_Passthrough_Context_Present() {
-		// Arrange
-		ISettingsRepository settingsRepository = Substitute.For<ISettingsRepository>();
-		ISettingsBootstrapService settingsBootstrapService = Substitute.For<ISettingsBootstrapService>();
-		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
-		accessor.Current.Returns(new CredentialContext(
-			"https://blocked.internal",
-			CredentialMaterial.FromAccessToken("opaque-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true));
-		ITargetUrlValidator validator = Substitute.For<ITargetUrlValidator>();
-		validator.When(v => v.EnsureAllowed(Arg.Any<string>()))
-			.Do(_ => throw new TargetUrlNotAllowedException("Error: target url is blocked: loopback address"));
-		ToolCommandResolver resolver = CreateResolver(settingsRepository, settingsBootstrapService, accessor, validator);
-
-		// Act
-		// A rejecting validator that stops the whole resolution proves EnsureAllowed runs before the
-		// container/client are built: the method is linear, so no command is produced and no settings
-		// repository lookup happens once the guard throws.
-		Action act = () => resolver.Resolve<CreateEntitySchemaCommand>(new EnvironmentOptions());
-
-		// Assert
-		act.Should().Throw<EnvironmentResolutionException>(
-				because: "a blocked passthrough URL is caller-actionable and must map to exit code 1, not a -1 'clio bug' (SSRF egress guard, AC-04)")
-			.Which.Message.Should().Contain("loopback",
-				because: "the validator's secret-free reason must be preserved verbatim on the wrapped exception");
-		validator.Received(1).EnsureAllowed("https://blocked.internal");
-		settingsRepository.DidNotReceive().IsEnvironmentExists(Arg.Any<string>());
-		settingsRepository.DidNotReceive().FindEnvironment(Arg.Any<string>());
-	}
-
-	[Test]
 	[Description("Two different access tokens on the SAME target URL produce different passthrough cache keys, so a bearer session is never crossed between tenants (does not depend on hash truncation).")]
 	[Category("Unit")]
 	public void BuildPassthroughCacheKey_Should_Differ_When_Tokens_Differ_On_Same_Url() {
@@ -423,15 +376,11 @@ public class ToolCommandResolverTests {
 		CredentialContext contextA = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("tenant-a-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true);
+			false);
 		CredentialContext contextB = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("tenant-b-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true);
+			false);
 
 		// Act
 		string keyA = ToolCommandResolver.BuildPassthroughCacheKey(contextA);
@@ -450,9 +399,7 @@ public class ToolCommandResolverTests {
 		CredentialContext context = new(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("tenant-a-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true);
+			false);
 
 		// Act
 		string key = ToolCommandResolver.BuildPassthroughCacheKey(context);
@@ -484,9 +431,7 @@ public class ToolCommandResolverTests {
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("opaque-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			true));
+			false));
 		ToolCommandResolver resolver = CreateResolver(settingsRepository, settingsBootstrapService, accessor);
 
 		try {
@@ -516,9 +461,7 @@ public class ToolCommandResolverTests {
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromCookie("BPMCSRF=super-secret-cookie-value"),
-			false,
-			McpTransport.Http,
-			true));
+			false));
 		ToolCommandResolver resolver = CreateResolver(settingsRepository, settingsBootstrapService, accessor);
 
 		// Act
@@ -542,9 +485,7 @@ public class ToolCommandResolverTests {
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken(string.Empty, "Bearer"),
-			false,
-			McpTransport.Http,
-			true));
+			false));
 		ToolCommandResolver resolver = CreateResolver(settingsRepository, settingsBootstrapService, accessor);
 
 		// Act
@@ -572,9 +513,7 @@ public class ToolCommandResolverTests {
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken("opaque-token", "Bearer misplaced-token"),
-			false,
-			McpTransport.Http,
-			true));
+			false));
 		ToolCommandResolver resolver = CreateResolver(settingsRepository, settingsBootstrapService, accessor);
 
 		// Act

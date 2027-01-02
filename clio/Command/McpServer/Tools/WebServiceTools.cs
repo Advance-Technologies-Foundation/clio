@@ -7,7 +7,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Command.WebServiceDesigner;
 using Clio.Common;
-using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
 
 namespace Clio.Command.McpServer.Tools;
@@ -168,7 +167,7 @@ public sealed class TestWebServiceMethodTool(IToolCommandResolver commandResolve
 
 /// <summary>Turns a SOAP WSDL into register-web-service arguments, as Studio's SOAP quick setup does; saves nothing.</summary>
 [McpServerToolType]
-public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpContextAccessor httpContextAccessor = null,
+public sealed class ReadWsdlTool(IToolCommandResolver commandResolver,
 	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "read-wsdl";
@@ -188,8 +187,7 @@ public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpCont
 	/// <param name="args">The arguments.</param>
 	/// <returns>The arguments per SOAP port with warnings and notices, or the refusal as an error.</returns>
 	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
-	// In process, not Worker: wsdl-files is refused over HTTP by reading the host's HttpContext, which a relayed worker
-	// call would not have; and service-code reads through the schema designer, which stays host-resident (ADR D9).
+	// In process, not Worker: service-code reads through the schema designer, which stays host-resident (ADR D9).
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.InProcess,
 		Lifetime = McpToolExecutionLifetime.NotApplicable,
@@ -213,12 +211,6 @@ public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpCont
 			WebServiceToolRunner.RejectUnknownArguments(args.ExtensionData, ValidHint, Aliases);
 			if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 				throw new ArgumentException("environment-name is required.");
-			}
-			// Over HTTP the caller may sit at another machine than the one whose files wsdl-files would read.
-			if (args.WsdlFiles is { Count: > 0 } && passthroughGuard.IsHostFileOutOfReach(httpContextAccessor)) {
-				throw new ArgumentException("wsdl-files reads files on the machine running clio, so it is supported only by the "
-					+ "local stdio MCP transport, or for a request with its own credentials by mcp-http --allow-host-files. Give "
-					+ "wsdl-url instead.");
 			}
 			IWsdlReader reader = commandResolver.Resolve<IWsdlReader>(
 				new EnvironmentOptions { Environment = args.EnvironmentName });

@@ -56,8 +56,7 @@ public sealed class DownloadPackageTool(
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 	// The tool's ONE declaration of its mechanical facts (ADR mcp-contract-single-source): readers project
 	// from here, and the mcp-tool-facts.json entry is the migration shim this prototype retires for this tool.
-	// Passthrough NotApplicable: it refuses the passthrough edge up front (FindHostFileError: it
-	// writes on clio's machine with stored credentials); otherwise the BaseTool path (ResolveFromCallContainer).
+	// Passthrough NotApplicable: the BaseTool path (ResolveFromCallContainer) serves both kinds of call.
 	// Added after the ENG-93347 audit, so it has no per-path coverage rows.
 	[McpToolDeclaration(Effect = McpToolEffect.Read,
 		RebuildsEnvironment = McpToolEnvironmentImpact.None,
@@ -87,10 +86,6 @@ public sealed class DownloadPackageTool(
 		global::ModelContextProtocol.Server.McpServer server = null,
 		RequestContext<CallToolRequestParams> requestContext = null,
 		CancellationToken cancellationToken = default) {
-		// It writes on clio's machine, so a caller that only owns a site is refused before anything else.
-		if (FindHostFileError(ToolName) is { } refusal) {
-			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, refusal, args?.PackageNames);
-		}
 		if (args is null) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, "args is required.", null);
 		}

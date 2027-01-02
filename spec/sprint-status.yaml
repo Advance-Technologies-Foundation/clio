@@ -29,6 +29,17 @@ stories:
     file: spec/stories/story-mcp-stdio-call-credentials-1.md
     adr: spec/adr/adr-mcp-stdio-call-credentials.md
     depends_on: []
+    blocks:
+      - story-mcp-stdio-call-credentials-2
+  - id: story-mcp-stdio-call-credentials-2
+    title: Remove mcp-http
+    feature: mcp-stdio-call-credentials
+    status: review
+    jira: ENG-112199
+    file: spec/stories/story-mcp-stdio-call-credentials-2.md
+    adr: spec/adr/adr-mcp-stdio-call-credentials.md
+    depends_on:
+      - story-mcp-stdio-call-credentials-1
     blocks: []
   - id: story-page-parent-validation-1640
     title: Reject unresolved Freedom UI parent references

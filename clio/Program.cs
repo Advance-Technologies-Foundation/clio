@@ -312,7 +312,6 @@ internal class Program {
 		typeof(LinkCoreSrcOptions),
 		typeof(AssertOptions),
 		typeof(McpServerCommandOptions),
-		typeof(McpHttpServerCommandOptions),
 		typeof(QuizCommandOptions),
 		typeof(GenerateSourceCodeOptions),
 		typeof(AddPackageDependencyOptions),
@@ -801,7 +800,6 @@ internal class Program {
 			AssertOptions opts => Resolve<AssertCommand>(opts).Execute(opts),
 			LinkPackageStoreOptions opts => Resolve<LinkPackageStoreCommand>(opts).Execute(opts),
 			McpServerCommandOptions opts => Resolve<McpServerCommand>(opts).Execute(opts),
-			McpHttpServerCommandOptions opts => McpHttpServerCommand.Run(opts),
 			PageCreateOptions opts => Resolve<PageCreateCommand>(opts).Execute(opts),
 			CreateRelatedPageAddonOptions opts => Resolve<CreateRelatedPageAddonCommand>(opts).Execute(opts),
 			GetRelatedPageAddonOptions opts => Resolve<GetRelatedPageAddonCommand>(opts).Execute(opts),
@@ -1514,9 +1512,8 @@ internal class Program {
 		// put the whole process into worker mode.
 		IsMcpWorkerMode = isMcp && McpWorkerEnvironment.IsWorkerModeArgv(clearArgs);
 		// ENG-95262 Stage 6 — the worker execution boundary is STDIO-ONLY, so the transport has to be
-		// declared before any routing question is asked. IsMcpCommand matches mcp-server / mcp only; the
-		// HTTP host declares itself in McpHttpServerCommand.Run, and everything else stays Unknown,
-		// which is the fail-closed answer.
+		// declared before any routing question is asked. IsMcpCommand matches mcp-server / mcp only, and
+		// everything else stays Unknown, which is the fail-closed answer.
 		if (isMcp) {
 			Clio.Command.McpServer.McpHostTransport.Current = Clio.Command.McpServer.McpHostTransportKind.Stdio;
 		}
@@ -1916,8 +1913,7 @@ internal class Program {
 			// never sets it, and a worker replacing its own binaries mid-session is exactly the failure
 			// issue #1462 reported. "mcp" is the shipped alias of mcp-server.
 			|| string.Equals(first, "mcp-server", StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(first, "mcp", StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(first, "mcp-http", StringComparison.OrdinalIgnoreCase)) {
+			|| string.Equals(first, "mcp", StringComparison.OrdinalIgnoreCase)) {
 			return true;
 		}
 		return args.Any(arg =>

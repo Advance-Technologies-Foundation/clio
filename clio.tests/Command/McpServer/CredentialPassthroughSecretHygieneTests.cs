@@ -20,7 +20,7 @@ namespace Clio.Tests.Command.McpServer;
 /// Story 13 + Story 15b (ENG-93208, FR-11/FR-16) secret-hygiene matrix. A single DISTINCTIVE secret
 /// literal is seeded as the accessToken / cookie / password across every sink the
 /// credential-passthrough path touches, and each test asserts the seeded literal is ABSENT from that
-/// sink's output. Story 13 pinned the per-sink audits (header-parse error, FR-19 / FR-12 resolution
+/// sink's output. Story 13 pinned the per-sink audits (payload-parse error, FR-19 / FR-12 resolution
 /// errors, cache keys, the MCP <see cref="CommandExecutionResult"/> for a failing passthrough resolve,
 /// the shared error-text redactor, and <see cref="EnvironmentSettings"/> serialization). Story 15b
 /// completes the EXHAUSTIVE cross-sink matrix by adding the sinks Story 13 left open:
@@ -55,9 +55,6 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 			Substitute.For<ISettingsRepository>(),
 			Substitute.For<ISettingsBootstrapService>(),
 			accessor,
-			// Default substitute allows every url, so the cookie / missing-auth / non-Bearer branches
-			// (the ones under test) are reached instead of being short-circuited by the SSRF guard.
-			Substitute.For<ITargetUrlValidator>(),
 			new SessionContainerCache(SessionContainerCacheDefaults.IdleTtl, SessionContainerCacheDefaults.MaxSessions),
 			new SessionTargetNormalizer());
 
@@ -67,44 +64,44 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 		return accessor;
 	}
 
-	// ---- Sink 1: header parse (CredentialHeaderParser) --------------------------------------------
+	// ---- Sink 1: payload parse (CredentialPayloadParser) --------------------------------------------
 
 	[Test]
-	[Description("The header-parse error for a payload missing the url never echoes the seeded token that rode inside the decoded payload (FR-11).")]
+	[Description("The payload-parse error for a payload missing the url never echoes the seeded token that rode inside the decoded payload (FR-11).")]
 	public void TryParse_ShouldNotLeakSecret_WhenPayloadMissesUrl() {
 		// Arrange
-		ICredentialHeaderParser parser = new CredentialHeaderParser();
-		string header = Convert.ToBase64String(
+		ICredentialPayloadParser parser = new CredentialPayloadParser();
+		string payload = Convert.ToBase64String(
 			Encoding.UTF8.GetBytes($"{{\"accessToken\":\"{Secret}\"}}"));
 
 		// Act
-		bool ok = parser.TryParse(header, out CredentialParseResult _, out string error);
+		bool ok = parser.TryParse(payload, out CredentialParseResult _, out string error);
 
 		// Assert
 		ok.Should().BeFalse(because: "a payload with no url cannot be parsed into a target");
 		error.Should().NotContain(Secret,
 			because: "the parse error must name the defect only and never echo the seeded token in the payload (FR-11)");
-		error.Should().NotContain(header,
-			because: "the raw base64 header (trivially decodable back to the seeded credential) must not be echoed either (FR-11)");
+		error.Should().NotContain(payload,
+			because: "the raw base64 payload (trivially decodable back to the seeded credential) must not be echoed either (FR-11)");
 	}
 
 	[Test]
-	[Description("The header-parse error for malformed JSON never echoes the seeded token embedded in the broken payload (FR-11).")]
+	[Description("The payload-parse error for malformed JSON never echoes the seeded token embedded in the broken payload (FR-11).")]
 	public void TryParse_ShouldNotLeakSecret_WhenJsonIsMalformed() {
 		// Arrange
-		ICredentialHeaderParser parser = new CredentialHeaderParser();
-		string header = Convert.ToBase64String(
+		ICredentialPayloadParser parser = new CredentialPayloadParser();
+		string payload = Convert.ToBase64String(
 			Encoding.UTF8.GetBytes($"{{\"accessToken\":\"{Secret}\""));
 
 		// Act
-		bool ok = parser.TryParse(header, out CredentialParseResult _, out string error);
+		bool ok = parser.TryParse(payload, out CredentialParseResult _, out string error);
 
 		// Assert
 		ok.Should().BeFalse(because: "truncated JSON cannot be deserialized");
 		error.Should().NotContain(Secret,
 			because: "the JSON-parse error must never surface a snippet of the payload carrying the seeded token (FR-11)");
-		error.Should().NotContain(header,
-			because: "the raw base64 header (trivially decodable back to the seeded credential) must not be echoed either (FR-11)");
+		error.Should().NotContain(payload,
+			because: "the raw base64 payload (trivially decodable back to the seeded credential) must not be echoed either (FR-11)");
 	}
 
 	// ---- Sink 2: resolution — FR-19 explicit-arg rejection (ToolCommandResolver) ------------------
@@ -114,7 +111,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 	public void Resolve_ShouldNotLeakSecret_WhenExplicitCredentialArgsRejected() {
 		// Arrange
 		ToolCommandResolver resolver = CreateResolver(AccessorWith(new CredentialContext(
-			Url, CredentialMaterial.FromAccessToken("header-token", "Bearer"), false, McpTransport.Http, true)));
+			Url, CredentialMaterial.FromAccessToken("call-token", "Bearer"), false)));
 		EnvironmentOptions options = new() { Uri = Url, Password = Secret };
 
 		// Act
@@ -122,7 +119,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 
 		// Assert
 		act.Should().Throw<EnvironmentResolutionException>(
-				because: "explicit credential args are rejected on the passthrough-over-HTTP edge (FR-19)")
+				because: "explicit credential args are rejected on the passthrough path (FR-19)")
 			.Which.Message.Should().NotContain(Secret,
 				because: "the rejection must name the channel, never the seeded value the caller supplied (FR-11)");
 	}
@@ -134,7 +131,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 	public void Resolve_ShouldNotLeakSecret_WhenCookieAuthRejected() {
 		// Arrange
 		ToolCommandResolver resolver = CreateResolver(AccessorWith(new CredentialContext(
-			Url, CredentialMaterial.FromCookie(Secret), false, McpTransport.Http, true)));
+			Url, CredentialMaterial.FromCookie(Secret), false)));
 
 		// Act
 		Action act = () => resolver.Resolve<CreateEntitySchemaCommand>(new EnvironmentOptions());
@@ -151,7 +148,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 	public void Resolve_ShouldNotLeakSecret_WhenAuthMaterialMissing() {
 		// Arrange — token blank so no usable auth; the seed rides on the url to prove it is not echoed.
 		ToolCommandResolver resolver = CreateResolver(AccessorWith(new CredentialContext(
-			$"{Url}/{Secret}", CredentialMaterial.FromAccessToken(string.Empty, "Bearer"), false, McpTransport.Http, true)));
+			$"{Url}/{Secret}", CredentialMaterial.FromAccessToken(string.Empty, "Bearer"), false)));
 
 		// Act
 		Action act = () => resolver.Resolve<CreateEntitySchemaCommand>(new EnvironmentOptions());
@@ -168,7 +165,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 	public void Resolve_ShouldNotLeakSecret_WhenNonBearerTokenRejected() {
 		// Arrange
 		ToolCommandResolver resolver = CreateResolver(AccessorWith(new CredentialContext(
-			Url, CredentialMaterial.FromAccessToken(Secret, "MAC"), false, McpTransport.Http, true)));
+			Url, CredentialMaterial.FromAccessToken(Secret, "MAC"), false)));
 
 		// Act
 		Action act = () => resolver.Resolve<CreateEntitySchemaCommand>(new EnvironmentOptions());
@@ -187,7 +184,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 	public void BuildPassthroughCacheKey_ShouldNotLeakSecret_WhenTokenPresent() {
 		// Arrange
 		CredentialContext context = new(
-			Url, CredentialMaterial.FromAccessToken(Secret, "Bearer"), false, McpTransport.Http, true);
+			Url, CredentialMaterial.FromAccessToken(Secret, "Bearer"), false);
 
 		// Act
 		string key = ToolCommandResolver.BuildPassthroughCacheKey(context);
@@ -220,7 +217,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 		// Arrange — reproduce the exact BaseTool failure path: a passthrough resolve throws
 		// EnvironmentResolutionException, which BaseTool maps via FromResolverError into the envelope.
 		ToolCommandResolver resolver = CreateResolver(AccessorWith(new CredentialContext(
-			Url, CredentialMaterial.FromAccessToken(Secret, "MAC"), false, McpTransport.Http, true)));
+			Url, CredentialMaterial.FromAccessToken(Secret, "MAC"), false)));
 		CommandExecutionResult result;
 		try {
 			resolver.Resolve<CreateEntitySchemaCommand>(new EnvironmentOptions());
@@ -244,7 +241,7 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 		// Arrange — the resolver builds only secret-free EnvironmentResolutionException messages; pin that
 		// the -1 FromException envelope (used by BaseTool's catch-all) does not reintroduce a secret.
 		ToolCommandResolver resolver = CreateResolver(AccessorWith(new CredentialContext(
-			Url, CredentialMaterial.FromCookie(Secret), false, McpTransport.Http, true)));
+			Url, CredentialMaterial.FromCookie(Secret), false)));
 		CommandExecutionResult result;
 		try {
 			resolver.Resolve<CreateEntitySchemaCommand>(new EnvironmentOptions());
@@ -555,7 +552,6 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 		new(Substitute.For<ISettingsRepository>(),
 			Substitute.For<ISettingsBootstrapService>(),
 			Substitute.For<ICredentialContextAccessor>(),
-			Substitute.For<ITargetUrlValidator>(),
 			Substitute.For<ISessionContainerCache>(),
 			new SessionTargetNormalizer());
 }

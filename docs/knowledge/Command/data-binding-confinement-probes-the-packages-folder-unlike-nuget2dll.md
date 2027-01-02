@@ -16,7 +16,7 @@ caller. An MCP host may sandbox that caller, but clio runs as the person, so the
 given; whatever lies below it is clio's to keep in place. A caller that can create files can create
 `<workspace>/packages` as a link to any folder, and with the nuget2dll rule every check below it passes. Telling the
 person's own CLI call apart from an MCP call inside the shared service is not reliable: `Program.IsMcpServerMode` is
-false in the HTTP MCP host and for direct callers.
+set by the command line, so it is false for code that calls the service directly.
 
 **What breaks if you ignore it** — "aligning" data binding with the nuget2dll rule lets one link at
 `<workspace>/packages` carry the binding writes, the recursive `Localization` delete and image reads to any folder

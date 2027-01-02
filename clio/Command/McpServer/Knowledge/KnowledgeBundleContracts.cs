@@ -419,7 +419,7 @@ internal sealed record KnowledgeGitHubReleaseOptions(int TransportDeadlineMillis
 /// that source. Zero does not wait. A source that is already served never waits.
 /// </param>
 /// <param name="HostTransportReader">
-/// Reads which MCP transport this process serves. Without one, or with <see cref="McpHostTransportKind.Unknown"/>, it is
+/// Reads whether this process is an MCP host. Without one, or with <see cref="McpHostTransportKind.Unknown"/>, it is
 /// an ordinary command and never waits: <c>clio config</c> reads a guide too, and each run would pay the whole wait.
 /// </param>
 internal sealed record KnowledgeBundleActivationOptions(

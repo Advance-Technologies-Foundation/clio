@@ -38,19 +38,13 @@ public enum McpExecutionDisposition {
 
 	/// <summary>
 	/// A cohort tool that would have been relayed, refused because this process may not spawn workers at
-	/// all: it serves a transport other than stdio, so the credential channel a child would need does not
-	/// exist (Stage 5 deferred). See <see cref="IMcpWorkerPathGate"/>.
+	/// all: it did not declare itself the stdio host. See <see cref="IMcpWorkerPathGate"/>.
 	/// </summary>
 	/// <remarks>
-	/// This value is how a reader tells "ran in the host because HTTP" from "ran in the host because the
-	/// tool has not moved yet" (<see cref="InProcessOutsideCohort"/>) — the two are separate values
-	/// precisely so the answer is not one anonymous in-process. Note the ordering the router applies:
-	/// cohort membership is tested BEFORE the process gate, so on an HTTP host only a COHORT tool reads
-	/// as gated; everything else still reads as outside-the-cohort, on every transport. That is
-	/// deliberate (it keeps the AC-05 statement transport-independent), not an oversight. The host also
-	/// states the gated disposition once per process — see
-	/// <see cref="McpWorkerPathGate.WorkerBoundaryInactiveOnHttpNotice"/> — because a per-call reader
-	/// cannot see a disposition that never leaves the router.
+	/// This value is how a reader tells "ran in the host because of the process" from "ran in the host because the
+	/// tool has not moved yet" (<see cref="InProcessOutsideCohort"/>). Cohort membership is tested BEFORE the process
+	/// gate, so only a COHORT tool reads as gated; everything else still reads as outside the cohort. That is
+	/// deliberate (it keeps the AC-05 statement independent of the process), not an oversight.
 	/// </remarks>
 	InProcessTransportGated,
 

@@ -6,10 +6,8 @@ using System.Text.Json.Serialization;
 namespace Clio.Command.McpServer;
 
 /// <summary>
-/// The pure result of parsing an <c>X-Integration-Credentials</c> header value:
-/// the target URL and the precedence-resolved authentication material. Transport
-/// and passthrough mode are NOT part of this result — the middleware wraps this
-/// into a full <see cref="CredentialContext"/>. Pure data carrier (record).
+/// The pure result of parsing the credentials of a call: the target URL, its route layout
+/// and the precedence-resolved authentication material. Pure data carrier (record).
 /// </summary>
 /// <param name="Url">The target Creatio environment URL (always present on success).</param>
 /// <param name="Auth">The precedence-resolved authentication material.</param>
@@ -25,52 +23,51 @@ public sealed record CredentialParseResult(string Url, CredentialMaterial Auth, 
 }
 
 /// <summary>
-/// Parses the base64-encoded JSON <c>X-Integration-Credentials</c> header into a
-/// precedence-resolved <see cref="CredentialParseResult"/>. The parser is pure
-/// (no <c>HttpContext</c> dependency) so it is fully unit-testable. Precedence is
-/// <c>accessToken → login+password → cookie</c> (cookie resolves last).
+/// Parses the base64-encoded JSON credentials of a call into a precedence-resolved
+/// <see cref="CredentialParseResult"/>. Precedence is <c>accessToken → login+password → cookie</c>
+/// (cookie resolves last).
 /// </summary>
-public interface ICredentialHeaderParser
+public interface ICredentialPayloadParser
 {
 	/// <summary>
-	/// Attempts to parse a base64-encoded JSON credential header value.
+	/// Attempts to parse a base64-encoded JSON credential payload.
 	/// </summary>
-	/// <param name="headerValue">The raw header value (base64-encoded JSON).</param>
+	/// <param name="encodedPayload">The raw value (base64-encoded JSON).</param>
 	/// <param name="result">On success, the parsed URL and precedence-resolved auth material; otherwise <see langword="null"/>.</param>
 	/// <param name="error">
 	/// On failure, a message naming the specific defect. The message NEVER contains
 	/// any secret value (token / cookie / password) per FR-11.
 	/// </param>
 	/// <returns><see langword="true"/> when parsing succeeds; otherwise <see langword="false"/>.</returns>
-	bool TryParse(string headerValue, out CredentialParseResult result, out string error);
+	bool TryParse(string encodedPayload, out CredentialParseResult result, out string error);
 }
 
 /// <summary>
-/// Default <see cref="ICredentialHeaderParser"/>: base64-decode → JSON-parse →
+/// Default <see cref="ICredentialPayloadParser"/>: base64-decode → JSON-parse →
 /// apply <c>accessToken → login+password → cookie</c> precedence. Errors name the
 /// defect only and never echo secret material (FR-11).
 /// </summary>
-public sealed class CredentialHeaderParser : ICredentialHeaderParser
+public sealed class CredentialPayloadParser : ICredentialPayloadParser
 {
 	private static readonly JsonSerializerOptions SerializerOptions = new() {
 		PropertyNameCaseInsensitive = true
 	};
 
 	/// <inheritdoc />
-	public bool TryParse(string headerValue, out CredentialParseResult result, out string error) {
+	public bool TryParse(string encodedPayload, out CredentialParseResult result, out string error) {
 		result = null;
 		error = null;
 
-		if (string.IsNullOrWhiteSpace(headerValue)) {
+		if (string.IsNullOrWhiteSpace(encodedPayload)) {
 			error = "credentials are empty";
 			return false;
 		}
 
 		byte[] decoded;
 		try {
-			decoded = Convert.FromBase64String(headerValue.Trim());
+			decoded = Convert.FromBase64String(encodedPayload.Trim());
 		} catch (FormatException) {
-			// Do not echo the header value — it may embed secret material (FR-11).
+			// Do not echo the value — it may embed secret material (FR-11).
 			error = "credentials are not valid base64";
 			return false;
 		}

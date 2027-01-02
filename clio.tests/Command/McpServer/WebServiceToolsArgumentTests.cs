@@ -6,7 +6,6 @@ using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.WebServiceDesigner;
-using Microsoft.AspNetCore.Http;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -313,43 +312,20 @@ public sealed class WebServiceToolsArgumentTests {
 	}
 
 	[Test]
-	[Description("Over HTTP, read-wsdl refuses wsdl-files, which would read files on the machine running clio.")]
-	public void ReadWsdl_Should_Refuse_Local_Files_Over_Http() {
-		// Arrange
-		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
-		IHttpContextAccessor accessor = Substitute.For<IHttpContextAccessor>();
-		accessor.HttpContext.Returns(new DefaultHttpContext());
-		var tool = new ReadWsdlTool(resolver, accessor);
-
-		// Act
-		WsdlReadResult result = tool.ReadWsdl(new ReadWsdlArgs("dev", null, ["/etc/hosts"]));
-
-		// Assert
-		result.Success.Should().BeFalse(because: "an HTTP client cannot point at the server's files");
-		result.Error.Should().Contain("wsdl-url", because: "the refusal names the way that works over HTTP");
-		result.Error.Should().ContainAll(["stdio", "its own credentials", "--allow-host-files"],
-			because: "the refusal states the rule body-file states: who may name a file, and on which host");
-		resolver.DidNotReceiveWithAnyArgs().Resolve<IWsdlReader>(default);
-	}
-
-	[Test]
-	[Description("Over HTTP, read-wsdl reads wsdl-files when the host was started for a caller on the same machine.")]
-	public void ReadWsdl_Should_Read_Local_Files_Over_Http_When_The_Host_Shares_Its_Files() {
+	[Description("read-wsdl passes wsdl-files, which are on the machine clio runs on, to the reader.")]
+	public void ReadWsdl_Should_Read_Local_Files() {
 		// Arrange
 		IWsdlReader reader = Substitute.For<IWsdlReader>();
 		reader.Read(default).ReturnsForAnyArgs(new WsdlReadResult(true, null));
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		resolver.Resolve<IWsdlReader>(default).ReturnsForAnyArgs(reader);
-		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
-		guard.IsPassthroughActive.Returns(true);
-		guard.AllowsHostFiles.Returns(true);
-		var tool = new ReadWsdlTool(resolver, new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, guard);
+		var tool = new ReadWsdlTool(resolver);
 
 		// Act
 		WsdlReadResult result = tool.ReadWsdl(new ReadWsdlArgs("dev", null, ["/work/erp.wsdl"]));
 
 		// Assert
-		result.Success.Should().BeTrue(because: "the caller sits at the machine whose file it names");
+		result.Success.Should().BeTrue(because: "the caller started clio on the machine whose file it names");
 		reader.Received(1).Read(Arg.Is<WsdlReadRequest>(request => request.WsdlFiles.Single() == "/work/erp.wsdl"));
 	}
 
@@ -387,7 +363,7 @@ public sealed class WebServiceToolsArgumentTests {
 	}
 
 	[Test]
-	[Description("read-wsdl runs in the host process: its refusal of wsdl-files over HTTP reads the host's HttpContext, which a call relayed to a worker would not have.")]
+	[Description("read-wsdl runs in the host process: with service-code it reads through the schema designer, which stays host-resident (ADR D9).")]
 	public void ReadWsdl_Should_Run_In_Process() {
 		// Arrange
 		System.Reflection.MethodInfo method = typeof(ReadWsdlTool).GetMethod(nameof(ReadWsdlTool.ReadWsdl));
@@ -398,6 +374,6 @@ public sealed class WebServiceToolsArgumentTests {
 
 		// Assert
 		execution!.Location.Should().Be(McpToolExecutionLocation.InProcess,
-			because: "relayed to a worker, the HTTP guard would not see the caller and a remote client could read local paths");
+			because: "a schema designer session lives in the process that opened it");
 	}
 }

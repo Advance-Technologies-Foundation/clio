@@ -219,9 +219,8 @@ public sealed class RequestInfoTool(
 	/// wins and an explicit <c>environment-name</c>/<c>uri</c> is rejected before any
 	/// named-registered-tenant lookup, instead of the root
 	/// <see cref="ISettingsRepository.GetEnvironment(EnvironmentOptions)"/> probing the named
-	/// environment's stored credentials directly. Stdio and registered-environment <c>mcp-http</c>
-	/// keep resolving exactly as before — the resolver falls through to the same
-	/// registered-environment lookup/fill when no credential context is active.
+	/// environment's stored credentials directly. With no credential context active the resolver falls
+	/// through to the same registered-environment lookup/fill.
 	/// </summary>
 	private EnvironmentSettings ResolveEnvironmentSettings(RequestInfoArgs args) {
 		EnvironmentOptions options = new() {

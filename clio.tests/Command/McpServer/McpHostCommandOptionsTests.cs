@@ -11,7 +11,7 @@ using NUnit.Framework;
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// The fail-on flags are unsupported on the MCP verbs: still parsed so an existing client configuration keeps
+/// The fail-on flags are unsupported on the MCP verb: still parsed so an existing client configuration keeps
 /// starting, but never written to the process-global <see cref="GlobalContext.FailOnError"/>, so an install made
 /// through MCP behaves the same in-process and in a worker.
 /// </summary>
@@ -41,8 +41,7 @@ public sealed class McpHostCommandOptionsTests {
 	private static T ParseVerb<T>(params string[] args) where T : McpHostCommandOptions {
 		using Parser parser = new(with => with.HelpWriter = null);
 		T parsed = null;
-		ParserResult<object> result = parser.ParseArguments(args, typeof(McpServerCommandOptions),
-			typeof(McpHttpServerCommandOptions));
+		ParserResult<object> result = parser.ParseArguments(args, typeof(McpServerCommandOptions));
 		result.WithParsed(o => parsed = o as T);
 		result.Tag.Should().Be(ParserResultType.Parsed,
 			because: "an existing MCP client configuration that passes a fail-on flag must keep starting");
@@ -60,25 +59,11 @@ public sealed class McpHostCommandOptionsTests {
 		McpServerCommandOptions options = ParseVerb<McpServerCommandOptions>(verb, failOnError, failOnWarning);
 
 		// Assert
-		options.Should().NotBeNull(because: "the verb must resolve to the stdio MCP options type");
+		options.Should().NotBeNull(because: "the verb must resolve to the MCP options type");
 		options!.FailOnError.Should().BeTrue(because: "the flag is still recorded so the host can warn about it");
 		options.FailOnWarning.Should().BeTrue(because: "the flag is still recorded so the host can warn about it");
 		GlobalContext.FailOnError.Should().BeFalse(
 			because: "only the host would see a process-global value; a worker never does, so strictness would depend on where the call ran");
-	}
-
-	[TestCase("--fail-on-error")]
-	[TestCase("----fail-on-error")]
-	[Description("mcp-http parses both fail-on-error spellings but does not switch on the process-global strict install check.")]
-	public void McpHttp_ShouldParseFailOnFlagsWithoutSettingGlobalContext(string failOnError) {
-		// Arrange & Act
-		McpHttpServerCommandOptions options = ParseVerb<McpHttpServerCommandOptions>("mcp-http", failOnError);
-
-		// Assert
-		options.Should().NotBeNull(because: "the verb must resolve to the HTTP MCP options type");
-		options!.FailOnError.Should().BeTrue(because: "the flag is still recorded so the host can warn about it");
-		GlobalContext.FailOnError.Should().BeFalse(
-			because: "the long-lived HTTP host serves many callers and must not carry a process-wide strict install mode");
 	}
 
 	[TestCase(nameof(McpHostCommandOptions.FailOnError))]
@@ -98,15 +83,14 @@ public sealed class McpHostCommandOptionsTests {
 		option!.Hidden.Should().BeTrue(because: "an unsupported flag must not be advertised in the verb's help");
 	}
 
-	[TestCase(typeof(McpServerCommandOptions))]
-	[TestCase(typeof(McpHttpServerCommandOptions))]
-	[Description("Neither MCP options type inherits BaseCommandOptions, whose setter writes the process-global strict flag.")]
-	public void McpOptionTypes_ShouldNotInheritBaseCommandOptions(Type optionsType) {
+	[Test]
+	[Description("The MCP options do not inherit BaseCommandOptions, whose setter writes the process-global strict flag.")]
+	public void McpOptions_ShouldNotInheritBaseCommandOptions() {
 		// Arrange
 		Type baseCommandOptionsType = typeof(BaseCommandOptions);
 
 		// Act
-		bool inheritsBaseCommandOptions = baseCommandOptionsType.IsAssignableFrom(optionsType);
+		bool inheritsBaseCommandOptions = baseCommandOptionsType.IsAssignableFrom(typeof(McpServerCommandOptions));
 
 		// Assert
 		inheritsBaseCommandOptions.Should().BeFalse(
@@ -127,10 +111,10 @@ public sealed class McpHostCommandOptionsTests {
 	}
 
 	[Test]
-	[Description("The warning names every ignored fail-on flag so the operator knows what to remove, and its text is the same for both hosts, so it says nothing about worker processes that mcp-http does not have.")]
+	[Description("The warning names every ignored fail-on flag so the operator knows what to remove.")]
 	public void DescribeIgnoredFailOnOptions_ShouldNameEveryIgnoredFlag() {
 		// Arrange
-		McpHttpServerCommandOptions options = new() { FailOnError = true, FailOnWarning = true };
+		McpServerCommandOptions options = new() { FailOnError = true, FailOnWarning = true };
 
 		// Act
 		string warning = McpHostCommandOptions.DescribeIgnoredFailOnOptions(options);
@@ -140,11 +124,11 @@ public sealed class McpHostCommandOptionsTests {
 			"--fail-on-error and --fail-on-warning are not supported by the MCP server and IGNORED: package installs "
 			+ "made through MCP tools never use the strict install-log check. Remove the flag from the MCP client "
 			+ "configuration.",
-			because: "the warning names every ignored flag and is logged verbatim by both mcp-server and mcp-http");
+			because: "the warning names every ignored flag and is logged verbatim");
 	}
 
 	[Test]
-	[Description("The stdio host logs a startup warning when a fail-on flag was passed.")]
+	[Description("The host logs a startup warning when a fail-on flag was passed.")]
 	public void WarnIgnoredFailOnOptions_ShouldLogWarning_WhenFailOnErrorPassed() {
 		// Arrange
 		ILogger logger = Substitute.For<ILogger>();
@@ -159,42 +143,13 @@ public sealed class McpHostCommandOptionsTests {
 	}
 
 	[Test]
-	[Description("The stdio host stays silent when no fail-on flag was passed.")]
+	[Description("The host stays silent when no fail-on flag was passed.")]
 	public void WarnIgnoredFailOnOptions_ShouldNotLog_WhenNoFlagPassed() {
 		// Arrange
 		ILogger logger = Substitute.For<ILogger>();
 
 		// Act
 		string warning = McpServerCommand.WarnIgnoredFailOnOptions(new McpServerCommandOptions(), logger);
-
-		// Assert
-		warning.Should().BeNull(because: "nothing was ignored");
-		logger.DidNotReceive().WriteWarning(Arg.Any<string>());
-	}
-
-	[Test]
-	[Description("The HTTP host logs a startup warning when a fail-on flag was passed.")]
-	public void HttpWarnIgnoredFailOnOptions_ShouldLogWarning_WhenFailOnWarningPassed() {
-		// Arrange
-		ILogger logger = Substitute.For<ILogger>();
-		McpHttpServerCommandOptions options = new() { FailOnWarning = true };
-
-		// Act
-		string warning = McpHttpServerCommand.WarnIgnoredFailOnOptions(options, logger);
-
-		// Assert
-		warning.Should().Contain("--fail-on-warning", because: "the warning names the ignored flag");
-		logger.Received(1).WriteWarning(Arg.Is<string>(m => m.Contains("--fail-on-warning")));
-	}
-
-	[Test]
-	[Description("The HTTP host stays silent when no fail-on flag was passed.")]
-	public void HttpWarnIgnoredFailOnOptions_ShouldNotLog_WhenNoFlagPassed() {
-		// Arrange
-		ILogger logger = Substitute.For<ILogger>();
-
-		// Act
-		string warning = McpHttpServerCommand.WarnIgnoredFailOnOptions(new McpHttpServerCommandOptions(), logger);
 
 		// Assert
 		warning.Should().BeNull(because: "nothing was ignored");

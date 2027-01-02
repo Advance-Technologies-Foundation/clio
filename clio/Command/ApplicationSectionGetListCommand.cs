@@ -39,7 +39,7 @@ public interface IApplicationSectionGetListService {
 	/// Returns all sections of the specified installed application against an already-resolved
 	/// environment. Behaves identically to <see cref="GetSections(string, ApplicationSectionGetListRequest)"/>
 	/// except it never consults <see cref="Clio.UserEnvironment.ISettingsRepository"/> — the caller
-	/// supplies the settings directly (e.g. an MCP passthrough tenant resolved from request headers) —
+	/// supplies the settings directly (e.g. an MCP passthrough tenant resolved from the credentials of the call) —
 	/// and the nested application lookup uses the settings-based overload of
 	/// <see cref="IApplicationInfoService"/>, never the name-based one (ENG-93347, ADR OQ-01 c1 rule).
 	/// </summary>

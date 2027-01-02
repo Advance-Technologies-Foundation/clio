@@ -1,6 +1,8 @@
 # ADR: Clio MCP HTTP Per-Request Credential Passthrough (Stateless Multi-Tenant Edge)
 
-**Status**: Proposed
+**Status**: Superseded
+**Superseded by**: [adr-mcp-stdio-call-credentials.md](adr-mcp-stdio-call-credentials.md): `mcp-http` is removed, and a
+call brings its credentials in `_meta` over stdio. How a tool then resolves the site stays as described here
 **Author**: Architect Agent
 **PRD**: [prd-mcp-http-credential-passthrough.md](../prd/prd-mcp-http-credential-passthrough.md)
 **Jira**: ENG-93208 (sub-task of ENG-92790; blocks ENG-92869; realizes the auth-model-B intent of ADR-ticket ENG-92866; builds on ENG-92865)

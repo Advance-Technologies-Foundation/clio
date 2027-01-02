@@ -21,13 +21,11 @@ using IFileSystem = System.IO.Abstractions.IFileSystem;
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// Calls every MCP tool with credentials that came with the call, the way each host does it, and looks at which site
+/// Calls every MCP tool with credentials that came with the call, the way the host does it, and looks at which site
 /// the tool signed in to; see <see cref="PassthroughHost"/>.
 /// </summary>
-[TestFixture(McpTransport.Http)]
-[TestFixture(McpTransport.Stdio)]
-public sealed class PassthroughSiteReachTests(McpTransport transport)
-	: PassthroughToolCallFixture(transport, allowHostFiles: false) {
+[TestFixture]
+public sealed class PassthroughSiteReachTests : PassthroughToolCallFixture {
 
 	// The uniform refusals: the resolver's, for a request that names an environment besides its own credentials, and
 	// the tool guard's, for a tool that cannot act on the site of a request.
@@ -72,7 +70,6 @@ public sealed class PassthroughSiteReachTests(McpTransport transport)
 	public async Task Call_ShouldReachOnlyTheSiteOfTheRequest_WhenTheRequestBringsItsOwnCredentials(string toolName) {
 		// Arrange
 		PassthroughReachCase row = PassthroughSiteReachCatalog.Rows[toolName];
-		PassthroughReach reach = row.WorksOnHostFile && Transport == McpTransport.Stdio ? PassthroughReach.RequestSite : row.Reach;
 		string user = $"user-of-{toolName}";
 		// A site of its own: a tool that is cut off while it waits for a restart goes on calling it, and holds its build.
 		string site = $"/{toolName}/";
@@ -94,7 +91,7 @@ public sealed class PassthroughSiteReachTests(McpTransport transport)
 			because: $"credentials for one site must not open another, so '{toolName}' must refuse the name; it answered: {answerWithName}");
 		callsWithName.Should().BeEmpty(
 			because: $"a request with credentials and a name is ambiguous, so '{toolName}' must act on neither site; it answered: {answerWithName}");
-		if (reach == PassthroughReach.RequestSite) {
+		if (row.Reach == PassthroughReach.RequestSite) {
 			calls.Should().Contain(call => call.User == user,
 				because: $"'{toolName}' has to work on the site of the request, signed in as its user; it answered: {answer}");
 			calls.Should().OnlyContain(call => call.User == user || call.User == null,
@@ -103,7 +100,7 @@ public sealed class PassthroughSiteReachTests(McpTransport transport)
 		else {
 			calls.Should().BeEmpty(because: $"'{toolName}' contacts no site under passthrough; it answered: {answer}");
 		}
-		if (reach == PassthroughReach.Refusal) {
+		if (row.Reach == PassthroughReach.Refusal) {
 			answer.Should().ContainAny([ResolverRefusal, GuardRefusal],
 				because: "a host tells a tool that cannot serve it from a failed one by the uniform refusal");
 		}

@@ -41,8 +41,8 @@ namespace Clio.Command.McpServer.Tools;
 /// <see cref="BaseTool{T}"/>'s <c>InternalExecute&lt;TCommand&gt;</c> environment-resolution path. Instead,
 /// when <c>version</c> is blank, the tool resolves <see cref="EnvironmentSettings"/> itself (via the
 /// optional <c>commandResolver</c> constructor dependency) and passes the result into the command's
-/// resolvedSettings-aware <c>TryBuildTheme</c> overloads, so the version probe reaches the correct — possibly
-/// header-derived, credential-passthrough — tenant instead of a header-blind name lookup.
+/// resolvedSettings-aware <c>TryBuildTheme</c> overloads, so the version probe reaches the correct tenant —
+/// possibly the one of the call's credentials — instead of a name lookup that does not know them.
 /// </remarks>
 public sealed class BuildThemeTool(
 	BuildThemeCommand command,
@@ -148,8 +148,8 @@ public sealed class BuildThemeTool(
 	// tool cannot route the version probe through BaseTool's InternalExecute<TCommand> environment resolution.
 	// Instead, when --version is blank, the TOOL resolves EnvironmentSettings itself (the same commandResolver
 	// every other matrix tool probes with) and passes the result into the command, which resolves the version
-	// against it directly — reaching the header tenant under credential passthrough instead of a header-blind
-	// name lookup. An explicit --version always wins and skips this attempt entirely (AC-07).
+	// against it directly — reaching the tenant of the call's credentials instead of a name lookup that
+	// does not know them. An explicit --version always wins and skips this attempt entirely (AC-07).
 	//
 	// A caller-actionable resolution failure (unresolvable/typo environment, broken bootstrap, or the
 	// mixed-input HasExplicitCredentialArgs rejection under passthrough) surfaces from the resolver as an

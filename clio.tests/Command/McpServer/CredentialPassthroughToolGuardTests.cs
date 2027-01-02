@@ -3,7 +3,6 @@ using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using FluentAssertions;
-using Microsoft.AspNetCore.Http;
 using NSubstitute;
 using NUnit.Framework;
 
@@ -25,38 +24,16 @@ public class CredentialPassthroughToolGuardTests {
 		new(
 			"https://tenant.example.com",
 			CredentialMaterial.FromAccessToken("super-secret-token", "Bearer"),
-			false,
-			McpTransport.Http,
-			PassthroughModeEnabled: true);
-
-	[TestCase(false, false, true, false, TestName = "Over stdio the caller is on this machine")]
-	[TestCase(true, true, true, false, TestName = "A host for a caller on this machine shares its files with a request that brings credentials")]
-	[TestCase(true, true, false, true, TestName = "Another host does not")]
-	[TestCase(true, false, true, true, TestName = "Nor does it with a request without them, which anybody at this machine can send")]
-	[Category("Unit")]
-	[Description("A file the call names is out of reach for every HTTP request but one with its own credentials on a host started with --allow-host-files.")]
-	public void IsHostFileOutOfReach_ShouldDependOnTheCallerAndTheHost(bool isHttp, bool hasCredentials, bool sharesFiles, bool expected) {
-		// Arrange
-		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
-		accessor.Current.Returns(hasCredentials ? CreatePassthroughContext() : null);
-		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(sharesFiles));
-		HttpContextAccessor http = new() { HttpContext = isHttp ? new DefaultHttpContext() : null };
-
-		// Act
-		bool isOutOfReach = guard.IsHostFileOutOfReach(http);
-
-		// Assert
-		isOutOfReach.Should().Be(expected, because: "only the caller the host was started for shares its files");
-	}
+			false);
 
 	[Test]
 	[Category("Unit")]
-	[Description("The guard reports an active passthrough when the credential-context accessor carries a per-request context (authorized X-Integration-Credentials header).")]
+	[Description("The guard reports an active passthrough when the credential-context accessor carries a per-request context.")]
 	public void IsPassthroughActive_ShouldBeTrue_WhenCredentialContextIsPresent() {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(CreatePassthroughContext());
-		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
+		CredentialPassthroughToolGuard guard = new(accessor);
 
 		// Act
 		bool isActive = guard.IsPassthroughActive;
@@ -68,19 +45,19 @@ public class CredentialPassthroughToolGuardTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The guard reports no active passthrough when the credential-context accessor returns null (stdio transport, or an HTTP request without a credential header).")]
+	[Description("The guard reports no active passthrough when the credential-context accessor returns null (a call without credentials).")]
 	public void IsPassthroughActive_ShouldBeFalse_WhenCredentialContextIsAbsent() {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns((CredentialContext)null);
-		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
+		CredentialPassthroughToolGuard guard = new(accessor);
 
 		// Act
 		bool isActive = guard.IsPassthroughActive;
 
 		// Assert
 		isActive.Should().BeFalse(
-			because: "a null CredentialContext means stdio or a registered-environment HTTP call, where the guard must never fire");
+			because: "a null CredentialContext means a call to a registered environment, where the guard must never fire");
 	}
 
 	[Test]
@@ -89,7 +66,7 @@ public class CredentialPassthroughToolGuardTests {
 	public void BuildUnsupportedMessage_ShouldNameToolAndAlternative_WhenCalled() {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
-		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
+		CredentialPassthroughToolGuard guard = new(accessor);
 
 		// Act
 		string message = guard.BuildUnsupportedMessage(ToolName, AlternativeGuidance);
@@ -110,44 +87,16 @@ public class CredentialPassthroughToolGuardTests {
 		// Arrange
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(CreatePassthroughContext());
-		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(AllowsHostFiles: false));
+		CredentialPassthroughToolGuard guard = new(accessor);
 
 		// Act
 		string message = guard.BuildUnsupportedMessage(ToolName, AlternativeGuidance);
 
 		// Assert
 		message.Should().NotContain("super-secret-token",
-			because: "the rejection message must never echo the access token from the credential header");
+			because: "the rejection message must never echo the access token of the call");
 		message.Should().NotContain("tenant.example.com",
 			because: "the rejection message must not disclose the passthrough target URL either");
-	}
-
-	[TestCase(true, false, true)]
-	[TestCase(true, true, false)]
-	[TestCase(false, false, false)]
-	[Category("Unit")]
-	[Description("A tool or an argument about a file of the clio host is refused only for a request with its own credentials, on a host that was not started for a caller on the same machine.")]
-	public void HostFiles_ShouldBeRefused_WhenTheCallerOnlyOwnsASite(bool hasCredentials, bool allowsHostFiles, bool isRefused) {
-		// Arrange
-		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
-		accessor.Current.Returns(hasCredentials ? CreatePassthroughContext() : null);
-		CredentialPassthroughToolGuard guard = new(accessor, new HostFilePolicy(allowsHostFiles));
-
-		// Act
-		string toolError = guard.FindHostFileError("upload-file");
-		string argumentError = guard.FindHostArgumentError("page-smoke", ("browser", " "), ("browser-path", "/usr/bin/true"));
-		string withoutArguments = guard.FindHostArgumentError("page-smoke", ("browser", null), ("browser-path", ""));
-
-		// Assert
-		(toolError is not null).Should().Be(isRefused, because: "the credentials open a site and give no right to this machine");
-		(argumentError is not null).Should().Be(isRefused, because: "one argument can reach this machine as well as a whole tool");
-		withoutArguments.Should().BeNull(because: "the rest of the tool works on the site alone");
-		if (isRefused) {
-			toolError.Should().Contain("'upload-file' is not supported under credential passthrough",
-				because: "a host recognises the uniform refusal");
-			argumentError.Should().Contain("'browser-path' of tool 'page-smoke'",
-				because: "the caller has to learn which argument to leave out");
-		}
 	}
 
 	[Test]
@@ -171,7 +120,7 @@ public class CredentialPassthroughToolGuardTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("BaseTool.RejectIfPassthroughUnsupported returns null when no guard is wired (stdio direct construction), preserving pre-change behavior for hosts without the passthrough seam.")]
+	[Description("BaseTool.RejectIfPassthroughUnsupported returns null when no guard is wired (direct construction), preserving the behavior without the passthrough seam.")]
 	public void RejectIfPassthroughUnsupported_ShouldReturnNull_WhenGuardIsNotWired() {
 		// Arrange
 		ProbeTool probe = new(passthroughGuard: null);
@@ -181,7 +130,7 @@ public class CredentialPassthroughToolGuardTests {
 
 		// Assert
 		result.Should().BeNull(
-			because: "a tool constructed without the guard (stdio path) must behave exactly as before the guard existed");
+			because: "a tool constructed without the guard must behave exactly as before the guard existed");
 	}
 
 	[Test]

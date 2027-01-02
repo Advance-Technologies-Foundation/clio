@@ -56,7 +56,7 @@ public sealed class LastCompilationLogToolE2ETests : McpContractFixtureBase {
 		contract.Success.Should().BeTrue(because: "the long-tail tool must expose a complete derived contract");
 		ToolContractDefinition definition = contract.Tools!.Single(tool => tool.Name == ToolName);
 		definition.InputSchema.Required.Should().NotContain("environment-name",
-			because: "HTTP credential passthrough supplies the target and rejects a mixed explicit environment");
+			because: "the credentials of a call supply the target, and an explicit environment next to them is rejected");
 	}
 
 	[Test]

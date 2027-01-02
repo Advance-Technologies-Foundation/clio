@@ -218,12 +218,11 @@ public sealed class KnowledgeRefreshTriggerTests {
 			because: "the latch must not let the first bad day in a long-lived process silence every later outage");
 	}
 
-	[TestCase(McpHostTransportKind.Stdio, TestName = "TriggerIfDue_ShouldRefresh_OnTheStdioHost")]
-	[TestCase(McpHostTransportKind.Http, TestName = "TriggerIfDue_ShouldRefresh_OnTheHttpHost")]
-	[Description("Both MCP hosts refresh: the HTTP one runs for weeks as a service task and is the case this exists for.")]
-	public async Task TriggerIfDue_ShouldRefresh_OnEitherHostTransport(McpHostTransportKind transport) {
+	[Test]
+	[Description("The MCP host refreshes: an agent session can stay open for days.")]
+	public async Task TriggerIfDue_ShouldRefresh_OnTheMcpHost() {
 		// Arrange
-		IKnowledgeRefreshTrigger trigger = NewTrigger(transport);
+		IKnowledgeRefreshTrigger trigger = NewTrigger(McpHostTransportKind.Stdio);
 
 		// Act
 		await AwaitRefresh(trigger);

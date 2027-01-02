@@ -35,9 +35,6 @@ public sealed class ExecuteSqlScriptTool(
 		if (args is null || IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required.");
 		}
-		if (FindHostArgumentError(ToolName, ("file", args.File), ("destination-path", args.DestinationPath)) is { } refusal) {
-			return CommandExecutionResult.FromValidationError(refusal);
-		}
 		if (string.IsNullOrWhiteSpace(args.Script) == string.IsNullOrWhiteSpace(args.File)) {
 			return CommandExecutionResult.FromValidationError("Provide exactly one of script or file.");
 		}

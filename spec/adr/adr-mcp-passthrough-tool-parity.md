@@ -1,6 +1,8 @@
 # ADR: MCP `mcp-http` Credential-Passthrough Tool Parity
 
 **Status**: Proposed
+**Amended by**: [adr-mcp-stdio-call-credentials.md](adr-mcp-stdio-call-credentials.md): `mcp-http` is removed. The parity of the
+tools applies to calls that bring their credentials over stdio
 **Author**: Architect Agent
 **PRD**: [prd-mcp-passthrough-tool-parity.md](../prd/prd-mcp-passthrough-tool-parity.md)
 **Jira**: ENG-93347 (sub-task of ENG-92790; direct predecessor ENG-93208 / branch `claude/clio-mcp-multi-tenant-73a807`; blocks ENG-92869)

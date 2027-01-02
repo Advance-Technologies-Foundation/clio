@@ -10,10 +10,9 @@ namespace Clio.Tests.Command.McpServer;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Both refusals are correctness properties, not hardening.</b> On <c>mcp-http</c> the caller's
-/// credentials live in the parent's <c>HttpContext</c> and the channel that would hand them to a child is
-/// the deferred Stage 5, so a relayed cohort tool would either fail or execute under a DIFFERENT identity —
-/// a privilege boundary crossed silently. And a worker serves stdio too, so without the recursion guard a
+/// <b>Both refusals are correctness properties, not hardening.</b> A child reads the settings itself or gets the
+/// credentials of the call in its relayed <c>_meta</c>, which only a stdio host passes on; relayed from any other host,
+/// a tool would either fail or execute under a DIFFERENT identity — a privilege boundary crossed silently. And a worker serves stdio too, so without the recursion guard a
 /// relayed call would spawn a worker of its own, and that worker another, without end.
 /// </para>
 /// <para>
@@ -38,21 +37,6 @@ public sealed class McpWorkerPathGateTests {
 		// Assert
 		availability.Should().Be(McpWorkerPathAvailability.Available,
 			because: "on stdio the child reads appsettings.json itself or gets the credentials of the call in its relayed _meta, so the credential objection does not apply");
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Description("The HTTP host may NOT spawn workers: the credential channel a child would need is the deferred Stage 5, so relaying would fail or silently change identity.")]
-	public void Evaluate_ShouldReportTransportNotStdio_OnAnHttpHost() {
-		// Arrange
-		McpWorkerPathGate sut = new(() => McpHostTransportKind.Http, () => false);
-
-		// Act
-		McpWorkerPathAvailability availability = sut.Evaluate();
-
-		// Assert
-		availability.Should().Be(McpWorkerPathAvailability.HostTransportNotStdio,
-			because: "the gate is keyed on the DECLARED transport, not on whether a credential context happens to be null — the latter would open the worker path for the first unauthenticated mcp-http request");
 	}
 
 	[Test]

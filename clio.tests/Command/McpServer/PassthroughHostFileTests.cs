@@ -8,35 +8,18 @@ using NUnit.Framework;
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// The tools that work with files of the clio host, on a host started with <c>--allow-host-files</c>: an application
-/// started clio on the computer of the person it works for, which over stdio is always so. Without the flag an HTTP host
-/// refuses; see <see cref="PassthroughSiteReachTests"/>.
+/// Arguments that name a file of the machine clio runs on, in calls that bring their own credentials: the caller started
+/// clio on that machine, so the tool takes them. The other calls of these tools are in
+/// <see cref="PassthroughSiteReachTests"/>.
 /// </summary>
-[TestFixture(McpTransport.Http)]
-[TestFixture(McpTransport.Stdio)]
-public sealed class PassthroughHostFileTests(McpTransport transport)
-	: PassthroughToolCallFixture(transport, allowHostFiles: true) {
-
-	[TestCase(UploadFileTool.ToolName)]
-	[TestCase(UploadImageTool.ToolName)]
-	[TestCase(SetLogoTool.ToolName)]
-	[TestCase(UploadPrintableTemplateTool.ToolName)]
-	[TestCase(DownloadPrintableTemplateTool.ToolName)]
-	[TestCase(GeneratePrintableTool.ToolName)]
-	[TestCase(DownloadSysSettingFileTool.ToolName)]
-	[TestCase(DownloadPackageTool.ToolName)]
-	[Description("A tool whose work is a file of the clio host serves a request with its own credentials once the host was started for a caller on the same machine, and works on the site of the request only.")]
-	public Task Call_ShouldReachTheSiteOfTheRequest_WhenTheHostSharesItsFiles(string toolName) =>
-		AssertReachesTheSiteOfTheRequestAsync(toolName, PassthroughSiteReachCatalog.Rows[toolName].Arguments);
+[TestFixture]
+public sealed class PassthroughHostFileTests : PassthroughToolCallFixture {
 
 	[TestCase(ExecuteSqlScriptTool.ToolName, """{"file":"$DIR/probe.txt"}""")]
 	[TestCase(ExecuteSqlScriptTool.ToolName, """{"script":"SELECT 1","view":"csv","destination-path":"$DIR/result.csv"}""")]
 	[TestCase(SetBackgroundImageTool.ToolName, """{"file":"$DIR/image.png"}""")]
-	[Description("The same for the arguments that name such a file.")]
-	public Task Call_ShouldAcceptTheArgument_WhenTheHostSharesItsFiles(string toolName, string arguments) =>
-		AssertReachesTheSiteOfTheRequestAsync(toolName, arguments);
-
-	private async Task AssertReachesTheSiteOfTheRequestAsync(string toolName, string arguments) {
+	[Description("A call that brings its own credentials and names a local file works on the site of those credentials only.")]
+	public async Task Call_ShouldReachTheSiteOfTheRequest_WhenAnArgumentNamesALocalFile(string toolName, string arguments) {
 		// Arrange
 		string user = $"user-of-{toolName}";
 		string site = $"/{TestContext.CurrentContext.Test.ID}/";

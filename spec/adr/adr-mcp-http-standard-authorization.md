@@ -1,6 +1,8 @@
 # ADR: Clio MCP HTTP Standard Authorization — OAuth 2.1 Resource Server
 
-**Status**: Accepted (all 8 stories implemented, final adversarial review passed 2026-07-11)
+**Status**: Superseded (was: Accepted, all 8 stories implemented, final adversarial review passed 2026-07-11)
+**Superseded by**: [adr-mcp-stdio-call-credentials.md](adr-mcp-stdio-call-credentials.md): `mcp-http` is removed, and with
+it the OAuth resource server
 **Author**: Architect (with Alex Kravchuk)
 **Jira**: ENG-93386 (sub-task of ENG-92790; follow-up to ENG-93208; layers on top of the credential-passthrough edge in [adr-mcp-http-credential-passthrough.md](./adr-mcp-http-credential-passthrough.md))
 **Umbrella branch**: `claude/clio-mcp-multi-tenant-73a807` (PR #830) — this work branches off it, not `master`

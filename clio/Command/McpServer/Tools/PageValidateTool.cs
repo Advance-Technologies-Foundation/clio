@@ -10,7 +10,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Acornima.Ast;
 using Clio.Command.Filters;
-using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
 
 namespace Clio.Command.McpServer.Tools;
@@ -21,9 +20,7 @@ public sealed class PageValidateTool(
 	IComponentInfoCatalog webComponentCatalog,
 	IFileSystem fileSystem,
 	IPageDataSourceReferenceValidator dataSourceValidator,
-	IDocumentedRequestCatalog documentedRequests,
-	IHttpContextAccessor? httpContextAccessor = null,
-	ICredentialPassthroughToolGuard? passthroughGuard = null) {
+	IDocumentedRequestCatalog documentedRequests) {
 
 	internal const string ToolName = "validate-page";
 	internal const int MaxBodyFileBytes = McpBodyFile.MaxBytes;
@@ -38,7 +35,7 @@ public sealed class PageValidateTool(
 		BudgetPolicy = McpToolBudgetPolicy.None,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Validates a Freedom UI page body without saving. " + PageBodyAstLinter.DesignerSafetySummary + "Checks insert/move propertyName slots, web parent references (known-containers), markers, JS syntax, field/column bindings, handlers, converters, and validators; mobile disallowed constructs, diff application, `type` placement, Scaffold slot merges, action-button placement, and metric-widget config. Never rejects a data-source binding: one the body leaves undeclared only warns; update-page and sync-pages check it. Accepts inline body or local-stdio get-page files.bodyFile via body-file; inline wins. Run before update-page. See get-guidance page-schema-converters, page-schema-handlers, page-schema-validators, or mobile-page-modification.")]
+	[Description("Validates a Freedom UI page body without saving. " + PageBodyAstLinter.DesignerSafetySummary + "Checks insert/move propertyName slots, web parent references (known-containers), markers, JS syntax, field/column bindings, handlers, converters, and validators; mobile disallowed constructs, diff application, `type` placement, Scaffold slot merges, action-button placement, and metric-widget config. Never rejects a data-source binding: one the body leaves undeclared only warns; update-page and sync-pages check it. Accepts inline body or get-page files.bodyFile via body-file; inline wins. Run before update-page. See get-guidance page-schema-converters, page-schema-handlers, page-schema-validators, or mobile-page-modification.")]
 	public async Task<PageValidateResponse> ValidatePage(
 		[Description("Parameters: body or body-file; optional resources and version")]
 		[Required] PageValidateArgs args,
@@ -153,7 +150,7 @@ public sealed class PageValidateTool(
 			return (string.Empty, InvalidBodySource(MissingBodyMessage));
 		}
 		(string body, string? problem) = await McpBodyFile
-			.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, passthroughGuard, cancellationToken).ConfigureAwait(false);
+			.ReadAsync(args.BodyFile, fileSystem, cancellationToken).ConfigureAwait(false);
 		return problem is null ? (body, null) : (string.Empty, InvalidBodySource(problem));
 	}
 
@@ -404,7 +401,7 @@ public sealed record PageValidateArgs(
 	string? Version = null,
 
 	[property: JsonPropertyName("body-file")]
-	[property: Description("Absolute local path, normally get-page files.bodyFile. Over stdio, or with request credentials over mcp-http --allow-host-files.")]
+	[property: Description("Absolute local path, normally get-page files.bodyFile.")]
 	string? BodyFile = null,
 	[property: JsonPropertyName("known-containers")]
 	[property: Description("Inherited element names from the page bundle. Omitted: unresolved parents warn because template context is unknown. Supplied (including []): unresolved parents fail.")]

@@ -19,7 +19,7 @@ namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
 /// The check that a page was not changed by somebody else since it was read, for requests that bring their own
-/// credentials: the page tools of an HTTP host against a stand-in site with one page; see <see cref="PassthroughHost"/>.
+/// credentials: the page tools of the host against a stand-in site with one page; see <see cref="PassthroughHost"/>.
 /// </summary>
 [TestFixture]
 [Category("Unit")]
@@ -172,8 +172,8 @@ public sealed class PassthroughPageConflictTests {
 		_host.ReceiveCredentials(user, sitePath);
 		RequestContext<CallToolRequestParams> context = McpRequestContextTestFactory.CreateCallToolContext(ClioRunTool.ToolName);
 		context.Services = _host.Services;
-		CallToolResult result = await _host.Services.GetRequiredService<IClioRunExecutor>()
-			.RunAsync(tool, JsonSerializer.SerializeToElement(arguments), destructiveSurface: true, context, CancellationToken.None);
+		CallToolResult result = await _host.RunCallAsync(() => _host.Services.GetRequiredService<IClioRunExecutor>()
+			.RunAsync(tool, JsonSerializer.SerializeToElement(arguments), destructiveSurface: true, context, CancellationToken.None).AsTask());
 		string text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(block => block.Text));
 		TestContext.Out.WriteLine($"{tool} as {user}: {text}");
 		return JsonDocument.Parse(text).RootElement;

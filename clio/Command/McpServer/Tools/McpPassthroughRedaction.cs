@@ -6,11 +6,11 @@ using Clio.Common;
 namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
-/// Shared MCP-boundary log hygiene for the credential-passthrough edge (FR-11, ENG-93208). Applies the
+/// Shared MCP-boundary log hygiene for calls that bring their own credentials (FR-11, ENG-93208). Applies the
 /// same sanitize-then-redact walk to a captured <see cref="LogMessage"/> snapshot before it crosses the
 /// MCP boundary, so a command log line cannot leak the target host/URI (or credential material) into a
 /// third-party LLM transcript on a passthrough request. Redaction is a no-op off passthrough (keyed on the
-/// resolved tenant key), so the trusted stdio / <c>-e</c> path keeps full-fidelity logs.
+/// resolved tenant key), so a call for a registered environment keeps full-fidelity logs.
 /// <para>
 /// Used by <see cref="BaseTool{T}"/> (the main execution path) AND by the tools that self-manage capture
 /// and build their own result from <c>logger.LogMessages</c> instead of going through

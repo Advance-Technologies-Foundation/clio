@@ -121,7 +121,7 @@ public sealed class PageBaselineRequestIdentityTests {
 	}
 
 	private string MarkOf(string address, CredentialMaterial credentials) {
-		_credentials.Current.Returns(new CredentialContext(address, credentials, true, McpTransport.Http, true));
+		_credentials.Current.Returns(new CredentialContext(address, credentials, true));
 		return _identity.Current;
 	}
 

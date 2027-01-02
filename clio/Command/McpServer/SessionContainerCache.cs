@@ -6,9 +6,9 @@ namespace Clio.Command.McpServer;
 /// <summary>
 /// Bounded, evictable cache of per-session <see cref="IServiceProvider"/> containers keyed by a
 /// credential-discriminating cache key (see <c>ToolCommandResolver</c>). Replaces the process-wide
-/// static dictionary that grew unbounded and could not evict, so a many-tenant mcp-http edge stays
-/// memory-bounded (FR-08). Entries are evicted on idle-TTL and on an LRU capacity cap; an entry that
-/// is marked in-use is never evicted mid-call (FR-08 in-flight guard).
+/// static dictionary that grew unbounded and could not evict, so a long-lived host whose calls bring
+/// many different credentials stays memory-bounded (FR-08). Entries are evicted on idle-TTL and on an
+/// LRU capacity cap; an entry that is marked in-use is never evicted mid-call (FR-08 in-flight guard).
 /// </summary>
 public interface ISessionContainerCache {
 
@@ -47,9 +47,7 @@ public interface ISessionContainerCache {
 }
 
 /// <summary>
-/// Default idle-TTL and capacity used when the host does not override them, plus the
-/// <c>--session-idle-ttl</c> duration parser. Shared by <c>BindingsModule</c> (default singleton)
-/// and <c>McpHttpServerCommand</c> (run-time-configured override).
+/// Idle-TTL and capacity of the caches a long-lived MCP host keeps per session.
 /// </summary>
 public static class SessionContainerCacheDefaults {
 
@@ -58,55 +56,6 @@ public static class SessionContainerCacheDefaults {
 
 	/// <summary>Default maximum number of concurrently cached session containers.</summary>
 	public const int MaxSessions = 50;
-
-	/// <summary>
-	/// Parses the <c>--session-idle-ttl</c> value. Accepted forms: a bare number of seconds
-	/// (<c>300</c>), a suffixed duration (<c>90s</c>, <c>5m</c>, <c>1h</c>, <c>1d</c>), or a
-	/// <see cref="TimeSpan"/> string (<c>00:05:00</c>). A null/blank or unparseable value falls back
-	/// to <see cref="IdleTtl"/>; a non-positive value is rejected in favor of the default.
-	/// </summary>
-	/// <param name="raw">The raw CLI value.</param>
-	/// <returns>The resolved idle-TTL, never non-positive.</returns>
-	public static TimeSpan ResolveIdleTtl(string raw) {
-		if (string.IsNullOrWhiteSpace(raw)) {
-			return IdleTtl;
-		}
-		string value = raw.Trim();
-		TimeSpan parsed;
-		char suffix = value[^1];
-		if (char.IsLetter(suffix)) {
-			string number = value[..^1].Trim();
-			if (!double.TryParse(number, System.Globalization.NumberStyles.Float,
-					System.Globalization.CultureInfo.InvariantCulture, out double magnitude)) {
-				return IdleTtl;
-			}
-			parsed = ToDuration(magnitude, suffix);
-		}
-		else if (double.TryParse(value, System.Globalization.NumberStyles.Float,
-				System.Globalization.CultureInfo.InvariantCulture, out double seconds)) {
-			parsed = TimeSpan.FromSeconds(seconds);
-		}
-		else if (!TimeSpan.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out parsed)) {
-			return IdleTtl;
-		}
-
-		return parsed > TimeSpan.Zero ? parsed : IdleTtl;
-	}
-
-	private static TimeSpan ToDuration(double magnitude, char suffix) {
-		switch (char.ToLowerInvariant(suffix)) {
-			case 's':
-				return TimeSpan.FromSeconds(magnitude);
-			case 'm':
-				return TimeSpan.FromMinutes(magnitude);
-			case 'h':
-				return TimeSpan.FromHours(magnitude);
-			case 'd':
-				return TimeSpan.FromDays(magnitude);
-			default:
-				return IdleTtl;
-		}
-	}
 }
 
 /// <summary>

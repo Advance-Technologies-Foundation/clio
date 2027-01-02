@@ -36,12 +36,12 @@ public sealed class PassthroughNestedLookupTests {
 
 	[Test]
 	[Description("Settings lookups without a name answer the request's site inside the container of a request that brought its own credentials.")]
-	public void SettingsLookup_ShouldAnswerTheSiteOfTheRequest_WhenNoNameIsGiven() {
+	public async Task SettingsLookup_ShouldAnswerTheSiteOfTheRequest_WhenNoNameIsGiven() {
 		// Arrange
 		string site = _host.ReceiveCredentials(RequestUser);
 
 		// Act
-		ISettingsRepository settings = Resolve<ISettingsRepository>();
+		ISettingsRepository settings = await ResolveAsync<ISettingsRepository>();
 		EnvironmentSettings[] answers = [
 			settings.GetEnvironment(),
 			settings.FindEnvironment(),
@@ -57,10 +57,10 @@ public sealed class PassthroughNestedLookupTests {
 
 	[Test]
 	[Description("The host's own settings, and those of a caller without credentials, go on answering a blank name with the active environment after a request with credentials was served.")]
-	public void SettingsLookup_ShouldAnswerTheActiveEnvironment_WhenItIsNotTheRequestsContainer() {
+	public async Task SettingsLookup_ShouldAnswerTheActiveEnvironment_WhenItIsNotTheRequestsContainer() {
 		// Arrange
 		_host.ReceiveCredentials(RequestUser);
-		_ = Resolve<ISettingsRepository>();
+		_ = await ResolveAsync<ISettingsRepository>();
 
 		// Act
 		EnvironmentSettings answer = _host.Services.GetRequiredService<ISettingsRepository>().GetEnvironment();
@@ -72,13 +72,12 @@ public sealed class PassthroughNestedLookupTests {
 
 	[Test]
 	[Description("The caption culture, which create-page and the schema tools look up by a blank name, is read from the request's site as the request's user.")]
-	public void CaptionCulture_ShouldBeReadFromTheSiteOfTheRequest_WhenTheCommandHasNoEnvironmentName() {
+	public async Task CaptionCulture_ShouldBeReadFromTheSiteOfTheRequest_WhenTheCommandHasNoEnvironmentName() {
 		// Arrange
 		_host.ReceiveCredentials(RequestUser);
-		ICaptionCultureResolver resolver = Resolve<ICaptionCultureResolver>();
 
 		// Act
-		resolver.Resolve(new EnvironmentOptions(), null);
+		await InACallAsync(() => Resolve<ICaptionCultureResolver>().Resolve(new EnvironmentOptions(), null));
 
 		// Assert
 		_host.RegisteredSite.TakeRequests().Should().BeEmpty(
@@ -89,21 +88,25 @@ public sealed class PassthroughNestedLookupTests {
 
 	[Test]
 	[Description("A service that resolves a second command inside a request with credentials gets the same site, and the same refusal when it passes a name.")]
-	public void NestedResolve_ShouldStayOnTheSiteOfTheRequest_WhenAServiceResolvesAnotherCommand() {
+	public async Task NestedResolve_ShouldStayOnTheSiteOfTheRequest_WhenAServiceResolvesAnotherCommand() {
 		// Arrange
 		string site = _host.ReceiveCredentials(RequestUser);
-		IToolCommandResolver nested = Resolve<IToolCommandResolver>();
 
 		// Act
-		EnvironmentSettings connected = nested.Resolve<EnvironmentSettings>(new EnvironmentOptions());
-		Action named = () => nested.Resolve<EnvironmentSettings>(
-			new EnvironmentOptions { Environment = PassthroughHost.RegisteredName });
+		EnvironmentSettings connected = await InACallAsync(() =>
+			Resolve<IToolCommandResolver>().Resolve<EnvironmentSettings>(new EnvironmentOptions()));
+		Func<Task> named = () => InACallAsync(() => Resolve<IToolCommandResolver>().Resolve<EnvironmentSettings>(
+			new EnvironmentOptions { Environment = PassthroughHost.RegisteredName }));
 
 		// Assert
 		connected.Uri.Should().Be(site, because: "the second command belongs to the same call");
-		named.Should().Throw<EnvironmentResolutionException>(
+		await named.Should().ThrowAsync<EnvironmentResolutionException>(
 			because: "a nested call may not open a registered site for a request with its own credentials either");
 	}
+
+	private Task<TService> ResolveAsync<TService>() => InACallAsync(Resolve<TService>);
+
+	private Task<TResult> InACallAsync<TResult>(Func<TResult> work) => _host.RunCallAsync(() => Task.FromResult(work()));
 
 	private TService Resolve<TService>() =>
 		_host.Services.GetRequiredService<IToolCommandResolver>().Resolve<TService>(new EnvironmentOptions());

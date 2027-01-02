@@ -49,9 +49,6 @@ public class UploadFileTool(
 	public UploadFileResult UploadFile(
 		[Description("Parameters: environment-name, file, entity, parent-column, parent-id (all required).")]
 		[Required] UploadFileArgs args) {
-		if (FindHostFileError(ToolName) is { } refusal) {
-			return UploadFileResult.Failure(refusal);
-		}
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".",
 			"Valid: environment-name, file, entity, parent-column, parent-id.");

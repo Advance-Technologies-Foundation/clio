@@ -125,13 +125,13 @@ applies per page. Until GH-1464 that tool — the one clio calls the canonical w
 `sync-pages` write was on the unpinned path with `force: true` as its only escape.
 
 **A request that brings its own credentials is matched by `requestIdentity`, and by nothing else.** Under
-`mcp-http` credential passthrough a call names no environment and no URI, so the name and URI rules matched
+credential passthrough a call names no environment and no URI, so the name and URI rules matched
 nothing and every save went unchecked, with only a warning (ENG-93347). `PageBaselineRequestIdentity` marks the
 baseline with a digest of the site and the person. When either side has the mark, it alone decides, and
 `MergeEnvironmentIdentity` carries nothing over: the name of a registered environment on a checksum of another
 site would raise a false conflict there. Three choices are easy to undo by accident. The password is not in the
 digest, because a guess at it could be checked against the file. An access token counts by its account (`iss` and
-`sub`, else `client_id`), because the host renews it while the person works; only a token that names no account
+`sub`, else `client_id`), because the program that sends it renews it while the person works; only a token that names no account
 counts by itself. `/0` at the end of the address is dropped, because callers write the same site both ways.
 
 **A pinned save always leaves a trace.** `TryArm` warns whenever the caller pinned a checksum and no

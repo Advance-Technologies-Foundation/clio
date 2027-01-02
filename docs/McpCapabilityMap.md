@@ -19,7 +19,7 @@ An external AI sees `clio` MCP not as a generic system shell, but as a curated C
 
 ## Skills over MCP (experimental)
 
-Run `clio experimental --name mcp-skills --enable` and restart the stdio or HTTP server.
+Run `clio experimental --name mcp-skills --enable` and restart the server.
 A client using MCP 2026-07-28 or later can discover `io.modelcontextprotocol/skills` through
 `server/discover`. Try `clio-settings-triage` to explain settings warnings without changing
 the configuration. No toolkit installation is required.
@@ -54,7 +54,7 @@ is discovered through `get-tool-contract`, not `tools/list`:
 
 Important shape of the surface:
 
-- Two transports: **stdio** (`clio mcp` / `mcp-server`) and **Streamable HTTP** (`clio mcp-http`), sharing the same tool surface. Both take the credentials of a site with a single call: the HTTP host in a header, behind its gate, and the stdio host in the `_meta` of the call (section 4). The durable unmatched-name handling described below is registered on the stdio transport only.
+- One transport: **stdio** (`clio mcp-server`, alias `mcp`). A call may bring the credentials of a site in its `_meta` (section 4).
 - Registration goes through `McpFeatureToggleFilter.RegisterEnabledPrimitives` (feature-toggle-aware; `IEnumerable<Type>` into `WithTools`/`WithPrompts`/`WithResources`) — the assembly-wide `*FromAssembly` helpers are no longer used. Discovery returns only the enabled surface: feature-gated tools, prompts, and resources are omitted while their feature flag is off, so the advertised counts reflect the default flag state.
 - The tool layer is mixed-generation:
   - newer tools are strongly typed and usually expose `ReadOnly`, `Destructive`, `Idempotent`, and `OpenWorld`
@@ -105,7 +105,7 @@ For an external AI, this means the surface is narrow but deep: fewer raw primiti
 
 ## How Targeting Works
 
-The MCP surface supports three main execution modes.
+The MCP surface supports four main execution modes.
 
 ### 1. Registered environment mode
 
@@ -160,45 +160,25 @@ descriptor, and resources, plus C# and SQL, return `status: not-implemented` wit
 `status: unsupported`. Metadata and data-binding calls also require inline resolved
 `descriptor-content`.
 
-### 4. HTTP credential-passthrough edge (multi-tenant) + standard OAuth authorization
+### 4. Credentials of a call
 
-The `mcp-http` HTTP host adds a fourth, opt-in targeting mode: **per-request credential
-passthrough**. Instead of a pre-registered environment, a gateway supplies the target tenant
-URL, credentials, and an explicit `isNetCore` runtime boolean on each request via an
-`X-Integration-Credentials: <base64 JSON>` header. `true` selects the root .NET Core/NET 8
-routes; `false` selects the .NET Framework layout with exactly one `/0/` segment. The runtime
-field is required, is matched case-insensitively by property name, and is header context
-rather than an MCP tool argument. Missing or non-boolean values are rejected with HTTP 400
-before target validation, client creation, or outbound calls; clio never defaults or probes the
-tenant runtime. The runtime is part of the in-memory cache and lock identity.
-Most of the registered tool surface then executes against an **ephemeral, in-memory** per-tenant
-container (nothing persisted; pooled with idle-TTL / LRU eviction). See "Per-tool passthrough
-support (ENG-93347)" immediately below for the tools that refuse it.
-
-`mcp-http` also supports **standard MCP OAuth 2.1 Resource-Server authorization**
-(`--auth-authority`; off by default): when configured, EVERY request to the endpoint —
-passthrough and pre-registered `-e <env>` access alike — requires a valid bearer JWT, and the
-edge serves Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource`
-for discovery. The legacy `--platform-api-key` gate is retained only as a non-OAuth dev/offline
-fallback: with `--auth-authority` configured it is bypassed entirely (the two schemes cannot
-share one `Authorization` header); with no OAuth configured (default) it is the sole gate for
-the passthrough leg, fail-closed and off by default — with no key configured the credential
-header is ignored and `mcp-http` behaves as stdio-parity. The inbound MCP/gateway bearer token
-is never forwarded to Creatio; the tenant credential is a separate, distinct plane. See
-[`docs/commands/mcp-http.md`](../clio/docs/commands/mcp-http.md) for the full contract (header
-shapes, SSRF allowlist, the mode-gated plaintext-arg policy, and the OAuth option reference).
-
-The **stdio** host (`mcp-server`) takes the same base64 JSON in the `_meta` member `com.creatio.clio/credentials` of a
-`tools/call`, from the program that started clio. There is no gate and no address allowlist: whoever starts clio over
-stdio runs it as themselves. clio keeps the password or the token in memory only. See
+Instead of naming a registered environment, a `tools/call` may bring the site and the sign-in with it: base64 JSON with
+`url`, `isNetCore`, and `accessToken` or `login` with `password`, in the `_meta` member `com.creatio.clio/credentials`. The
+program that started clio adds the member, so the agent, which writes only the arguments, does not see it. Most of the
+tools then work with a set of services of their own for that site and user. clio keeps the set in memory for the next
+call with the same credentials. A later call removes it when it was idle for five minutes, or as the least recently used
+one when there are more than 50. Nothing is written to `appsettings.json`. `isNetCore` has no default, clio does not ask
+the site, and the value is part of the key of that set and of the lock. clio checks the form of the address (`http` or
+`https`, no user name or password in it) and not which site it names: whoever starts clio over stdio runs it as
+themselves. In the code and below this is called credential passthrough. See
 [`docs/commands/mcp-server.md`](../clio/docs/commands/mcp-server.md) and
 [`adr-mcp-stdio-call-credentials.md`](../spec/adr/adr-mcp-stdio-call-credentials.md).
 
 #### Per-tool passthrough support (ENG-93347)
 
 Every tool that works on a Creatio environment is in one of two states under credential passthrough.
-`PassthroughSiteReachTests` calls each of them, over both transports, with a request's own credentials and with a registered environment
-as a trap, and a new tool fails it until it has a row in `PassthroughSiteReachCatalog`.
+`PassthroughSiteReachTests` calls each of them with the call's own credentials and with a registered environment as a trap,
+and a new tool fails it until it has a row in `PassthroughSiteReachCatalog`.
 
 **Passthrough-supported** — executes against the site of the request, nested lookups included. This is the state of every
 tool that is not listed below. The caller leaves `environment-name` out (`environmentName` for tools with flat
@@ -226,15 +206,6 @@ any Creatio-reaching call:
   `link-from-repository-by-env-package-path` — the environment name doubles as a local package-directory selector
   with no passthrough equivalent. The last one works with its local-only `skip-preparation=true`, which never
   reaches Creatio.
-- `upload-file`, `upload-image`, `set-logo`, `upload-printable-template`, `download-printable-template`,
-  `generate-printable`, `download-sys-setting-file`, `download-package` — their work is a file on the clio host. A path
-  the caller names would read the files of whoever runs clio, its settings included, or write among them.
-  `execute-sql-script` (`file`, `destination-path`), `set-background-image` (`file`) and `page-smoke` (`browser`,
-  `browser-path`) serve the request and refuse only these arguments. Over stdio nothing of this is refused, because
-  the caller is the user of this computer. `mcp-http --allow-host-files` lifts both for a
-  caller on the same machine, on a loopback `--host` only. With it such a
-  request may also give `body-file` of `validate-page` and `create-user-task` and `wsdl-files` of `read-wsdl`, which
-  every other HTTP request is refused.
 - `restart-by-credentials`, `clear-redis-db-by-credentials` — they take the site and the credentials as arguments,
   which passthrough does not accept. Use `restart-by-environment-name` and `clear-redis-db-by-environment` without a
   name.
@@ -745,7 +716,7 @@ compile. It works against the environment and needs no workspace, except to stor
 - `create-user-task`
   Create a process user task in a package, with its C# code (`body` or `body-file`) and parameters, in one call. The body is
   a `partial class <final task name>` in namespace `Terrasoft.Core.Process.Configuration` that overrides `InternalExecute`;
-  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read over the local stdio transport, or with request credentials over `mcp-http --allow-host-files`, from a full
+  another shape is refused before anything is created, and so is a code that a C# source-code schema already has. `body-file` is read from a full
   local path. Without a body the task does nothing when it runs.
 - `modify-user-task-parameters`
   Add or remove parameters of an existing user task, or set their direction. The code and everything the call does not name
@@ -1292,7 +1263,7 @@ because the platform's save and read paths do not.
 - `describe-web-service` (`ReadOnly=true`) — one service with its parameter trees, REST, `SOAP 1.1` or `SOAP 1.2`; a SOAP service adds its namespaces (default first), each SOAP method its `message-element` and `soap-action` in place of `uri`, and SOAP parameters `soap-header` and `sequence-element` where they apply. Authentication values and constant defaults of cookie or credential-like parameters, and header or soap-header constants that look like a key, are masked, and so is the value of a key kept in the query of the base URI, a method `uri`, a `soap-action`, a namespace `uri` or a SOAP `message-element` (any value under a credential name, or a 16+ character `sig`, `sas`, `code`, `appid`, `sign` or `hmac`; `&` and `;` separators and a fragment included) as `[masked]`; `list-web-services` masks the base URI the same way. The tools never write such a key: `register-web-service` and `modify-web-service` refuse it (also as a query parameter's constant, as the constant of a path parameter whose `{placeholder}` is a key's whole value, and in a namespace `uri`), read with the same scanner, and a `setMethod`, `setBaseUri` or `setNamespaces` that sends `[masked]` back is refused too. Parameters are listed in stored order, the order a SOAP call writes them. `usages: true` scans process metadata for the service UId and lists the calling processes and Call web service elements; a process that names the service but cannot be parsed is listed as calling every method. `methods` narrows the reply to the named method codes (and their usages); a code the service does not have is refused with the codes it has. A reply over the inline reply budget (18,000 bytes) gives as many methods in full as fit, in priority order and skipping one that no longer fits in the room left (a single method is always returned whole), and lists the rest by code with their parameter counts in `methods-not-shown`, with a notice to read them with `methods`; usages that still do not fit are cut with a notice. `register-web-service` and `modify-web-service` replies are narrowed the same way, `modify-web-service` keeping the methods its operations add or replace in full first. The narrowing is applied by the MCP tool, never inside the designer, so read-wsdl with `service-code` still matches every existing method.
 - `modify-web-service` (`ReadOnly=false`, `Destructive=true`) — ordered `addMethod` / `setMethod` / `removeMethod` / `setBaseUri` / `setRetryCount` / `setAuth` (`none` also clears `use-auth` on every method) / `setDescription`, and for a SOAP service `setNamespaces` (a prefix a kept method uses must stay) and `setType` (SOAP 1.1 ↔ 1.2 only); those two and a new base URI count as changing every method, new authentication as changing the methods with `use-auth` (judged by the service before and after the whole call; `setRetryCount` never); existing UIds are kept. A change to a method that a process calls is refused, naming the processes and what changes, unless `acknowledge-usages` repeats them after the user agreed. After a change of the authentication, a notice names the methods with `use-auth` false, which send none.
 - `test-web-service-method` (`ReadOnly=false`, `Destructive=true`, `OpenWorld=true`) — one real request through a method (any method but a REST GET - POST, PUT, PATCH, DELETE, an unknown verb and every SOAP method - can change data on the API's side, so such a call is refused with `confirmation-required: true` and nothing is sent until it carries `user-confirmed: true`, which the agent sets only after the user's explicit yes - a request to test is not a confirmation; a GET needs none); returns the status, the body and `response-values` (the response parameters as the platform parsed them), never headers. Values sent from system settings (in a JSON body, an XML or SOAP body and its Header, the URL, headers or cookies), `Authorization`, secret constants and the keys kept in the queries of the stored base URI, method `uri` and `soap-action` are masked in the body, the error and `response-values`, where a response parameter with a setting or secret default, a cookie or a credential-named header is also masked by code (values longer than the body limit are omitted, `response-values-omitted: true`); when such a value cannot be located in what the platform reports as sent, or the body is neither JSON nor XML, only the status comes back. After that masking, a reply over the inline reply budget (18,000 bytes) has its body cut to the longest start that fits (`response-body-truncated: true`) and, when the parsed values alone leave no room, the values omitted. A response parameter of an XML response whose path is a JSONPath reads nothing; describe and the test call name it in `notices`. A REST xml method cannot be test-called (the platform's "Rest:Xml"); the error names the process `RequestBody` route. `parameters` takes a text, number or boolean for a scalar, a JSON array of them for a body array, and a JSON array of objects by field code for an array of objects (arrays inside items alike), sent through the platform's `value` and `nested` members as Studio's Send test request sends them; a path, query, header or cookie value is one text even when marked as an array, and a single Object parameter takes no value. A setting-bound body value, an array item field included, that cannot be found in the JSON body or the SOAP envelope withholds the response as well. A code the method does not have, at any level, a field given twice and a misshapen value are refused before anything is sent.
-- `read-wsdl` (`ReadOnly=true`, `OpenWorld=true`, **environment-sensitive**) — turns a SOAP WSDL 1.1 document into ready `register-web-service` arguments the way Studio's SOAP quick setup builds a service, and saves nothing. `wsdl-url` is downloaded by the stand through Studio's own endpoint (`DownloadWsdlEndpoint.GetXmlSchemaFilesContent`, which follows the `schemaLocation`s and turns non-ASCII text into `?`), never by clio; `wsdl-files` reads absolute local paths (the WSDL and the schemas it imports; DTDs, network paths and non-regular files refused, and refused altogether over HTTP). One argument object per SOAP 1.1 and SOAP 1.2 port, `studio-pick` on the one Studio would create (the SOAP 1.2 port when both exist; HTTP ports dropped), codes from the schema-name prefix and the full WSDL names in PascalCase that stay the same on every read (a number only on a collision), and `warnings` for what was not read and for a port the platform may not be able to call as described (SOAP 1.2: the action goes only as a `SOAPAction` header, which WCF ignores; WS-Addressing required: no `wsa:` headers are written; WS-Security message security: not callable), naming a SOAP 1.1 port of the same service, scheme and host to register instead, or one elsewhere with the difference (for a plain SOAP 1.2 port only when WCF wrote the WSDL; elsewhere, an ASMX service among them, as the way out of a failed test call); `code` carries the code the user named for a NEW service into the arguments (prefix checked; not with `service-code`), and a `service-code` that names no service is refused before the WSDL is downloaded, pointing to `code`; with `service-code`, operations that match an existing SOAP service's methods keep their codes (`existing-methods`). The parser is a C# port of Studio's wizard parser, checked against Studio's own output; where the wizard fails or writes a parameter the platform cannot send, it reads on and warns. A result over the inline reply budget (18,000 bytes) narrows in steps: with several ports, the port to register (the SOAP 1.1 port a warning says to register instead, else `studio-pick`) in full and the other ports by operation name; then operation names only (fewer names, then fewer warnings, while it is still over). When the reply does not fit, warnings take at most half the budget, the rest counted in one line, and one port with one operation is returned whole up to 120,000 bytes, since reading again cannot narrow it; `operations` and `port` narrow it.
+- `read-wsdl` (`ReadOnly=true`, `OpenWorld=true`, **environment-sensitive**) — turns a SOAP WSDL 1.1 document into ready `register-web-service` arguments the way Studio's SOAP quick setup builds a service, and saves nothing. `wsdl-url` is downloaded by the stand through Studio's own endpoint (`DownloadWsdlEndpoint.GetXmlSchemaFilesContent`, which follows the `schemaLocation`s and turns non-ASCII text into `?`), never by clio; `wsdl-files` reads absolute local paths (the WSDL and the schemas it imports; DTDs, network paths and non-regular files refused). One argument object per SOAP 1.1 and SOAP 1.2 port, `studio-pick` on the one Studio would create (the SOAP 1.2 port when both exist; HTTP ports dropped), codes from the schema-name prefix and the full WSDL names in PascalCase that stay the same on every read (a number only on a collision), and `warnings` for what was not read and for a port the platform may not be able to call as described (SOAP 1.2: the action goes only as a `SOAPAction` header, which WCF ignores; WS-Addressing required: no `wsa:` headers are written; WS-Security message security: not callable), naming a SOAP 1.1 port of the same service, scheme and host to register instead, or one elsewhere with the difference (for a plain SOAP 1.2 port only when WCF wrote the WSDL; elsewhere, an ASMX service among them, as the way out of a failed test call); `code` carries the code the user named for a NEW service into the arguments (prefix checked; not with `service-code`), and a `service-code` that names no service is refused before the WSDL is downloaded, pointing to `code`; with `service-code`, operations that match an existing SOAP service's methods keep their codes (`existing-methods`). The parser is a C# port of Studio's wizard parser, checked against Studio's own output; where the wizard fails or writes a parameter the platform cannot send, it reads on and warns. A result over the inline reply budget (18,000 bytes) narrows in steps: with several ports, the port to register (the SOAP 1.1 port a warning says to register instead, else `studio-pick`) in full and the other ports by operation name; then operation names only (fewer names, then fewer warnings, while it is still over). When the reply does not fit, warnings take at most half the budget, the rest counted in one line, and one port with one operation is returned whole up to 120,000 bytes, since reading again cannot narrow it; `operations` and `port` narrow it.
 
 ### 15. Access Rights
 

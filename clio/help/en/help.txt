@@ -151,7 +151,6 @@ Commands:
   listen                                      Stream Creatio log events over WebSocket
   lock-package                                Lock a package in Creatio, lp
   manage-windows-features                     Install windows features required for Creatio, mng-win-features, mwf
-  mcp-http                                    Start the MCP server over HTTP
   mcp-server                                  Start the MCP server over stdio, mcp
   merge-creatio-artifact                      Semantically merge three versions of a supported Creatio artifact
   merge-workspaces                            Merge packages from multiple workspaces and install them to the environment, mergew

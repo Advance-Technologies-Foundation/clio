@@ -112,7 +112,7 @@ public interface IApplicationSectionCreateService {
 	/// Creates a section against an already-resolved environment. Behaves identically to
 	/// <see cref="CreateSection(string, ApplicationSectionCreateRequest, int?, int?, bool, Action{string})"/> except it never
 	/// consults <see cref="Clio.UserEnvironment.ISettingsRepository"/> — the caller supplies the settings
-	/// directly (e.g. an MCP passthrough tenant resolved from request headers) — and every nested call it
+	/// directly (e.g. an MCP passthrough tenant resolved from the credentials of the call) — and every nested call it
 	/// makes (BOTH caption-culture resolutions — the readback-culture and profile-validation sites — and
 	/// BOTH application-info reads — the pre-insert validation and the polling readback) uses the
 	/// settings-based overloads of <see cref="Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver"/>
@@ -308,7 +308,7 @@ public sealed class ApplicationSectionCreateService(
 		// stdio / registered-environment behavior is untouched (ENG-93347 AC-08).
 		EnvironmentOptions cultureOptions = new() { Environment = environmentName };
 		// Key the serialization guard off the CANONICAL environment identity (normalized Uri), NOT the
-		// registered name, so a registered-name call and a settings-based MCP-HTTP passthrough call to the
+		// registered name, so a registered-name call and a settings-based passthrough call to the
 		// SAME physical server resolve to the SAME per-application gate and serialize against each other
 		// (ENG-93089, #3594140065).
 		return CreateSectionCore(

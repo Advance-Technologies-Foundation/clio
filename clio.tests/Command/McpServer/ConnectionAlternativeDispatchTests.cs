@@ -140,7 +140,6 @@ public sealed class ConnectionAlternativeDispatchTests {
 			settingsBootstrapService,
 			// Null Current keeps the resolver on the ordinary stdio (non-passthrough) path.
 			Substitute.For<ICredentialContextAccessor>(),
-			Substitute.For<ITargetUrlValidator>(),
 			new SessionContainerCache(SessionContainerCacheDefaults.IdleTtl, SessionContainerCacheDefaults.MaxSessions),
 			new SessionTargetNormalizer());
 }

@@ -135,7 +135,7 @@ public static partial class McpToolErrorFilter
 	/// <remarks>
 	/// <para>
 	/// Service-located for the same reason the router is: this seam is a static delegate with no
-	/// constructor. The reader is registered on the transport-neutral <c>BindingsModule.RegisterInto</c>
+	/// constructor. The reader is registered on the shared <c>BindingsModule.RegisterInto</c>
 	/// path, so a worker always has it.
 	/// </para>
 	/// <para>
@@ -255,8 +255,8 @@ public static partial class McpToolErrorFilter
 	/// nothing routes to a worker; the moment the relay is wired it becomes "run the whole worker cohort in
 	/// the host process", invisibly — the exact wedge this work removes. Refusing instead makes the wiring
 	/// defect say its own name. It is unreachable in a healthy process: the router is registered on the
-	/// transport-neutral <c>BindingsModule.RegisterInto</c> path, so stdio, mcp-http and the per-request
-	/// tenant containers all resolve it; only a hand-built fixture reaches this branch.
+	/// shared <c>BindingsModule.RegisterInto</c> path, so the host and the per-request tenant containers
+	/// all resolve it; only a hand-built fixture reaches this branch.
 	/// </description></item>
 	/// <item><description>
 	/// <b>Worker route.</b> The call is relayed to a supervised child through
@@ -684,17 +684,11 @@ public static partial class McpToolErrorFilter
 	/// <para>
 	/// PER PROCESS, and that is per SESSION here rather than a compromise: the mirror is reached only
 	/// when <c>Program.IsMcpServerMode</c> is true, which <c>Program.IsMcpCommand</c> sets for the
-	/// <c>mcp-server</c> / <c>mcp</c> verb ALONE — one stdio child per agent session. See
-	/// <c>docs/knowledge/McpServer/is-mcp-server-mode-excludes-the-http-host.md</c>; the review round
-	/// that keyed this gate on the request's server instance to "fix mcp-http" was correcting a
-	/// scenario the short-circuit makes unreachable, and lost the cap doing it —
-	/// <c>RequestContext.Server</c> is not one stable reference per stdio session, so the weak table
-	/// handed every call its own set and the mirror wrote on EVERY normalized call (caught by
-	/// <c>McpToolErrorFilterE2ETests.FlatCall_ShouldMirrorOneShapeLineToServerStandardError_AndCapTheRepeat</c>,
-	/// which went red on that commit). If <c>mcp-http</c> ever needs the mirror, the gate to change is
-	/// the TRANSPORT one — <c>McpHostTransport.Current</c>, which both hosts set — and a per-session
-	/// scope then needs a stable session identifier plus a process-wide backstop, because that host
-	/// serves a non-initializing client statelessly with a fresh server instance per request.
+	/// <c>mcp-server</c> / <c>mcp</c> verb — one stdio child per agent session. Do not key it on the
+	/// request's server instance: <c>RequestContext.Server</c> is not one stable reference per stdio
+	/// session, so every call would get its own set and the mirror would write on EVERY normalized call
+	/// (caught by
+	/// <c>McpToolErrorFilterE2ETests.FlatCall_ShouldMirrorOneShapeLineToServerStandardError_AndCapTheRepeat</c>).
 	/// </para>
 	/// </remarks>
 	internal static bool ShouldMirrorShapeOnce(string? toolName, McpArgumentShapeOutcome outcome) =>

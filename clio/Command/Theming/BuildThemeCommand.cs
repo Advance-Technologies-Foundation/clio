@@ -408,7 +408,7 @@ public class BuildThemeCommand : Command<BuildThemeOptions> {
 	// Pattern B (ADR verification #5, ENG-93347): version resolution for the resolvedSettings-aware overloads.
 	// Explicit --version still wins first (and --version/--environment-name stay mutually exclusive, unchanged).
 	// Otherwise, when the CALLER (the build-theme MCP tool) already resolved EnvironmentSettings for the target
-	// tenant — via IToolCommandResolver, which may be the header tenant under credential passthrough, a
+	// tenant — via IToolCommandResolver, which may be the tenant of the call's credentials, a
 	// registered environment, or null on resolution failure/rejection — resolve the version against it directly
 	// via _resolverFactory, with NO repository call (no by-name lookup happens here at all). When no settings
 	// were resolved (resolver threw, or commandResolver is null — the CLI never passes resolvedSettings), fall

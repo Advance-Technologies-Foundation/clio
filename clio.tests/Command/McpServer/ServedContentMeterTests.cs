@@ -147,7 +147,7 @@ public sealed class ServedContentMeterTests {
 
 		// Assert
 		reported.Should().BeFalse(
-			because: "mcp-http serves many sessions from one process, so it must stamp nothing rather than a mixed count");
+			because: "a process that is not one agent session must stamp nothing rather than a mixed count");
 		snapshot.Should().BeNull(
 			because: "the inert meter has no totals");
 	}

@@ -20,12 +20,11 @@ namespace Clio.Tests.Command.McpServer;
 /// Long tools that answer at their response deadline and go on working, for requests that bring their own credentials:
 /// the rest of the work reaches the site of the request under its user; see <see cref="PassthroughHost"/>.
 /// </summary>
-[TestFixture(McpTransport.Http)]
-[TestFixture(McpTransport.Stdio)]
+[TestFixture]
 [Category("Unit")]
 [Property("Module", "McpServer")]
 [NonParallelizable] // PassthroughHost and the standard error stream are process-wide
-public sealed class PassthroughPastDeadlineTests(McpTransport transport) {
+public sealed class PassthroughPastDeadlineTests {
 
 	private const string SchemaName = "UsrProbeStatus";
 	private const string Author = "author";
@@ -41,7 +40,7 @@ public sealed class PassthroughPastDeadlineTests(McpTransport transport) {
 	[SetUp]
 	public void StartHost() {
 		_fileSystem = new MockFileSystem();
-		_host = new PassthroughHost(_fileSystem.Path.Combine(_fileSystem.Path.GetTempPath(), "clio-home"), _fileSystem, transport: transport);
+		_host = new PassthroughHost(_fileSystem.Path.Combine(_fileSystem.Path.GetTempPath(), "clio-home"), _fileSystem);
 		_table = new EntityTableStub(SchemaName);
 		_host.RequestSite.Table = _table;
 	}

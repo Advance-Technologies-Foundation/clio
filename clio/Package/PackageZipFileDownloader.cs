@@ -20,8 +20,7 @@ namespace Clio.Package;
 public static class PackageZipDownloadErrorCodes {
 
 	/// <summary>
-	/// An argument is missing, malformed or unknown, destination-folder cannot be written, or the call came over the HTTP
-	/// credential-passthrough edge, which this download does not support. Nothing was sent to the site.
+	/// An argument is missing, malformed or unknown, or destination-folder cannot be written. Nothing was sent to the site.
 	/// </summary>
 	public const string InvalidArguments = "invalid-arguments";
 

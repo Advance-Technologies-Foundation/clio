@@ -151,7 +151,7 @@ public sealed class SectionCreateSerializationGuard(ILogger logger) : ISectionCr
 	/// <summary>
 	/// Derives the canonical per-environment part of the guard key from resolved environment settings so
 	/// that BOTH <c>create-app-section</c> overloads — the registered-name path and the settings-based
-	/// MCP-HTTP passthrough path — map the same physical Creatio server onto the SAME serialization gate.
+	/// MCP passthrough path — map the same physical Creatio server onto the SAME serialization gate.
 	/// Normalizes the connection identity from <see cref="EnvironmentSettings.Uri"/>: trims surrounding
 	/// whitespace, lower-cases, and strips a single trailing <c>'/'</c>; a <c>null</c>/blank Uri falls back
 	/// to <see cref="string.Empty"/>. Without a single canonical identity the two overloads keyed off

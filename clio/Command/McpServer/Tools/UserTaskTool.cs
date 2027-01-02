@@ -8,7 +8,6 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Common;
-using Microsoft.AspNetCore.Http;
 using ModelContextProtocol.Server;
 using IFileSystem = System.IO.Abstractions.IFileSystem;
 
@@ -21,9 +20,7 @@ public class CreateUserTaskTool(
 	CreateUserTaskCommand command,
 	ILogger logger,
 	IToolCommandResolver commandResolver,
-	IFileSystem fileSystem,
-	IHttpContextAccessor httpContextAccessor = null,
-	ICredentialPassthroughToolGuard passthroughGuard = null)
+	IFileSystem fileSystem)
 	: BaseTool<CreateUserTaskOptions>(command, logger, commandResolver) {
 
 	internal const string CreateUserTaskToolName = "create-user-task";
@@ -62,7 +59,7 @@ public class CreateUserTaskTool(
 		string body = args.Body;
 		if (!string.IsNullOrWhiteSpace(args.BodyFile)) {
 			(body, string bodyFileProblem) = await McpBodyFile
-				.ReadAsync(args.BodyFile, fileSystem, httpContextAccessor, passthroughGuard, cancellationToken).ConfigureAwait(false);
+				.ReadAsync(args.BodyFile, fileSystem, cancellationToken).ConfigureAwait(false);
 			if (bodyFileProblem is not null) {
 				return CommandExecutionResult.FromValidationError(bodyFileProblem);
 			}
@@ -444,7 +441,7 @@ public record CreateUserTaskArgs(
 	string Body = null,
 
 	[property:JsonPropertyName("body-file")]
-	[Description("Absolute local path to a file with the C# code, over stdio, or with request credentials over mcp-http --allow-host-files. Takes precedence over body when both are provided.")]
+	[Description("Absolute local path to a file with the C# code. Takes precedence over body when both are provided.")]
 	string BodyFile = null
 ) {
 

@@ -33,7 +33,7 @@ public interface ITenantExecutionLockProvider {
 /// <summary>
 /// Default <see cref="ITenantExecutionLockProvider"/>: a bounded key ⇒ lock map. Mirrors
 /// <see cref="SessionContainerCache"/>'s eviction policy (idle-TTL + LRU-over-capacity) so a long-lived
-/// mcp-http edge that mints a fresh key per rotating passthrough token
+/// host that mints a fresh key per rotating passthrough token
 /// (<c>passthrough:{url}:{sha256(token)}</c>) stays memory-bounded instead of growing forever
 /// (M1, ENG-93208 — the same unbounded-growth class Story 8's bounded cache fixed).
 /// </summary>

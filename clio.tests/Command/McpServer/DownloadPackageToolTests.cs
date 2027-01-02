@@ -223,27 +223,6 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
-	[Description("Over the HTTP credential-passthrough edge the call is refused before anything else, since it writes on clio's machine.")]
-	public async Task Download_ShouldRefuse_WhenTheCallComesOverCredentialPassthrough() {
-		// Arrange
-		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
-		guard.IsPassthroughActive.Returns(true);
-		guard.BuildUnsupportedMessage(DownloadPackageTool.ToolName, Arg.Any<string>())
-			.Returns("download-package is not supported under credential passthrough.");
-		DownloadPackageTool tool = new(Container.GetRequiredService<ILogger>(), _resolver, FileSystem, guard);
-
-		// Act
-		DownloadPackageResult result = await tool.Download(new(null!, ["UsrFirst"], Folder, "a.zip"));
-
-		// Assert
-		result.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.InvalidArguments,
-			because: "the mode is refused before any argument is read");
-		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("credential passthrough"),
-			because: "the refusal says why");
-		_resolver.ReceivedCalls().Should().BeEmpty(because: "no stored credentials are reached under passthrough");
-	}
-
-	[Test]
 	[Description("A Safe environment's confirmation requirement met while the client is built comes back as environment-not-found with its reason.")]
 	public async Task Download_ShouldReportEnvironmentNotFound_WhenTheSafeEnvironmentNeedsConfirmation() {
 		// Arrange

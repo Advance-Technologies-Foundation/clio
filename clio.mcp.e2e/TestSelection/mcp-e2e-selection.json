@@ -226,7 +226,7 @@
     }
   ],
   "_fullRunOnlyFixtures": [
-    "Fixtures that exercise server-level behaviour (startup, shutdown, worker processes, HTTP routing,",
+    "Fixtures that exercise server-level behaviour (startup, shutdown, worker processes,",
     "progress relay) rather than one MCP tool. Their code lives entirely under fullRunPaths, so they run",
     "in every full run and no tool file can select them. clio.tests/McpE2eSelectionCoverageTests.cs",
     "accepts them as reachable only because they are listed here; keep the list to fixtures of that kind."
@@ -234,7 +234,6 @@
   "fullRunOnlyFixtures": [
     "CuratedKnowledgeArtifactStartupE2ETests",
     "CuratedKnowledgeGitStartupE2ETests",
-    "McpHttpRuntimeRoutingE2ETests",
     "McpServerIgnoredFailOnFlagsE2ETests",
     "McpServerShutdownE2ETests",
     "McpWorkerContainmentE2ETests",

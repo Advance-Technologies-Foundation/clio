@@ -358,7 +358,7 @@ internal sealed class KnowledgeMultiSourceActivator : IKnowledgeBundleActivator 
 	}
 
 	private bool IsMcpHost() =>
-		_options.HostTransportReader?.Invoke() is McpHostTransportKind.Stdio or McpHostTransportKind.Http;
+		_options.HostTransportReader?.Invoke() == McpHostTransportKind.Stdio;
 
 	private long ColdStartWaitEnd(string alias) {
 		if (!_coldStartWaitEnds.TryGetValue(alias, out long waitEnd)) {

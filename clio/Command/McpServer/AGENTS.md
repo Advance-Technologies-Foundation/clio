@@ -242,9 +242,7 @@ honest, and none of them may be relaxed into a fall-through:
 - while an override is active it is the **only** documentation tier — a declared
   file that is absent from the working copy returns `documentationSource: "none"`
   plus `documentationWarning` naming the registry-relative path and the `*_LOCAL_FILE`
-  variable that captured it (the resolved host path stays in the server-side log, so
-  `mcp-http` never echoes the server's directory layout to a remote client), and the
-  published CDN copy
+  variable that captured it (the resolved host path stays in the server-side log), and the published CDN copy
   is **not** substituted. Silent substitution was the reported defect: the
   developer validated a documentation edit against production prose and the
   round-trip only looked successful;

@@ -1,6 +1,8 @@
 # ADR: MCP HTTP Passthrough Runtime Routing
 
-**Status**: Accepted — facilitator checkpoint complete
+**Status**: Superseded (was: Accepted — facilitator checkpoint complete)
+**Superseded by**: [adr-mcp-stdio-call-credentials.md](adr-mcp-stdio-call-credentials.md): `mcp-http` is removed, and the
+required `isNetCore` stays, as a field of the credentials in `_meta`
 **Author**: Architect Agent
 **Created**: 2026-07-14
 **Jira**: ENG-93348

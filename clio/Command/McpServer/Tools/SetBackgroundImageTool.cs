@@ -65,9 +65,6 @@ public class SetBackgroundImageTool(
 		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return SetBackgroundImageResult.Failure("environment-name is required and cannot be empty.");
 		}
-		if (FindHostArgumentError(ToolName, ("file", args.File)) is { } refusal) {
-			return SetBackgroundImageResult.Failure(refusal);
-		}
 		bool hasFile = !string.IsNullOrWhiteSpace(args.File);
 		bool hasImageId = !string.IsNullOrWhiteSpace(args.ImageId);
 		if (hasFile && hasImageId) {

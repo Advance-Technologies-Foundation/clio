@@ -66,7 +66,6 @@ public sealed class TenantKeyEquivalenceTests {
 			settingsRepository,
 			settingsBootstrapService,
 			credentialContextAccessor,
-			Substitute.For<ITargetUrlValidator>(),
 			cache,
 			new SessionTargetNormalizer());
 	}
@@ -97,7 +96,7 @@ public sealed class TenantKeyEquivalenceTests {
 		// Arrange — a present credential context selects the passthrough branch in BOTH Resolve and GetTenantKey.
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(new CredentialContext(
-			Url, CredentialMaterial.FromAccessToken(Token, "Bearer"), isNetCore, McpTransport.Http, true));
+			Url, CredentialMaterial.FromAccessToken(Token, "Bearer"), isNetCore));
 		KeyCapturingSessionCache cache = new();
 		ToolCommandResolver resolver = CreateResolver(cache, accessor);
 		EnvironmentOptions options = new();

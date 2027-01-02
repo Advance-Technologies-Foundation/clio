@@ -115,9 +115,8 @@ public sealed class AutomaticUpdateStartupTests {
 	[TestCase("delete-skill")]
 	[TestCase("mcp-server")]
 	[TestCase("mcp")]
-	[TestCase("mcp-http")]
 	[TestCase("lint-page")]
-	[Description("Skips automatic updates while an explicit command changes knowledge or toolkit files, for every MCP host verb, which must never replace its own binaries, and for the offline lint-page.")]
+	[Description("Skips automatic updates while an explicit command changes knowledge or toolkit files, for the MCP host verb, which must never replace its own binaries, and for the offline lint-page.")]
 	public void RunStartupUpdateCheck_ShouldSkipUpdate_WhenCommandMutatesUpdateTarget(string command) {
 		// Arrange
 		ISettingsRepository settings = Substitute.For<ISettingsRepository>();

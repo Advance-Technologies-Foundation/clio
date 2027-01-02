@@ -225,8 +225,8 @@ public record CommandExecutionResult(
 	/// <see cref="SensitiveErrorTextRedactor"/> before it crosses the MCP boundary. Pass <see langword="true"/>
 	/// ONLY on a credential-passthrough request (FR-11, ENG-93208), where an inner-most data/HTTP/DB message
 	/// routinely carries the target URI, host, or a Bearer/cookie/password value. The default
-	/// <see langword="false"/> preserves the full exception text — the stdio / CLI / <c>-e &lt;env&gt;</c>
-	/// paths carry no injected passthrough secret and must stay full-fidelity for diagnosability.
+	/// <see langword="false"/> preserves the full exception text — the CLI and a call for a
+	/// registered environment carry no injected passthrough secret and must stay full-fidelity for diagnosability.
 	/// </param>
 	public static CommandExecutionResult FromException(Exception exception, IEnumerable<LogMessage> priorLogs = null, string correlationId = null, bool redactSensitive = false) {
 		var messages = new List<LogMessage>();
@@ -238,9 +238,9 @@ public record CommandExecutionResult(
 		// carries the target URI, host, or a Bearer/cookie/password value. Unlike the per-tool error paths
 		// (which redact at each call site) and the McpToolErrorFilter (which only redacts EXCEPTIONS that
 		// propagate — this envelope is RETURNED, so the filter never sees it), this chain is unredacted by
-		// default. Scrub it ONLY when the caller flags a passthrough request (redactSensitive); the trusted
-		// stdio / CLI / -e paths carry no injected secret and keep full-fidelity text (no diagnosability
-		// regression). The exit-1 caller-actionable messages (FromResolverError/FromValidationError) are
+		// default. Scrub it ONLY when the caller flags a passthrough request (redactSensitive); the CLI and a
+		// call for a registered environment carry no injected secret and keep full-fidelity text (no
+		// diagnosability regression). The exit-1 caller-actionable messages (FromResolverError/FromValidationError) are
 		// deliberately secret-free and are never redacted.
 		string exceptionChain = FormatExceptionChain(exception);
 		messages.Add(new ErrorMessage(

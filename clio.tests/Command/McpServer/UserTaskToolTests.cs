@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.Http;
 using System.IO.Abstractions.TestingHelpers;
 using System;
 using System.Collections.Generic;
@@ -110,7 +109,6 @@ public class UserTaskToolTests {
 		], because: "an item comes before its own children, so its parent exists when a child is attached");
 	}
 
-	[TestCase("http", McpBodyFile.HttpMessage)]
 	[TestCase("relative", McpBodyFile.NonLocalMessage)]
 	[TestCase("network", McpBodyFile.NonLocalMessage)]
 	[TestCase("network, mixed separators", McpBodyFile.NonLocalMessage)]
@@ -137,18 +135,15 @@ public class UserTaskToolTests {
 		} else if (situation.StartsWith("empty", StringComparison.Ordinal)) {
 			_files.AddFile(BodyFile, new MockFileData(string.Empty));
 		}
-		IHttpContextAccessor http = situation == "http"
-			? new HttpContextAccessor { HttpContext = new DefaultHttpContext() }
-			: null;
 
 		// Act
 		CommandExecutionResult result = Call(CreateTool, $$"""
 			{ "code": "UsrTask", "package-name": "MyPackage", "title": "Task", "environment-name": "dev",
 				"body-file": {{JsonSerializer.Serialize(path)}} }
-			""", http);
+			""");
 
 		// Assert
-		result.ExitCode.Should().NotBe(0, because: "the file is on the machine that runs clio, not always on the caller's");
+		result.ExitCode.Should().NotBe(0, because: "only a plain local file is read");
 		Text(result).Should().Contain(expected, because: "the caller has to know what to change");
 		_commandResolver.ReceivedCalls().Should().BeEmpty(because: "a refused call must not reach the environment");
 	}
@@ -404,31 +399,9 @@ public class UserTaskToolTests {
 			because: "a changed task cannot run before a compile");
 	}
 
-	[Test]
-	[Category("Unit")]
-	[Description("Reads the code file of an HTTP call when the host was started for a caller on the same machine.")]
-	public void CreateUserTask_Should_Read_BodyFile_Over_Http_When_The_Host_Shares_Its_Files() {
-		// Arrange
-		ICredentialPassthroughToolGuard guard = Substitute.For<ICredentialPassthroughToolGuard>();
-		guard.IsPassthroughActive.Returns(true);
-		guard.AllowsHostFiles.Returns(true);
-
-		// Act
-		CommandExecutionResult result = Call(CreateTool, $$"""
-			{ "code": "UsrTask", "package-name": "MyPackage", "title": "Task", "environment-name": "dev",
-				"body-file": {{JsonSerializer.Serialize(BodyFile)}} }
-			""", new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, guard);
-
-		// Assert
-		result.ExitCode.Should().Be(0, because: "the caller sits at the machine whose file it names");
-		_createCommand.CapturedOptions.Body.Should().Be(_files.File.ReadAllText(BodyFile),
-			because: "the command gets the code from the file");
-	}
-
 	// The arguments go through JSON, because only the binder puts an unknown key where the tool can see it.
-	private CommandExecutionResult Call(string toolName, string json, IHttpContextAccessor http = null,
-		ICredentialPassthroughToolGuard guard = null) => toolName == CreateTool
-		? new CreateUserTaskTool(new FakeCreateUserTaskCommand(), ConsoleLogger.Instance, _commandResolver, _files, http, guard)
+	private CommandExecutionResult Call(string toolName, string json) => toolName == CreateTool
+		? new CreateUserTaskTool(new FakeCreateUserTaskCommand(), ConsoleLogger.Instance, _commandResolver, _files)
 			.CreateUserTask(JsonSerializer.Deserialize<CreateUserTaskArgs>(json)).GetAwaiter().GetResult()
 		: new ModifyUserTaskParametersTool(new FakeModifyUserTaskParametersCommand(), ConsoleLogger.Instance, _commandResolver)
 			.ModifyUserTaskParameters(JsonSerializer.Deserialize<ModifyUserTaskParametersArgs>(json));

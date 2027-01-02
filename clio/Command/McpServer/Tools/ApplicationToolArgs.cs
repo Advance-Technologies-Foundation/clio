@@ -8,7 +8,7 @@ namespace Clio.Command.McpServer.Tools;
 /// <summary>
 /// MCP arguments for the <c>list-apps</c> tool. <c>environment-name</c> is schema-optional (FR-05a,
 /// ENG-93347): under credential passthrough the target tenant comes from the
-/// <c>X-Integration-Credentials</c> header, while on non-passthrough transports runtime requiredness
+/// credentials of the call, while for a call without them runtime requiredness
 /// is enforced by the resolver (<see cref="EnvironmentResolutionException"/> when no environment or
 /// URI is resolvable).
 /// </summary>
@@ -21,7 +21,7 @@ public sealed record ApplicationGetListArgs(
 /// <summary>
 /// MCP arguments for the <c>get-app-info</c> tool. <c>environment-name</c> is schema-optional (FR-05a,
 /// ENG-93347): under credential passthrough the target tenant comes from the
-/// <c>X-Integration-Credentials</c> header, while on non-passthrough transports runtime requiredness
+/// credentials of the call, while for a call without them runtime requiredness
 /// is enforced by the resolver (<see cref="EnvironmentResolutionException"/> when no environment or
 /// URI is resolvable).
 /// </summary>
@@ -42,7 +42,7 @@ public sealed record ApplicationGetInfoArgs(
 /// <summary>
 /// MCP arguments for the <c>create-app</c> tool. <c>environment-name</c> is schema-optional (FR-05a,
 /// ENG-93347): under credential passthrough the target tenant comes from the
-/// <c>X-Integration-Credentials</c> header, while on non-passthrough transports runtime requiredness
+/// credentials of the call, while for a call without them runtime requiredness
 /// is enforced by the resolver (<see cref="EnvironmentResolutionException"/> when no environment or
 /// URI is resolvable). Declared after the required <c>name</c>/<c>code</c> parameters because C#
 /// optional parameters must follow required ones; every call site uses named arguments.
@@ -140,7 +140,7 @@ public sealed record ApplicationOptionalTemplateDataJsonArgs(
 /// <summary>
 /// MCP arguments for the <c>create-app-section</c> tool. <c>environment-name</c> is schema-optional (FR-05a,
 /// ENG-93347): under credential passthrough the target tenant comes from the
-/// <c>X-Integration-Credentials</c> header, while on non-passthrough transports runtime requiredness
+/// credentials of the call, while for a call without them runtime requiredness
 /// is enforced by the resolver (<see cref="EnvironmentResolutionException"/> when no environment or
 /// URI is resolvable). Declared after the required <c>application-code</c>/<c>caption</c> parameters
 /// because C# optional parameters must follow required ones; every call site uses named arguments.
@@ -256,7 +256,7 @@ public sealed record ApplicationSectionGetListArgs(
 /// <summary>
 /// MCP arguments for the <c>update-app-section</c> tool. <c>environment-name</c> is schema-optional
 /// (FR-05a, ENG-93347): under credential passthrough the target tenant comes from the
-/// <c>X-Integration-Credentials</c> header, while on non-passthrough transports runtime requiredness
+/// credentials of the call, while for a call without them runtime requiredness
 /// is enforced by the resolver (<see cref="EnvironmentResolutionException"/> when no environment or
 /// URI is resolvable). Declared after the required <c>application-code</c>/<c>section-code</c>
 /// parameters because C# optional parameters must follow required ones; every call site uses named

@@ -27,10 +27,7 @@ namespace Clio.Tests.Command.McpServer;
 [Category("Integration")] // listens on loopback and works on real folders
 [Property("Module", "McpServer")]
 [NonParallelizable] // PassthroughHost and the working directory are process-wide
-public abstract class PassthroughToolCallFixture(McpTransport transport, bool allowHostFiles) {
-
-	/// <summary>The transport the calls of this fixture come over.</summary>
-	protected McpTransport Transport { get; } = transport;
+public abstract class PassthroughToolCallFixture {
 
 	// How long a tool may go on after its first signed-in request. The few that wait for a site to come back from a
 	// restart have shown by then which site they are on.
@@ -51,7 +48,7 @@ public abstract class PassthroughToolCallFixture(McpTransport transport, bool al
 		_folder = Path.GetDirectoryName(Environment.CurrentDirectory);
 		_fileSystem = new MockFileSystem(new Dictionary<string, MockFileData>(), Environment.CurrentDirectory);
 		AddSampleFiles();
-		_host = new PassthroughHost(Path.Combine(_folder, "home"), _fileSystem, allowHostFiles, Transport);
+		_host = new PassthroughHost(Path.Combine(_folder, "home"), _fileSystem);
 	}
 
 	[OneTimeTearDown]

@@ -9,8 +9,8 @@ using Microsoft.IdentityModel.JsonWebTokens;
 namespace Clio.Command;
 
 /// <summary>
-/// Tells whose page a <c>.clio-pages</c> baseline is when the credentials came with the request (<c>mcp-http</c>
-/// credential passthrough). Such a request names neither a registered environment nor a URI, and those are what a
+/// Tells whose page a <c>.clio-pages</c> baseline is when the credentials came with the request (credential
+/// passthrough). Such a request names neither a registered environment nor a URI, and those are what a
 /// baseline is otherwise matched by.
 /// </summary>
 public interface IPageBaselineRequestIdentity {

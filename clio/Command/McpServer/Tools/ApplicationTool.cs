@@ -13,9 +13,9 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
 /// MCP tool surface for installed-application discovery. Resolves the target environment per request
-/// through <see cref="IToolCommandResolver"/> so the tool honors the mcp-http credential-passthrough
-/// header (<c>X-Integration-Credentials</c>) as well as registered-environment / stdio targets, and
-/// executes under the per-tenant lock and in-flight guard (FR-05, ENG-93347).
+/// through <see cref="IToolCommandResolver"/> so the tool honors the credentials a call brings as well as
+/// registered-environment targets, and executes under the per-tenant lock and in-flight guard (FR-05,
+/// ENG-93347).
 /// </summary>
 [McpServerToolType]
 public sealed class ApplicationGetListTool(
@@ -77,10 +77,10 @@ public sealed class ApplicationGetListTool(
 }
 
 /// <summary>
-/// MCP tool surface for application context reads. Resolves the target environment per request
-/// through <see cref="IToolCommandResolver"/> so the tool honors the mcp-http credential-passthrough
-/// header (<c>X-Integration-Credentials</c>) as well as registered-environment / stdio targets, and
-/// executes under the per-tenant lock and in-flight guard (FR-05, ENG-93347).
+/// MCP tool surface for application context reads. Resolves the target environment per request through
+/// <see cref="IToolCommandResolver"/> so the tool honors the credentials a call brings as well as
+/// registered-environment targets, and executes under the per-tenant lock and in-flight guard (FR-05,
+/// ENG-93347).
 /// </summary>
 [McpServerToolType]
 public sealed class ApplicationGetInfoTool(
@@ -148,12 +148,12 @@ public sealed class ApplicationGetInfoTool(
 }
 
 /// <summary>
-/// MCP tool surface for application creation. Resolves the target environment per request
-/// through <see cref="IToolCommandResolver"/> so the tool honors the mcp-http credential-passthrough
-/// header (<c>X-Integration-Credentials</c>) as well as registered-environment / stdio targets, and
-/// executes under the per-tenant lock and in-flight guard (FR-05, ENG-93347). The settings-based
-/// <see cref="IApplicationCreateService"/> overload routes the WHOLE nested call graph — including
-/// the caption-culture resolution and the timeout/polling readback — to the resolved tenant.
+/// MCP tool surface for application creation. Resolves the target environment per request through
+/// <see cref="IToolCommandResolver"/> so the tool honors the credentials a call brings as well as
+/// registered-environment targets, and executes under the per-tenant lock and in-flight guard (FR-05,
+/// ENG-93347). The settings-based <see cref="IApplicationCreateService"/> overload routes the WHOLE nested
+/// call graph — including the caption-culture resolution and the timeout/polling readback — to the resolved
+/// tenant.
 /// </summary>
 [McpServerToolType]
 public sealed class ApplicationCreateTool(
@@ -219,7 +219,7 @@ public sealed class ApplicationCreateTool(
 				requestContext?.Params?.ProgressToken,
 				ApplicationCreateToolName,
 				reportStage => ExecuteWithCleanLog(options, () => {
-					// Resolve the tenant FIRST: mixed header + environment-name input is rejected here by
+					// Resolve the tenant FIRST: mixed credentials + environment-name input is rejected here by
 					// the resolver's transport policy before ANY Creatio-reaching call in the graph (AC-06),
 					// including the class-(b) Data Forge enrichment probe below (which routes itself through
 					// the resolver and stays unchanged — ENG-93347 AC-05).
@@ -312,13 +312,12 @@ public sealed class ApplicationCreateTool(
 }
 
 /// <summary>
-/// MCP tool surface for creating a section inside an existing application. Resolves the target
-/// environment per request through <see cref="IToolCommandResolver"/> so the tool honors the mcp-http
-/// credential-passthrough header (<c>X-Integration-Credentials</c>) as well as registered-environment
-/// / stdio targets, and executes under the per-tenant lock and in-flight guard (FR-05, ENG-93347).
-/// The settings-based <see cref="IApplicationSectionCreateService"/> overload routes the WHOLE nested
-/// call graph — including both caption-culture resolutions and both application-info reads — to the
-/// resolved tenant.
+/// MCP tool surface for creating a section inside an existing application. Resolves the target environment
+/// per request through <see cref="IToolCommandResolver"/> so the tool honors the credentials a call brings
+/// as well as registered-environment targets, and executes under the per-tenant lock and in-flight guard
+/// (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionCreateService"/> overload routes
+/// the WHOLE nested call graph — including both caption-culture resolutions and both application-info reads
+/// — to the resolved tenant.
 /// </summary>
 [McpServerToolType]
 public sealed class ApplicationSectionCreateTool(
@@ -422,7 +421,7 @@ public sealed class ApplicationSectionCreateTool(
 					// tool is unobservable state, and the observation path it would duplicate already exists and
 					// is the one the shipped [Description] names (poll list-app-sections / get-app-info).
 					return ExecuteWithCleanLog(options, () => {
-						// Resolve the tenant FIRST: mixed header + environment-name input is rejected here by
+						// Resolve the tenant FIRST: mixed credentials + environment-name input is rejected here by
 						// the resolver's transport policy before ANY Creatio-reaching call in the graph (AC-07).
 						EnvironmentSettings settings = _commandResolver.Resolve<EnvironmentSettings>(options);
 						return applicationSectionCreateService.CreateSection(
@@ -491,13 +490,12 @@ public sealed class ApplicationSectionCreateTool(
 }
 
 /// <summary>
-/// MCP tool surface for updating metadata of a section inside an existing application. Resolves the
-/// target environment per request through <see cref="IToolCommandResolver"/> so the tool honors the
-/// mcp-http credential-passthrough header (<c>X-Integration-Credentials</c>) as well as
-/// registered-environment / stdio targets, and executes under the per-tenant lock and in-flight guard
-/// (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionUpdateService"/> overload
-/// routes the nested call graph — the profile-culture resolution and the application-info read — to
-/// the resolved tenant.
+/// MCP tool surface for updating metadata of a section inside an existing application. Resolves the target
+/// environment per request through <see cref="IToolCommandResolver"/> so the tool honors the credentials a
+/// call brings as well as registered-environment targets, and executes under the per-tenant lock and
+/// in-flight guard (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionUpdateService"/>
+/// overload routes the nested call graph — the profile-culture resolution and the application-info read —
+/// to the resolved tenant.
 /// </summary>
 [McpServerToolType]
 public sealed class ApplicationSectionUpdateTool(
@@ -552,7 +550,7 @@ public sealed class ApplicationSectionUpdateTool(
 				requestContext?.Params?.ProgressToken,
 				ApplicationSectionUpdateToolName,
 				() => ExecuteWithCleanLog(options, () => {
-					// Resolve the tenant FIRST: mixed header + environment-name input is rejected here by
+					// Resolve the tenant FIRST: mixed credentials + environment-name input is rejected here by
 					// the resolver's transport policy before ANY Creatio-reaching call (AC-05). The service reads
 					// SysCulture for caption-culture through its own client of THIS tenant, so no catalog is resolved here.
 					EnvironmentSettings settings = _commandResolver.Resolve<EnvironmentSettings>(options);
@@ -602,12 +600,11 @@ public sealed class ApplicationSectionUpdateTool(
 }
 
 /// <summary>
-/// MCP tool surface for deleting a section from an existing application. Resolves the target
-/// environment per request through <see cref="IToolCommandResolver"/> so the tool honors the
-/// mcp-http credential-passthrough header (<c>X-Integration-Credentials</c>) as well as
-/// registered-environment / stdio targets, and executes under the per-tenant lock and in-flight
-/// guard (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionDeleteService"/>
-/// overload routes the nested <c>FindApplicationId</c> call to the resolved tenant.
+/// MCP tool surface for deleting a section from an existing application. Resolves the target environment
+/// per request through <see cref="IToolCommandResolver"/> so the tool honors the credentials a call brings
+/// as well as registered-environment targets, and executes under the per-tenant lock and in-flight guard
+/// (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionDeleteService"/> overload routes
+/// the nested <c>FindApplicationId</c> call to the resolved tenant.
 /// </summary>
 [McpServerToolType]
 public sealed class ApplicationSectionDeleteTool(
@@ -655,7 +652,7 @@ public sealed class ApplicationSectionDeleteTool(
 				requestContext?.Params?.ProgressToken,
 				ApplicationSectionDeleteToolName,
 				() => ExecuteWithCleanLog(options, () => {
-					// Resolve the tenant FIRST: mixed header + environment-name input is rejected here by
+					// Resolve the tenant FIRST: mixed credentials + environment-name input is rejected here by
 					// the resolver's transport policy before ANY Creatio-reaching call (AC-04).
 					EnvironmentSettings settings = _commandResolver.Resolve<EnvironmentSettings>(options);
 					return applicationSectionDeleteService.DeleteSection(
@@ -685,10 +682,9 @@ public sealed class ApplicationSectionDeleteTool(
 
 /// <summary>
 /// MCP tool surface for listing sections of an existing Creatio application. Resolves the target
-/// environment per request through <see cref="IToolCommandResolver"/> so the tool honors the
-/// mcp-http credential-passthrough header (<c>X-Integration-Credentials</c>) as well as
-/// registered-environment / stdio targets, and executes under the per-tenant lock and in-flight
-/// guard (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionGetListService"/>
+/// environment per request through <see cref="IToolCommandResolver"/> so the tool honors the credentials a
+/// call brings as well as registered-environment targets, and executes under the per-tenant lock and
+/// in-flight guard (FR-05, ENG-93347). The settings-based <see cref="IApplicationSectionGetListService"/>
 /// overload routes the nested <c>FindApplicationId</c> call to the resolved tenant.
 /// </summary>
 [McpServerToolType]
@@ -740,7 +736,7 @@ public sealed class ApplicationSectionGetListTool(
 				requestContext?.Params?.ProgressToken,
 				ApplicationSectionGetListToolName,
 				() => ExecuteWithCleanLog(options, () => {
-					// Resolve the tenant FIRST: mixed header + environment-name input is rejected here by
+					// Resolve the tenant FIRST: mixed credentials + environment-name input is rejected here by
 					// the resolver's transport policy before ANY Creatio-reaching call (AC-04).
 					EnvironmentSettings settings = _commandResolver.Resolve<EnvironmentSettings>(options);
 					return applicationSectionGetListService.GetSections(

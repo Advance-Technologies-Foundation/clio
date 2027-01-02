@@ -109,8 +109,7 @@ public sealed class ServedContentMeter : IServedContentMeter
 /// <inheritdoc />
 /// <remarks>
 /// The default for every container: it records nothing and reports nothing. Only the stdio MCP host
-/// replaces it with <see cref="ServedContentMeter"/>. The mcp-http host serves many sessions from one
-/// process, so a process-wide count there would mix them and stamp one session's cost on another's events.
+/// replaces it with <see cref="ServedContentMeter"/>, because its process is one agent session.
 /// </remarks>
 public sealed class NullServedContentMeter : IServedContentMeter
 {

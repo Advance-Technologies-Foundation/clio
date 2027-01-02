@@ -39,7 +39,7 @@ public abstract class BaseTool<T>(
 
 	/// <summary>
 	/// True when a credential-passthrough context is active for the current request, meaning the target
-	/// environment comes from the credentials the request brought (a header over HTTP, <c>_meta</c> over stdio) and an
+	/// environment comes from the credentials the request brought in its <c>_meta</c> and an
 	/// explicit <c>environment</c> argument is refused. <see langword="false"/> for a request without credentials of
 	/// its own, and when no guard is wired.
 	/// </summary>
@@ -48,13 +48,6 @@ public abstract class BaseTool<T>(
 	/// <inheritdoc cref="CredentialPassthroughToolGuardExtensions.IsTargetSiteMissing" />
 	private protected bool IsTargetSiteMissing(string? environmentName) =>
 		passthroughGuard.IsTargetSiteMissing(environmentName);
-
-	/// <inheritdoc cref="CredentialPassthroughToolGuardExtensions.FindHostFileError" />
-	private protected string? FindHostFileError(string toolName) => passthroughGuard.FindHostFileError(toolName);
-
-	/// <inheritdoc cref="CredentialPassthroughToolGuardExtensions.FindHostArgumentError" />
-	private protected string? FindHostArgumentError(string toolName, params (string Name, string? Value)[] hostArguments) =>
-		passthroughGuard.FindHostArgumentError(toolName, hostArguments);
 
 	// A request that brought its own credentials leaves the environment's name out because it may not give one, not
 	// because it wants to work offline, so a tool that wires the guard gets the request's site for it.
@@ -621,7 +614,7 @@ public abstract class BaseTool<T>(
 			List<LogMessage> priorLogs = [.. McpPassthroughRedaction.SanitizeAndRedact(
 				logger.FlushAndSnapshotMessages(clearMessages: true), tenantKey)];
 			// FR-11 (ENG-93208): scrub the exception chain ONLY on a passthrough request (same tenant-key
-			// signal RedactForPassthrough uses). The trusted stdio / -e path keeps full-fidelity -1 text.
+			// signal RedactForPassthrough uses). A call for a registered environment keeps full-fidelity -1 text.
 			(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = siteResponses.LastReport;
 			CommandExecutionResult executionResult = CommandExecutionResult.FromException(
 				e, priorLogs, correlationId, redactSensitive: McpPassthroughRedaction.IsPassthroughKey(tenantKey))

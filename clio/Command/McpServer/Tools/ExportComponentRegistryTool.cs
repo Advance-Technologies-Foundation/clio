@@ -20,8 +20,8 @@ namespace Clio.Command.McpServer.Tools;
 /// or no-flags call — exactly the shape <see cref="ComponentInfoTool"/> already had to solve the same way, for
 /// the same reason (see <c>adr-export-component-registry.md</c> D4). This tool mirrors <see cref="ComponentInfoTool"/>:
 /// version resolution stays entirely per-call and goes through <see cref="IToolCommandResolver"/> (the
-/// credential-passthrough-aware seam, ENG-93208) rather than <see cref="ISettingsRepository"/> directly, so an
-/// authorized passthrough request's header tenant is honored instead of a named <c>environment-name</c> reading
+/// credential-passthrough-aware seam, ENG-93208) rather than <see cref="ISettingsRepository"/> directly, so the
+/// tenant of the call's credentials is honored instead of a named <c>environment-name</c> reading
 /// that tenant's stored credentials. The fetch/write/count pipeline itself is shared with the CLI verb via
 /// <see cref="ExportComponentRegistryCommand.ExportAsync"/>.
 /// </summary>
