@@ -142,9 +142,10 @@ public sealed class CompileStatusToolTests {
 			because: "the compile is still running whether or not its history can be read");
 	}
 
-	[TestCase("Custom", null, "at least 45 seconds", "minutes")]
-	[TestCase(null, "UsrProc", "waits for its answer for up to 10 minutes", "seconds in which")]
-	[TestCase(null, null, "after 5 minutes without a new project", "seconds in which")]
+	[TestCase("Custom", null, "5 minutes while the site has not answered the compile request", "reloaded")]
+	[TestCase("Custom", null, "at least 45 seconds after its answer", "reloaded")]
+	[TestCase(null, "UsrProc", "waits for its answer for up to 10 minutes", "seconds after")]
+	[TestCase(null, null, "after 5 minutes without a new project", "seconds after")]
 	[Description("A running answer tells the agent to poll on, and gives the reason that fits the scope of the compile: a quiet time, the site's answer, or its reload.")]
 	public void GetStatus_Should_ExplainRunning_ByTheScopeOfTheCompile(string packageName, string processName,
 		string reason, string otherReason) {

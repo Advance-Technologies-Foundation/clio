@@ -369,8 +369,9 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 				+ $"{TimeSpan.FromMilliseconds(CompileBusinessProcessService.CompileTimeoutMs).TotalMinutes:0} minutes.";
 		}
 		return PollAgainNote + (record.PackageName is not null
-			? "`running` beside projects that are all built is normal: clio reports success only after at least "
-				+ $"{CompilationSettleTracker.BaseQuietWindowSeconds} seconds in which no further project was built."
+			? "`running` beside projects that are all built is normal: clio reports success only after a time in "
+				+ $"which no further project was built: {PackageBuilder.WaitQuietFallback.TotalMinutes:0} minutes while the site has "
+				+ $"not answered the compile request, at least {CompilationSettleTracker.BaseQuietWindowSeconds} seconds after its answer."
 			: "`running` beside projects that are all built is normal: a successful full compile ends when the site answers or has "
 				+ "reloaded, about two minutes after the last project, or, when neither is seen, after "
 				+ $"{CompileConfigurationCommand.QuietFallback.TotalMinutes:0} minutes without a new project.");
