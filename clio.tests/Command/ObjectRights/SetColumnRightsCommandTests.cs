@@ -1480,6 +1480,9 @@ public class SetColumnRightsCommandTests : BaseCommandTests<SetColumnRightsOptio
 
 		// Assert
 		exitCode.Should().Be(0, because: "a declined prompt is not a failure");
+		_warnings.Should().Contain(m => m.StartsWith("About to change column permissions: "),
+			because: "the prompt names what the call changes");
+		_infos.Should().Contain("Column-permissions change cancelled.", because: "the cancellation is said");
 		Calls(_lease, nameof(IAdministratedObjectWriteLease.Acquire)).Should().BeEmpty(because: "nothing is written");
 	}
 

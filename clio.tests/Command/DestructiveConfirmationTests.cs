@@ -67,15 +67,15 @@ public sealed class DestructiveConfirmationTests {
 	public void Confirm_ShouldApprove_WhenUserAnswersYes() {
 		// Arrange
 		_console.IsInteractive.Returns(true);
-		_console.Prompt("Apply this change?").Returns(true);
+		Answers(true);
 
 		// Act
 		ConfirmDecision decision = DestructiveConfirmation.Confirm(false, _console, _logger, Request());
 
 		// Assert
 		decision.Should().Be(ConfirmDecision.Approved, because: "the user said yes");
-		_output.Should().Equal([$"W About to change x permissions: {Summary}", "W   fact 1", "W   fact 2"],
-			because: "the user must see what is approved, in this order");
+		_output.Should().Equal([$"W About to change x permissions: {Summary}", "W   fact 1", "W   fact 2", "P Apply this change?"],
+			because: "the user must see what is approved before the question");
 	}
 
 	[Test]
@@ -83,7 +83,7 @@ public sealed class DestructiveConfirmationTests {
 	public void Confirm_ShouldCancel_WhenUserAnswersNo() {
 		// Arrange
 		_console.IsInteractive.Returns(true);
-		_console.Prompt("Apply this change?").Returns(false);
+		Answers(false);
 
 		// Act
 		ConfirmDecision decision = DestructiveConfirmation.Confirm(false, _console, _logger, Request());
@@ -91,9 +91,16 @@ public sealed class DestructiveConfirmationTests {
 		// Assert
 		decision.Should().Be(ConfirmDecision.Cancelled, because: "the user said no");
 		_output.Should().Equal(
-			[$"W About to change x permissions: {Summary}", "W   fact 1", "W   fact 2", "I X change cancelled."],
+			[$"W About to change x permissions: {Summary}", "W   fact 1", "W   fact 2", "P Apply this change?",
+				"I X change cancelled."],
 			because: "the cancellation is reported after the plan");
 	}
+
+	private void Answers(bool answer) =>
+		_console.Prompt(Arg.Any<string>()).Returns(call => {
+			_output.Add("P " + call.Arg<string>());
+			return answer;
+		});
 
 	private static ConfirmRequest Request(bool hasPreview = true) =>
 		new("set-x", "change x permissions", Summary, ["fact 1", "fact 2"], "X change cancelled.", hasPreview);
