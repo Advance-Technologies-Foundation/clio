@@ -27,14 +27,9 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict (marked outcome-unconfirmed: true) can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
 	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check. ";
 	/// <summary>
-	/// The note of every <c>running</c> answer: when to ask again, and why the status outlives the last built project.
+	/// What every <c>running</c> answer tells the agent to do.
 	/// </summary>
-	/// <remarks>
-	/// The wait after the last project is deliberate (see <see cref="CompilationSettleTracker.BaseQuietWindowSeconds"/>):
-	/// Creatio can answer "success" while later projects are still being built. So the status stays honest, and the
-	/// agent is told not to hand the task back to the user only because of it.
-	/// </remarks>
-	internal const string RunningNote = "Call compile-status again in about 30 seconds, in this same turn, until the status is not `running`; do not end your turn or ask the user to call you again only because the compile is running. `running` beside projects that are all built is normal: clio reports the end only after a quiet time in which no further project was built, at least 45 seconds for a package and several minutes for a full compile.";
+	internal const string PollAgainNote = "Call compile-status again in about 30 seconds, in this same turn, until the status is not `running`; do not end your turn or ask the user to call you again only because the compile is running. ";
 	/// <summary>
 	/// The note of a succeeded <c>package-name</c> compile. It speaks about custom user tasks only: for other code of a
 	/// package core-rules asks for a restart on both hosts.
@@ -320,7 +315,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		}
 
 		CompileStatusResponse withHistory = AddHistory(tracked, args.EnvironmentName, callerTenantKey,
-			PendingHistoryNote + RunningNote, PendingHistoryNote + RunningNote);
+			PendingHistoryNote + RunningNoteFor(record), PendingHistoryNote + RunningNoteFor(record));
 		// Prefer a verdict that arrived during the bounded history read.
 		CompileOperationRecord latest = registry.GetById(record.OperationId);
 		if (latest is null || latest.Status == CompileOperationStatus.Running) {
@@ -357,9 +352,33 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			ProcessName: record.ProcessName,
 			OutcomeUnconfirmed: record.OutcomeUnconfirmed ? true : null);
 
+	/// <summary>
+	/// The note of a <c>running</c> answer: when to ask again, and why the status outlives the last built project.
+	/// </summary>
+	/// <param name="record">The running operation; its scope decides what clio is waiting for.</param>
+	/// <returns>The note.</returns>
+	/// <remarks>
+	/// The wait after the last project is deliberate: Creatio can answer "success" while later projects are still being
+	/// built (see <see cref="CompilationSettleTracker.BaseQuietWindowSeconds"/>). So the status stays as it is, and the
+	/// agent is told not to hand the task back to the user because of it.
+	/// </remarks>
+	internal static string RunningNoteFor(CompileOperationRecord record) {
+		if (record.ProcessName is not null) {
+			return PollAgainNote + "`running` beside projects that are all built can be normal: the site has not answered "
+				+ "the compile request yet, and clio waits for its answer for up to "
+				+ $"{TimeSpan.FromMilliseconds(CompileBusinessProcessService.CompileTimeoutMs).TotalMinutes:0} minutes.";
+		}
+		return PollAgainNote + (record.PackageName is not null
+			? "`running` beside projects that are all built is normal: clio reports success only after at least "
+				+ $"{CompilationSettleTracker.BaseQuietWindowSeconds} seconds in which no further project was built."
+			: "`running` beside projects that are all built is normal: a successful full compile ends when the site has "
+				+ "reloaded, about two minutes after the last project, or, when no reload is seen, after "
+				+ $"{CompileConfigurationCommand.QuietFallback.TotalMinutes:0} minutes without a new project.");
+	}
+
 	private static string NoteFor(CompileOperationRecord record) {
 		if (record.Status == CompileOperationStatus.Running) {
-			return RunningNote;
+			return RunningNoteFor(record);
 		}
 		return IsBuiltPackage(record) ? PackageCompiledNote : null;
 	}

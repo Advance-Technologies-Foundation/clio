@@ -96,7 +96,7 @@ public sealed class CompileStatusToolTests {
 		response.ExitCode.Should().BeNull(because: "the compiler has not returned its own verdict");
 		response.CompilationHistory.Should().ContainSingle(because: "the client needs evidence of the completed project");
 		response.Note.Should().Contain("cannot confirm", because: "other builds may have written these rows");
-		response.Note.Should().Contain(CompileStatusTool.RunningNote,
+		response.Note.Should().Contain(CompileStatusTool.PollAgainNote,
 			because: "a compile whose projects are all built can still be running, and the agent has to poll on");
 	}
 
@@ -116,7 +116,7 @@ public sealed class CompileStatusToolTests {
 		// Assert
 		response.Status.Should().Be("running", because: "the compiler is still inside the usual response window");
 		response.CompilationHistory.Should().BeNull(because: "early status polls need only the tracked state");
-		response.Note.Should().Be(CompileStatusTool.RunningNote,
+		response.Note.Should().StartWith(CompileStatusTool.PollAgainNote,
 			because: "the agent must be told to poll again itself instead of handing the task back to the user");
 		reader.DidNotReceive().ReadLatest(Arg.Any<int>(), Arg.Any<int>());
 	}
@@ -138,21 +138,29 @@ public sealed class CompileStatusToolTests {
 		response.Status.Should().Be("running", because: "a history timeout is separate from the compile request");
 		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnreadableError,
 			because: "the caller needs to distinguish unavailable history from a history read with zero rows");
-		response.Note.Should().Contain(CompileStatusTool.RunningNote,
+		response.Note.Should().Contain(CompileStatusTool.PollAgainNote,
 			because: "the compile is still running whether or not its history can be read");
 	}
 
-	[Test]
-	[Description("The running note names the shortest quiet time clio really waits, so it cannot drift from the code.")]
-	public void RunningNote_Should_NameTheQuietTimeOfAPackageCompile() {
+	[TestCase("Custom", null, "at least 45 seconds", "minutes")]
+	[TestCase(null, "UsrProc", "waits for its answer for up to 10 minutes", "seconds in which")]
+	[TestCase(null, null, "after 5 minutes without a new project", "seconds in which")]
+	[Description("A running answer tells the agent to poll on, and gives the reason that fits the scope of the compile: a quiet time, the site's answer, or its reload.")]
+	public void GetStatus_Should_ExplainRunning_ByTheScopeOfTheCompile(string packageName, string processName,
+		string reason, string otherReason) {
 		// Arrange
-		string seconds = $"at least {CompilationSettleTracker.BaseQuietWindowSeconds} seconds for a package";
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc);
+		registry.Begin("tenant-a", "sandbox", packageName, processName);
+		CompileStatusTool tool = new(registry, CreateResolver("tenant-a"), new FixedClock(CheckedUtc));
 
 		// Act
-		string note = CompileStatusTool.RunningNote;
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox"));
 
 		// Assert
-		note.Should().Contain(seconds, because: "the agent plans its polls by this number");
+		response.Note.Should().StartWith(CompileStatusTool.PollAgainNote,
+			because: "the agent must poll again itself instead of handing the task back to the user");
+		response.Note.Should().Contain(reason, because: "this is what clio waits for in a compile of this scope");
+		response.Note.Should().NotContain(otherReason, because: "a reason of another scope gives the user a wrong time");
 	}
 
 	[Test]
