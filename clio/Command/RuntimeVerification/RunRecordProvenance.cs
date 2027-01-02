@@ -55,7 +55,6 @@ internal sealed class RunRecordProvenance(
 	IRuntimeEntitySchemaReader schemaReader)
 	: IRunRecordProvenance {
 
-	private const int GuidDataValueType = 0;
 	internal const string ProcessElementColumn = "ProcessElementId";
 	// Every row has them, and they point at the user, never at what the action created.
 	private static readonly HashSet<string> AuditColumns = new(StringComparer.Ordinal) { "CreatedBy", "ModifiedBy" };
@@ -144,7 +143,7 @@ internal sealed class RunRecordProvenance(
 			ILookup<string, string> recordsOf = elementOf.ToLookup(pair => pair.Value, pair => pair.Key,
 				StringComparer.OrdinalIgnoreCase);
 			JArray rows = SelectByIds("SysProcessElementData", [("Run", "SysProcess"), ("Root", "SysProcess.Root")],
-				recordsOf.Select(records => records.Key).ToList(), timeoutMs, stopAt);
+				recordsOf.Select(records => records.Key).ToList(), timeoutMs, stopAt, "Root");
 			if (rows.Any(ProcessRunMonitor.LacksRoot)) {
 				provenance.Warnings.Add("This platform version does not name the root run of a sub-process, so a record a "
 					+ "sub-process holds is not tied to the run that called it.");
@@ -169,20 +168,11 @@ internal sealed class RunRecordProvenance(
 	private static bool TimeIsUp(DateTimeOffset? stopAt) => stopAt is not null && DateTimeOffset.UtcNow >= stopAt;
 
 	private JArray SelectByIds(string entity, IEnumerable<(string Alias, string Path)> columns, IReadOnlyCollection<string> ids,
-		int timeoutMs, DateTimeOffset? stopAt) {
-		JObject selected = new() { ["Id"] = ClassicEntitySchemaQuery.Column("Id") };
-		foreach ((string alias, string path) in columns) {
-			selected[alias] = ClassicEntitySchemaQuery.Column(path);
-		}
-		return Select(ClassicEntitySchemaQuery.Query(entity, selected,
-			ClassicEntitySchemaQuery.Group(("ids", ClassicEntitySchemaQuery.InFilter("Id", ids, GuidDataValueType))),
-			ids.Count), timeoutMs, stopAt);
-	}
-
-	private JArray Select(JObject query, int timeoutMs, DateTimeOffset? stopAt) {
+		int timeoutMs, DateTimeOffset? stopAt, params string[] optionalColumns) {
 		string json = applicationClient.ExecutePostRequest(serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select),
-			query.ToString(Formatting.None), CreatedRecordWatcher.Budget(timeoutMs, stopAt), maxAttempts: 1);
-		return DataServiceSelectResponse.ReadRows(json);
+			ClassicEntitySchemaQuery.QueryByIds(entity, columns, ids).ToString(Formatting.None),
+			CreatedRecordWatcher.Budget(timeoutMs, stopAt), maxAttempts: 1);
+		return DataServiceSelectResponse.ReadRows(json, optionalColumns);
 	}
 
 	internal static string LookupValue(JToken value) {

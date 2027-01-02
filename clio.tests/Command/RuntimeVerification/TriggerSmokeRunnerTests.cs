@@ -26,6 +26,8 @@ public sealed class TriggerSmokeRunnerTests {
 	private const string SelectUrl = "http://sandbox/0/DataService/json/SyncReply/SelectQuery";
 	private const string ElementId = "0c1a2b3c-4d5e-4f60-8a9b-0c1d2e3f4a5b";
 	private const string SubRunId = "7f0d6a52-3c1e-4b7a-9d25-6e8f1a2b3c4d";
+	private const string TriggerCreatedOn = "2026-12-29T10:00:01.000";
+	private const string BeforeTheTrigger = "2026-12-29T10:00:00.999";
 
 	private sealed record Harness(
 		TriggerSmokeRunner Runner,
@@ -55,6 +57,7 @@ public sealed class TriggerSmokeRunnerTests {
 				string rows = query.Value<string>("rootSchemaName") switch {
 					"Activity" => $"[{{\"Id\":\"{ActivityId}\",\"ProcessElementId\":\"{ElementId}\","
 						+ $"\"UsrRequest\":{{\"value\":\"{activityPointsAt}\",\"displayValue\":\"x\"}}}}]",
+					"UsrRequest" => $"[{{\"Id\":\"{TriggerId}\",\"CreatedOn\":\"{TriggerCreatedOn}\"}}]",
 					_ => "[]"
 				};
 				return "{\"success\":true,\"rows\":" + rows + "}";
@@ -111,10 +114,17 @@ public sealed class TriggerSmokeRunnerTests {
 	private static void SetProcessLog(IApplicationClient client, string holder, params ProcessLogTable.Run[] rows) =>
 		SetProcessLog(client, new ProcessLogTable(rows) { Elements = new Dictionary<string, string> { [ElementId] = holder } });
 
-	private static void SetProcessLog(IApplicationClient client, ProcessLogTable table) {
+	// A run of the named process that started before the trigger record, and the sub-process it calls.
+	private static void SetOlderRunWithSubProcess(IApplicationClient client) => SetProcessLog(client, RunId,
+		new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: BeforeTheTrigger),
+		new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
+
+	private static void SetProcessLog(IApplicationClient client, ProcessLogTable table) => SetProcessLog(client, () => table);
+
+	private static void SetProcessLog(IApplicationClient client, Func<ProcessLogTable> table) {
 		client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"SysProcessLog\"")
 				|| body.Contains("\"SysProcessElementData\"")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(call => table.Answer(JObject.Parse(call.ArgAt<string>(1))));
+			.Returns(call => table().Answer(JObject.Parse(call.ArgAt<string>(1))));
 	}
 
 	private static TriggerSmokeRequest Request(bool cleanup = true, string process = null, int timeout = 5) =>
@@ -316,13 +326,14 @@ public sealed class TriggerSmokeRunnerTests {
 
 	[Test]
 	[Description("A sub-process of a newer version's run is attributed by the family root's code: its own code and "
-		+ "family differ from `process`, and only the run its Root names, which is not in the window, belongs to the "
-		+ "family (APD-21214).")]
+		+ "family differ from `process`, and only the run its Root names belongs to the family. That run "
+		+ "started after the trigger record was created, although the list of new runs does not have it.")]
 	public void Run_Should_Attribute_A_Sub_Process_Of_A_Newer_Versions_Run_By_The_Family_Root_Code() {
 		// Arrange
 		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()], new ProcessRunState(true, 2, null, []));
 		SetProcessLog(harness.Client, RunId,
-			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandlingCustom1", "UsrRequestHandling"),
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandlingCustom1", "UsrRequestHandling",
+				Started: TriggerCreatedOn),
 			new ProcessLogTable.Run(SubRunId, RunId, "Notify the owner", "UsrNotify"));
 
 		// Act
@@ -332,6 +343,166 @@ public sealed class TriggerSmokeRunnerTests {
 		result.Success.Should().BeTrue(because: "the sub-process belongs to a run of the family's active version");
 		result.Processes.Should().ContainSingle(because: "the root run's family code matches `process`");
 		result.Unrelated.Should().BeEmpty(because: "a sub-process of the family's run is not unrelated");
+	}
+
+	[Test]
+	[Description("A sub-process that an older run of the named process starts while the check waits does not count: its root "
+		+ "started before the trigger record was created, so the trigger did not start it.")]
+	[TestCase("UsrRequestHandling")]
+	[TestCase("Request handling")]
+	public void Run_Should_Not_Count_A_Sub_Process_Of_A_Run_Started_Before_The_Trigger(string process) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		SetOlderRunWithSubProcess(harness.Client);
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: process));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the trigger started nothing");
+		result.Processes.Should().BeEmpty(because: "the older run's sub-process is not a run of this call");
+		UnrelatedRun unrelated = result.Unrelated.Should().ContainSingle(because: "the run is still reported").Subject;
+		unrelated.ProcessId.Should().Be(SubRunId, because: "the sub-process is the run of the window");
+		unrelated.Reason.Should().Contain(RunId, because: "the reason names the run that started it")
+			.And.Contain("before the trigger record was created", because: "the reason says why it does not count");
+	}
+
+	[Test]
+	[Description("The row of a root run can appear in the log after the row of its sub-process. The sub-process is read again "
+		+ "until it does, and then the root's start decides: a failed sub-process of a run the trigger started fails the "
+		+ "check, one of an older run does not count.")]
+	[TestCase(ProcessLogTable.DefaultStart, true)]
+	[TestCase(BeforeTheTrigger, false)]
+	public void Run_Should_Decide_By_The_Root_Start_When_The_Root_Row_Appears_Later(string rootStart, bool counts) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()],
+			new ProcessRunState(true, 3, "System.Exception: boom", []));
+		ProcessLogTable.Run root = new(RunId, RunId, "Request handling", "UsrRequestHandling", Started: rootStart);
+		ProcessLogTable.Run subProcess = new(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 3);
+		int polls = 0;
+		harness.Watcher.When(watcher => watcher.Collect(Arg.Is<WatchBaseline>(baseline =>
+				baseline.Entities[0].Entity == "SysProcessLog"), Arg.Any<int>(), Arg.Any<DateTimeOffset?>()))
+			.Do(_ => polls++);
+		SetProcessLog(harness.Client, () => polls < 3 ? new ProcessLogTable(subProcess) : new ProcessLogTable(root, subProcess));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "either the sub-process failed, or the trigger started nothing");
+		result.Processes.Select(run => run.ProcessId).Should().Equal(counts ? [SubRunId] : [],
+			because: "only the root's start decides whether the sub-process counts");
+		result.Unrelated.Select(run => run.ProcessId).Should().Equal(counts ? [] : [SubRunId],
+			because: "a sub-process that does not count is reported apart");
+	}
+
+	[Test]
+	[Description("The row of a root run can appear between the read of its sub-process and the read of the root itself. The "
+		+ "sub-process then has no caption of its root, and the root's own row still ties it to `process`.")]
+	[TestCase("UsrRequestHandling")]
+	[TestCase("Request handling")]
+	public void Run_Should_Count_A_Sub_Process_When_The_Root_Row_Appears_Between_Two_Reads(string process) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [SubRun()], [Trigger()],
+			new ProcessRunState(true, 3, "System.Exception: boom", []));
+		ProcessLogTable.Run root = new(RunId, RunId, "Request handling", "UsrRequestHandling");
+		ProcessLogTable.Run subProcess = new(SubRunId, RunId, "Notify the owner", "UsrNotify", Status: 3);
+		int reads = 0;
+		SetProcessLog(harness.Client,
+			() => ++reads == 1 ? new ProcessLogTable(subProcess) : new ProcessLogTable(root, subProcess));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: process));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a sub-process of the triggered run failed");
+		result.Processes.Select(run => run.ProcessId).Should().Equal([SubRunId],
+			because: "the sub-process belongs to a run of the named process");
+	}
+
+	[Test]
+	[Description("A run of the named process that started before the trigger record was created, but after the baseline was "
+		+ "read, does not count either, and neither does its sub-process.")]
+	public void Run_Should_Not_Count_A_New_Run_Started_Before_The_Trigger() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run(), SubRun()], [Trigger()],
+			new ProcessRunState(true, 2, null, []));
+		SetOlderRunWithSubProcess(harness.Client);
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the trigger cannot have started a run older than itself");
+		result.Unrelated.Select(run => run.ProcessId).Should().Equal([RunId, SubRunId],
+			because: "the run and its sub-process are reported apart");
+		result.Unrelated.Should().OnlyContain(run => run.Reason.Contains("before the trigger record was created"),
+			because: "both have the same reason");
+	}
+
+	[Test]
+	[Description("When `values` sets CreatedOn, the record does not tell when it was created. A sub-process then counts only "
+		+ "with a root that is itself a new run, and a warning says that the start times were not compared.")]
+	[TestCase(true)]
+	[TestCase(false)]
+	public void Run_Should_Say_That_Start_Times_Were_Not_Compared_When_The_Caller_Sets_CreatedOn(bool rootInWindow) {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", rootInWindow ? [Run(), SubRun()] : [SubRun()], [Trigger()],
+			new ProcessRunState(true, 2, null, []));
+		SetOlderRunWithSubProcess(harness.Client);
+		TriggerSmokeRequest request = Request(cleanup: false, process: "UsrRequestHandling") with {
+			Values = new Dictionary<string, JsonElement> {
+				["CreatedOn"] = JsonSerializer.SerializeToElement("2030-01-01T00:00:00Z")
+			}
+		};
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(request);
+
+		// Assert
+		result.Success.Should().Be(rootInWindow, because: "only a new root run shows that the sub-process is of this call");
+		result.Processes.Should().HaveCount(rootInWindow ? 2 : 0, because: "the runs count together or not at all");
+		result.Unrelated.Should().HaveCount(rootInWindow ? 0 : 1, because: "a run that does not count is reported apart");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("`values` sets CreatedOn"),
+			because: "a verdict without the comparison must say so");
+	}
+
+	[Test]
+	[Description("A run whose own start is not in the log cannot be compared with the trigger. It counts, and a warning says "
+		+ "that it was not checked.")]
+	public void Run_Should_Say_That_A_Run_Without_A_Start_Was_Not_Checked() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		SetProcessLog(harness.Client, RunId,
+			new ProcessLogTable.Run(RunId, RunId, "Request handling", "UsrRequestHandling", Started: null));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the run is new and of the named process");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("the start of a run could not be read"),
+			because: "a verdict without the comparison must say so");
+	}
+
+	[Test]
+	[Description("A creation time that cannot be read is explained once, with the reason, and does not hide the runs of the call.")]
+	public void Run_Should_Explain_Once_That_The_Trigger_Time_Could_Not_Be_Read() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"UsrRequest\"")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => throw new InvalidOperationException("denied"));
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the run is new and of the named process");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("denied"),
+			because: "the failure is explained once, not on every poll");
+		harness.Client.Received(1).ExecutePostRequest(SelectUrl,
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"UsrRequest\"")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]

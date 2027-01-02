@@ -30,8 +30,9 @@ public interface ITriggerSmokeRunner {
 /// <param name="TimeoutSeconds">How long to wait for processes to start and settle.</param>
 /// <param name="Cleanup">Whether to cancel what is still running and delete what was created, the trigger included.</param>
 /// <param name="Process">
-/// The process under test, by code or caption; only its runs (and their sub-processes) decide the verdict. Null binds
-/// the verdict to every run the caller's login started in the window.
+/// The process under test, by code or caption; only its runs (and their sub-processes) decide the verdict, and only when
+/// the root run did not start before the trigger record was created. Null binds the verdict to every run the caller's
+/// login started in the window.
 /// </param>
 public sealed record TriggerSmokeRequest(
 	string Entity,
@@ -122,7 +123,7 @@ public sealed class TriggerSmokeResult {
 	[System.Text.Json.Serialization.JsonPropertyName("processes")]
 	public List<SmokeProcessRun> Processes { get; set; } = [];
 
-	/// <summary>Runs that started in the window but cannot be tied to this call (another user's, or another process).</summary>
+	/// <summary>Runs that started in the window but cannot be tied to this call (another user's, another process, or older than the trigger).</summary>
 	[JsonProperty("unrelated")]
 	[System.Text.Json.Serialization.JsonPropertyName("unrelated")]
 	public List<UnrelatedRun> Unrelated { get; set; } = [];
@@ -171,7 +172,6 @@ internal sealed class TriggerSmokeRunner(
 	// The baselines are read before the create; they never take more than this of the budget.
 	private const int CaptureBudgetMs = 15_000;
 	private const int MinimumRequestMs = 1_000;
-	private const int GuidDataValueType = 0;
 	private const string UnknownStatus = "unknown";
 	// A background-mode signal run starts a few seconds after the insert; the wait never settles before this.
 	private const int MinimumWaitMs = 6_000;
@@ -212,7 +212,7 @@ internal sealed class TriggerSmokeRunner(
 		}
 		// A refused create can still have saved the row - a post-insert handler or a synchronous signal run that
 		// threw - so what appeared is read and reported even then; it is just not waited for.
-		RunAttribution attribution = new(request.Process, me);
+		RunAttribution attribution = new(request, me);
 		List<CreatedRecord> runs = WaitForProcesses(processes, attribution, triggerId is null ? 0 : request.TimeoutSeconds,
 			stopAt, result);
 		ReadCreated(request, records, triggerId, stopAt, result);
@@ -228,38 +228,71 @@ internal sealed class TriggerSmokeRunner(
 	}
 
 	// Which runs of the window are this call's: the caller's own, and - when a process is named - only its runs and
-	// their sub-processes. The code and root of a run are read once.
-	private sealed class RunAttribution(string process, string me) {
-		public string Process { get; } = process;
+	// their sub-processes, when the root run did not start before the trigger record was created. The facts of a run are
+	// read once.
+	private sealed class RunAttribution(TriggerSmokeRequest request, string me) {
+		public string Process { get; } = request.Process;
 		public string Me { get; } = me;
+		// A CreatedOn the caller chose is not the time the record was created.
+		public bool TriggerTimeIsChosen { get; } = request.Values?.ContainsKey(CreatedRecordWatcher.CreatedOnColumn) == true;
+		public DateTime? TriggerCreatedOn { get; set; }
+		// Why TriggerCreatedOn is not known; null while it was not asked for.
+		public string TriggerTimeError { get; set; }
 		public Dictionary<string, RunFacts> Facts { get; } = new(StringComparer.OrdinalIgnoreCase);
 		public bool FactsUnreadable { get; set; }
 		public bool RootsUnknown { get; set; }
 
 		// The run itself when nothing called it, or when its root could not be read.
 		public string RootOf(string runId) => Facts.GetValueOrDefault(runId)?.RootId ?? runId;
+
+		public IEnumerable<string> MissingRoots() => Facts.Values.Select(facts => facts.RootId)
+			.Where(id => id is not null && !Facts.ContainsKey(id)).Distinct();
+
+		// Null when one of the two times is not known.
+		public bool? StartedBeforeTrigger(string runId) =>
+			Facts.GetValueOrDefault(runId)?.StartedOn is { } started && TriggerCreatedOn is { } created
+				? started < created
+				: null;
 	}
 
 	// What decides whether a run belongs to the named process: its own code, the code of its version family's root
-	// (SysSchema.Parent of a version made by "Save new version"; empty for a root), and the run it is a sub-process of,
-	// with that run's caption.
-	private sealed record RunFacts(string Code, string FamilyCode, string RootId, string RootCaption) {
+	// (SysSchema.Parent of a version made by "Save new version"; empty for a root), the run it is a sub-process of,
+	// with that run's caption, and when it started.
+	private sealed record RunFacts(string Code, string FamilyCode, string RootId, string RootCaption, DateTime? StartedOn) {
 		public bool IsOf(string process) =>
 			string.Equals(Code, process, StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(FamilyCode, process, StringComparison.OrdinalIgnoreCase);
+
+		public bool HasRootTitled(string process) => string.Equals(RootCaption, process, StringComparison.OrdinalIgnoreCase);
 	}
 
-	private static string ReasonUnrelated(CreatedRecord run, RunAttribution attribution) {
+	private static string ReasonUnrelated(CreatedRecord run, RunAttribution attribution, HashSet<string> window) {
 		if (attribution.Me is null) {
 			return "the calling user's contact could not be read, so no run can be shown to be the caller's";
 		}
 		if (!string.Equals(run.CreatedById, attribution.Me, StringComparison.OrdinalIgnoreCase)) {
 			return "started by another user";
 		}
-		if (attribution.Process is null || MatchesProcess(run, attribution)) {
+		if (attribution.Process is null) {
 			return null;
 		}
-		return $"not a run of '{attribution.Process}'";
+		return MatchesProcess(run, attribution)
+			? ReasonNotStartedByTrigger(run, attribution, window)
+			: $"not a run of '{attribution.Process}'";
+	}
+
+	// The root run's start decides: the trigger cannot have started a run that is older than the trigger record, nor what
+	// that run calls later. When the times cannot be compared, a sub-process counts only with a root that is itself new.
+	private static string ReasonNotStartedByTrigger(CreatedRecord run, RunAttribution attribution,
+		HashSet<string> window) {
+		string root = attribution.RootOf(run.Id);
+		bool isSubProcess = !string.Equals(root, run.Id, StringComparison.OrdinalIgnoreCase);
+		return attribution.StartedBeforeTrigger(root) switch {
+			true => (isSubProcess ? $"its root run {root}" : "it") + " started before the trigger record was created",
+			null when isSubProcess && !window.Contains(root) =>
+				$"its root run {root} could not be shown to have started after the trigger record was created",
+			_ => null
+		};
 	}
 
 	private static bool MatchesProcess(CreatedRecord run, RunAttribution attribution) {
@@ -276,22 +309,29 @@ internal sealed class TriggerSmokeRunner(
 		}
 		// A sub-process counts when its root is a run of the named process.
 		return facts.RootId is not null && !string.Equals(facts.RootId, run.Id, StringComparison.OrdinalIgnoreCase)
-			&& (string.Equals(facts.RootCaption, attribution.Process, StringComparison.OrdinalIgnoreCase)
-				|| (attribution.Facts.TryGetValue(facts.RootId, out RunFacts root) && root.IsOf(attribution.Process)));
+			&& (facts.HasRootTitled(attribution.Process)
+				|| (attribution.Facts.TryGetValue(facts.RootId, out RunFacts root)
+					// A root names itself as its root, so its own row has its caption too.
+					&& (root.IsOf(attribution.Process) || root.HasRootTitled(attribution.Process))));
 	}
 
-	// The code (SysSchema.Name), the family root's code (SysSchema.Parent.Name) and the root run of the runs not read
-	// yet, and of their roots.
+	// The code (SysSchema.Name), the family root's code (SysSchema.Parent.Name), the root run and the start of the runs
+	// not read yet, and of their roots.
 	private void ReadRunFacts(IEnumerable<CreatedRecord> runs, RunAttribution attribution, DateTimeOffset stopAt,
 		TriggerSmokeResult result) {
 		if (attribution.FactsUnreadable) {
 			return;
 		}
-		List<string> unread = runs.Select(run => run.Id).Where(id => id is not null && !attribution.Facts.ContainsKey(id)).ToList();
+		// A root that had no row yet is asked for again.
+		List<string> unread = runs.Select(run => run.Id).Where(id => id is not null && !attribution.Facts.ContainsKey(id))
+			.Concat(attribution.MissingRoots()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+		HashSet<string> asked = new(StringComparer.OrdinalIgnoreCase);
 		try {
 			for (int round = 0; round < 2 && unread.Count > 0; round++) {
+				asked.UnionWith(unread);
 				foreach (JToken row in SelectByIds(ProcessLogEntity, [("Code", "SysSchema.Name"),
-						("FamilyCode", "SysSchema.Parent.Name"), ("Root", ProcessRunMonitor.ProcessLogRootColumn)], unread, stopAt)) {
+						("FamilyCode", "SysSchema.Parent.Name"), ("Root", ProcessRunMonitor.ProcessLogRootColumn), ("StartedOn", "StartDate")],
+						unread, stopAt, "Root")) {
 					if (attribution.Process is not null && !attribution.RootsUnknown && ProcessRunMonitor.LacksRoot(row)) {
 						attribution.RootsUnknown = true;
 						result.Warnings.Add("This platform version does not name the root run of a sub-process, so the "
@@ -300,10 +340,9 @@ internal sealed class TriggerSmokeRunner(
 					JToken root = row["Root"];
 					attribution.Facts[row["Id"]?.ToString() ?? string.Empty] = new RunFacts(row["Code"]?.ToString(),
 						row["FamilyCode"]?.ToString(), RunRecordProvenance.LookupValue(root),
-						(root as JObject)?["displayValue"]?.ToString());
+						(root as JObject)?["displayValue"]?.ToString(), DateOf(row["StartedOn"]));
 				}
-				unread = attribution.Facts.Values.Select(facts => facts.RootId)
-					.Where(id => id is not null && !attribution.Facts.ContainsKey(id)).Distinct().ToList();
+				unread = attribution.MissingRoots().Where(id => !asked.Contains(id)).ToList();
 			}
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException) {
@@ -315,6 +354,28 @@ internal sealed class TriggerSmokeRunner(
 				+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name));
 		}
 	}
+
+	// CreatedOn of the trigger record, through DataService like the start of a run: OData can answer in another time zone.
+	private void ReadTriggerTime(CreatedRecord trigger, RunAttribution attribution, DateTimeOffset stopAt) {
+		if (trigger is null || attribution.TriggerCreatedOn is not null || attribution.TriggerTimeError is not null) {
+			return;
+		}
+		if (attribution.TriggerTimeIsChosen) {
+			attribution.TriggerTimeError = "`values` sets CreatedOn, so the record does not tell when it was created.";
+			return;
+		}
+		const string createdOn = CreatedRecordWatcher.CreatedOnColumn;
+		try {
+			attribution.TriggerCreatedOn = DateOf(SelectByIds(trigger.Entity, [(createdOn, createdOn)], [trigger.Id],
+				stopAt).FirstOrDefault()?[createdOn]);
+			attribution.TriggerTimeError = attribution.TriggerCreatedOn is null ? "the record came back without CreatedOn." : null;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException) {
+			attribution.TriggerTimeError = UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name;
+		}
+	}
+
+	private static DateTime? DateOf(JToken value) => value is JValue { Value: DateTime date } ? date : null;
 
 	// Reads the watched entities and splits the trigger off from what else appeared.
 	private void ReadCreated(TriggerSmokeRequest request, WatchBaseline records, string triggerId, DateTimeOffset stopAt,
@@ -418,7 +479,8 @@ internal sealed class TriggerSmokeRunner(
 		Dictionary<string, SmokeProcessRun> last = new(StringComparer.OrdinalIgnoreCase);
 		while (true) {
 			WatchOutcome outcome = verification.Watcher.Collect(baseline, RequestMs, stopAt);
-			if (attribution.Process is not null) {
+			if (attribution.Process is not null && outcome.Created.Count > 0) {
+				ReadTriggerTime(result.Trigger, attribution, stopAt);
 				ReadRunFacts(outcome.Created, attribution, stopAt, result);
 			}
 			List<CreatedRecord> runs = Attribute(outcome.Created, attribution, result);
@@ -441,19 +503,36 @@ internal sealed class TriggerSmokeRunner(
 				result.Processes = result.Processes
 					.Select(run => run with { Code = attribution.Facts.GetValueOrDefault(run.ProcessId)?.Code }).ToList();
 				result.Warnings.AddRange(outcome.Warnings);
+				WarnOfUncheckedStart(outcome.Created, runs, attribution, result);
 				return runs;
 			}
 			Sleep(Math.Min(PollIntervalMs, leftMs));
 		}
 	}
 
+	private static void WarnOfUncheckedStart(IReadOnlyCollection<CreatedRecord> created, List<CreatedRecord> runs,
+		RunAttribution attribution, TriggerSmokeResult result) {
+		if (attribution.Process is null || result.Trigger is null || created.Count == 0) {
+			return;
+		}
+		string reason = attribution.TriggerTimeError
+			?? (runs.Exists(run => attribution.StartedBeforeTrigger(attribution.RootOf(run.Id)) is null)
+				? "the start of a run could not be read."
+				: null);
+		if (reason is not null) {
+			result.Warnings.Add("The runs were not checked for having started before the trigger record was created, so "
+				+ "one that did may be in `processes`: " + reason);
+		}
+	}
+
 	// The attributable runs; every other run of the window goes to result.Unrelated with its reason.
-	private static List<CreatedRecord> Attribute(IEnumerable<CreatedRecord> created, RunAttribution attribution,
+	private static List<CreatedRecord> Attribute(IReadOnlyCollection<CreatedRecord> created, RunAttribution attribution,
 		TriggerSmokeResult result) {
+		HashSet<string> window = created.Select(run => run.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		List<CreatedRecord> runs = [];
 		result.Unrelated = [];
 		foreach (CreatedRecord run in created) {
-			string reason = ReasonUnrelated(run, attribution);
+			string reason = ReasonUnrelated(run, attribution, window);
 			if (reason is null) {
 				runs.Add(run);
 			}
@@ -637,17 +716,11 @@ internal sealed class TriggerSmokeRunner(
 	}
 
 	private JArray SelectByIds(string entity, IEnumerable<(string Alias, string Path)> columns, IReadOnlyCollection<string> ids,
-		DateTimeOffset stopAt) {
-		JObject selected = new() { ["Id"] = ClassicEntitySchemaQuery.Column("Id") };
-		foreach ((string alias, string path) in columns) {
-			selected[alias] = ClassicEntitySchemaQuery.Column(path);
-		}
-		JObject query = ClassicEntitySchemaQuery.Query(entity, selected,
-			ClassicEntitySchemaQuery.Group(("ids", ClassicEntitySchemaQuery.InFilter("Id", ids, GuidDataValueType))),
-			ids.Count);
+		DateTimeOffset stopAt, params string[] optionalColumns) {
 		string json = applicationClient.ExecutePostRequest(serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select),
-			query.ToString(Formatting.None), Budget(stopAt, RequestMs), maxAttempts: 1);
-		return DataServiceSelectResponse.ReadRows(json);
+			ClassicEntitySchemaQuery.QueryByIds(entity, columns, ids).ToString(Formatting.None), Budget(stopAt, RequestMs),
+			maxAttempts: 1);
+		return DataServiceSelectResponse.ReadRows(json, optionalColumns);
 	}
 
 	private bool CancelAndWait(Guid processId, DateTimeOffset stopAt, TriggerSmokeResult result) {

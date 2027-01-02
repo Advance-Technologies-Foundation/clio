@@ -3,6 +3,7 @@ namespace Clio.Command;
 using System.Collections.Generic;
 using System.Linq;
 using Clio.Common;
+using Clio.Package;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -137,6 +138,19 @@ internal static class ClassicEntitySchemaQuery {
 		["rootSchemaName"] = root, ["operationType"] = 0,
 		["columns"] = new JObject { ["items"] = columns }, ["filters"] = filters, ["rowCount"] = rowCount
 	};
+
+	/// <summary>Selects <c>Id</c> and the given columns of the records with the given ids.</summary>
+	/// <param name="root">The entity to select from.</param>
+	/// <param name="columns">The alias and the path of each further column.</param>
+	/// <param name="ids">The record ids.</param>
+	internal static JObject QueryByIds(string root, IEnumerable<(string Alias, string Path)> columns,
+		IReadOnlyCollection<string> ids) {
+		JObject selected = new() { ["Id"] = Column("Id") };
+		foreach ((string alias, string path) in columns) {
+			selected[alias] = Column(path);
+		}
+		return Query(root, selected, Group(("ids", InFilter("Id", ids, SelectQueryHelper.GuidDataValueType))), ids.Count);
+	}
 
 	/// <summary>An <c>In</c> filter (filterType 4) over <paramref name="columnPath"/> against many values.</summary>
 	internal static JObject InFilter(string columnPath, IEnumerable<string> values, int dataValueType) {

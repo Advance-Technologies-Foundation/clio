@@ -39,7 +39,8 @@ public sealed class TriggerSmokeTool(
 		"signal start cannot be launched directly. Creates the triggering record from `values`, waits up to `timeout` " +
 		"seconds for the process runs it starts (from SysProcessLog) to finish or park, and returns `processes` " +
 		"[{processId, name, code, status, error, waitingOn, stateBeforeCancel}] - only runs attributable to this call: " +
-		"the caller's own, and with `process` only that process's and its sub-processes'; `code` names the version that " +
+		"the caller's own, and with `process` only that process's and its sub-processes', when the root run did not start " +
+		"before the trigger record; `code` names the version that " +
 		"ran, which the caption in `name` does not - `unrelated` [{processId, name, reason}] for the other " +
 		"runs of the window, which never count, and `created` [{entity, id, title}] - the records that appeared in the " +
 		"`watch` entities. Then, unless cleanup=false, it deletes only what it can tie to this call: the trigger, and " +
@@ -152,8 +153,8 @@ public sealed record TriggerSmokeArgs {
 	/// <summary>The process under test.</summary>
 	[JsonPropertyName("process")]
 	[Description("Code or caption of the process under test; the code of a version family's root also matches "
-		+ "a run of any of its versions. Only its runs (and their sub-processes) decide success; "
-		+ "every other run of the window goes to `unrelated`. Without it, every run the calling login started in the "
+		+ "a run of any of its versions. Only its runs (and their sub-processes) decide success, and only when the root "
+		+ "run did not start before the trigger record; every other run of the window goes to `unrelated`. Without it, every run the calling login started in the "
 		+ "window counts, a scheduled one of the same login included.")]
 	public string? Process { get; init; }
 

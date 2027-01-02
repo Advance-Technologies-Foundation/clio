@@ -27,7 +27,8 @@ public sealed class CreatedRecordWatcherTests {
 			[.. lookups.Select(lookup => new RuntimeEntitySchemaColumnResult(Guid.NewGuid(), lookup.Column, null, null, 10,
 				false, false, lookup.Reference))]);
 
-	private sealed record Harness(CreatedRecordWatcher Watcher, List<JObject> Queries, IRuntimeEntitySchemaReader SchemaReader);
+	private sealed record Harness(CreatedRecordWatcher Watcher, List<JObject> Queries, IRuntimeEntitySchemaReader SchemaReader,
+		IApplicationClient Client);
 
 	// Answers the "newest" query (rowCount 1, no filter), the "at baseline" query (no title column) and the
 	// "since baseline" query (title column requested) from the given row sets.
@@ -53,7 +54,7 @@ public sealed class CreatedRecordWatcherTests {
 		IRuntimeEntitySchemaReader schemaReader = Substitute.For<IRuntimeEntitySchemaReader>();
 		schemaReader.GetByName(Arg.Any<string>(), Arg.Any<int>())
 			.Returns(schema ?? Schema("Activity", "Title", ("Owner", "Contact")));
-		return new Harness(new CreatedRecordWatcher(client, urlBuilder, schemaReader), queries, schemaReader);
+		return new Harness(new CreatedRecordWatcher(client, urlBuilder, schemaReader), queries, schemaReader, client);
 	}
 
 	[Test]
@@ -149,6 +150,25 @@ public sealed class CreatedRecordWatcherTests {
 		nameColumn.Should().NotBeNull();
 		nameColumn["orderDirection"]!.Value<int>().Should().Be(1, because: "the candidates are read in ascending Name order");
 		nameColumn["orderPosition"]!.Value<int>().Should().Be(0);
+	}
+
+	[Test]
+	[Description("A new record of an entity without CreatedBy is reported without its author: the server drops the column, and that must not make the entity unreadable.")]
+	public void Collect_Should_Report_A_Record_Without_Author_When_The_Entity_Has_No_CreatedBy() {
+		// Arrange
+		Harness harness = Create("[]", "[]", "[]");
+		WatchBaseline baseline = harness.Watcher.Capture(["Activity"], 10_000);
+		harness.Client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"success\":true,\"notFoundColumns\":[\"ClioCreatedBy\"],\"rows\":[{{\"Id\":\"{NewId}\","
+				+ $"\"CreatedOn\":\"{Baseline}\",\"Title\":\"Task\"}}]}}");
+
+		// Act
+		WatchOutcome outcome = harness.Watcher.Collect(baseline, 10_000);
+
+		// Assert
+		outcome.Warnings.Should().BeEmpty(because: "a missing author is handled, not a failed read");
+		outcome.Created.Should().ContainSingle(because: "the record is new")
+			.Which.CreatedById.Should().BeNull(because: "nothing says who created it, so a cleanup leaves it");
 	}
 
 	[Test]
