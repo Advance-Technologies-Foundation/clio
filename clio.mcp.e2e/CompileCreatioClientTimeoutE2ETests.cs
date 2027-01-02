@@ -113,6 +113,8 @@ public sealed class CompileCreatioClientTimeoutE2ETests {
 			overdue.OperationId.Should().Be(InProgressOperationId.Match(DescribeResult(acknowledgement)).Groups[1].Value,
 				because: "the history must be returned alongside the same tracked operation");
 			overdue.Status.Should().Be("running", because: "the history shows environment activity without identifying the operation");
+			overdue.Note.Should().Contain("Call compile-status again in about 30 seconds, in this same turn",
+				because: "an agent that sees only built projects must poll on and not hand the task back to the user");
 			overdue.CompilationHistory.Should().HaveCount(2, because: "the stub published two dated rows while the write response was held");
 			overdue.CompilationHistory[0].FinishedUtc.Should().BeCloseTo(finishedUtc, TimeSpan.FromSeconds(1),
 				because: "the client needs the UTC timestamp to compare the row with the start of the operation");
@@ -181,6 +183,8 @@ public sealed class CompileCreatioClientTimeoutE2ETests {
 				because: "the arrangement is a client that gave up: it told clio with notifications/cancelled and stopped waiting, so its own call ends as cancelled and is never answered");
 			whileRunning.Status.Should().Be("running",
 				because: "the compile was recorded in the sticky worker before the client gave up; a not-found here means the worker holding that record was killed - the reported defect");
+			whileRunning.Note.Should().Contain("do not end your turn",
+				because: "a running answer tells the agent to poll on by itself");
 			whileRunning.ProcessName.Should().Be(ProcessName,
 				because: "the poll must describe the compile the abandoned call started");
 			string.IsNullOrWhiteSpace(whileRunning.OperationId).Should().BeFalse(

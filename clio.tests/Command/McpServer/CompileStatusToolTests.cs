@@ -96,6 +96,10 @@ public sealed class CompileStatusToolTests {
 		response.ExitCode.Should().BeNull(because: "the compiler has not returned its own verdict");
 		response.CompilationHistory.Should().ContainSingle(because: "the client needs evidence of the completed project");
 		response.Note.Should().Contain("cannot confirm", because: "other builds may have written these rows");
+		response.Note.Should().Contain(CompileStatusTool.PollAgainNote,
+			because: "a compile whose projects are all built can still be running, and the agent has to poll on");
+		response.Note.Should().NotContain(CompileStatusTool.RunningHistoryUnreadableNote,
+			because: "the history was read, so nothing says that the site is down");
 	}
 
 	[Test]
@@ -114,6 +118,8 @@ public sealed class CompileStatusToolTests {
 		// Assert
 		response.Status.Should().Be("running", because: "the compiler is still inside the usual response window");
 		response.CompilationHistory.Should().BeNull(because: "early status polls need only the tracked state");
+		response.Note.Should().StartWith(CompileStatusTool.PollAgainNote,
+			because: "the agent must be told to poll again itself instead of handing the task back to the user");
 		reader.DidNotReceive().ReadLatest(Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -134,6 +140,55 @@ public sealed class CompileStatusToolTests {
 		response.Status.Should().Be("running", because: "a history timeout is separate from the compile request");
 		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnreadableError,
 			because: "the caller needs to distinguish unavailable history from a history read with zero rows");
+		response.Note.Should().Contain(CompileStatusTool.PollAgainNote,
+			because: "the compile is still running whether or not its history can be read");
+		response.Note.Should().Contain(CompileStatusTool.RunningHistoryUnreadableNote,
+			because: "an agent must not poll a site that is down for an hour without telling the user");
+	}
+
+	[Test]
+	[Description("A running compile whose environment name no longer resolves does not tell the agent to wait for the site: asking again cannot help.")]
+	public void GetStatus_Should_NotAskToWaitForTheSite_WhenARunningCompileHasAnUnknownEnvironment() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-11));
+		registry.Begin("tenant-a", "sandbox", packageName: "Custom");
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		resolver.Resolve<ICompilationHistoryReader>(Arg.Any<EnvironmentOptions>())
+			.Throws(new EnvironmentResolutionException("Environment 'sandbox' is not registered."));
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox"));
+
+		// Assert
+		response.Status.Should().Be("running", because: "the record of the compile does not depend on the name");
+		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnresolvedError,
+			because: "the name is the problem, not the site");
+		response.Note.Should().NotContain(CompileStatusTool.RunningHistoryUnreadableNote,
+			because: "a wrong name is not a site that is down, and waiting does not repair it");
+	}
+
+	[TestCase("Custom", null, "5 minutes while the compile request is still open", "reloaded")]
+	[TestCase("Custom", null, "at least 45 seconds once the site has answered it or dropped the connection", "reloaded")]
+	[TestCase(null, "UsrProc", "waits for its answer for up to 10 minutes", "seconds after")]
+	[TestCase(null, null, "after 5 minutes without a new project", "seconds after")]
+	[TestCase(null, null, "can stay `running` for up to 60 minutes", "two minutes after")]
+	[Description("A running answer tells the agent to poll on, and gives the reason that fits the scope of the compile: a quiet time, the site's answer, or its reload.")]
+	public void GetStatus_Should_ExplainRunning_ByTheScopeOfTheCompile(string packageName, string processName,
+		string reason, string otherReason) {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc);
+		registry.Begin("tenant-a", "sandbox", packageName, processName);
+		CompileStatusTool tool = new(registry, CreateResolver("tenant-a"), new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox"));
+
+		// Assert
+		response.Note.Should().StartWith(CompileStatusTool.PollAgainNote,
+			because: "the agent must poll again itself instead of handing the task back to the user");
+		response.Note.Should().Contain(reason, because: "this is what clio waits for in a compile of this scope");
+		response.Note.Should().NotContain(otherReason, because: "a reason of another scope gives the user a wrong time");
 	}
 
 	[Test]
