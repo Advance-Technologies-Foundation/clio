@@ -797,14 +797,16 @@ public sealed class ProcessFileElementToolE2ETests {
 			f1NodesAfterFirst.Select(WithoutLayout).Should()
 				.Equal(ExpectedAfterFirstSave(f1NodesBefore, f1NodesAfterFirst),
 					because: "and F1, the designer-built Object attachments element, likewise");
-			// The designer writes the template's parameter captions in every culture; the platform save keeps only the
-			// active cultures' rows (measured 2026-10-21: F2 379 rows in 28 cultures -> 67 in the 4 active ones, no value
-			// changed, F1 the same). The tolerance is exactly those rows: everything else stays byte-identical.
-			resourcesAfterFirst.Should().Equal(WithoutInactiveTemplateCaptions(resourcesBefore, activeCultures),
+			// The designer writes the template's parameter captions in every culture; some Creatio builds keep only the
+			// active cultures' rows on the first save (measured 2026-10-21: F2 379 rows in 28 cultures -> 67 in the 4
+			// active ones, no value changed, F1 the same). Only that drop is tolerated: the rest stays byte-identical.
+			resourcesAfterFirst.Should().Equal(
+				ExpectedRowsAfterFirstSave(resourcesBefore, resourcesAfterFirst, activeCultures),
 				because: "the first save may only drop F2's template parameter captions in the inactive cultures (the "
-					+ "platform save keeps the active ones); the rows it removed and added: {0}",
+					+ "active ones stay); the rows it removed and added: {0}",
 				RowDifference(resourcesBefore, resourcesAfterFirst));
-			f1ResourcesAfterFirst.Should().Equal(WithoutInactiveTemplateCaptions(f1ResourcesBefore, activeCultures),
+			f1ResourcesAfterFirst.Should().Equal(
+				ExpectedRowsAfterFirstSave(f1ResourcesBefore, f1ResourcesAfterFirst, activeCultures),
 				because: "and F1's likewise; the rows it removed and added: {0}",
 				RowDifference(f1ResourcesBefore, f1ResourcesAfterFirst));
 			ParameterNames(await DescribeGraphAsync(context, DesignerFixtureName)).Should().Contain(secondProbeName,

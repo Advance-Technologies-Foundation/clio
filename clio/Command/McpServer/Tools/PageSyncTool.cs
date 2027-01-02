@@ -49,7 +49,8 @@ public sealed class PageSyncTool(
 	// post-verify meta.json rewrite — against other clio processes in the same workspace. Optional with a
 	// null default for the same test-instantiation reason as the logger above; a null gate degrades to the
 	// pre-gate direct write, and the container always supplies the real singleton.
-	IInterprocessFileGate? fileGate = null) {
+	IInterprocessFileGate? fileGate = null,
+	IPageBaselineRequestIdentity? requestIdentity = null) {
 
 	internal const string ToolName = "sync-pages";
 
@@ -1138,7 +1139,7 @@ public sealed class PageSyncTool(
 			return true;
 		});
 
-	private static PageBaselineInfo BuildBaseline(
+	private PageBaselineInfo BuildBaseline(
 		string schemaName,
 		string? environmentName,
 		PageEditableSchemaInfo editableSchema,
@@ -1149,6 +1150,7 @@ public sealed class PageSyncTool(
 		return new PageBaselineInfo {
 			SchemaName = schemaName,
 			EnvironmentName = string.IsNullOrWhiteSpace(environmentName) ? null : environmentName,
+			RequestIdentity = requestIdentity?.Current,
 			EditableSchemaExists = editableSchema.EditableSchemaExists,
 			EditableSchemaUId = editableSchema.EditableSchemaUId,
 			Checksum = editableSchema.Checksum,

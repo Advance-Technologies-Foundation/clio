@@ -411,7 +411,7 @@ public sealed class ApplicationSectionCreateTool(
 				server,
 				requestContext?.Params?.ProgressToken,
 				ApplicationSectionCreateToolName,
-				reportStage => {
+				(reportStage, _) => {
 					// No completion signal is sent from here. This delegate runs on the detached, past-deadline
 					// continuation, so it IS where a create-app-section's work ends — but it is not where the
 					// CALL ends, and the argument validation above returns without ever reaching it, which

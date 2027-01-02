@@ -55,7 +55,7 @@ public class GetThemeTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return GetThemeResponse.Failure(aliasError);
 		}
-		if (!IsPassthroughActive && string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return GetThemeResponse.Failure("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.Id)) {

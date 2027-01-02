@@ -14,7 +14,8 @@ namespace Clio.Command.McpServer.Tools;
 public class ListUserTasksTool(
 	ListUserTasksCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<ListUserTasksOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<ListUserTasksOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ListUserTasksToolName = "list-user-tasks";
 
@@ -99,7 +100,7 @@ public class ListUserTasksTool(
 			return CommandExecutionResult.FromValidationError(argumentError);
 		}
 
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromError("environment-name is required and cannot be empty.");
 		}
 

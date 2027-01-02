@@ -25,8 +25,9 @@ date: 2026-12-23
   not shown.
 
 **Why it is this way** — not confirmed. Probably clio sends the upper layer's data into the lower package, so the lower
-package then refers to the upper one; clio also gives every row a new UId on each write, so the platform cannot match
-the rows of two layers.
+package then refers to the upper one. When this was seen, clio also gave every row a new UId on each write, so the platform
+could not match the rows of two layers; since ENG-111606 a row that keeps its role, record type and default flag keeps
+its UId. The observations above were not repeated after that change.
 
 **What breaks if you ignore it** — a read from a lower package looks like that package's own configuration, and a
 write there reports a failure although the layer was changed. Write into the package of the topmost layer.

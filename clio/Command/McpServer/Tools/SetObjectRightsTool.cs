@@ -122,14 +122,16 @@ public sealed class SetObjectRightsTool(
 		}
 		// The work outlives the response, so a cancel cannot stop it once it writes: the gate makes the call check the
 		// cancel just before its first write, and tells this answer whether that point was passed.
-		ObjectRightsWriteGate gate = new(cancellationToken);
-		options.WriteGate = gate;
+		ObjectRightsWriteGate gate = null;
 		try {
 			return await McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
 				server,
 				requestContext?.Params?.ProgressToken,
 				ToolName,
-				() => Run(options),
+				(_, workToken) => {
+					options.WriteGate = gate = new ObjectRightsWriteGate(workToken);
+					return Run(options);
+				},
 				deadline: ResponseDeadlineOverride,
 				cancellationToken: cancellationToken).ConfigureAwait(false);
 		} catch (McpResponseDeadlineExceededException) {
@@ -138,7 +140,7 @@ public sealed class SetObjectRightsTool(
 				+ $"{(ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline).TotalSeconds:0} s so the "
 				+ "client does not drop it"));
 		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
-			return gate.WritingStarted
+			return gate is { WritingStarted: true }
 				? StillRunning(InProgressMessage(options,
 					"The request was cancelled after the call had started writing, so it could not be stopped"))
 				: ObjectRightsToolResponse.FromValidationError(

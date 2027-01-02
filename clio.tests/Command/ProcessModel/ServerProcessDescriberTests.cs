@@ -234,6 +234,35 @@ public sealed class ServerProcessDescriberTests {
 				+ "emitting null here would only move the ambiguity into clio's own output");
 	}
 
+	[TestCase("full", null)]
+	[TestCase("summary", null)]
+	[TestCase(null, "Task1")]
+	[Category("Unit")]
+	[Description("The notices in the server's root member warnings reach every graph reply through the real wire envelope, and a server that sends no such member - an older package - gets no key.")]
+	public void Describe_ShouldPassTheServerWarningsOn_InEveryGraphMode(string mode, string element) {
+		// Arrange
+		const string graph = "\"name\":\"UsrProc\",\"elements\":[{\"name\":\"Task1\"}],\"flows\":[],\"parameters\":[]}}";
+		ServerProcessDescriber warning = CreateDescriber(ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"warnings\":[\"Read from the generated class.\"]," + graph));
+		ServerProcessDescriber silent = CreateDescriber(ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true," + graph));
+
+		// Act
+		JsonObject warned = Reply(warning);
+		JsonObject unwarned = Reply(silent);
+
+		// Assert
+		warned.ContainsKey("warnings").Should().BeTrue(because: "the server said something about the whole answer");
+		warned["warnings"]!.AsArray().Select(item => item!.GetValue<string>()).Should().Equal(
+			["Read from the generated class."], because: "the notice is passed on as the server worded it");
+		unwarned.ContainsKey("warnings").Should().BeFalse(because: "the server said nothing, so clio adds nothing");
+
+		JsonObject Reply(ServerProcessDescriber describer) {
+			ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+			return JsonNode.Parse(DescribeProcessCommand.BuildReply(result.Value, mode, element, out _))!.AsObject();
+		}
+	}
+
 	/// <summary>
 	/// Caption-resolution candidates, keyed by the view's column names as ATF replays them. The family key
 	/// is per-row and REQUIRED: sharing one across every row makes distinct processes look like one family,

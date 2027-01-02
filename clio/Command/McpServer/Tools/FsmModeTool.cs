@@ -14,8 +14,9 @@ public sealed class FsmModeTool(
 	TurnFsmCommand command,
 	ILogger logger,
 	IToolCommandResolver commandResolver,
-	IFsmModeStatusService fsmModeStatusService)
-	: BaseTool<TurnFsmCommandOptions>(command, logger, commandResolver)
+	IFsmModeStatusService fsmModeStatusService,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<TurnFsmCommandOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard)
 {
 	/// <summary>
 	/// Stable MCP tool name for querying the current FSM mode.
@@ -40,7 +41,7 @@ public sealed class FsmModeTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Detects whether a registered Creatio environment is currently in FSM mode on or off. Use `set-fsm-mode` to activate or deactivate FSM mode when needed.")]
 	public FsmModeStatusResult GetFsmMode(
-		[Description(McpToolDescriptions.EnvironmentName)] [Required] string environmentName)
+		[Description(McpToolDescriptions.EnvironmentName + " Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null)
 	{
 		return fsmModeStatusService.GetStatus(environmentName);
 	}
@@ -60,6 +61,11 @@ public sealed class FsmModeTool(
 	public CommandExecutionResult SetFsmMode(
 		[Description("FSM mode parameters")] [Required] SetFsmModeArgs args)
 	{
+		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(SetFsmModeToolName,
+			PassthroughRefusalGuidance.LocalInstallation);
+		if (rejection is not null) {
+			return rejection;
+		}
 		TurnFsmCommandOptions options = new()
 		{
 			Environment = args.EnvironmentName,

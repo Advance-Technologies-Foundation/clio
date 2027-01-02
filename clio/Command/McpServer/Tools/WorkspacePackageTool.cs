@@ -12,8 +12,9 @@ namespace Clio.Command.McpServer.Tools;
 public class WorkspacePackageTool(
 	AddPackageCommand addPackageCommand,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<AddPackageOptions>(addPackageCommand, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<AddPackageOptions>(addPackageCommand, logger, commandResolver, passthroughGuard: passthroughGuard) {
 	internal const string AddPackageToolName = "add-package";
 
 	/// <summary>

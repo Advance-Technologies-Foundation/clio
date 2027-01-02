@@ -518,7 +518,7 @@ public sealed class WorkerOperationCompletionSignalTests {
 						return await McpProgressHeartbeat.RunWithProgressAndDeadlineAsync<CommandExecutionResult>(
 							(McpProgressHeartbeat.ProgressChannel)null,
 							CompileCreatioTool.CompileCreatioToolName,
-							(Action<string> _) => {
+							(_, _) => {
 								workGate.Wait(SignalTimeout);
 								return new CommandExecutionResult(0, []);
 							},
@@ -562,7 +562,7 @@ public sealed class WorkerOperationCompletionSignalTests {
 					return await McpProgressHeartbeat.RunWithProgressAndDeadlineAsync<CommandExecutionResult>(
 						(McpProgressHeartbeat.ProgressChannel)null,
 						CompileCreatioTool.CompileCreatioToolName,
-						(Action<string> _) => throw ThrowAfter(workGate),
+						(_, _) => throw ThrowAfter(workGate),
 						deadline: TimeSpan.Zero).ConfigureAwait(false);
 				} catch (McpResponseDeadlineExceededException) {
 					return CommandExecutionResult.FromInfo("still running server-side");

@@ -14,7 +14,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Registers a REST or SOAP web service in Studio > Web services (ENG-105475).</summary>
 [McpServerToolType]
-public sealed class RegisterWebServiceTool(IToolCommandResolver commandResolver) {
+public sealed class RegisterWebServiceTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "register-web-service";
 
@@ -37,7 +38,7 @@ public sealed class RegisterWebServiceTool(IToolCommandResolver commandResolver)
 		[Description("Parameters: environment-name, package-name, code, base-uri, methods (required); caption, description, retry-count, auth, type, namespaces (optional)")]
 		[Required]
 		RegisterWebServiceArgs args) =>
-		WebServiceToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData,
+		WebServiceToolRunner.Run(commandResolver, passthroughGuard, args?.EnvironmentName, args?.ExtensionData,
 			"Valid: environment-name, package-name, code, base-uri, methods, caption, description, retry-count, auth, type, namespaces.",
 			designer => designer.Register(args.PackageName, new WebServiceRegistration(
 				args.Code, args.Caption, args.BaseUri, args.RetryCount, args.Auth, args.Methods, args.Type, args.Namespaces,
@@ -46,7 +47,8 @@ public sealed class RegisterWebServiceTool(IToolCommandResolver commandResolver)
 
 /// <summary>Lists registered web services with code, caption, type, package and base URI; method trees come from describe-web-service.</summary>
 [McpServerToolType]
-public sealed class ListWebServicesTool(IToolCommandResolver commandResolver) {
+public sealed class ListWebServicesTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "list-web-services";
 
@@ -63,7 +65,7 @@ public sealed class ListWebServicesTool(IToolCommandResolver commandResolver) {
 		[Description("Parameters: environment-name (required); filter (optional)")] [Required] ListWebServicesArgs args) {
 		try {
 			WebServiceToolRunner.RejectUnknownArguments(args?.ExtensionData, "Valid: environment-name, filter.");
-			IWebServiceDesigner designer = WebServiceToolRunner.Resolve(commandResolver, args?.EnvironmentName);
+			IWebServiceDesigner designer = WebServiceToolRunner.Resolve(commandResolver, passthroughGuard, args?.EnvironmentName);
 			return WebServiceReplyBudget.Fit(new WebServiceListResult(true, Services: designer.List(args?.Filter)));
 		} catch (Exception exception) {
 			return new WebServiceListResult(false, WebServiceToolRunner.Describe(exception));
@@ -73,7 +75,8 @@ public sealed class ListWebServicesTool(IToolCommandResolver commandResolver) {
 
 /// <summary>Reads one web service with its methods and parameter trees, stripped of every credential value.</summary>
 [McpServerToolType]
-public sealed class DescribeWebServiceTool(IToolCommandResolver commandResolver) {
+public sealed class DescribeWebServiceTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "describe-web-service";
 
@@ -90,14 +93,15 @@ public sealed class DescribeWebServiceTool(IToolCommandResolver commandResolver)
 		[Description("Parameters: environment-name, code (required); usages (optional, default false), methods (optional)")]
 		[Required]
 		DescribeWebServiceArgs args) =>
-		WebServiceToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData,
+		WebServiceToolRunner.Run(commandResolver, passthroughGuard, args?.EnvironmentName, args?.ExtensionData,
 			"Valid: environment-name, code, usages, methods.",
 			designer => designer.Describe(args.Code, args.Usages ?? false, args.Methods));
 }
 
 /// <summary>Changes a registered REST or SOAP web service, refusing a change that would break calling processes.</summary>
 [McpServerToolType]
-public sealed class ModifyWebServiceTool(IToolCommandResolver commandResolver) {
+public sealed class ModifyWebServiceTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "modify-web-service";
 
@@ -120,7 +124,7 @@ public sealed class ModifyWebServiceTool(IToolCommandResolver commandResolver) {
 		[Description("Parameters: environment-name, code, operations (required); acknowledge-usages (optional)")]
 		[Required]
 		ModifyWebServiceArgs args) =>
-		WebServiceToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData,
+		WebServiceToolRunner.Run(commandResolver, passthroughGuard, args?.EnvironmentName, args?.ExtensionData,
 			"Valid: environment-name, code, operations, acknowledge-usages.",
 			designer => designer.Modify(args.Code, args.Operations, args.AcknowledgeUsages),
 			// The methods the call adds or replaces are the ones the agent checks, so they are the last listed by code only.
@@ -130,7 +134,8 @@ public sealed class ModifyWebServiceTool(IToolCommandResolver commandResolver) {
 
 /// <summary>Sends one test request through a registered method.</summary>
 [McpServerToolType]
-public sealed class TestWebServiceMethodTool(IToolCommandResolver commandResolver) {
+public sealed class TestWebServiceMethodTool(IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "test-web-service-method";
 
@@ -151,7 +156,7 @@ public sealed class TestWebServiceMethodTool(IToolCommandResolver commandResolve
 			ArgumentNullException.ThrowIfNull(args);
 			WebServiceToolRunner.RejectUnknownArguments(args.ExtensionData,
 				"Valid: environment-name, code, method, parameters, user-confirmed.", WebServiceToolRunner.TestMethodAliases);
-			IWebServiceDesigner designer = WebServiceToolRunner.Resolve(commandResolver, args.EnvironmentName);
+			IWebServiceDesigner designer = WebServiceToolRunner.Resolve(commandResolver, passthroughGuard, args.EnvironmentName);
 			// The designer masks the body first; only then is it cut to the reply budget.
 			return WebServiceReplyBudget.Fit(designer.TestMethod(args.Code, args.Method, args.Parameters,
 				args.UserConfirmed == true));
@@ -163,7 +168,8 @@ public sealed class TestWebServiceMethodTool(IToolCommandResolver commandResolve
 
 /// <summary>Turns a SOAP WSDL into register-web-service arguments, as Studio's SOAP quick setup does; saves nothing.</summary>
 [McpServerToolType]
-public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpContextAccessor httpContextAccessor = null) {
+public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpContextAccessor httpContextAccessor = null,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "read-wsdl";
 
@@ -205,13 +211,14 @@ public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpCont
 		try {
 			ArgumentNullException.ThrowIfNull(args);
 			WebServiceToolRunner.RejectUnknownArguments(args.ExtensionData, ValidHint, Aliases);
-			if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+			if (passthroughGuard.IsTargetSiteMissing(args.EnvironmentName)) {
 				throw new ArgumentException("environment-name is required.");
 			}
-			// Over HTTP the caller is not on the machine whose files wsdl-files would read.
-			if (args.WsdlFiles is { Count: > 0 } && httpContextAccessor?.HttpContext is not null) {
-				throw new ArgumentException("wsdl-files reads files on the machine running clio, which an HTTP client cannot "
-					+ "point at; give wsdl-url instead.");
+			// Over HTTP the caller may sit at another machine than the one whose files wsdl-files would read.
+			if (args.WsdlFiles is { Count: > 0 } && passthroughGuard.IsHostFileOutOfReach(httpContextAccessor)) {
+				throw new ArgumentException("wsdl-files reads files on the machine running clio, so it is supported only by the "
+					+ "local stdio MCP transport, or for a request with its own credentials by mcp-http --allow-host-files. Give "
+					+ "wsdl-url instead.");
 			}
 			IWsdlReader reader = commandResolver.Resolve<IWsdlReader>(
 				new EnvironmentOptions { Environment = args.EnvironmentName });
@@ -225,8 +232,9 @@ public sealed class ReadWsdlTool(IToolCommandResolver commandResolver, IHttpCont
 
 internal static class WebServiceToolRunner {
 
-	public static IWebServiceDesigner Resolve(IToolCommandResolver resolver, string environmentName) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
+	public static IWebServiceDesigner Resolve(IToolCommandResolver resolver,
+		ICredentialPassthroughToolGuard passthroughGuard, string environmentName) {
+		if (passthroughGuard.IsTargetSiteMissing(environmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
 		return resolver.Resolve<IWebServiceDesigner>(new EnvironmentOptions { Environment = environmentName });
@@ -282,12 +290,13 @@ internal static class WebServiceToolRunner {
 	/// Runs a designer call for a tool, refusing unknown arguments first, and fits the reply to the inline budget
 	/// (<see cref="WebServiceReplyBudget"/>), keeping the methods named in <paramref name="shownFirst"/> in full first.
 	/// </summary>
-	public static WebServiceToolResult Run(IToolCommandResolver resolver, string environmentName,
+	public static WebServiceToolResult Run(IToolCommandResolver resolver,
+		ICredentialPassthroughToolGuard passthroughGuard, string environmentName,
 		IReadOnlyDictionary<string, JsonElement> extensionData, string validHint,
 		Func<IWebServiceDesigner, WebServiceToolResult> action, IReadOnlyCollection<string> shownFirst = null) {
 		try {
 			RejectUnknownArguments(extensionData, validHint, ServiceCodeAliases);
-			return WebServiceReplyBudget.Fit(action(Resolve(resolver, environmentName)), shownFirst);
+			return WebServiceReplyBudget.Fit(action(Resolve(resolver, passthroughGuard, environmentName)), shownFirst);
 		} catch (Exception exception) {
 			return new WebServiceToolResult(false, Describe(exception));
 		}

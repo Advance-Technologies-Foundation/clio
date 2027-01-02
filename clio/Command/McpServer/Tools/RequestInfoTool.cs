@@ -32,7 +32,8 @@ public sealed class RequestInfoTool(
 	IMobileRequestInfoCatalog mobileCatalog,
 	IComponentRegistryDocsClient docsClient,
 	IPlatformVersionResolverFactory resolverFactory,
-	IToolCommandResolver commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "get-request-info";
 
@@ -145,7 +146,8 @@ public sealed class RequestInfoTool(
 				$"'version' value '{args.Version}' is not a valid platform version. Use a 3-part semver, for example '8.3.3'.");
 		}
 
-		PlatformVersionResolution versionResolution = await ResolveVersionAsync(args, hasExplicitVersion, hasEnvironment, cancellationToken)
+		PlatformVersionResolution versionResolution = await ResolveVersionAsync(
+				args, hasExplicitVersion, hasEnvironment || passthroughGuard?.IsPassthroughActive == true, cancellationToken)
 			.ConfigureAwait(false);
 		// The isMobile branch only picks the catalog source; version resolution, envelope parse,
 		// documentation lazy-load, and the resolver markers are identical on both flavors — the same

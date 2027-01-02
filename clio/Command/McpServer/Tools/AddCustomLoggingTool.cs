@@ -11,8 +11,9 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class AddCustomLoggingTool(
 	AddCustomLoggingCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<AddCustomLoggingOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<AddCustomLoggingOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>Stable MCP tool name for package-specific NLog configuration.</summary>
 	internal const string ToolName = "add-custom-logging";
@@ -33,6 +34,11 @@ public sealed class AddCustomLoggingTool(
 		+ "restart-environment=true also restarts Creatio and therefore is not idempotent.")]
 	public CommandExecutionResult AddCustomLogging(
 		[Description("add-custom-logging parameters")] [Required] AddCustomLoggingArgs args) {
+		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(ToolName,
+			PassthroughRefusalGuidance.LocalInstallation);
+		if (rejection is not null) {
+			return rejection;
+		}
 		AddCustomLoggingOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,

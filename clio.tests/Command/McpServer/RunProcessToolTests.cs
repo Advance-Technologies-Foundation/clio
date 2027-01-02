@@ -1453,7 +1453,55 @@ public sealed class RunProcessToolTests {
 			because: "nobody is waiting for that launch any more, so it must not start");
 	}
 
-	// The parts of a launch whose model read blocks until Release is set. ReachedLaunch is set when the command builds
+	[Test]
+	[Category("Unit")]
+	[Description("The end of a request that was answered at the deadline does not stop the work: the wait for the run and its cleanup go on.")]
+	public async Task RunProcess_Should_Let_The_Work_Go_On_When_Its_Answered_Request_Ends() {
+		// Arrange
+		using BlockedLaunch blocked = BuildBlockedLaunch();
+		using CancellationTokenSource request = new();
+		RunProcessTool tool = new(ConsoleLogger.Instance, blocked.Resolver) {
+			ResponseDeadlineOverride = TimeSpan.FromMilliseconds(50)
+		};
+
+		// Act
+		RunProcessResponse response = await tool.RunProcess(
+			new RunProcessArgs { ProcessName = ProcessCode, EnvironmentName = "dev" }, cancellationToken: request.Token);
+		await request.CancelAsync();
+		RunProcessOptions work = await blocked.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+		// Assert
+		response.Status.Should().Be(RunProcessTool.NotStartedStatus, because: "the call was answered before the work ended");
+		work.CallerCancellation.IsCancellationRequested.Should().BeFalse(
+			because: "a server cancels the token of every request it has answered, and nobody gave this work up");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A cancel that comes before the answer reaches the work, which then starts nothing more for a caller who is gone.")]
+	public async Task RunProcess_Should_Stop_The_Work_When_The_Call_Is_Cancelled_Before_Its_Answer() {
+		// Arrange
+		using BlockedLaunch blocked = BuildBlockedLaunch();
+		using CancellationTokenSource request = new();
+		RunProcessTool tool = new(ConsoleLogger.Instance, blocked.Resolver) {
+			ResponseDeadlineOverride = TimeSpan.FromSeconds(30)
+		};
+
+		// Act
+		Task<RunProcessResponse> call = tool.RunProcess(
+			new RunProcessArgs { ProcessName = ProcessCode, EnvironmentName = "dev" }, cancellationToken: request.Token);
+		RunProcessOptions work = await blocked.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+		bool cancelledAtFirst = work.CallerCancellation.IsCancellationRequested;
+		await request.CancelAsync();
+
+		// Assert
+		await call.Invoking(cancelled => cancelled).Should().ThrowAsync<OperationCanceledException>(
+			because: "a cancelled call ends without an answer");
+		cancelledAtFirst.Should().BeFalse(because: "the work starts for a caller who waits");
+		work.CallerCancellation.IsCancellationRequested.Should().BeTrue(because: "the caller is gone");
+	}
+
+	// The parts of a launch whose model read blocks until Release is set. Started gives the options the work runs with. ReachedLaunch is set when the command builds
 	// the launch URL, right before it claims the gate; Finished is set when the command's TryRun returns, so a test
 	// can wait for the detached launch to end instead of sleeping; Posted records every RunProcess request sent.
 	private sealed record BlockedLaunch(
@@ -1461,6 +1509,7 @@ public sealed class RunProcessToolTests {
 		ManualResetEventSlim Release,
 		ManualResetEventSlim ReachedLaunch,
 		ManualResetEventSlim Finished,
+		TaskCompletionSource<RunProcessOptions> Started,
 		List<string> Posted) : IDisposable {
 
 		public void Dispose() {
@@ -1524,10 +1573,14 @@ public sealed class RunProcessToolTests {
 			});
 		RunProcessCommand command = new SignallingRunProcessCommand(generator, applicationClient, serviceUrlBuilder,
 			NothingLogged(), finished);
+		TaskCompletionSource<RunProcessOptions> started = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("tenant");
-		resolver.Resolve<RunProcessCommand>(Arg.Any<RunProcessOptions>()).Returns(command);
-		return new BlockedLaunch(resolver, release, reachedLaunch, finished, posted);
+		resolver.Resolve<RunProcessCommand>(Arg.Any<RunProcessOptions>()).Returns(call => {
+			started.TrySetResult(call.Arg<RunProcessOptions>());
+			return command;
+		});
+		return new BlockedLaunch(resolver, release, reachedLaunch, finished, started, posted);
 	}
 
 	[Test]

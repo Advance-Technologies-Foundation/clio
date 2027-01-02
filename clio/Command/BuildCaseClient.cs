@@ -5,9 +5,9 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Clio.Command.McpServer.Tools;
 using Clio.Command.ProcessModel;
 using Clio.Common;
-using Clio.UserEnvironment;
 
 namespace Clio.Command;
 
@@ -43,7 +43,7 @@ public interface IBuildCaseClient {
 	/// Opens one session on the environment: every call sent through it shares ONE application client, so one tool
 	/// call logs in once however many passes it sends.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <returns>The session; the caller disposes it, which releases its client.</returns>
 	/// <exception cref="InvalidOperationException">The environment is not registered.</exception>
 	IDynamicCaseSession OpenSession(string environmentName);
@@ -79,7 +79,7 @@ public interface IDynamicCaseSession : IDisposable {
 
 /// <inheritdoc />
 public sealed class BuildCaseClient(
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilder serviceUrlBuilder)
 	: IBuildCaseClient {
@@ -94,9 +94,8 @@ public sealed class BuildCaseClient(
 
 	/// <inheritdoc />
 	public IDynamicCaseSession OpenSession(string environmentName) {
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(EnvironmentNotFoundError.Build(environmentName, settingsRepository));
-		return new Session(environmentSettings, applicationClientFactory, serviceUrlBuilder);
+		TargetEnvironment target = targetEnvironmentResolver.Resolve(environmentName);
+		return new Session(target.Settings, applicationClientFactory, serviceUrlBuilder);
 	}
 
 	// The client is created on the first call rather than here, inside the same classification as the call, so a

@@ -539,6 +539,8 @@ public class BindingsModule {
 		services.AddTransient<IPageSchemaResolver, PageSchemaResolver>();
 		services.AddTransient<IEntityAddonTargetResolver, EntityAddonTargetResolver>();
 		services.AddTransient<IRelatedPageSchemaResolver, RelatedPageSchemaResolver>();
+		services.AddTransient<IRelatedPageRoleSupportProbe, RelatedPageRoleSupportProbe>();
+		services.AddTransient<IRelatedPageRoleResolver, RelatedPageRoleResolver>();
 		services.AddTransient<IRelatedPageAddonService, RelatedPageAddonService>();
 		services.AddTransient<IPageModalSizeService, PageModalSizeService>();
 		services.AddTransient<IAppearanceSettingsLayerLocator, AppearanceSettingsLayerLocator>();
@@ -618,6 +620,7 @@ public class BindingsModule {
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
 		services.AddTransient<IPageBaselineGuard, PageBaselineGuard>();
+		services.AddTransient<IPageBaselineRequestIdentity, PageBaselineRequestIdentity>();
 		services.AddTransient<IPageLayerInspector, PageLayerInspector>();
 		services.AddTransient<IPageReplacingParentGuard, PageReplacingParentGuard>();
 		// Owns the persisted-resource-key read for one logical page write. Transient is deliberate: the
@@ -984,6 +987,7 @@ public class BindingsModule {
 		// accessor in the mcp-http host via last-registration-wins), so the guard is inert on
 		// stdio/CLI and fires only on authorized passthrough requests. Consumed by guard-only tools
 		// (link-from-repository-*) through the BaseTool.RejectIfPassthroughUnsupported helper.
+		services.AddSingleton(new HostFilePolicy(AllowsHostFiles: false));
 		services.AddSingleton<ICredentialPassthroughToolGuard, CredentialPassthroughToolGuard>();
 		// Shared DEFAULT session-container cache (FR-08). The mcp-http host re-registers a run-time
 		// configured instance AFTER this shared build (McpHttpServerCommand.Run) from --session-idle-ttl
@@ -1011,6 +1015,7 @@ public class BindingsModule {
 		// algorithm, and an explicit registration makes that intent readable instead of order-dependent.
 		services.AddSingleton<ISessionTargetNormalizer, SessionTargetNormalizer>();
 		services.AddTransient<IToolCommandResolver, ToolCommandResolver>();
+		services.AddTransient<ITargetEnvironmentResolver, TargetEnvironmentResolver>();
 		services.AddTransient<IDataForgePlatformVersionGuard, DataForgePlatformVersionGuard>();
 		services.AddTransient<IDataForgeReadClient, DataForgeReadClient>();
 		services.AddTransient<IDataForgeMaintenanceClient, DataForgeMaintenanceClient>();

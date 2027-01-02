@@ -16,7 +16,8 @@ namespace Clio.Command.McpServer.Tools;
 public class ClearThemesCacheTool(
 	ClearThemesCacheCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<ClearThemesCacheOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<ClearThemesCacheOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ToolName = "clear-themes-cache";
 
@@ -41,7 +42,7 @@ public class ClearThemesCacheTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return CommandExecutionResult.FromValidationError(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
 		}
 		ClearThemesCacheOptions options = new() {

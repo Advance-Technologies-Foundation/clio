@@ -15,7 +15,8 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class ModifyBusinessProcessTool(
 	ModifyBusinessProcessCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver) : BaseTool<ModifyBusinessProcessOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) : BaseTool<ModifyBusinessProcessOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string ModifyBusinessProcessToolName = "modify-business-process";
 
@@ -398,7 +399,7 @@ public class ModifyBusinessProcessTool(
 		// ENG-103025: a refusal for a missing environment, process or operations keeps its text and exit code and
 		// gains the required arguments and a minimal valid call after it.
 		List<string> missing = [];
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			missing.Add("environment-name");
 		}
 		if (string.IsNullOrWhiteSpace(args.ProcessName) && string.IsNullOrWhiteSpace(args.ProcessUid)) {
@@ -409,7 +410,7 @@ public class ModifyBusinessProcessTool(
 		}
 
 		CommandExecutionResult targetError = ProcessTargetArguments.Validate(
-			args.ExtensionData, ValidArgsHint, args.EnvironmentName, args.ProcessName, args.ProcessUid);
+			args.ExtensionData, ValidArgsHint, IsTargetSiteMissing(args.EnvironmentName), args.ProcessName, args.ProcessUid);
 		if (targetError is not null) {
 			return ToolMiniContract.Decorate(targetError, missing, ToolMiniContract.ForModifyBusinessProcess);
 		}

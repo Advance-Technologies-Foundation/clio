@@ -66,6 +66,22 @@ public sealed class GetRelatedPageAddonToolTests {
 		_tool = new GetRelatedPageAddonTool(defaultCommand, ConsoleLogger.Instance, _commandResolver);
 	}
 
+	[Test]
+	[Description("Refuses a mistyped argument instead of reading the web add-on silently.")]
+	public void GetRelatedPageAddon_ShouldRefuseCall_WhenArgumentIsUnknown() {
+		// Arrange
+		GetRelatedPageAddonArgs args = System.Text.Json.JsonSerializer.Deserialize<GetRelatedPageAddonArgs>(
+			"""{"entity-schema-name":"UsrOrder","package-name":"Custom","environment-name":"dev","shema-type":"mobile"}""")!;
+
+		// Act
+		GetRelatedPageAddonResponse response = _tool.GetRelatedPageAddon(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the caller asked for another add-on than the call would read");
+		response.Error.Should().Contain("shema-type", because: "the caller must see which argument is wrong");
+		_capturedRead.Should().BeNull(because: "nothing is read for a refused call");
+	}
+
 	[TearDown]
 	public void TearDown() {
 		ConsoleLogger.Instance.ClearMessages();

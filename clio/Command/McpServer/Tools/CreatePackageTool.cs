@@ -16,8 +16,9 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class CreatePackageTool(
 	CreatePackageCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<CreatePackageOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<CreatePackageOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>
 	/// Stable MCP tool name for creating a package in an environment.
@@ -77,7 +78,7 @@ public sealed class CreatePackageTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return Failure(aliasError);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return Failure("environment-name is required and cannot be empty.");
 		}
 		if (string.IsNullOrWhiteSpace(args.PackageName)) {

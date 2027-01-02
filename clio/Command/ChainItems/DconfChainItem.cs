@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Workspaces;
 using ErrorOr;
@@ -7,7 +8,8 @@ using IAbstractionsFileSystem = System.IO.Abstractions.IFileSystem;
 
 namespace Clio.Command.ChainItems;
 
-public class DconfChainItem(DownloadConfigurationCommand dconf, IWorkspacePathBuilder workspacePathBuilder, IFileSystem fileSystem, IAbstractionsFileSystem abstractionsFileSystem) : IFollowupUpChainItem{
+public class DconfChainItem(DownloadConfigurationCommand dconf, IWorkspacePathBuilder workspacePathBuilder, IFileSystem fileSystem, IAbstractionsFileSystem abstractionsFileSystem,
+	ICredentialPassthroughToolGuard passthroughGuard) : IFollowupUpChainItem{
 	public ErrorOr<int> Execute() {
 		return Error.Failure("NoContext","Cannot execute without context");
 	}
@@ -21,8 +23,9 @@ public class DconfChainItem(DownloadConfigurationCommand dconf, IWorkspacePathBu
 			out object buildZipPath);
 
 	
-		// Early exist when no environment or build path provided
-		if (!(isEnv || isBuild)) {
+		// Early exist when no environment or build path provided. A request that brings its own credentials names no
+		// environment either, but it has a site: the one its container is bound to.
+		if (!(isEnv || isBuild || passthroughGuard.IsPassthroughActive)) {
 			return 0;
 		}
 		
@@ -38,9 +41,22 @@ public class DconfChainItem(DownloadConfigurationCommand dconf, IWorkspacePathBu
 			return 0;
 		}
 
-		return isEnv 
-			? Restore(environment as string, true) 
-			: Restore(buildZipPath as string, false);
+		if (isEnv) {
+			return Restore(environment as string, true);
+		}
+		return isBuild
+			? Restore(buildZipPath as string, false)
+			: RestoreFromRequestSite();
+	}
+
+	private ErrorOr<int> RestoreFromRequestSite() {
+		try {
+			return dconf.Execute(new DownloadConfigurationCommandOptions());
+		}
+		catch (Exception ex) {
+			return Error.Failure("Failed.Dconf",
+				$"Failed to download configuration from the site of the request{Environment.NewLine}{ex.Message}");
+		}
 	}
 
 	private ErrorOr<int> Restore(string value, bool isEnv) {

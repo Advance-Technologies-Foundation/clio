@@ -14,8 +14,9 @@ namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 public class SetActiveDynamicCaseVersionTool(
 	SetActiveDynamicCaseVersionCommand command,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<SetActiveDynamicCaseVersionOptions>(command, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<SetActiveDynamicCaseVersionOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	internal const string SetActiveDynamicCaseVersionToolName = "set-active-dynamic-case-version";
 
@@ -94,13 +95,13 @@ public class SetActiveDynamicCaseVersionTool(
 		bool hasName = !string.IsNullOrWhiteSpace(args.VersionName);
 		bool hasUId = !string.IsNullOrWhiteSpace(args.VersionUId);
 		List<string> missing = [];
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			missing.Add("environment-name");
 		}
 		if (!hasName && !hasUId) {
 			missing.Add(VersionIdentityArgument);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return ToolMiniContract.Decorate(
 				CommandExecutionResult.FromError("environment-name is required and cannot be empty."),
 				missing, ForSetActiveDynamicCaseVersion);

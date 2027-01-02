@@ -22,7 +22,9 @@ public class UninstallCreatioTool(
 	UninstallCreatioCommand command,
 	ILogger logger,
 	IStageEventProgressForwarder progressForwarder,
-	ModelContextProtocol.Server.McpServer server) : BaseTool<UninstallCreatioCommandOptions>(command, logger) {
+	ModelContextProtocol.Server.McpServer server,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<UninstallCreatioCommandOptions>(command, logger, passthroughGuard: passthroughGuard) {
 	/// <summary>Stable MCP tool name used by discovery and tests.</summary>
 	public const string UninstallCreatioToolName = "uninstall-creatio";
 
@@ -74,6 +76,11 @@ public class UninstallCreatioTool(
 	// Progress-token overload kept internal so unit tests can drive it without constructing a
 	// RequestContext<CallToolRequestParams> (which requires a live McpServer).
 	internal CommandExecutionResult UninstallCreatio(ProgressToken? progressToken, UninstallCreatioArgs args) {
+		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(UninstallCreatioToolName,
+			PassthroughRefusalGuidance.LocalInstallation);
+		if (rejection is not null) {
+			return rejection;
+		}
 
 		UninstallCreatioCommandOptions options = new() {
 			EnvironmentName = args.EnvironmentName

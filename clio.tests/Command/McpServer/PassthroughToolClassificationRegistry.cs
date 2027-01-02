@@ -40,8 +40,9 @@ internal enum PassthroughClassification {
 	Routed,
 
 	/// <summary>
-	/// Audited class c3 tool (the <c>link-from-repository-*</c> family) that fails fast under
-	/// authorized passthrough via <c>ICredentialPassthroughToolGuard</c> instead of routing. REQUIRES
+	/// Tool that fails fast under authorized passthrough via <c>ICredentialPassthroughToolGuard</c> instead of
+	/// routing: the audited class c3 (the <c>link-from-repository-*</c> family) and the tools that work on a
+	/// Creatio installation on clio's own host. REQUIRES
 	/// <see cref="PassthroughToolClassificationRegistry.RequiredCoverage"/> rows.
 	/// </summary>
 	Guarded,
@@ -55,10 +56,10 @@ internal enum PassthroughClassification {
 
 	/// <summary>
 	/// Every other discovered tool: class (a) <c>BaseTool</c>+resolver or class (b) direct
-	/// <c>commandResolver.Resolve&lt;T&gt;(...)</c> tools that were ALREADY passthrough-capable before this
-	/// feature (PRD "No change required to class (a)/(b)") and were not part of this feature's per-path
-	/// audit. Excluded from the per-path/scenario mapping requirement — see the registry-header note on
-	/// why this bucket is NOT re-audited here (deliberate scope boundary, not an oversight).
+	/// <c>commandResolver.Resolve&lt;T&gt;(...)</c> tools, which were not part of this feature's per-path
+	/// audit. Excluded from the per-path/scenario mapping requirement. That is not a claim that they work
+	/// under passthrough: a tool can use the resolver and still refuse a blank name first.
+	/// <see cref="PassthroughSiteReachTests"/> calls each of them and proves which site it reaches.
 	/// </summary>
 	NotApplicable
 }
@@ -159,9 +160,9 @@ internal sealed record PassthroughRequiredPath(string DependencyPath, IReadOnlyL
 /// tool has a named, existing, test-attributed method per required (path, scenario) tuple. It does NOT
 /// perform dataflow/bypass detection: a brand-new tool that reaches Creatio outside the resolver but is
 /// (incorrectly) classified <see cref="PassthroughClassification.NotApplicable"/> by a future contributor
-/// would satisfy both guard tests and ship unnoticed. Closing that gap would require the Roslyn-analyzer
-/// alternative the ADR explicitly rejected for this story. State this plainly — do not claim AC-08 is met
-/// by construction.
+/// satisfies both guard tests. <see cref="PassthroughSiteReachTests"/> closes that gap from the outside: it calls
+/// every tool with a request's own credentials and a registered environment as a trap, and watches which of the
+/// two sites is contacted. It proves the path its arguments take, so an audited nested path keeps its rows here.
 /// </para>
 /// </remarks>
 internal static class PassthroughToolClassificationRegistry {
@@ -203,6 +204,26 @@ internal static class PassthroughToolClassificationRegistry {
 			// ISettingsRepository directly (ADR export-component-registry D4/notes).
 			["export-component-registry"] = PassthroughClassification.Routed,
 
+			// --- Guarded: refuse under passthrough, because they act on a Creatio installation on clio's own host,
+			// which only a registered environment describes ---
+			["start-creatio"] = PassthroughClassification.Guarded,
+			["stop-creatio"] = PassthroughClassification.Guarded,
+			["uninstall-creatio"] = PassthroughClassification.Guarded,
+			["restore-db-by-environment"] = PassthroughClassification.Guarded,
+			["add-custom-logging"] = PassthroughClassification.Guarded,
+			["deploy-identity"] = PassthroughClassification.Guarded,
+			["uninstall-identity"] = PassthroughClassification.Guarded,
+			["set-fsm-mode"] = PassthroughClassification.Guarded,
+
+			// --- Guarded: refuse under passthrough, because they read or write a file of clio's own host ---
+			[UploadFileTool.ToolName] = PassthroughClassification.Guarded,
+			[UploadImageTool.ToolName] = PassthroughClassification.Guarded,
+			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.Guarded,
+			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.Guarded,
+			[GeneratePrintableTool.ToolName] = PassthroughClassification.Guarded,
+			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.Guarded,
+			[SetLogoTool.ToolName] = PassthroughClassification.Guarded,
+
 			// --- Guarded (3): audited class c3, fail-fast under passthrough (Story 1) ---
 			["link-from-repository-by-environment"] = PassthroughClassification.Guarded,
 			["link-from-repository-by-env-package-path"] = PassthroughClassification.Guarded,
@@ -233,7 +254,6 @@ internal static class PassthroughToolClassificationRegistry {
 			[ResolveColumnTypesTool.ToolName] = PassthroughClassification.NotEnvironmentSensitive,
 			["reg-web-app"] = PassthroughClassification.NotEnvironmentSensitive,
 			["deploy-creatio"] = PassthroughClassification.NotEnvironmentSensitive, // PRD prose: "install-creatio" (InstallerCommandTool); actual tool name is deploy-creatio
-			["uninstall-creatio"] = PassthroughClassification.NotEnvironmentSensitive,
 			["install-toolkit"] = PassthroughClassification.NotEnvironmentSensitive, // PRD prose: "install-skills"
 			["update-toolkit"] = PassthroughClassification.NotEnvironmentSensitive, // PRD prose: "update-skill"
 			["delete-toolkit"] = PassthroughClassification.NotEnvironmentSensitive, // PRD prose: "delete-skill"
@@ -254,7 +274,6 @@ internal static class PassthroughToolClassificationRegistry {
 			// --- NotApplicable (140): class (a)/(b) — already passthrough-capable, out of this audit ---
 			["StopAllCreatio"] = PassthroughClassification.NotApplicable,
 			["add-item-model"] = PassthroughClassification.NotApplicable,
-			["add-custom-logging"] = PassthroughClassification.NotApplicable,
 			["add-package"] = PassthroughClassification.NotApplicable,
 			["add-package-dependency"] = PassthroughClassification.NotApplicable,
 			["check-auth-code-flow"] = PassthroughClassification.NotApplicable,
@@ -304,8 +323,6 @@ internal static class PassthroughToolClassificationRegistry {
 			["delete-schema"] = PassthroughClassification.NotApplicable,
 			["delete-sys-setting"] = PassthroughClassification.NotApplicable,
 			["delete-theme"] = PassthroughClassification.NotApplicable,
-			["deploy-identity"] = PassthroughClassification.NotApplicable,
-			["uninstall-identity"] = PassthroughClassification.NotApplicable, // BaseTool with per-environment command resolver.
 			["describe-business-process"] = PassthroughClassification.NotApplicable,
 			["describe-dynamic-case"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - the same already-resolver-backed class (a) pattern as create-dynamic-case
 			["describe-web-service"] = PassthroughClassification.NotApplicable,
@@ -316,12 +333,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["describe-environment"] = PassthroughClassification.NotApplicable,
 			["download-configuration-by-build"] = PassthroughClassification.NotApplicable,
 			["download-configuration-by-environment"] = PassthroughClassification.NotApplicable,
-			// Environment-scoped BaseTool path; outside the original resident-tool passthrough audit.
-			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.NotApplicable,
-			// Environment-scoped BaseTool path (ExecuteResolved), like download-sys-setting-file.
-			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
-			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
-			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			// Environment-scoped BaseTool path (ExecuteResolved).
 			[BindPrintableTool.ToolName] = PassthroughClassification.NotApplicable,
 			["execute-esq"] = PassthroughClassification.NotApplicable,
 			["execute-esq-to-file"] = PassthroughClassification.NotApplicable, // runs through ExecuteEsqTool.Run, the same resolver path as execute-esq
@@ -427,15 +439,12 @@ internal static class PassthroughToolClassificationRegistry {
 			["restart-by-environment-name"] = PassthroughClassification.NotApplicable,
 			["restart-status"] = PassthroughClassification.NotApplicable, // ENG-91315 readiness-wait status poll; reads the in-memory RestartOperationRegistry only (mirrors compile-status), never makes a credential-passthrough Creatio call
 			["restore-db-by-credentials"] = PassthroughClassification.NotApplicable,
-			["restore-db-by-environment"] = PassthroughClassification.NotApplicable,
 			["restore-db-to-local-server"] = PassthroughClassification.NotApplicable,
 			["restore-workspace"] = PassthroughClassification.NotApplicable,
 			["run-process"] = PassthroughClassification.NotApplicable,
 			["set-active-business-process-version"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - the same already-resolver-backed class (a) pattern as modify-business-process
 			["set-active-dynamic-case-version"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - the same already-resolver-backed class (a) pattern as modify-dynamic-case
 			["set-background-image"] = PassthroughClassification.NotApplicable,
-			["set-fsm-mode"] = PassthroughClassification.NotApplicable,
-			["set-logo"] = PassthroughClassification.NotApplicable,
 			["set-record-rights"] = PassthroughClassification.NotApplicable,
 			["set-object-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as set-record-rights
 			["set-default-record-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as set-object-rights
@@ -444,13 +453,9 @@ internal static class PassthroughToolClassificationRegistry {
 			["get-column-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as get-object-rights
 			["set-column-rights"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), same pattern as set-object-rights
 			["set-user-theme"] = PassthroughClassification.NotApplicable,
-			["upload-image"] = PassthroughClassification.NotApplicable,
-			["upload-file"] = PassthroughClassification.NotApplicable, // BaseTool<T>.ExecuteResolved - resolver-backed, same pattern as upload-image
 			["trigger-smoke"] = PassthroughClassification.NotApplicable, // ENG-103024: class (b) - one commandResolver.Resolve<ITriggerSmokeRunner>(...) per call, same pattern as odata-delete
 			["page-smoke"] = PassthroughClassification.NotApplicable, // ENG-103032: class (b) - one commandResolver.Resolve<IPageSmokeRunner>(...) per call, same pattern as trigger-smoke
-			["start-creatio"] = PassthroughClassification.NotApplicable,
 			["stop-all-creatio"] = PassthroughClassification.NotApplicable,
-			["stop-creatio"] = PassthroughClassification.NotApplicable,
 			["sync-schemas"] = PassthroughClassification.NotApplicable,
 			["unlock-for-hotfix"] = PassthroughClassification.NotApplicable,
 			["update-client-unit-schema"] = PassthroughClassification.NotApplicable,
@@ -514,7 +519,24 @@ internal static class PassthroughToolClassificationRegistry {
 
 			["link-from-repository-by-environment"] = [GuardedEntry("by-environment")],
 			["link-from-repository-by-env-package-path"] = [GuardedEntry("env-package-path-preparation")],
-			["link-from-repository-unlocked"] = [GuardedEntry("unlocked")]
+			["link-from-repository-unlocked"] = [GuardedEntry("unlocked")],
+
+			["start-creatio"] = [RefusedEntry()],
+			["stop-creatio"] = [RefusedEntry()],
+			["uninstall-creatio"] = [RefusedEntry()],
+			["restore-db-by-environment"] = [RefusedEntry()],
+			["add-custom-logging"] = [RefusedEntry()],
+			["deploy-identity"] = [RefusedEntry()],
+			["uninstall-identity"] = [RefusedEntry()],
+			["set-fsm-mode"] = [RefusedEntry()],
+
+			[UploadFileTool.ToolName] = [RefusedEntry()],
+			[UploadImageTool.ToolName] = [RefusedEntry()],
+			[UploadPrintableTemplateTool.ToolName] = [RefusedEntry()],
+			[DownloadPrintableTemplateTool.ToolName] = [RefusedEntry()],
+			[GeneratePrintableTool.ToolName] = [RefusedEntry()],
+			[DownloadSysSettingFileTool.ToolName] = [RefusedEntry()],
+			[SetLogoTool.ToolName] = [RefusedEntry()]
 		};
 
 	/// <summary>An audited OUTER/entry path: requires the full Routed scenario matrix.</summary>
@@ -529,6 +551,10 @@ internal static class PassthroughToolClassificationRegistry {
 	/// RegisteredEnvStdio to the unchanged-behavior test (AC-03 parenthetical).</summary>
 	private static PassthroughRequiredPath GuardedEntry(string dependencyPath) =>
 		new(dependencyPath, [PassthroughScenario.HeaderOnly, PassthroughScenario.RegisteredEnvStdio]);
+
+	/// <summary>The one path of a tool that refuses every passthrough request, whether it names an environment or not.</summary>
+	private static PassthroughRequiredPath RefusedEntry() =>
+		new("outer", [PassthroughScenario.HeaderOnly, PassthroughScenario.MixedInput]);
 
 	/// <summary>
 	/// Every (tool, dependency-path, scenario) → test-method row for the 15 tools touched in Stories 1-14,
@@ -743,6 +769,33 @@ internal static class PassthroughToolClassificationRegistry {
 		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.MixedInput, typeof(McpHttpMultiTenantE2ETests),
 			nameof(McpHttpMultiTenantE2ETests.LinkFromRepositoryUnlocked_ShouldReturnUniformRejection_WhenHeaderAndEnvironmentNameBothSupplied)),
 		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused))
+			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+
+		// --- the tools that work on an installation on clio's own host (outer) ---
+		.. RefusedEverywhere("start-creatio"),
+		.. RefusedEverywhere("stop-creatio"),
+		.. RefusedEverywhere("uninstall-creatio"),
+		.. RefusedEverywhere("restore-db-by-environment"),
+		.. RefusedEverywhere("add-custom-logging"),
+		.. RefusedEverywhere("deploy-identity"),
+		.. RefusedEverywhere("uninstall-identity"),
+		.. RefusedEverywhere("set-fsm-mode"),
+
+		// --- the tools that read or write a file of clio's own host (outer) ---
+		.. RefusedEverywhere(UploadFileTool.ToolName),
+		.. RefusedEverywhere(UploadImageTool.ToolName),
+		.. RefusedEverywhere(UploadPrintableTemplateTool.ToolName),
+		.. RefusedEverywhere(DownloadPrintableTemplateTool.ToolName),
+		.. RefusedEverywhere(GeneratePrintableTool.ToolName),
+		.. RefusedEverywhere(DownloadSysSettingFileTool.ToolName),
+		.. RefusedEverywhere(SetLogoTool.ToolName)
+	];
+
+	/// <summary>Both refusals of a tool: one test calls it with the credentials alone and with a name besides them.</summary>
+	private static IEnumerable<PassthroughCoverageEntry> RefusedEverywhere(string toolName) => [
+		new(toolName, "outer", PassthroughScenario.HeaderOnly, typeof(PassthroughSiteReachTests),
+			nameof(PassthroughSiteReachTests.Call_ShouldReachOnlyTheSiteOfTheRequest_WhenTheRequestBringsItsOwnCredentials)),
+		new(toolName, "outer", PassthroughScenario.MixedInput, typeof(PassthroughSiteReachTests),
+			nameof(PassthroughSiteReachTests.Call_ShouldReachOnlyTheSiteOfTheRequest_WhenTheRequestBringsItsOwnCredentials))
 	];
 }

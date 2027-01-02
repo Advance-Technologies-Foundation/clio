@@ -29,7 +29,8 @@ namespace Clio.Command.McpServer.Tools;
 public sealed class ExportComponentRegistryTool(
 	ExportComponentRegistryCommand command,
 	IPlatformVersionResolverFactory resolverFactory,
-	IToolCommandResolver commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	internal const string ToolName = "export-component-registry";
 
@@ -141,7 +142,7 @@ public sealed class ExportComponentRegistryTool(
 			if (hasExplicitVersion) {
 				versionResolution = new PlatformVersionResolution(args.Version.Trim(), VersionResolutionSource.Environment);
 			}
-			else if (hasEnvironment) {
+			else if (hasEnvironment || passthroughGuard?.IsPassthroughActive == true) {
 				EnvironmentSettings settings = commandResolver.Resolve<EnvironmentSettings>(options);
 				versionResolution = await ResolveVersionWithinBudgetAsync(settings, cancellationToken).ConfigureAwait(false);
 			}

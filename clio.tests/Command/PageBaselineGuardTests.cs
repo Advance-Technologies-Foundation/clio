@@ -1548,4 +1548,65 @@ public sealed class PageBaselineGuardTests {
 		// Assert
 		outcome.Should().Be(warning, because: "without a resolved target neither outcome can be stated");
 	}
+
+	[TestCase("mine", "mine", true)]
+	[TestCase("mine", "theirs", false)]
+	[TestCase("mine", null, false)]
+	[TestCase(null, "theirs", false)]
+	[Description("A call with its own credentials arms the check only from a baseline of the same sign-in, and otherwise says whose baseline it found.")]
+	public void TryArm_ShouldArmOnlyFromTheSameSignIn_WhenTheCallOrTheBaselineHasARequestIdentity(
+		string current, string stored, bool expected) {
+		// Arrange
+		AddMetaWithRequestIdentity(stored);
+		PageUpdateOptions options = CreateOptions(environment: null);
+
+		// Act
+		(_, bool armed, string warning) = GuardFor(current).TryArm(options, OutputDirectory);
+
+		// Assert
+		armed.Should().Be(expected, because: "one person's read of a page must not answer for another's save");
+		options.ExpectedChecksum.Should().Be(expected ? "checksum-1" : null,
+			because: "a foreign checksum would raise a conflict that never happened, or hide one");
+		(warning ?? string.Empty).Contains("another site or by another sign-in", StringComparison.Ordinal).Should().Be(!expected,
+			because: "a save that is not checked has to say why");
+	}
+
+	[Test]
+	[Description("A save with its own credentials leaves a baseline of its own sign-in, without the name of the environment the file belonged to.")]
+	public void RefreshOrDrop_ShouldStampTheRequestIdentity_WhenTheCallHasOne() {
+		// Arrange
+		AddMetaWithBaseline("dev", "checksum-1");
+
+		// Act
+		GuardFor("mine").RefreshOrDrop(_metaPath, CreateOptions(environment: null), new PageUpdateResponse {
+			Success = true, NewChecksum = "checksum-2", SavedSchemaUId = SchemaUId
+		});
+
+		// Assert
+		PageBaselineInfo baseline = JsonSerializer.Deserialize<PageMetaFileModel>(
+			_fileSystem.File.ReadAllText(_metaPath)).Baseline;
+		baseline.RequestIdentity.Should().Be("mine", because: "the next save of the same sign-in has to find it");
+		baseline.Checksum.Should().Be("checksum-2", because: "the baseline describes the page as this save left it");
+		baseline.EnvironmentName.Should().BeNull(because: "the save did not go to the registered environment");
+	}
+
+	private PageBaselineGuard GuardFor(string requestIdentity) {
+		IPageBaselineRequestIdentity identity = Substitute.For<IPageBaselineRequestIdentity>();
+		identity.Current.Returns(requestIdentity);
+		return new PageBaselineGuard(_fileSystem, _fileGate, identity);
+	}
+
+	private void AddMetaWithRequestIdentity(string requestIdentity) =>
+		_fileSystem.AddFile(_metaPath, new MockFileData(JsonSerializer.Serialize(new PageMetaFileModel {
+			FetchedAt = "2026-06-16T10:00:00Z",
+			Page = new PageMetadataInfo { SchemaName = SchemaName },
+			Baseline = new PageBaselineInfo {
+				SchemaName = SchemaName,
+				RequestIdentity = requestIdentity,
+				EditableSchemaExists = true,
+				EditableSchemaUId = SchemaUId,
+				Checksum = "checksum-1",
+				CapturedAt = "2026-06-16T10:00:00Z"
+			}
+		})));
 }

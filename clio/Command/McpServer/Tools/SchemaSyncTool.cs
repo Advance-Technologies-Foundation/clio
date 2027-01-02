@@ -130,7 +130,7 @@ public sealed class SchemaSyncTool(
 		"(up to 3 attempts with short backoff) before the operation is failed. " +
 		"On a mid-batch abort the response carries a 'resume-plan' with per-operation status (completed/failed/not-run) and a ready-to-resubmit 'operations' array; " +
 		"resubmitting resume-plan.operations is the efficient recovery path (it excludes completed ops and converts a post-create seed failure to a standalone seed-data op, since seed-data is NOT replay-safe). " +
-		"A fully-successful batch also carries a 'resume-plan' (with no 'failed-operation') when a create converged to already-satisfied and its INLINE seed-rows were therefore skipped to stay replay-safe: resubmit those standalone seed-data operations only if the rows are not yet on the server. " +
+		"The INLINE seed-rows of a create whose schema was already there are finished: the rows the table does not have by 'Name' or 'Id' are written. A row with neither is not written, because an earlier run may have done it: the answer is then success=false and begins with 'not-done', and 'resume-plan' (with no 'failed-operation') carries those rows: read the table, give each row that is there its 'Id', and send the plan. " +
 		"For update-entity, column field names match the get-app-info read shape (read-shape aliases " +
 		"name/data-value-type/reference-schema/is-required/caption are accepted), so a column read from " +
 		"get-app-info can be sent back without field translation — add an 'action' verb for modify/remove, " +
@@ -272,25 +272,16 @@ public sealed class SchemaSyncTool(
 
 	private TimeSpan ResponseDeadline => ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline;
 
-	// The work goes on after the call answered IN PROGRESS, and the MCP SDK disposes the source of the request's token
-	// as soon as the call answers: a wait on that token then throws ObjectDisposedException (APD-20112). So the work
-	// gets a token of its own source, still cancelled with the request, that lives until the work ends.
 	private Task<SchemaSyncResponse> RunWithDeadline(SchemaSyncArgs args,
 		global::ModelContextProtocol.Server.McpServer server, RequestContext<CallToolRequestParams> requestContext,
-		Func<Action<string>, CancellationToken, SchemaSyncResponse> work, CancellationToken cancellationToken) {
-		CancellationTokenSource workSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		return McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+		Func<Action<string>, CancellationToken, SchemaSyncResponse> work, CancellationToken cancellationToken) =>
+		McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
 			server,
 			requestContext?.Params?.ProgressToken,
 			ToolName,
-			(Action<string> reportStage) => {
-				using (workSource) {
-					return work(reportStage, workSource.Token);
-				}
-			},
+			work,
 			deadline: ResponseDeadlineOverride,
 			cancellationToken: cancellationToken);
-	}
 
 	private SchemaSyncResponse InProgressResponse(SchemaSyncArgs args, bool journaled = true) =>
 		new() { Success = false, InProgress = BuildInProgressNote(args, ResponseDeadline, journaled) };
@@ -388,6 +379,7 @@ public sealed class SchemaSyncTool(
 		};
 		return new SchemaSyncResponse {
 			Success = response.Success,
+			NotDone = response.NotDone,
 			Results = response.Results,
 			ResumePlan = response.ResumePlan,
 			DataForge = response.DataForge,
@@ -419,8 +411,9 @@ public sealed class SchemaSyncTool(
 				+ $"and {cause}. Some of its operations may be applied, including seed-data rows. This call applied "
 				+ "nothing. Read what the batch names before sending it again (get-entity-schema-properties for the "
 				+ "schemas, a data read for seed-data rows). Sending the same batch again answers this note; to run it "
-				+ "again, leave out what is already there or send it with run-again: true, which inserts again the "
-				+ "seed-data rows that have neither a Name nor an Id."
+				+ "again, leave out what is already there or send it with run-again: true: it finishes the seed-rows of a "
+				+ "create and names every row it cannot look up. A seed-data operation inserts again its rows that have "
+				+ "neither a Name nor an Id."
 		};
 	}
 
@@ -555,6 +548,7 @@ public sealed class SchemaSyncTool(
 		}
 		return new SchemaSyncResponse {
 			Success = state.Results.Count > 0 && state.Results.All(r => r.Success),
+			NotDone = BuildNotDoneNote(state),
 			Results = state.Results,
 			ResumePlan = BuildResumePlan(operations, state),
 			DataForge = dataForge,
@@ -713,40 +707,34 @@ public sealed class SchemaSyncTool(
 		BatchExecutionState State);
 
 	/// <summary>
-	/// Runs (or deliberately skips) the inline seed step attached to a succeeded create operation. Returns
-	/// <see langword="false"/> when the seed failed and the batch must abort.
+	/// Runs the inline seed step attached to a succeeded create operation. Returns <see langword="false"/> when the
+	/// seed failed and the batch must abort.
 	/// </summary>
 	private bool ExecuteInlineSeedStep(
 		SchemaSyncOperation op, int index, BatchContext ctx, SchemaSyncOperationResult createResult) {
-		if (string.Equals(createResult.Outcome, AlreadySatisfiedOutcome, StringComparison.Ordinal)) {
-			// AC-2 replay-safety: an `already-satisfied` create is the verbatim-replay signal — the schema
-			// already fully existed, so nothing was applied on this call. Inline seed-rows are NOT replay-safe
-			// for rows without a stable key: EnsureRowId mints a fresh Guid for every row that has neither a
-			// Name nor an explicit Id, so RowExistsInTable is always false and a verbatim replay of a
-			// `create + inline seed-rows` batch would double-insert. Skip the inline seed on this signal and
-			// surface both an explicit note AND a resume-plan entry carrying the equivalent standalone
-			// seed-data op: the outcome may also come from a landed-but-lost-response create earlier in THIS
-			// call (attempt 1 committed, attempt 2 re-classified to `already-satisfied`), where the rows were
-			// genuinely never seeded — a success-keyed consumer must still get a recovery affordance instead
-			// of silently losing the writes. Resubmitting that standalone op reconciles rows by key.
-			// `reconciled` is deliberately NOT skipped: a delta was genuinely applied this call (first
-			// application), so the inline seed must run; the next verbatim replay then classifies as
-			// `already-satisfied` and is skipped here.
-			ctx.State.Results.Add(Classify(BuildSkippedInlineSeedResult(op), index));
-			ctx.State.DeferredSeedOperations.Add((index, BuildSeedResumeOperation(op)));
-			return true;
-		}
+		// The schema was there before this call, so an earlier run of the batch may have been cut off anywhere between
+		// the create and its last row. The rows the table shows are kept, the missing ones are written, and a row that
+		// cannot be recognised there is left to the caller instead of being written twice. A schema this very call
+		// created or changed gets every row, also when a retry then found it already satisfied.
+		bool mayBeRepeated = !createResult.ChangedSchema
+			&& string.Equals(createResult.Outcome, AlreadySatisfiedOutcome, StringComparison.Ordinal);
 		ctx.ReportStage($"{index + 1}/{ctx.Total}: seed-data {op.SchemaName}");
 		logger.ClearMessages();
 		SchemaSyncOperationResult seedResult =
-			Classify(ExecuteSeedData(op, ctx.Args, ctx.TenantKey, ctx.RetryBudget), index);
+			Classify(ExecuteSeedData(op, ctx.Args, ctx.TenantKey, ctx.RetryBudget, mayBeRepeated), index);
 		ctx.State.Results.Add(seedResult);
 		if (seedResult.Success) {
 			return true;
 		}
+		if (seedResult.LeftOutRows.Count > 0) {
+			// Nothing failed on the site, so the operations after this one still run.
+			ctx.State.LeftOutSeedRows.Add(new LeftOutSeedRows(index, op, seedResult.LeftOutRows));
+			return true;
+		}
 		// The create step already applied server-side, so resuming must NOT recreate the schema — resubmit
-		// only the seeding as a first-class seed-data operation.
-		ctx.State.Abort(index, BuildSeedResumeOperation(op));
+		// only the seeding as a first-class seed-data operation. A seed-data operation writes a row that has no key
+		// again, so rows that may be there already are resumed with the create, which recognises them.
+		ctx.State.Abort(index, mayBeRepeated ? op : BuildSeedResumeOperation(op, op.SeedRows));
 		return false;
 	}
 
@@ -1145,6 +1133,7 @@ public sealed class SchemaSyncTool(
 				outcome: succeeded ? MapOutcome(currentPlan.Outcome) : null);
 			if (converged) {
 				result.ODataChange = BuildCreateODataChange(op, operationName, changingPlan);
+				result.ChangedSchema = changingPlan is not null;
 			}
 			return result;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
@@ -1632,22 +1621,39 @@ public sealed class SchemaSyncTool(
 			+ "add an 'action' for modify/remove.";
 	}
 
-	private SchemaSyncOperationResult ExecuteSeedData(SchemaSyncOperation op, SchemaSyncArgs args, string tenantKey, RetryBudget retryBudget) {
+	private SchemaSyncOperationResult ExecuteSeedData(SchemaSyncOperation op, SchemaSyncArgs args, string tenantKey,
+		RetryBudget retryBudget, bool mayBeRepeated = false) {
 		try {
 			string rowsJson = JsonSerializer.Serialize(op.SeedRows);
 			CreateDataBindingDbOptions options = new() {
 				Environment = args.EnvironmentName,
 				PackageName = args.PackageName,
 				SchemaName = op.SchemaName,
-				RowsJson = rowsJson
+				RowsJson = rowsJson,
+				MayBeRepeated = mayBeRepeated
 			};
+			DataBindingDbOutcome? seeded = null;
 			// Seeding is a non-idempotent write: do NOT auto-retry it. A committed-but-lost response
 			// would otherwise be re-inserted silently. A transient seed failure fails fast into the
 			// resume-plan (a standalone seed-data op) for a deliberate operator/agent resubmit.
-			OperationExecution execution = RunAttempts(() =>
-				commandResolver.Resolve<CreateDataBindingDbCommand>(options).Execute(options),
-				retryBudget, retryable: false);
-			return FinalizeResult(SeedDataOperationName, op.SchemaName, execution, tenantKey);
+			OperationExecution execution = RunAttempts(() => {
+				CreateDataBindingDbCommand command = commandResolver.Resolve<CreateDataBindingDbCommand>(options);
+				int exitCode = command.Execute(options);
+				seeded = command.Outcome;
+				return exitCode;
+			}, retryBudget, retryable: false);
+			if (seeded?.RowsLeftOut is { Count: > 0 } leftOutRows) {
+				return new SchemaSyncOperationResult {
+					Type = SeedDataOperationName,
+					SchemaName = op.SchemaName,
+					Success = false,
+					Error = $"{NameSeedRows(leftOutRows)} not written: {LeftOutRowsReason}",
+					Messages = [.. McpPassthroughRedaction.SanitizeAndRedact([.. execution.Messages], tenantKey)],
+					LeftOutRows = leftOutRows
+				};
+			}
+			string? outcome = seeded?.RowsCreated is { Count: > 0 } ? ReconciledOutcome : AlreadySatisfiedOutcome;
+			return FinalizeResult(SeedDataOperationName, op.SchemaName, execution, tenantKey, mayBeRepeated ? outcome : null);
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			return BuildDeterministicFailureResult(SeedDataOperationName, op.SchemaName, ex, tenantKey);
 		}
@@ -1760,37 +1766,41 @@ public sealed class SchemaSyncTool(
 			?.ToString()
 			?.Trim();
 
-	// Builds the observable result row for an inline seed skipped because its create converged to
-	// `already-satisfied` (the verbatim-replay signal). Success (nothing failed), but carries an explicit note
-	// so a genuine "seed a pre-existing schema" intent is routed to a standalone seed-data op rather than being
-	// silently dropped. See the skip rationale at the seed step in ExecuteBatch.
-	private static SchemaSyncOperationResult BuildSkippedInlineSeedResult(SchemaSyncOperation op) =>
-		new() {
-			Type = SeedDataOperationName,
-			SchemaName = op.SchemaName,
-			Success = true,
-			// Status is defaulted to "completed" by Classify (Success:true); left unset here to avoid a
-			// duplicated string literal.
-			Outcome = AlreadySatisfiedOutcome,
-			Messages = [new InfoMessage(
-				"sync-schemas: schema already existed (already-satisfied); inline seed-rows were SKIPPED to stay "
-				+ "replay-safe (rows with neither a Name nor an Id are inserted again). To seed an existing schema, submit a "
-				+ "standalone seed-data operation, which reconciles rows by key — the response's resume-plan "
-				+ "already carries it, ready to resubmit if the rows are not yet on the server.")]
-		};
+	private const string LeftOutRowsReason =
+		"the schema was there before this call, and nothing shows whether an earlier run already wrote them. A row is "
+		+ "recognised by its Name or its Id.";
+
+	// With its Id a row that is there is put into the package's binding and not inserted again. Taking it out of the plan
+	// would keep it out of the package when the earlier run was cut off between the insert and the binding.
+	private const string LeftOutRowsNextStep =
+		"read the rows of these tables (for example with odata-read), add the Id of the record to every row of "
+		+ "resume-plan.operations that is already there, and send resume-plan.operations as a new sync-schemas call. A row "
+		+ "without a Name and an Id is inserted by it.";
+
+	private static string NameSeedRows(IReadOnlyList<int> rows) =>
+		$"{string.Join(", ", rows.Select(row => $"{SeedRowsFieldName}[{row}]"))} {(rows.Count == 1 ? "was" : "were")}";
+
+	// The first thing a caller reads when a batch that was sent again could not be finished.
+	private static string? BuildNotDoneNote(BatchExecutionState state) =>
+		state.LeftOutSeedRows.Count == 0
+			? null
+			: "NOT DONE — "
+				+ string.Join("; ", state.LeftOutSeedRows.Select(left =>
+					$"operations[{left.Index}] {left.Operation.SchemaName}: {NameSeedRows(left.Rows)} not written"))
+				+ $". Why: {LeftOutRowsReason} Next: {LeftOutRowsNextStep} Do not send this batch again: it answers the same.";
 
 	// Synthesizes the seed-only resume operation for the case where a create succeeded but its inline
 	// seeding failed — resubmitting the original create op would collide with the schema just created.
-	private static SchemaSyncOperation BuildSeedResumeOperation(SchemaSyncOperation op) =>
-		new(SeedDataOperationName, op.SchemaName, SeedRows: op.SeedRows);
+	private static SchemaSyncOperation BuildSeedResumeOperation(SchemaSyncOperation op, IEnumerable<SchemaSyncSeedRow>? rows) =>
+		new(SeedDataOperationName, op.SchemaName, SeedRows: rows);
 
 	// Assembles the resume plan for a mid-batch abort: the failed operation followed by every operation
-	// that never ran, all echoed in re-submittable input shape. A fully-successful batch still gets a plan
-	// when it deliberately skipped an inline seed (see BuildDeferredSeedResumePlan); otherwise null.
+	// that never ran, all echoed in re-submittable input shape. A batch that ran to its end still gets a plan
+	// when it left seed rows out (see BuildLeftOutRowsResumePlan); otherwise null.
 	private static SchemaSyncResumePlan? BuildResumePlan(
 		IReadOnlyList<SchemaSyncOperation> operations, BatchExecutionState state) {
 		if (state.AbortedAtIndex < 0 || state.FailedResumeOperation is null) {
-			return BuildDeferredSeedResumePlan(state);
+			return BuildLeftOutRowsResumePlan(state);
 		}
 		SchemaSyncOperationResult? failedResult = state.Results.LastOrDefault(r => !r.Success);
 		var notRunIndexes = new List<int>();
@@ -1802,25 +1812,26 @@ public sealed class SchemaSyncTool(
 			notRunIndexes.Add(index);
 			resumeOperations.Add(operations[index]);
 		}
-		// Earlier operations in this batch may have skipped their inline seed (already-satisfied create) —
-		// carry those standalone seed-data ops along so an abort does not drop the deferred seeding.
-		resumeOperations.AddRange(state.DeferredSeedOperations.Select(deferred => deferred.Operation));
+		// Earlier operations of this batch may have left seed rows out: carry them along, so an abort does not drop them.
+		resumeOperations.AddRange(state.LeftOutSeedRows.Select(BuildLeftOutRowsOperation));
 		// An empty `operations` is a legitimate plan and is still EMITTED (PR #1354 review). This happens on a
-		// shape rejection of the last (or only) operation with no deferred seeds - the common single-operation
+		// shape rejection of the last (or only) operation with no rows left out - the common single-operation
 		// LLM call. Suppressing the whole plan there made `resume-plan` absent on an abort, which contradicts
 		// the served contract and drops the structured `failed-operation` summary (operation-index / type /
 		// schema-name / error) consumers key off. The shape-rejection instruction below already tells the
 		// caller to correct the field names and resubmit the operation itself, so an empty `operations` array
 		// advertises no recovery path that does not exist - it says "nothing here is resubmittable AS SENT".
 		return new SchemaSyncResumePlan {
-			Instruction = state.FailedOperationIsResubmittableVerbatim
+			Instruction = (state.FailedOperationIsResubmittableVerbatim
 				? "Batch aborted before completing. Resubmit ONLY the operations in resume-plan.operations "
-					+ "(the failed operation, the not-run operations, and any deferred seed-data operations) as a new "
+					+ "(the failed operation, the not-run operations, and any seed rows left out) as a new "
 					+ "sync-schemas call; do NOT resubmit the operations already marked completed."
 				: "Batch aborted before completing. The failed operation was rejected for its FIELD SHAPE and is "
 					+ "deliberately NOT included in resume-plan.operations — correct the field names reported in its "
 					+ "error, then resubmit it together with the operations listed here (the not-run operations and any "
-					+ "deferred seed-data operations); do NOT resubmit the operations already marked completed.",
+					+ "seed rows left out); do NOT resubmit the operations already marked completed.")
+				+ DescribeRunAgain(operations, resumeOperations)
+				+ (state.LeftOutSeedRows.Count == 0 ? string.Empty : $" Before that, for the seed rows left out: {LeftOutRowsNextStep}"),
 			FailedOperation = new SchemaSyncResumeFailure(
 				state.AbortedAtIndex,
 				failedResult?.Type ?? state.FailedResumeOperation.Type,
@@ -1831,35 +1842,56 @@ public sealed class SchemaSyncTool(
 		};
 	}
 
-	/// <summary>
-	/// Builds the success-path resume plan for inline seed steps that were deliberately skipped because their
-	/// create converged to <c>already-satisfied</c>. Nothing failed, so <c>failed-operation</c> stays null —
-	/// the plan is a pure recovery affordance: the `already-satisfied` outcome cannot distinguish "the schema
-	/// and its rows already existed" from "attempt 1 of THIS call created it but lost its response", and in the
-	/// latter case the rows were never seeded. Offering the equivalent standalone seed-data op (which
-	/// reconciles by key) keeps a success-keyed consumer from silently losing those writes, without changing
-	/// the replay-safe skip semantics. Returns null when no seed step was skipped.
-	/// </summary>
-	private static SchemaSyncResumePlan? BuildDeferredSeedResumePlan(BatchExecutionState state) {
-		if (state.DeferredSeedOperations.Count == 0) {
-			return null;
+	// The batch journal answers the same batch with its stored result, so a plan that holds everything the batch held
+	// (its first operation failed, and nothing was left out of it) is applied only with run-again. Compared as the
+	// caller sees them: the plan goes out as JSON and comes back as JSON.
+	private static string DescribeRunAgain(
+		IReadOnlyList<SchemaSyncOperation> sent, IReadOnlyList<SchemaSyncOperation> toResubmit) {
+		if (toResubmit.Count != sent.Count
+			|| !string.Equals(JsonSerializer.Serialize(toResubmit), JsonSerializer.Serialize(sent), StringComparison.Ordinal)) {
+			return string.Empty;
 		}
-		return new SchemaSyncResumePlan {
-			Instruction = "Batch completed, but the inline seed-rows of the operations listed in "
-				+ "resume-plan.not-run-operation-indexes were SKIPPED to stay replay-safe (their create converged to "
-				+ "'already-satisfied'). If those rows are not yet present on the server — e.g. the create landed on an "
-				+ "earlier retry attempt of this same call and lost its response — resubmit resume-plan.operations "
-				+ "(standalone seed-data operations, which reconcile rows by key) as a new sync-schemas call. "
-				+ "Do NOT resubmit the create operations; they are already satisfied.",
-			NotRunOperationIndexes = [.. state.DeferredSeedOperations.Select(deferred => deferred.Index)],
-			Operations = [.. state.DeferredSeedOperations.Select(deferred => deferred.Operation)]
-		};
+		const string runAgain = " These are the operations you sent, so add run-again: true to that call: without it the same "
+			+ "batch answers this stored failure and applies nothing.";
+		return toResubmit.Any(HoldsSeedDataWithoutKey)
+			? runAgain + " A seed-data operation inserts again a row that has neither a Name nor an Id: read the table first "
+				+ "and add the Id of the record to every such row that is already there."
+			: runAgain;
 	}
+
+	private static bool HoldsSeedDataWithoutKey(SchemaSyncOperation operation) =>
+		IsSeedDataOperation(operation)
+		&& operation.SeedRows?.Any(row => !HasValue(row, "Name") && !HasValue(row, "Id")) == true;
+
+	private static bool HasValue(SchemaSyncSeedRow row, string column) =>
+		row.Values?.TryGetValue(column, out JsonElement value) == true && !string.IsNullOrWhiteSpace(value.ToString());
+
+	/// <summary>
+	/// The plan of a batch that ran to its end and left seed rows out. No operation aborted it, so
+	/// <c>failed-operation</c> stays null. Returns null when no row was left out.
+	/// </summary>
+	private static SchemaSyncResumePlan? BuildLeftOutRowsResumePlan(BatchExecutionState state) =>
+		state.LeftOutSeedRows.Count == 0
+			? null
+			: new SchemaSyncResumePlan {
+				Instruction = "Every other operation is applied; only the seed rows in resume-plan.operations are not written. "
+					+ $"Next: {LeftOutRowsNextStep}",
+				NotRunOperationIndexes = [.. state.LeftOutSeedRows.Select(left => left.Index)],
+				Operations = [.. state.LeftOutSeedRows.Select(BuildLeftOutRowsOperation)]
+			};
+
+	private static SchemaSyncOperation BuildLeftOutRowsOperation(LeftOutSeedRows left) =>
+		BuildSeedResumeOperation(left.Operation, [.. left.Operation.SeedRows.Where((_, row) => left.Rows.Contains(row))]);
+
+	/// <summary>The inline seed rows of one create that were not written, because they may be on the site already.</summary>
+	/// <param name="Index">The operation's index in the batch.</param>
+	/// <param name="Operation">The create operation.</param>
+	/// <param name="Rows">The positions of the rows in its <c>seed-rows</c>.</param>
+	private sealed record LeftOutSeedRows(int Index, SchemaSyncOperation Operation, IReadOnlyList<int> Rows);
 
 	/// <summary>
 	/// Mutable bookkeeping for a single <c>sync-schemas</c> batch run: the per-operation results, the
-	/// stop-on-first-failure abort point with its re-submittable operation, and the inline seed steps that were
-	/// deliberately skipped and therefore surfaced as deferred seed-data operations in the resume plan.
+	/// stop-on-first-failure abort point with its re-submittable operation, and the inline seed rows that were left out.
 	/// Not thread-safe by design — one instance per call, used only while the call holds the per-tenant lock.
 	/// </summary>
 	private sealed class BatchExecutionState {
@@ -1877,7 +1909,7 @@ public sealed class SchemaSyncTool(
 		/// </summary>
 		public bool FailedOperationIsResubmittableVerbatim { get; private set; } = true;
 
-		public List<(int Index, SchemaSyncOperation Operation)> DeferredSeedOperations { get; } = [];
+		public List<LeftOutSeedRows> LeftOutSeedRows { get; } = [];
 
 		/// <summary>What the successful operations name for the OData check, in batch order.</summary>
 		public SchemaSyncODataBatch OData { get; } = new();
@@ -2109,15 +2141,22 @@ public sealed class SchemaSyncResponse {
 	[JsonPropertyName("success")]
 	public bool Success { get; init; }
 
+	/// <summary>
+	/// The inline seed rows that were not written because an earlier run may have written them already, why, and what to
+	/// call next. Absent when there are none. Declared before <see cref="Results"/> so that it is what a caller reads first.
+	/// </summary>
+	[JsonPropertyName("not-done")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? NotDone { get; init; }
+
 	[JsonPropertyName("results")]
 	public IReadOnlyList<SchemaSyncOperationResult> Results { get; init; } = [];
 
 	/// <summary>
 	/// Recovery affordance emitted when the batch aborted before completing (enumerating the failed and
-	/// not-run operations) and also on a fully-successful batch that deliberately skipped an inline seed step
-	/// because its create converged to <c>already-satisfied</c> — in that case <c>failed-operation</c> is null
-	/// and <c>operations</c> carries the equivalent standalone seed-data ops. Either way it provides a
-	/// ready-to-resubmit <c>operations</c> array (ENG-93374/ENG-93807).
+	/// not-run operations) and also when it left seed rows out (<see cref="NotDone"/>) — in that case
+	/// <c>failed-operation</c> is null and <c>operations</c> carries those rows as standalone seed-data ops
+	/// (ENG-93374/ENG-93807).
 	/// </summary>
 	[JsonPropertyName("resume-plan")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -2209,6 +2248,14 @@ public sealed class SchemaSyncOperationResult {
 	/// <summary>What this operation names for the OData model check; never serialized.</summary>
 	[JsonIgnore]
 	internal SchemaSyncODataChange? ODataChange { get; set; }
+
+	/// <summary>Whether this call created or changed the schema, on any attempt; never serialized.</summary>
+	[JsonIgnore]
+	internal bool ChangedSchema { get; set; }
+
+	/// <summary>The positions of the inline seed rows that were left out; never serialized.</summary>
+	[JsonIgnore]
+	internal IReadOnlyList<int> LeftOutRows { get; init; } = [];
 
 	[JsonPropertyName("type")]
 	public string Type { get; init; }

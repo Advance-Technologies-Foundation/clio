@@ -10,8 +10,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Clio.Command.McpServer.Tools;
 using Clio.Common;
-using Clio.UserEnvironment;
 
 namespace Clio.Command;
 
@@ -37,7 +37,7 @@ public interface ICompileBusinessProcessService {
 	/// <summary>
 	/// Compiles the package of the named process when the process carries C#, and reports the compiler errors.
 	/// </summary>
-	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="environmentName">Registered clio environment name; blank when the request brought its own credentials.</param>
 	/// <param name="request">Identity of the process.</param>
 	/// <returns>What the server compiled and what the compiler reported.</returns>
 	CompileBusinessProcessResult Compile(string environmentName, CompileBusinessProcessRequest request);
@@ -47,7 +47,7 @@ public interface ICompileBusinessProcessService {
 /// Default ProcessDesignService-backed implementation of <see cref="ICompileBusinessProcessService"/>.
 /// </summary>
 public sealed class CompileBusinessProcessService(
-	ISettingsRepository settingsRepository,
+	ITargetEnvironmentResolver targetEnvironmentResolver,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilder serviceUrlBuilder,
 	ILogger logger)
@@ -71,32 +71,26 @@ public sealed class CompileBusinessProcessService(
 
 	/// <inheritdoc />
 	public CompileBusinessProcessResult Compile(string environmentName, CompileBusinessProcessRequest request) {
-		if (string.IsNullOrWhiteSpace(environmentName)) {
-			throw new ArgumentException("Environment name is required.", nameof(environmentName));
-		}
-
 		ArgumentNullException.ThrowIfNull(request);
 		if (string.IsNullOrWhiteSpace(request.ProcessName)) {
 			throw new ArgumentException("A process name is required.", nameof(request));
 		}
 
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
-			?? throw new InvalidOperationException(
-				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
+		TargetEnvironment target = targetEnvironmentResolver.Resolve(environmentName);
 
 		var requestObject = new JsonObject { ["name"] = request.ProcessName };
 
-		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
-		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.CompileProcess, environmentSettings);
+		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(target.Settings);
+		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.CompileProcess, target.Settings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the request is wrapped under a "request" property.
 		string requestBody = new JsonObject { ["request"] = requestObject }.ToJsonString();
 		// The cost depends on the host: only .NET Framework reloads on a compile; a .NET (Core) host reloads nothing
 		// until the restart the compiled code then needs.
-		logger.WriteInfo(environmentSettings.IsNetCore
-			? $"Compiling the package of process '{request.ProcessName}' on '{environmentName}'. A compile usually takes a "
+		logger.WriteInfo(target.Settings.IsNetCore
+			? $"Compiling the package of process '{request.ProcessName}' on '{target.DisplayName}'. A compile usually takes a "
 				+ "few minutes; on this .NET (Core) host, if it compiles anything, that code then runs only after an "
 				+ "application restart, which reloads the application for every user..."
-			: $"Compiling the package of process '{request.ProcessName}' on '{environmentName}'. A compile reloads the "
+			: $"Compiling the package of process '{request.ProcessName}' on '{target.DisplayName}'. A compile reloads the "
 				+ "runtime for every user of the environment and usually takes a few minutes...");
 
 		string responseBody;
@@ -181,8 +175,8 @@ public sealed class CompileBusinessProcessService(
 					error.Code, error.Message, error.InThisProcess))
 				.ToList(),
 			result.ErrorCount,
-			IsRestartRequired(result, environmentSettings),
-			IsRestartUnknown(result, environmentSettings));
+			IsRestartRequired(result, target.Settings),
+			IsRestartUnknown(result, target.Settings));
 	}
 
 	// The fallback above can only say "no restart" for an environment registered without IsNetCore, which may still
@@ -342,10 +336,6 @@ public class CompileBusinessProcessCommand(
 		LastOutcomeUnconfirmed = false;
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("Environment name is required.");
-			}
-
 			if (string.IsNullOrWhiteSpace(options.ProcessName)) {
 				throw new InvalidOperationException("process-name is required.");
 			}

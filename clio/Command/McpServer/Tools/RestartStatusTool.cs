@@ -14,7 +14,8 @@ namespace Clio.Command.McpServer.Tools;
 /// read here instead of holding the response open or blocking other same-tenant calls.
 /// </summary>
 [McpServerToolType]
-public sealed class RestartStatusTool(IRestartOperationRegistry registry, IToolCommandResolver commandResolver) {
+public sealed class RestartStatusTool(IRestartOperationRegistry registry, IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null) {
 
 	/// <summary>
 	/// Stable MCP tool name for restart-status.
@@ -53,9 +54,8 @@ public sealed class RestartStatusTool(IRestartOperationRegistry registry, IToolC
 	[Description("Returns the readiness status of the most recent restart tracked for an environment, or of a specific operation-id from a restart-by-environment-name in-progress response. Use this after that tool returns an in-progress note to check whether the instance finished warming up; do not re-run the restart just to check. Restarts started via restart-by-credentials are NOT reportable here: lookups are keyed by a registered environment name, which that path does not have.")]
 	public RestartStatusResponse GetStatus(
 		[Description("Status query parameters")] [Required] RestartStatusArgs args) {
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return new RestartStatusResponse(false, "invalid-request",
-				Note: "environment-name is required and cannot be empty.");
+		if (passthroughGuard.FindTargetSiteError(args.EnvironmentName) is { } siteError) {
+			return new RestartStatusResponse(false, "invalid-request", Note: siteError);
 		}
 
 		string callerTenantKey = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = args.EnvironmentName });

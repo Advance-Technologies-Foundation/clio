@@ -191,7 +191,7 @@ public sealed class ExecuteEsqToFileToolTests {
 			.Returns(TwoRowsResponse);
 
 		// Act
-		ExecuteEsqResponse response = ExecuteEsqTool.Run(resolver, new ExecuteEsqArgs {
+		ExecuteEsqResponse response = ExecuteEsqTool.Run(resolver, passthroughGuard: null, new ExecuteEsqArgs {
 			EnvironmentName = "dev", Query = Json(ContactQuery)
 		}, maxResponseBytes: 1, suggestFileTwin: false);
 

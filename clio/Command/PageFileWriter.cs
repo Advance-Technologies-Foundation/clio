@@ -69,6 +69,7 @@ public sealed class PageFileWriter : IPageFileWriter {
 	private readonly IFileSystem _fileSystem;
 	private readonly IConfinedFolderCleaner _folderCleaner;
 	private readonly IInterprocessFileGate _fileGate;
+	private readonly IPageBaselineRequestIdentity _requestIdentity;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PageFileWriter"/> class.
@@ -82,11 +83,16 @@ public sealed class PageFileWriter : IPageFileWriter {
 	/// with a <c>null</c> default only so the existing target-typed test instantiations across the
 	/// page-tool fixtures keep compiling; in production the container always supplies it.
 	/// </param>
+	/// <param name="requestIdentity">
+	/// Marks the baseline of a call that brought its own credentials; <c>null</c> leaves it without a mark.
+	/// </param>
 	public PageFileWriter(IFileSystem fileSystem, IConfinedFolderCleaner folderCleaner,
-		IInterprocessFileGate fileGate = null) {
+		IInterprocessFileGate fileGate = null,
+		IPageBaselineRequestIdentity requestIdentity = null) {
 		_fileSystem = fileSystem;
 		_folderCleaner = folderCleaner ?? throw new ArgumentNullException(nameof(folderCleaner));
 		_fileGate = fileGate;
+		_requestIdentity = requestIdentity;
 	}
 
 	/// <inheritdoc />
@@ -365,7 +371,7 @@ public sealed class PageFileWriter : IPageFileWriter {
 				Error = $"Failed to write page files to '{schemaDir}': {reason}"
 			};
 
-	private static PageBaselineInfo BuildBaseline(
+	private PageBaselineInfo BuildBaseline(
 		string schemaName,
 		string environmentName,
 		string uri,
@@ -378,6 +384,7 @@ public sealed class PageFileWriter : IPageFileWriter {
 			SchemaName = schemaName,
 			EnvironmentName = string.IsNullOrWhiteSpace(environmentName) ? null : environmentName,
 			EnvironmentUri = string.IsNullOrWhiteSpace(uri) ? null : uri,
+			RequestIdentity = _requestIdentity?.Current,
 			EditableSchemaExists = response.Editable.EditableSchemaExists,
 			EditableSchemaUId = response.Editable.EditableSchemaUId,
 			Checksum = response.Editable.Checksum,

@@ -730,8 +730,8 @@ public sealed class ToolContractGetToolTests {
 		ToolContractDefinition entry = result.Tools!.Single();
 		entry.InputSchema.Properties.Select(property => property.Name).Should().Contain("environmentName",
 			because: "the contract must derive from the real dispatched MCP schema, which carries the environmentName argument clio-run binds");
-		entry.InputSchema.Required.Should().Contain("environmentName",
-			because: "environmentName is marked [Required] on the tool method, so the derived contract must mark it required");
+		entry.InputSchema.Required.Should().NotContain("environmentName",
+			because: "a request that brings its own credentials names no environment and must reach the tool's own refusal, so the derived contract must not mark it required");
 	}
 
 	// Pins the issue #952 secondary defect: a registry-derived (uncurated, hidden) tool that returns a
@@ -2786,9 +2786,8 @@ public sealed class ToolContractGetToolTests {
 			because: "the contract must reject seed rows before creating a virtual schema that has no table");
 		syncContract.Description.Should().Contain("get-guidance with name virtual-entities",
 			because: "the batched contract should route virtual schema work to its canonical guide");
-		syncContract.Description.Should().Contain("INLINE seed-rows were therefore skipped",
-			because: "the contract must document that a fully successful batch can still carry a resume-plan for a deferred inline seed, "
-				+ "or a success-keyed caller silently loses those rows when the create converged to already-satisfied (ENG-93807)");
+		syncContract.Description.Should().ContainAll(["INLINE seed-rows of a create whose schema was already there are finished", "`not-done`"],
+			because: "a caller whose batch was cut off has to learn that the repeat writes the missing rows and names the ones it left out");
 		ToolContractDefinition propertiesContract = result.Tools.Single(contract =>
 			contract.Name == GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName);
 		propertiesContract.OutputContract.Fields.Should().Contain(field =>

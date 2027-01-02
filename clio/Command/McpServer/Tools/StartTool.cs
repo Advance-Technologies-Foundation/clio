@@ -11,7 +11,12 @@ public class StartTool(
 	StartCommand command,
 	ILogger logger,
 	IToolCommandResolver commandResolver,
-	ModelContextProtocol.Server.McpServer server) : BaseTool<StartOptions>(command, logger, commandResolver) {
+	ModelContextProtocol.Server.McpServer server,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<StartOptions>(command, logger, commandResolver, passthroughGuard: passthroughGuard) {
+
+	/// <summary>Stable MCP tool name for starting an installation.</summary>
+	internal const string StartToolName = "start-creatio";
 
 	private RequestContext<CallToolRequestParams> _requestContext;
 
@@ -26,12 +31,20 @@ public class StartTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.Progress,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[McpServerTool(Name = "start-creatio", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false),
+	[McpServerTool(Name = StartToolName, ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false),
 	 Description("Starts Creatio instance by environment name")]
 	public CommandExecutionResult StartCreatioByName(
 		RequestContext<CallToolRequestParams> requestContext,
-		[Description("Target Environment name")] [Required] string environmentName
+		[Description("Target Environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null
 	) {
+		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(StartToolName,
+			PassthroughRefusalGuidance.LocalInstallation);
+		if (rejection is not null) {
+			return rejection;
+		}
+		if (string.IsNullOrWhiteSpace(environmentName)) {
+			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
+		}
 		_requestContext = requestContext;
 		StartOptions options = new() {
 			Environment = environmentName,

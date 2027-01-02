@@ -11,8 +11,9 @@ namespace Clio.Command.McpServer.Tools;
 public class LoadPackagesTool(
 	LoadPackagesToFileSystemCommand loadPackagesToFileSystemCommand,
 	ILogger logger,
-	IToolCommandResolver commandResolver)
-	: BaseTool<EnvironmentOptions>(loadPackagesToFileSystemCommand, logger, commandResolver) {
+	IToolCommandResolver commandResolver,
+	ICredentialPassthroughToolGuard passthroughGuard = null)
+	: BaseTool<EnvironmentOptions>(loadPackagesToFileSystemCommand, logger, commandResolver, passthroughGuard: passthroughGuard) {
 
 	/// <summary>Name of the database import tool.</summary>
 	public const string LoadPackagesToDbToolName = "pkg-to-db";
@@ -36,8 +37,11 @@ public class LoadPackagesTool(
 	[McpServerTool(Name = LoadPackagesToFileSystemToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[Description("Loads package definitions from the configuration database into the file system on a Creatio web application. Requires file system development mode (FSM): the call fails when FSM is disabled or the platform reports per-item synchronization errors.")]
 	public CommandExecutionResult LoadPackagesToFileSystem(
-		[Description("Target environment name")] [Required] string environmentName
+		[Description("Target environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null
 	) {
+		if (IsTargetSiteMissing(environmentName)) {
+			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
+		}
 		EnvironmentOptions options = new() {
 			Environment = environmentName
 		};
@@ -61,8 +65,11 @@ public class LoadPackagesTool(
 	[McpServerTool(Name = LoadPackagesToDbToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[Description("Loads package definitions (schemas, resources, descriptors) from the file system into the configuration database on a Creatio web application. It does not install package data: a Data/ binding folder is applied only by package installation (push-pkg, push-workspace) or by the DB-first tools create-data-binding-db / upsert-data-binding-row-db. Requires file system development mode (FSM): the call fails when FSM is disabled or the platform reports per-item synchronization errors.")]
 	public CommandExecutionResult LoadPackagesToDb(
-		[Description("Target environment name")] [Required] string environmentName
+		[Description("Target environment name. Required outside credential passthrough.")] [RequiredOutsidePassthrough] string environmentName = null
 	) {
+		if (IsTargetSiteMissing(environmentName)) {
+			return CommandExecutionResult.FromValidationError("environment-name is required and cannot be empty.");
+		}
 		EnvironmentOptions options = new() {
 			Environment = environmentName
 		};

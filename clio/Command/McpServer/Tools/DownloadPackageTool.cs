@@ -36,9 +36,6 @@ public sealed class DownloadPackageTool(
 
 	internal const string ValidArguments = "environment-name, package-names, destination-folder, file-name";
 
-	private const string PassthroughAlternativeGuidance =
-		"It writes a file on the machine clio runs on; call it over stdio from a host that shares that file system.";
-
 	private readonly IFileSystem _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
 
 	/// <summary>Downloads the packages as one zip into a new file and returns its path, size and SHA-256.</summary>
@@ -59,7 +56,7 @@ public sealed class DownloadPackageTool(
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 	// The tool's ONE declaration of its mechanical facts (ADR mcp-contract-single-source): readers project
 	// from here, and the mcp-tool-facts.json entry is the migration shim this prototype retires for this tool.
-	// Passthrough NotApplicable: it refuses the passthrough edge up front (RejectIfPassthroughUnsupported: it
+	// Passthrough NotApplicable: it refuses the passthrough edge up front (FindHostFileError: it
 	// writes on clio's machine with stored credentials); otherwise the BaseTool path (ResolveFromCallContainer).
 	// Added after the ENG-93347 audit, so it has no per-path coverage rows.
 	[McpToolDeclaration(Effect = McpToolEffect.Read,
@@ -90,11 +87,9 @@ public sealed class DownloadPackageTool(
 		global::ModelContextProtocol.Server.McpServer server = null,
 		RequestContext<CallToolRequestParams> requestContext = null,
 		CancellationToken cancellationToken = default) {
-		// It writes on clio's machine with a registered environment's stored credentials, so the HTTP passthrough edge,
-		// whose caller owns neither, is refused before anything else.
-		CommandExecutionResult rejection = RejectIfPassthroughUnsupported(ToolName, PassthroughAlternativeGuidance);
-		if (rejection is not null) {
-			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, FirstMessage(rejection), args?.PackageNames);
+		// It writes on clio's machine, so a caller that only owns a site is refused before anything else.
+		if (FindHostFileError(ToolName) is { } refusal) {
+			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, refusal, args?.PackageNames);
 		}
 		if (args is null) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, "args is required.", null);
@@ -105,7 +100,7 @@ public sealed class DownloadPackageTool(
 		if (!string.IsNullOrWhiteSpace(unknownArgument)) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, unknownArgument, args.PackageNames);
 		}
-		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
+		if (IsTargetSiteMissing(args.EnvironmentName)) {
 			return Failure(PackageZipDownloadErrorCodes.InvalidArguments, "environment-name is required.",
 				args.PackageNames);
 		}
@@ -183,9 +178,6 @@ public sealed class DownloadPackageTool(
 				SensitiveErrorTextRedactor.Redact(
 				$"The environment's client could not be opened, so GetZipPackages was not called: {exception.Message}"),
 				packageNames);
-
-	private static string FirstMessage(CommandExecutionResult result) =>
-		result.Output?.FirstOrDefault()?.Value?.ToString() ?? "This call is not supported over the credential-passthrough edge.";
 
 	private static DownloadPackageResult Failure(string errorCode, string message, IReadOnlyList<string> packageNames) =>
 		new(1, errorCode, [new ErrorMessage(message)], null, null, null, packageNames);

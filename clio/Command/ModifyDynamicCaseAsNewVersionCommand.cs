@@ -86,9 +86,6 @@ public class ModifyDynamicCaseAsNewVersionCommand(IDynamicCaseService dynamicCas
 	public override int Execute(ModifyDynamicCaseAsNewVersionOptions options) {
 		try {
 			ArgumentNullException.ThrowIfNull(options);
-			if (string.IsNullOrWhiteSpace(options.Environment)) {
-				throw new InvalidOperationException("environment-name is required and cannot be empty.");
-			}
 			ModifyDynamicCaseAsNewVersionResult result = dynamicCaseService.ModifyAsNewVersion(options);
 			Report(result);
 			return result.Success ? 0 : 1;

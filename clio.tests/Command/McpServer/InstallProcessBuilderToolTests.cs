@@ -404,7 +404,7 @@ public sealed class InstallProcessBuilderToolTests {
 			await tool.InstallProcessBuilder(new InstallProcessBuilderArgs("sandbox"));
 			executeGate.Set();
 			// The report happens on the detached continuation, so wait for it rather than for a duration.
-			capturedError.LineWritten.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(
+			capturedError.WaitFor("FAILED", TimeSpan.FromSeconds(10)).Should().BeTrue(
 				because: "the post-deadline report is the only observable effect left, so the test has to see the "
 					+ "detached continuation write it before asserting on the buffer");
 
@@ -422,6 +422,43 @@ public sealed class InstallProcessBuilderToolTests {
 					+ "caller's own transcript no longer carries it");
 			stderr.Should().Contain(InstallProcessBuilderTool.InstallProcessBuilderToolName,
 				because: "on a shared stderr the line must say which tool wrote it");
+		} finally {
+			executeGate.Set();
+			Console.SetError(originalError);
+			ConsoleLogger.Instance.ClearMessages();
+		}
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Names the site of a request that brought its own credentials in the post-deadline failure, although the credentials are gone by then.")]
+	public async Task InstallProcessBuilder_Should_NameTheSiteOfTheRequest_When_TheInstallFailsPastTheDeadline() {
+		// Arrange
+		TextWriter originalError = Console.Error;
+		SignallingStringWriter capturedError = new();
+		Console.SetError(capturedError);
+		string site = "https://request.example";
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns(_ => site);
+		ManualResetEventSlim executeGate = new(false);
+		commandResolver.Resolve<InstallProcessBuilderCommand>(Arg.Any<EnvironmentOptions>())
+			.Returns(new FakeInstallProcessBuilderCommand(exitCode: 1) { ExecuteGate = executeGate });
+		InstallProcessBuilderTool tool = new(ConsoleLogger.Instance, commandResolver) {
+			ResponseDeadlineOverride = TimeSpan.FromMilliseconds(50)
+		};
+
+		try {
+			// Act
+			await tool.InstallProcessBuilder(new InstallProcessBuilderArgs(null));
+			site = "unresolved:default";
+			capturedError.WriteLine("[ERR] - A line of work an earlier test left behind");
+			executeGate.Set();
+			capturedError.WaitFor("FAILED", TimeSpan.FromSeconds(10)).Should().BeTrue(
+				because: "the detached continuation reports the failure");
+
+			// Assert
+			capturedError.Snapshot().Should().Contain("'https://request.example' FAILED",
+				because: "an operator has to see which site the install failed on");
 		} finally {
 			executeGate.Set();
 			Console.SetError(originalError);
@@ -471,14 +508,11 @@ public sealed class InstallProcessBuilderToolTests {
 	/// StringBuilder is not thread-safe: polling it with <c>ToString()</c> while the continuation appended threw
 	/// <c>ArgumentOutOfRangeException (chunkLength)</c> out of the poll loop in CI, failing the test for a reason
 	/// that had nothing to do with the behaviour under test. Both sides go through the same lock, and
-	/// <see cref="LineWritten"/> replaces the polling so the wait is deterministic (the same pattern as
-	/// <c>McpReadResponseDeadlineTests</c>).
+	/// <see cref="WaitFor"/> replaces the polling so the wait is deterministic. It waits for the report itself:
+	/// stderr is shared by the whole process, so work an earlier test left behind can write a line first.
 	/// </summary>
-	private sealed class SignallingStringWriter : StringWriter {
+	internal sealed class SignallingStringWriter : StringWriter {
 		private readonly object _sync = new();
-
-		/// <summary>Set once the reporter has written its line.</summary>
-		public ManualResetEventSlim LineWritten { get; } = new(false);
 
 		public override void Write(char value) {
 			lock (_sync) {
@@ -501,9 +535,25 @@ public sealed class InstallProcessBuilderToolTests {
 		public override void WriteLine(string? value) {
 			lock (_sync) {
 				base.WriteLine(value);
+				Monitor.PulseAll(_sync);
 			}
+		}
 
-			LineWritten.Set();
+		/// <summary>Waits until a written line contains <paramref name="expected"/>; false when none did in time.</summary>
+		public bool WaitFor(string expected, TimeSpan timeout) {
+			long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+			lock (_sync) {
+				while (!base.ToString().Contains(expected, StringComparison.Ordinal)) {
+					long left = deadline - Environment.TickCount64;
+					if (left <= 0) {
+						return false;
+					}
+
+					Monitor.Wait(_sync, TimeSpan.FromMilliseconds(left));
+				}
+
+				return true;
+			}
 		}
 
 		/// <summary>Reads the buffer under the write lock; never call <c>ToString()</c> on this writer instead.</summary>
@@ -511,14 +561,6 @@ public sealed class InstallProcessBuilderToolTests {
 			lock (_sync) {
 				return base.ToString();
 			}
-		}
-
-		protected override void Dispose(bool disposing) {
-			if (disposing) {
-				LineWritten.Dispose();
-			}
-
-			base.Dispose(disposing);
 		}
 	}
 

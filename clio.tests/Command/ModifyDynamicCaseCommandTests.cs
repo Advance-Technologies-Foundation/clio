@@ -248,9 +248,10 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 	}
 
 	[Test]
-	[Description("A missing environment is refused before the service is called.")]
+	[Description("Reports the refusal of a call that names no environment and brings no credentials of its own.")]
 	public void Execute_ShouldRefuse_WhenTheEnvironmentIsMissing() {
 		// Arrange
+		_service.Modify(default!).ThrowsForAnyArgs(new ArgumentException("Environment name is required."));
 		ModifyDynamicCaseOptions options = Options();
 		options.Environment = " ";
 
@@ -259,8 +260,7 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 
 		// Assert
 		exitCode.Should().Be(1, because: "there is no environment to change the case on");
-		Verdict().Should().Contain("environment-name is required", because: "the missing option is named");
-		_service.DidNotReceiveWithAnyArgs().Modify(default!);
+		Verdict().Should().Contain("Environment name is required", because: "the reason reaches the caller");
 	}
 
 	[Test]
