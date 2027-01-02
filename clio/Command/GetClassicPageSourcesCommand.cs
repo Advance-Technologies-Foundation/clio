@@ -571,7 +571,7 @@ public class GetClassicPageSourcesCommand : Command<GetClassicPageSourcesOptions
 		return (schemas, seed, topLayerUId, null);
 	}
 
-	// Mirrors get-page / get-page-hierarchy chain resolution, but a schema or design package that cannot be resolved is not an error:
+	// Mirrors get-page chain resolution, but an unresolved schema is not an error here:
 	// resolve name -> UId + package, ask the designer for the design package (fallback to the schema's package),
 	// fetch the full hierarchy, then re-anchor on the ROOT variant of the name (a name->UId lookup can resolve to
 	// an arbitrary replacing layer) and re-fetch. Returned base->top: the service yields leaf-first, reversed here

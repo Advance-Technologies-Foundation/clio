@@ -190,8 +190,7 @@ internal sealed class ClassicListColumnResolver(
 		if (initial.Count == 0) {
 			throw new InvalidOperationException($"Classic section schema '{schemaName}' hierarchy is empty.");
 		}
-		string rootSchemaUId = initial
-			.LastOrDefault(schema => string.Equals(schema.Name, schemaName, StringComparison.OrdinalIgnoreCase))?.UId;
+		string rootSchemaUId = PageHierarchyChain.FindRootSchemaUId(initial, schemaName);
 		if (string.IsNullOrWhiteSpace(rootSchemaUId) ||
 			string.Equals(rootSchemaUId, schemaUId, StringComparison.OrdinalIgnoreCase)) {
 			return initial;

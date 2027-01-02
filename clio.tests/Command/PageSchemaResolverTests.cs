@@ -166,7 +166,7 @@ public sealed class PageSchemaResolverTests {
 		Action act = () => _resolver.ResolveHierarchy("UsrPage", PackageId);
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>().WithMessage("Failed to query schema metadata*",
+		act.Should().Throw<InvalidOperationException>().WithMessage("Failed to query schema metadata",
 			because: "a refused lookup says nothing about the page, so no schema may be chosen");
 		_hierarchyClient.DidNotReceiveWithAnyArgs().GetDesignPackageUId(default);
 	}
