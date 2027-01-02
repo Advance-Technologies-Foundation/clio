@@ -152,7 +152,9 @@ public class SetRecordRightsCommandTests : BaseCommandTests<SetRecordRightsOptio
 
 		// Assert
 		exitCode.Should().Be(1, because: "a destructive apply without --confirm is refused in a non-interactive run");
-		_logger.Received().WriteError(Arg.Is<string>(m => m.Contains("--confirm")));
+		_logger.Received(1).WriteError(
+			"Error: set-record-rights is destructive and needs confirmation. Re-run with --confirm to apply the change: "
+			+ $"Grant 'read' at 'granted' for {GranteeGuid} on Contact 'rec-1'.");
 		_rightsClient.DidNotReceive().ApplyChanges(Arg.Any<ApplyChangesRecordRef>(),
 			Arg.Any<IReadOnlyList<RecordRightRow>>(), Arg.Any<CreatioRequestOptions>());
 	}
