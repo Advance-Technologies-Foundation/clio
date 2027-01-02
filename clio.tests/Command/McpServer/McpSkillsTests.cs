@@ -25,7 +25,7 @@ public sealed class McpSkillsTests {
 
 	[TestCase(false)]
 	[TestCase(true)]
-	[Description("The shared HTTP and stdio builder advertises Skills only when the standalone feature is enabled.")]
+	[Description("The host builder advertises Skills only when the standalone feature is enabled.")]
 	public void RegisterMcpServer_ShouldGateSkills_WhenBuildingHost(bool enabled) {
 		// Arrange
 		ISettingsRepository settings = CreateSettings(enabled);

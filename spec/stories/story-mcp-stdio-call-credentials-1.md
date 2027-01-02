@@ -27,7 +27,7 @@ the password is neither in clio's settings nor in the arguments the agent writes
 - Explicit environment arguments next to the credentials are refused on both transports.
 - Texts, documentation and tests that knew these credentials only from an HTTP header.
 
-Out of scope: removing `mcp-http`.
+Out of scope: removing `mcp-http` ([story 2](story-mcp-stdio-call-credentials-2.md)).
 
 ## Acceptance Criteria
 

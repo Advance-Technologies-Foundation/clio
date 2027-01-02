@@ -5,23 +5,18 @@ using System.IO.Abstractions;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Http;
 using IFileSystem = System.IO.Abstractions.IFileSystem;
 
 namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
-/// Reads the file that the <c>body-file</c> argument of an MCP call names. The file is on the machine that runs clio, so
-/// only a client on that machine may name one (over stdio, or with its own credentials on a host started for it), and only a local file of a bounded size that is not itself a link.
+/// Reads the file that the <c>body-file</c> argument of an MCP call names. The file is on the machine that runs clio, and
+/// only a local file of a bounded size that is not itself a link is read.
 /// </summary>
 internal static class McpBodyFile {
 
 	/// <summary>Largest file that is read, in bytes.</summary>
 	internal const int MaxBytes = 4 * 1024 * 1024;
-
-	/// <summary>Refusal of a call that came over HTTP.</summary>
-	internal const string HttpMessage = "body-file is supported only by the local stdio MCP transport, or for a request with its "
-		+ "own credentials by mcp-http --allow-host-files. Pass the text inline instead.";
 
 	/// <summary>Refusal of a relative or network path.</summary>
 	internal const string NonLocalMessage = "body-file must be an absolute local path.";
@@ -40,16 +35,10 @@ internal static class McpBodyFile {
 	/// <summary>Reads the file once, or says why it is refused.</summary>
 	/// <param name="bodyFile">The path the caller gave.</param>
 	/// <param name="fileSystem">File system the file is on.</param>
-	/// <param name="httpContextAccessor">Accessor of the HTTP request, absent on the stdio transport.</param>
-	/// <param name="passthroughGuard">Says whether an HTTP caller shares the files of this machine.</param>
 	/// <param name="cancellationToken">Cancels the read.</param>
 	/// <returns>The text and <see langword="null"/>, or an empty text and the reason of the refusal.</returns>
 	internal static async Task<(string Body, string? Problem)> ReadAsync(string bodyFile, IFileSystem fileSystem,
-		IHttpContextAccessor? httpContextAccessor, ICredentialPassthroughToolGuard? passthroughGuard,
 		CancellationToken cancellationToken) {
-		if (passthroughGuard.IsHostFileOutOfReach(httpContextAccessor)) {
-			return (string.Empty, HttpMessage);
-		}
 		try {
 			if (!IsAbsoluteLocalPath(bodyFile, fileSystem.Path)) {
 				return (string.Empty, NonLocalMessage);

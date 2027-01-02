@@ -29,7 +29,7 @@ public interface IApplicationInfoService
 	/// Loads application package and entity metadata against an already-resolved environment.
 	/// Behaves identically to <see cref="GetApplicationInfo(string, string?, string?)"/> except it never
 	/// consults <see cref="Clio.UserEnvironment.ISettingsRepository"/> — the caller supplies the settings
-	/// directly (e.g. an MCP passthrough tenant resolved from request headers).
+	/// directly (e.g. an MCP passthrough tenant resolved from the credentials of the call).
 	/// </summary>
 	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
 	/// <param name="id">Optional installed application identifier.</param>
@@ -76,7 +76,7 @@ public interface IApplicationInfoService
 	/// Resolves the minimal application identity against an already-resolved environment.
 	/// Behaves identically to <see cref="FindApplicationId(string, string)"/> except it never consults
 	/// <see cref="Clio.UserEnvironment.ISettingsRepository"/> — the caller supplies the settings directly
-	/// (e.g. an MCP passthrough tenant resolved from request headers).
+	/// (e.g. an MCP passthrough tenant resolved from the credentials of the call).
 	/// </summary>
 	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
 	/// <param name="code">Installed application code.</param>

@@ -33,14 +33,11 @@ public class ToolCommandResolverNoWriteTests {
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
 			CredentialMaterial.FromAccessToken(SecretToken, "Bearer"),
-			false,
-			McpTransport.Http,
-			true));
+			false));
 		ToolCommandResolver resolver = new(
 			settingsRepository,
 			settingsBootstrapService,
 			accessor,
-			Substitute.For<ITargetUrlValidator>(),
 			new SessionContainerCache(SessionContainerCacheDefaults.IdleTtl, SessionContainerCacheDefaults.MaxSessions),
 			new SessionTargetNormalizer());
 

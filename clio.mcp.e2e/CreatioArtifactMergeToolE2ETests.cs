@@ -275,11 +275,11 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("Returns byte-identical EntitySchema merge content over the real stdio and Streamable HTTP MCP transports.")]
+	[Description("Returns byte-identical EntitySchema merge content from the CLI and the real stdio MCP server.")]
 	[AllureTag(CreatioArtifactMergeTool.ToolName)]
-	[AllureDescription("Invokes the same merge over stdio and HTTP and verifies byte-equivalent structured content.")]
-	[AllureName("Creatio artifact merge is transport invariant")]
-	public async Task MergeCreatioArtifact_Should_Return_Same_Content_Over_Stdio_And_Http() {
+	[AllureDescription("Invokes the same merge through the CLI and over stdio and verifies byte-equivalent structured content.")]
+	[AllureName("Creatio artifact merge is the same in the CLI and over MCP")]
+	public async Task MergeCreatioArtifact_ShouldReturnSameContent_WhenCalledThroughCliAndStdio() {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 		string repositoryRoot = Path.GetFullPath(Path.Combine(
@@ -304,14 +304,6 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 			}
 		};
 		McpE2ESettings settings = ResolveSettings();
-		await using McpHttpServerSession httpServer = await McpHttpServerSession.StartAsync(
-			settings,
-			platformApiKey: null,
-			context.CancellationTokenSource.Token);
-		await using McpClient httpClient = await httpServer.ConnectAsync(
-			platformApiKey: null,
-			integrationCredentialsBase64: null,
-			context.CancellationTokenSource.Token);
 		ClioCliCommandResult cliCall = await ClioCliCommandRunner.RunAsync(
 			settings,
 			[
@@ -331,27 +323,15 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 			CreatioArtifactMergeTool.ToolName,
 			request,
 			context.CancellationTokenSource.Token);
-		CallToolResult httpCall = await httpClient.CallToolAsync(
-			CreatioArtifactMergeTool.ToolName,
-			request,
-			cancellationToken: context.CancellationTokenSource.Token);
 		CreatioArtifactMergeResult stdioResult = EntitySchemaStructuredResultParser
 			.Extract<CreatioArtifactMergeResult>(stdioCall);
-		CreatioArtifactMergeResult httpResult = EntitySchemaStructuredResultParser
-			.Extract<CreatioArtifactMergeResult>(httpCall);
 
 		// Assert
 		cliCall.ExitCode.Should().Be(0,
-			because: $"the CLI must resolve the same fixture before transport parity is compared. stderr: {cliCall.StandardError}");
+			because: $"the CLI must resolve the same fixture before the two are compared. stderr: {cliCall.StandardError}");
 		cliResult.Should().NotBeNull(because: "the CLI returns the shared structured result as JSON");
 		stdioResult.Status.Should().Be("resolved",
 			because: "the preserved EntitySchema stages have independent developer additions");
-		httpResult.Status.Should().Be("resolved",
-			because: "the HTTP transport must execute the same pure semantic operation");
-		httpResult.Content.Should().Be(stdioResult.Content,
-			because: "transport selection must not change a single byte of merge content");
-		httpResult.Report.Should().BeEquivalentTo(stdioResult.Report,
-			because: "transport selection must not change semantic verification or change reporting");
 		cliResult!.Content.Should().Be(stdioResult.Content,
 			because: "CLI-first and MCP adapters must expose the same merge service result byte-for-byte");
 		cliResult.Report.Should().BeEquivalentTo(stdioResult.Report,
@@ -359,9 +339,9 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("Preserves legitimate sensitive-looking property names and values byte-for-byte across CLI, stdio, and HTTP.")]
+	[Description("Preserves legitimate sensitive-looking property names and values byte-for-byte across CLI and stdio.")]
 	[AllureTag(CreatioArtifactMergeTool.ToolName)]
-	[AllureDescription("Verifies business metadata whose names resemble secrets survives CLI, stdio, and HTTP response boundaries unchanged.")]
+	[AllureDescription("Verifies business metadata whose names resemble secrets survives CLI and stdio response boundaries unchanged.")]
 	[AllureName("Creatio artifact merge survives response redaction boundaries")]
 	public async Task MergeCreatioArtifact_ShouldPreserveSensitiveLookingProperties_AcrossAllSurfaces() {
 		// Arrange
@@ -391,14 +371,6 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 			}
 		};
 		McpE2ESettings settings = ResolveSettings();
-		await using McpHttpServerSession httpServer = await McpHttpServerSession.StartAsync(
-			settings,
-			platformApiKey: null,
-			context.CancellationTokenSource.Token);
-		await using McpClient httpClient = await httpServer.ConnectAsync(
-			platformApiKey: null,
-			integrationCredentialsBase64: null,
-			context.CancellationTokenSource.Token);
 
 		// Act
 		ClioCliCommandResult cliCall = await ClioCliCommandRunner.RunAsync(
@@ -415,20 +387,13 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 			CreatioArtifactMergeTool.ToolName,
 			request,
 			context.CancellationTokenSource.Token);
-		CallToolResult httpCall = await httpClient.CallToolAsync(
-			CreatioArtifactMergeTool.ToolName,
-			request,
-			cancellationToken: context.CancellationTokenSource.Token);
 		CreatioArtifactMergeResult cliResult = JsonSerializer.Deserialize<CreatioArtifactMergeResult>(cliCall.StandardOutput)!;
 		CreatioArtifactMergeResult stdioResult = EntitySchemaStructuredResultParser.Extract<CreatioArtifactMergeResult>(stdioCall);
-		CreatioArtifactMergeResult httpResult = EntitySchemaStructuredResultParser.Extract<CreatioArtifactMergeResult>(httpCall);
 
 		// Assert
 		cliCall.ExitCode.Should().Be(0, because: $"independent properties changes should resolve. stderr: {cliCall.StandardError}");
 		stdioResult.Status.Should().Be(CreatioArtifactMergeResult.ResolvedStatus,
 			because: "the two branches changed different properties");
-		httpResult.Content.Should().Be(stdioResult.Content,
-			because: "HTTP serialization must not redact or rewrite legitimate artifact content");
 		cliResult.Content.Should().Be(stdioResult.Content,
 			because: "CLI and MCP must expose the same unmodified merge result");
 		stdioResult.Content.Should().ContainAll([
@@ -443,11 +408,11 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("Preserves a real XML namespace byte-for-byte across native stdio and HTTP merge responses.")]
+	[Description("Preserves a real XML namespace byte-for-byte in the merge response.")]
 	[AllureTag(CreatioArtifactMergeTool.ToolName)]
-	[AllureDescription("Merges namespaced resource XML through stdio and HTTP and verifies the namespace and independent additions survive.")]
+	[AllureDescription("Merges namespaced resource XML over stdio and verifies the namespace and independent additions survive.")]
 	[AllureName("Creatio resource merge preserves XML namespace")]
-	public async Task MergeCreatioArtifact_ShouldPreserveXmlNamespace_AcrossMcpTransports() {
+	public async Task MergeCreatioArtifact_ShouldPreserveXmlNamespace_WhenResourcesAreMerged() {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 		const string baseContent = """
@@ -467,33 +432,17 @@ public sealed class CreatioArtifactMergeToolE2ETests : McpContractFixtureBase {
 				["theirs-content"] = theirsContent
 			}
 		};
-		McpE2ESettings settings = ResolveSettings();
-		await using McpHttpServerSession httpServer = await McpHttpServerSession.StartAsync(
-			settings,
-			platformApiKey: null,
-			context.CancellationTokenSource.Token);
-		await using McpClient httpClient = await httpServer.ConnectAsync(
-			platformApiKey: null,
-			integrationCredentialsBase64: null,
-			context.CancellationTokenSource.Token);
 
 		// Act
 		CallToolResult stdioCall = await context.Session.CallToolAsync(
 			CreatioArtifactMergeTool.ToolName,
 			request,
 			context.CancellationTokenSource.Token);
-		CallToolResult httpCall = await httpClient.CallToolAsync(
-			CreatioArtifactMergeTool.ToolName,
-			request,
-			cancellationToken: context.CancellationTokenSource.Token);
 		CreatioArtifactMergeResult stdioResult = EntitySchemaStructuredResultParser.Extract<CreatioArtifactMergeResult>(stdioCall);
-		CreatioArtifactMergeResult httpResult = EntitySchemaStructuredResultParser.Extract<CreatioArtifactMergeResult>(httpCall);
 
 		// Assert
 		stdioResult.Status.Should().Be(CreatioArtifactMergeResult.ResolvedStatus,
 			because: "independent resource additions should merge semantically");
-		httpResult.Content.Should().Be(stdioResult.Content,
-			because: "transport selection must not rewrite namespace-qualified XML");
 		stdioResult.Content.Should().Contain("xmlns=\"urn:creatio:test\"",
 			because: "the namespace is part of the valid Creatio artifact and must survive the merge");
 		stdioResult.Content.Should().ContainAll(["Name=\"LocalOnly\"", "Name=\"RemoteOnly\""],

@@ -33,11 +33,6 @@ internal sealed record PassthroughReachCase(PassthroughReach Reach, string Argum
 	/// nobody then either.
 	/// </summary>
 	public bool RefusesName { get; init; } = true;
-
-	/// <summary>
-	/// Whether the work of the tool is a file of the clio host: a host that shares its files serves it, any other refuses.
-	/// </summary>
-	public bool WorksOnHostFile { get; init; }
 }
 
 /// <summary>
@@ -122,9 +117,9 @@ internal static class PassthroughSiteReachCatalog {
 			["describe-environment"] = RequestSite("""{}"""),
 			["describe-web-service"] = RequestSite("""{"code":"UsrProbe"}"""),
 			["download-configuration-by-environment"] = RequestSite("""{"workspace-path":"$DIR/workspace"}"""),
-			["download-package"] = HostFile("""{"package-names":["UsrProbe"],"destination-folder":"$DIR","file-name":"UsrProbe.zip"}"""),
-			["download-printable-template"] = HostFile("""{"printable-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/template.docx"}"""),
-			["download-sys-setting-file"] = HostFile("""{"code":"UsrProbe","file-name":"$DIR/setting.bin"}"""),
+			["download-package"] = RequestSite("""{"package-names":["UsrProbe"],"destination-folder":"$DIR","file-name":"UsrProbe.zip"}"""),
+			["download-printable-template"] = RequestSite("""{"printable-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/template.docx"}"""),
+			["download-sys-setting-file"] = RequestSite("""{"code":"UsrProbe","file-name":"$DIR/setting.bin"}"""),
 			["enroll-sequence-participants"] = RequestSite("""{"sequence-id":"11111111-1111-1111-1111-111111111111","contact-ids":["11111111-1111-1111-1111-111111111111"]}"""),
 			["execute-dataservice-batch"] = RequestSite("""{"operations":[{"operation":"insert","schema-name":"Contact","record-id":"11111111-1111-1111-1111-111111111111","values":{"Name":{"data-value-type":1,"value":"A"}}}]}"""),
 			["execute-esq"] = RequestSite("""{"query":{"rootSchemaName":"Contact","columns":{"items":{"Id":{"expression":{"columnPath":"Id"}}}}}}"""),
@@ -136,7 +131,7 @@ internal static class PassthroughSiteReachCatalog {
 			["find-entity-schema"] = RequestSite("""{"schema-name":"Contact"}"""),
 			["find-process-page-usages"] = RequestSite("""{"page-names":["UsrProbe"]}"""),
 			["finish-hotfix"] = RequestSite("""{"package-name":"UsrProbe"}"""),
-			["generate-printable"] = HostFile("""{"printable-id":"11111111-1111-1111-1111-111111111111","record-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/printable.docx"}"""),
+			["generate-printable"] = RequestSite("""{"printable-id":"11111111-1111-1111-1111-111111111111","record-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/printable.docx"}"""),
 			["generate-process-model"] = RequestSite("""{"code":"UsrProbe"}"""),
 			["generate-source-code"] = RequestSite("""{"modified":true,"required":true,"background":true}"""),
 			["get-app-info"] = RequestSite("""{"code":"UsrProbe"}"""),
@@ -252,7 +247,7 @@ internal static class PassthroughSiteReachCatalog {
 			["set-default-record-rights"] = RequestSite("""{"entity-schema-name":"Contact","author":"11111111-1111-1111-1111-111111111111","grantee":"11111111-1111-1111-1111-111111111111","operations":"read"}"""),
 			["set-entity-schema-properties"] = RequestSite("""{"package-name":"UsrProbe","schema-name":"UsrProbe","is-db-view":false}"""),
 			["set-fsm-mode"] = Refusal("""{"mode":"on"}"""),
-			["set-logo"] = HostFile("""{"logo":"$DIR/image.png"}"""),
+			["set-logo"] = RequestSite("""{"logo":"$DIR/image.png"}"""),
 			["set-object-rights"] = RequestSite("""{"entity-schema-name":"Contact","grantee":"11111111-1111-1111-1111-111111111111","operations":"read"}"""),
 			["set-page-modal-size"] = RequestSite("""{"page-schema-name":"UsrProbe","package-name":"UsrProbe","size":"small"}"""),
 			["set-record-rights"] = RequestSite("""{"entity":"Contact","record-id":"11111111-1111-1111-1111-111111111111","grantee":"11111111-1111-1111-1111-111111111111","operation":"read"}"""),
@@ -279,9 +274,9 @@ internal static class PassthroughSiteReachCatalog {
 			["update-sys-setting"] = RequestSite("""{"code":"UsrProbe","value":"A"}"""),
 			["update-sys-setting-definition"] = RequestSite("""{"code":"UsrProbe","name":"UsrProbe"}"""),
 			["update-theme"] = RequestSite("""{"id":"11111111-1111-1111-1111-111111111111","caption":"UsrProbe","css-class-name":"UsrProbe","css-content":".usr { color: red; }"}"""),
-			["upload-file"] = HostFile("""{"file":"$DIR/probe.txt","entity":"ContactFile","parent-column":"Contact","parent-id":"11111111-1111-1111-1111-111111111111"}"""),
-			["upload-image"] = HostFile("""{"file":"$DIR/image.png"}"""),
-			["upload-printable-template"] = HostFile("""{"printable-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/probe.docx"}"""),
+			["upload-file"] = RequestSite("""{"file":"$DIR/probe.txt","entity":"ContactFile","parent-column":"Contact","parent-id":"11111111-1111-1111-1111-111111111111"}"""),
+			["upload-image"] = RequestSite("""{"file":"$DIR/image.png"}"""),
+			["upload-printable-template"] = RequestSite("""{"printable-id":"11111111-1111-1111-1111-111111111111","file-name":"$DIR/probe.docx"}"""),
 			["upsert-data-binding-row-db"] = RequestSite("""{"package-name":"UsrProbe","binding-name":"UsrProbe","values":"{\"Name\":\"A\"}"}"""),
 			["validate-process-graph"] = RequestSite("""{"nodes":[{"name":"a","type":"startEvent"},{"name":"b","type":"endEvent"}],"edges":[{"source":"a","target":"b"}]}"""),
 			["verify-oauth-app"] = RequestSite("""{"client-id":"probe","client-secret":"probe"}"""),
@@ -340,9 +335,6 @@ internal static class PassthroughSiteReachCatalog {
 	private static PassthroughReachCase RequestSite(string arguments) => new(PassthroughReach.RequestSite, arguments);
 
 	private static PassthroughReachCase Refusal(string arguments) => new(PassthroughReach.Refusal, arguments);
-
-	private static PassthroughReachCase HostFile(string arguments) =>
-		new(PassthroughReach.Refusal, arguments) { WorksOnHostFile = true };
 
 	private static PassthroughReachCase NoSite(string arguments, string reason) =>
 		new(PassthroughReach.NoSite, arguments, reason);

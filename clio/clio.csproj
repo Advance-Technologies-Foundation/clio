@@ -136,11 +136,11 @@
 		                  ReferenceOutputAssembly="false" />
 	</ItemGroup>
 
-	<ItemGroup Label="ASP.NET Core hosting for MCP HTTP transport">
+	<ItemGroup Label="ASP.NET Core shared framework">
+		<!-- clio serves no HTTP. The reference is for the start time of every command: with it the
+		     Microsoft.Extensions.* assemblies come precompiled from the shared framework, and without it from NuGet
+		     packages that hold IL only, which made `clio ver` start about 0.1 s later (0.26 s against 0.36 s). -->
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
-		<!-- JwtBearer is NOT in the ASP.NET Core shared framework; needed for the MCP HTTP
-		     OAuth 2.1 Resource-Server auth (ENG-93386). -->
-		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
 	</ItemGroup>
 
 	<ItemGroup Label="Centrally Managed Package Versions">
@@ -163,7 +163,7 @@
 		<PackageReference Include="SharpZipLib" />
 		<PackageReference Include="JsonhCs" />
 		<!-- Keep the complete IdentityModel runtime family explicit so central version alignment
-		     applies to recursive dependencies from JwtBearer and Microsoft.Data.SqlClient too. -->
+		     applies to recursive dependencies from Microsoft.Data.SqlClient too. -->
 		<PackageReference Include="Microsoft.IdentityModel.Abstractions" />
 		<PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
 		<PackageReference Include="Microsoft.IdentityModel.Logging" />
@@ -183,7 +183,6 @@
 		<PackageReference Include="System.IO.Abstractions" />
 		<PackageReference Include="ModelContextProtocol" />
 		<PackageReference Include="ModelContextProtocol.Extensions.Skills" />
-		<PackageReference Include="ModelContextProtocol.AspNetCore" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection" />
 		<PackageReference Include="Microsoft.Extensions.Http" />
 		<PackageReference Include="Microsoft.Extensions.Configuration" />

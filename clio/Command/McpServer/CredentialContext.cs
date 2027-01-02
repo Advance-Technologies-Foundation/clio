@@ -1,21 +1,6 @@
 namespace Clio.Command.McpServer;
 
 /// <summary>
-/// Identifies the MCP transport a request arrived on. Carried on the
-/// per-request <see cref="CredentialContext"/> so downstream consumers (the
-/// credential resolver, Story 7+) can distinguish an HTTP passthrough request
-/// from a stdio invocation.
-/// </summary>
-public enum McpTransport
-{
-	/// <summary>Streamable HTTP transport (the <c>mcp-http</c> host).</summary>
-	Http,
-
-	/// <summary>Standard-input/standard-output transport (the <c>mcp-server</c> host).</summary>
-	Stdio
-}
-
-/// <summary>
 /// The kind of authentication material a <see cref="CredentialMaterial"/> carries,
 /// after the <c>accessToken → login+password → cookie</c> precedence has been resolved.
 /// </summary>
@@ -33,7 +18,7 @@ public enum CredentialKind
 
 /// <summary>
 /// Precedence-resolved authentication material extracted from a single
-/// <c>X-Integration-Credentials</c> payload. Exactly one <see cref="Kind"/> is
+/// credential payload. Exactly one <see cref="Kind"/> is
 /// effective; the fields not relevant to that kind are empty. This is a pure
 /// data carrier (DTO/record).
 /// </summary>
@@ -84,33 +69,22 @@ public sealed record CredentialMaterial(
 }
 
 /// <summary>
-/// The per-request credential context for MCP credential passthrough. Built from a parsed payload by
-/// the <c>mcp-http</c> middleware (<c>X-Integration-Credentials</c>) or by <see cref="CallCredentials"/> (the
-/// <c>_meta</c> of a stdio call), and exposed to tool handlers via <see cref="ICredentialContextAccessor"/>.
+/// The per-request credential context for MCP credential passthrough. Built by <see cref="CallCredentials"/> from the
+/// <c>_meta</c> of a call, and exposed to tool handlers via <see cref="ICredentialContextAccessor"/>.
 /// This is a pure data carrier (DTO/record).
 /// </summary>
 /// <param name="Url">The target Creatio environment URL the credentials apply to (always required).</param>
 /// <param name="Auth">The precedence-resolved authentication material.</param>
 /// <param name="IsNetCore">Whether the target uses the root .NET Core/NET8 route layout; <see langword="false"/> selects the .NET Framework <c>/0/</c> layout.</param>
-/// <param name="Transport">The transport the request arrived on.</param>
-/// <param name="PassthroughModeEnabled">
-/// Whether per-request credential passthrough is enabled for this request. The
-/// authoritative gate is Story 5 (FR-09); this flag is only carried through the
-/// context to the enforcement point (Story 10, FR-19).
-/// </param>
 public sealed record CredentialContext(
 	string Url,
 	CredentialMaterial Auth,
-	bool IsNetCore,
-	McpTransport Transport,
-	bool PassthroughModeEnabled)
+	bool IsNetCore)
 {
 	/// <summary>
 	/// FR-11 (review): override the compiler-generated <c>ToString()</c> so it delegates to the redacted
 	/// <see cref="CredentialMaterial.ToString"/> for <see cref="Auth"/> and never prints secret material.
 	/// </summary>
-	/// <returns>A redacted string (url, transport, flag, and the credential kind only).</returns>
-	public override string ToString() =>
-		$"{nameof(CredentialContext)} {{ Url = {Url}, Transport = {Transport}, "
-		+ $"PassthroughModeEnabled = {PassthroughModeEnabled}, Auth = {Auth} }}";
+	/// <returns>A redacted string (url and the credential kind only).</returns>
+	public override string ToString() => $"{nameof(CredentialContext)} {{ Url = {Url}, Auth = {Auth} }}";
 }

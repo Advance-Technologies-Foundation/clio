@@ -11,7 +11,6 @@ using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Mcp.E2E.Support.Creatio;
 using Clio.UserEnvironment;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -21,9 +20,8 @@ using IFileSystem = System.IO.Abstractions.IFileSystem;
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// The services of a host that gets credentials with each call, in a header over HTTP or in <c>_meta</c> over stdio,
-/// with two stand-in sites listening: the one the call's credentials belong to, and the one registered as clio's active
-/// environment.
+/// The services of a host that gets credentials in the <c>_meta</c> of each call, with two stand-in sites listening: the
+/// one the call's credentials belong to, and the one registered as clio's active environment.
 /// </summary>
 /// <remarks>
 /// The registered site is the trap. A lookup by a blank name answers with it, so code that forgets the request's
@@ -43,10 +41,7 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	// A closed port: the component registry is not a site, and a unit test does not go to the internet for it.
 	private const string NoRegistry = "http://127.0.0.1:9";
 
-	private readonly HttpContextAccessor _request = new();
 	private readonly AsyncLocal<CancellationTokenSource> _requestEnd = new();
-	private readonly ICredentialContextAccessor _credentials;
-	private readonly McpTransport _transport;
 	private readonly IServiceProvider _services;
 	private readonly Action _restoreProcess;
 	private JsonObject _meta;
@@ -54,15 +49,8 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	/// <summary>Starts both sites and builds the host's services.</summary>
 	/// <param name="homeFolder">The folder that stands for clio's home.</param>
 	/// <param name="fileSystem">clio's file system; the settings with the registered environment are added to it.</param>
-	/// <param name="allowHostFiles">
-	/// Whether an HTTP host was started with <c>--allow-host-files</c>; a stdio host always shares its files.
-	/// </param>
-	/// <param name="transport">The transport of the host.</param>
-	internal PassthroughHost(string homeFolder, MockFileSystem fileSystem, bool allowHostFiles = false,
-		McpTransport transport = McpTransport.Http) {
-		_transport = transport;
-		_credentials = new CredentialContextAccessor(_request);
-		_restoreProcess = RedirectProcess(homeFolder, fileSystem, transport);
+	internal PassthroughHost(string homeFolder, MockFileSystem fileSystem) {
+		_restoreProcess = RedirectProcess(homeFolder, fileSystem);
 		fileSystem.AddFile(SettingsRepository.AppSettingsFile, new MockFileData(JsonSerializer.Serialize(new {
 			ActiveEnvironmentKey = RegisteredName,
 			Autoupdate = false,
@@ -73,7 +61,7 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 				}
 			}
 		})));
-		_services = transport == McpTransport.Stdio ? BuildStdioHost(fileSystem) : BuildHttpHost(fileSystem, allowHostFiles);
+		_services = BuildHost(fileSystem);
 	}
 
 	/// <summary>The site the credentials of the requests belong to.</summary>
@@ -99,13 +87,7 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 		string url = RequestSite.Url + path;
 		EndRequest();
 		_requestEnd.Value = new CancellationTokenSource();
-		if (_transport == McpTransport.Stdio) {
-			_meta = MetaOf(url, user);
-			return url;
-		}
-		_request.HttpContext = new DefaultHttpContext();
-		_credentials.Current = new CredentialContext(url, CredentialMaterial.FromLoginPassword(user, RequestPassword),
-			true, McpTransport.Http, true);
+		_meta = MetaOf(url, user);
 		return url;
 	}
 
@@ -116,9 +98,6 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	/// <param name="call">The call.</param>
 	/// <returns>What <paramref name="call"/> returned.</returns>
 	internal async Task<TResult> RunCallAsync<TResult>(Func<Task<TResult>> call) {
-		if (_transport == McpTransport.Http) {
-			return await call();
-		}
 		RequestContext<CallToolRequestParams> request = McpRequestContextTestFactory.CreateCallToolContext("any");
 		request.Services = _services;
 		request.Params.Meta = _meta;
@@ -132,7 +111,7 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 		return ran ? result : throw new InvalidOperationException($"The call was refused: {JsonSerializer.Serialize(answer.Content)}");
 	}
 
-	/// <summary>The <c>_meta</c> of a stdio call that brings credentials.</summary>
+	/// <summary>The <c>_meta</c> of a call that brings credentials.</summary>
 	/// <param name="url">The address of the site.</param>
 	/// <param name="user">The user.</param>
 	/// <returns>The <c>_meta</c>.</returns>
@@ -143,13 +122,10 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 	};
 
 	/// <summary>
-	/// Ends the request of this asynchronous flow as the web server does once it is answered: also what the request
-	/// left running finds no <see cref="HttpContext"/> any more, and <see cref="RequestToken"/> is cancelled.
+	/// Ends the request of this asynchronous flow as the MCP server does once it is answered: <see cref="RequestToken"/>
+	/// is cancelled.
 	/// </summary>
-	internal void EndRequest() {
-		_request.HttpContext = null;
-		_requestEnd.Value?.Cancel();
-	}
+	internal void EndRequest() => _requestEnd.Value?.Cancel();
 
 	/// <inheritdoc />
 	public async ValueTask DisposeAsync() {
@@ -159,38 +135,23 @@ internal sealed class PassthroughHost : IAsyncDisposable {
 		_restoreProcess();
 	}
 
-	private ServiceProvider BuildHttpHost(IFileSystem fileSystem, bool allowHostFiles) {
-		ServiceCollection services = new();
-		ISettingsRepository settings = new BindingsModule(fileSystem).RegisterInto(services);
-		BindingsModule.RegisterMcpServer(services, settings);
-		services.AddSingleton(_credentials);
-		services.AddSingleton(new HostFilePolicy(allowHostFiles));
-		services.AddSingleton<ITargetUrlValidator>(new TargetUrlValidator("127.0.0.1", [RequestSite.Url]));
-		AddStandIns(services);
-		return services.BuildServiceProvider();
-	}
-
 	// What `clio mcp-server` builds. It answers as a worker process does, which a relayed call reaches with its _meta:
 	// the host itself would start one, and a test has no clio to start.
-	private static IServiceProvider BuildStdioHost(IFileSystem fileSystem) =>
+	private static IServiceProvider BuildHost(IFileSystem fileSystem) =>
 		new BindingsModule(fileSystem).Register(registerMcpHost: true, additionalRegistrations: services => {
 			services.AddSingleton<IMcpWorkerPathGate>(new McpWorkerPathGate(() => McpHostTransportKind.Stdio, () => true));
-			AddStandIns(services);
+			// clio's files are in memory here, where no owner can be set on them.
+			services.AddSingleton(Substitute.For<IFileSecurityHardening>());
+			services.AddSingleton<ISessionContainerCache>(new SessionContainerCache(TimeSpan.FromMinutes(5), 300));
 		});
 
-	private static void AddStandIns(IServiceCollection services) {
-		// clio's files are in memory here, where no owner can be set on them.
-		services.AddSingleton(Substitute.For<IFileSecurityHardening>());
-		services.AddSingleton<ISessionContainerCache>(new SessionContainerCache(TimeSpan.FromMinutes(5), 300));
-	}
-
-	private static Action RedirectProcess(string homeFolder, IFileSystem fileSystem, McpTransport hostTransport) {
+	private static Action RedirectProcess(string homeFolder, IFileSystem fileSystem) {
 		IFileSystem original = SettingsRepository.FileSystem;
 		McpHostTransportKind transport = McpHostTransport.Current;
 		string home = Environment.GetEnvironmentVariable(HomeVariable);
 		string registry = Environment.GetEnvironmentVariable(ComponentRegistryClient.CdnBaseUrlEnvironmentVariable);
 		SettingsRepository.FileSystem = fileSystem;
-		McpHostTransport.Current = hostTransport == McpTransport.Stdio ? McpHostTransportKind.Stdio : McpHostTransportKind.Http;
+		McpHostTransport.Current = McpHostTransportKind.Stdio;
 		Environment.SetEnvironmentVariable(HomeVariable, homeFolder);
 		Environment.SetEnvironmentVariable(ComponentRegistryClient.CdnBaseUrlEnvironmentVariable, NoRegistry);
 		return () => {

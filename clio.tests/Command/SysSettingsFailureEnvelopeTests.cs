@@ -331,7 +331,7 @@ public sealed class SysSettingsFailureEnvelopeTests {
 	}
 
 	[Test]
-	[Description("PR #1373 review: an EnvironmentResolutionException raised for MISSING CREDENTIALS is Authentication, not Configuration - a credential-passthrough caller has no environment to register and cannot reach reg-web-app over mcp-http.")]
+	[Description("PR #1373 review: an EnvironmentResolutionException raised for MISSING CREDENTIALS is Authentication, not Configuration - a credential-passthrough caller has no environment to register.")]
 	public void Categorize_Should_Report_Authentication_For_A_Passthrough_Credential_Refusal() {
 		// Arrange
 		EnvironmentResolutionException exception = new(
@@ -345,26 +345,9 @@ public sealed class SysSettingsFailureEnvelopeTests {
 		failure.Category.Should().Be(SysSettingErrorCategories.Authentication,
 			because: "an agent branching on Configuration will not re-authenticate, and that is the only action that can close this failure");
 		failure.RecoveryAction.Should().Be(SysSettingFailureTexts.PassthroughAuthenticationRecovery,
-			because: "'register the environment with reg-web-app' is unusable over mcp-http credential passthrough");
+			because: "'register the environment with reg-web-app' does not help a call that brings its own credentials");
 		failure.Cause.Should().Contain("access token",
 			because: "the resolver text names the missing piece and is clio-local, so it stays as the cause");
-	}
-
-	[Test]
-	[Description("PR #1373 review: an EnvironmentResolutionException wrapping a target-URL allowlist rejection is Validation - the request is refused, not the local configuration missing.")]
-	public void Categorize_Should_Report_Validation_For_A_Refused_Target_Url() {
-		// Arrange
-		EnvironmentResolutionException exception = new("Target URL is not allowed by policy.",
-			EnvironmentResolutionReason.Validation, new InvalidOperationException("blocked"));
-
-		// Act
-		SysSettingFailure failure = BuildClassifier().Categorize(exception, Operation, CorrelationId);
-
-		// Assert
-		failure.Category.Should().Be(SysSettingErrorCategories.Validation,
-			because: "an egress rejection is a refused request, and reporting it as Configuration sends the caller to register something instead");
-		failure.RecoveryAction.Should().Be(SysSettingFailureTexts.RefusedTargetRecovery,
-			because: "retrying the same URL cannot succeed, so the recovery must not say retry");
 	}
 
 	[Test]

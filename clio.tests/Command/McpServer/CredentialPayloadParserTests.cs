@@ -10,13 +10,13 @@ namespace Clio.Tests.Command.McpServer;
 [TestFixture]
 [Category("Unit")]
 [Property("Module", "McpServer")]
-public sealed class CredentialHeaderParserTests
+public sealed class CredentialPayloadParserTests
 {
 	private const string SecretToken = "super-secret-token-value";
 	private const string SecretCookie = "BPMCSRF=super-secret-cookie";
 	private const string SecretPassword = "super-secret-password";
 
-	private readonly ICredentialHeaderParser _sut = new CredentialHeaderParser();
+	private readonly ICredentialPayloadParser _sut = new CredentialPayloadParser();
 
 	private static string Encode(object payload) {
 		string json = JsonSerializer.Serialize(payload);
@@ -33,7 +33,7 @@ public sealed class CredentialHeaderParserTests
 		CredentialMaterial token = CredentialMaterial.FromAccessToken(SecretToken, "Bearer");
 		CredentialMaterial login = CredentialMaterial.FromLoginPassword("admin", SecretPassword);
 		CredentialMaterial cookie = CredentialMaterial.FromCookie(SecretCookie);
-		CredentialContext context = new("https://env.creatio.com", token, false, McpTransport.Http, true);
+		CredentialContext context = new("https://env.creatio.com", token, false);
 		CredentialParseResult parseResult = new("https://env.creatio.com", login, false);
 
 		// Act
@@ -57,10 +57,10 @@ public sealed class CredentialHeaderParserTests
 	[Description("An address that is not absolute http or https, or that has user information in it, is refused, and the refusal does not repeat it.")]
 	public void TryParse_ShouldRefuseAddress_WhenItIsNotPlainSiteAddress(string url) {
 		// Arrange
-		string header = Encode(new { url, accessToken = SecretToken, isNetCore = false });
+		string credentials = Encode(new { url, accessToken = SecretToken, isNetCore = false });
 
 		// Act
-		bool ok = _sut.TryParse(header, out CredentialParseResult result, out string error);
+		bool ok = _sut.TryParse(credentials, out CredentialParseResult result, out string error);
 
 		// Assert
 		ok.Should().BeFalse(because: "answers and file names carry the address, so it may hold no sign-in and has to name a site");
@@ -77,10 +77,10 @@ public sealed class CredentialHeaderParserTests
 	[Description("An http address, a port, a path and spaces around the address are accepted.")]
 	public void TryParse_ShouldAcceptAddress_WhenItNamesSite(string url) {
 		// Arrange
-		string header = Encode(new { url, accessToken = SecretToken, isNetCore = true });
+		string credentials = Encode(new { url, accessToken = SecretToken, isNetCore = true });
 
 		// Act
-		bool ok = _sut.TryParse(header, out CredentialParseResult result, out string error);
+		bool ok = _sut.TryParse(credentials, out CredentialParseResult result, out string error);
 
 		// Assert
 		ok.Should().BeTrue(because: "local sites use http and a port, and a site can stand under a path");
@@ -324,7 +324,7 @@ public sealed class CredentialHeaderParserTests
 		bool ok = _sut.TryParse(header, out CredentialParseResult result, out string error);
 
 		// Assert
-		ok.Should().BeFalse(because: "the header could not be base64-decoded");
+		ok.Should().BeFalse(because: "the value could not be base64-decoded");
 		result.Should().BeNull(because: "decoding failed before any parsing");
 		error.Should().Be("credentials are not valid base64", because: "the defect names the base64 failure");
 	}
@@ -373,6 +373,6 @@ public sealed class CredentialHeaderParserTests
 		// Assert
 		jsonError.Should().NotContain(SecretToken, because: "malformed-JSON errors must not leak the token (FR-11)");
 		jsonError.Should().NotContain(SecretPassword, because: "malformed-JSON errors must not leak the password (FR-11)");
-		base64Error.Should().NotContain(SecretToken, because: "base64 errors must not echo the header value (FR-11)");
+		base64Error.Should().NotContain(SecretToken, because: "base64 errors must not echo the value (FR-11)");
 	}
 }

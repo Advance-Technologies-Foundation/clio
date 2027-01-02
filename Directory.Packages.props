@@ -40,7 +40,6 @@ See docs: https://devblogs.microsoft.com/dotnet/introducing-central-package-mana
          1.4.0 stdio client. -->
     <PackageVersion Include="ModelContextProtocol" Version="$(ModelContextProtocolVersion)" />
     <PackageVersion Include="ModelContextProtocol.Extensions.Skills" Version="$(ModelContextProtocolVersion)" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="$(ModelContextProtocolVersion)" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="$(MsPackageVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="$(MsPackageVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Configuration" Version="$(MsPackageVersion)" />
@@ -49,14 +48,6 @@ See docs: https://devblogs.microsoft.com/dotnet/introducing-central-package-mana
     <PackageVersion Include="Microsoft.Extensions.Configuration.FileExtensions" Version="$(MsPackageVersion)" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="$(MsPackageVersion)" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="$(MsPackageVersion)" />
-    <!-- JwtBearer ships per ASP.NET Core major: 10.0.x is net10-only (ENG-93386).
-         NOTE (runtime hygiene): clio references ASP.NET Core via <FrameworkReference Include="Microsoft.AspNetCore.App" />,
-         so the Kestrel assemblies actually LOADED come from the installed shared runtime, not from a pin here. JwtBearer
-         itself ships with clio, so this pin is what patches it. The mcp-http OAuth edge exposes a public Kestrel
-         endpoint, so deploy it on a PATCHED runtime: .NET 10 >= 10.0.16 (CVE-2026-128145 affects 10.0.0-10.0.15). See docs/commands/mcp-http.md (Deployment / runtime). -->
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="$(MsPackageVersion)" />
-    <!-- Test-only in-memory ASP.NET Core pipeline (ENG-93386); net10-only, like JwtBearer above. -->
-    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="$(MsPackageVersion)" />
     <!-- CVE-2026-50648 (GHSA-23rf-6693-g89p, DoS via crafted encrypted XML) affects <= 10.0.9 and fires
          NU1903 Warning-As-Error at restore; $(MsPackageVersion) is patched. System.Security.Cryptography.Xml,
          .Pkcs and SignalR.Common are only reached transitively (PowerShell.SDK / SignalR.Client); they are

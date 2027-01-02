@@ -1,17 +1,16 @@
 ---
-description: mcp-server and mcp-http write <user home>/.clio/mcp-hosts/mcp-server.<pid>.lock while resident - per USER, not per clio home, and RunStartupUpdateCheck must test for it BEFORE TryScheduleAutoupdate, which advances next-run as part of deciding an update is due
+description: mcp-server writes <user home>/.clio/mcp-hosts/mcp-server.<pid>.lock while resident - per USER, not per clio home, and RunStartupUpdateCheck must test for it BEFORE TryScheduleAutoupdate, which advances next-run as part of deciding an update is due
 applies-to:
   - clio/Common/McpHostPresence.cs
   - clio/Common/ConsoleLogger.cs
   - clio/Environment/ISettingsRepository.cs
   - clio/Program.cs
   - clio/Command/McpServer/McpServerCommand.cs
-  - clio/Command/McpServer/McpHttpServerCommand.cs
 date: 2026-09-12
 ---
 
-**What is true** — a non-worker `mcp-server` host, and the `mcp-http` host, write a presence marker
-named `mcp-server.<pid>.lock` into `<user home>/.clio/mcp-hosts` and delete it on graceful shutdown.
+**What is true** — a non-worker `mcp-server` host writes a presence marker
+named `mcp-server.<pid>.lock` into `<user home>/.clio/mcp-hosts` and deletes it on graceful shutdown.
 The location is deliberately NOT under the clio home: `dotnet tool update clio -g` replaces ONE
 installation per user however many `CLIO_HOME`s exist, so a marker scoped to a clio home would be
 invisible to a clio started without that variable - which would then overwrite the binaries of the

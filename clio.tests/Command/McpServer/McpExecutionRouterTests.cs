@@ -72,7 +72,7 @@ public sealed class McpExecutionRouterTests {
 
 	/// <summary>A gate reporting a host on a transport that has no credential channel to a child.</summary>
 	private static IMcpWorkerPathGate NonStdioHostGate() =>
-		new McpWorkerPathGate(() => McpHostTransportKind.Http, () => false);
+		new McpWorkerPathGate(() => McpHostTransportKind.Unknown, () => false);
 
 	// ---------------------------------------------------------------------------------------------
 	// The authority itself
@@ -221,78 +221,22 @@ public sealed class McpExecutionRouterTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("THE STDIO-ONLY GATE: a cohort tool on a non-stdio host stays in-process with a named transport-gated disposition, because no credential channel to a child exists while Stage 5 is deferred.")]
+	[Description("THE STDIO-ONLY GATE: a cohort tool on a host that did not declare stdio stays in-process with a named transport-gated disposition, because nothing says that the child would get the credentials of the call.")]
 	public void Resolve_ShouldRefuseToRelay_WhenHostTransportIsNotStdio() {
 		// Arrange — identical in every respect to the production router except the declared transport.
-		McpExecutionRouter httpHostRouter =
+		McpExecutionRouter undeclaredHostRouter =
 			new(_reader, new McpWorkerCohort(), NonStdioHostGate(), workerPathWired: true);
 
 		// Act
-		McpExecutionRoute route = httpHostRouter.Resolve(CohortToolName, innerCommand: null);
+		McpExecutionRoute route = undeclaredHostRouter.Resolve(CohortToolName, innerCommand: null);
 
 		// Assert
 		route.DeclaredLocation.Should().Be(McpToolExecutionLocation.Worker,
 			because: "the declaration does not change with the transport — only what the host may do about it does");
 		route.Disposition.Should().Be(McpExecutionDisposition.InProcessTransportGated,
-			because: "on mcp-http the caller's credentials live in the parent's HttpContext and the channel to hand them to a child does not exist, so relaying would either fail or run the call under a DIFFERENT identity");
+			because: "only a stdio host is known to pass the credentials of the call on, so relaying would either fail or run the call under a DIFFERENT identity");
 		route.ExecutesInProcess.Should().BeTrue(
 			because: "the call must still be served, in the host process, exactly as it was before the worker path existed");
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Description("THE GATED HOST SAYS SO: an HTTP host states ONCE that the worker execution boundary is inactive and that the stalled-request defect is therefore not mitigated there — once per process however many cohort calls arrive, because per call it would be noise.")]
-	public void Resolve_ShouldStateTheInactiveBoundaryExactlyOnce_WhenHostTransportIsHttp() {
-		// Arrange — the notice is process-scoped, so the claim is reset here rather than assumed unclaimed.
-		McpWorkerPathGate.ResetInactiveNoticeForTests();
-		ILogger logger = Substitute.For<ILogger>();
-		McpExecutionRouter httpHostRouter = new(_reader, new McpWorkerCohort(),
-			new McpWorkerPathGate(logger, () => McpHostTransportKind.Http, () => false),
-			workerPathWired: true);
-
-		// Act — three cohort calls, which is what a live mcp-http deployment does all day.
-		McpExecutionRoute first = httpHostRouter.Resolve(CohortToolName, innerCommand: null);
-		httpHostRouter.Resolve(CohortToolName, innerCommand: null);
-		httpHostRouter.Resolve(CohortToolName, innerCommand: null);
-
-		// Assert
-		first.Disposition.Should().Be(McpExecutionDisposition.InProcessTransportGated,
-			because: "the gate must still refuse: Stage 5's credential channel does not exist, and relaying would run the call under a different identity");
-		// Exactly once, across three calls: silence hides that every cohort tool still runs in-process with
-		// the original defect intact, while a per-call statement on a long-lived server is noise nobody
-		// reads. Both halves of that are asserted — the text, and the count.
-		logger.Received(1).WriteWarning(McpWorkerPathGate.WorkerBoundaryInactiveOnHttpNotice);
-		logger.ReceivedWithAnyArgs(1).WriteWarning(default);
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Description("A host that may relay, and a host whose transport was never declared, both stay SILENT — the notice is for the HTTP host only, because the fail-closed Unknown value also covers a stdio host whose standard output is the protocol channel.")]
-	public void Resolve_ShouldStateNothing_WhenHostIsStdioOrItsTransportWasNeverDeclared() {
-		// Arrange
-		McpWorkerPathGate.ResetInactiveNoticeForTests();
-		ILogger stdioLogger = Substitute.For<ILogger>();
-		ILogger undeclaredLogger = Substitute.For<ILogger>();
-		McpExecutionRouter stdioRouter = new(_reader, new McpWorkerCohort(),
-			new McpWorkerPathGate(stdioLogger, () => McpHostTransportKind.Stdio, () => false),
-			workerPathWired: true);
-		McpExecutionRouter undeclaredRouter = new(_reader, new McpWorkerCohort(),
-			new McpWorkerPathGate(undeclaredLogger, () => McpHostTransportKind.Unknown, () => false),
-			workerPathWired: true);
-
-		// Act
-		McpExecutionRoute relayed = stdioRouter.Resolve(CohortToolName, innerCommand: null);
-		McpExecutionRoute gated = undeclaredRouter.Resolve(CohortToolName, innerCommand: null);
-
-		// Assert
-		relayed.Disposition.Should().Be(McpExecutionDisposition.Worker,
-			because: "an ordinary stdio host relays, so there is no inactive boundary to announce");
-		stdioLogger.DidNotReceiveWithAnyArgs().WriteWarning(default);
-		gated.Disposition.Should().Be(McpExecutionDisposition.InProcessTransportGated,
-			because: "an undeclared transport is fail-closed and must still refuse to relay");
-		// Unknown also covers a mis-wired STDIO host, whose standard output IS the JSON-RPC channel the
-		// logger writes to — a notice there would corrupt the frames it is trying to explain.
-		undeclaredLogger.DidNotReceiveWithAnyArgs().WriteWarning(default);
 	}
 
 	[Test]
@@ -925,8 +869,8 @@ public sealed class McpExecutionRouterTests {
 		// Arrange — the matched site is a static delegate, so it SERVICE-LOCATES the router; its two
 		// siblings take it by constructor injection and cannot be built without it. A silent fallthrough
 		// here would mean "run everything in the host process" the moment the relay is wired, and nothing
-		// would say so. No real host reaches this branch: the router is registered on the transport-neutral
-		// RegisterInto path, so stdio, mcp-http and the per-request tenant containers all resolve it.
+		// would say so. No real host reaches this branch: the router is registered on the
+		// RegisterInto path, so the host and the per-request containers all resolve it.
 		bool nextCalled = false;
 		// A complete call, so the refusal below can only come from the missing router.
 		RequestContext<CallToolRequestParams> context = CallContext(EchoToolName,

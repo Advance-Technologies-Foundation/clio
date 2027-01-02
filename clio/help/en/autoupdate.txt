@@ -15,7 +15,7 @@ DESCRIPTION
     "next-run" is optional: a policy that has never claimed a slot carries no
     "next-run" at all, and is due the next time clio starts.
 
-    The clio self-update is DEFERRED while an MCP host (mcp-server or mcp-http)
+    The clio self-update is DEFERRED while an MCP host (mcp-server)
     is resident for this user, because replacing the binaries and
     appsettings.json underneath a running host breaks it for the rest of its
     session. The marker that says so lives in <user-home>/.clio/mcp-hosts, per

@@ -28,8 +28,8 @@ namespace Clio.Tests.Command.McpServer;
 /// </para>
 /// <para>
 /// What this still does not cover, deliberately: a real host process reading its own
-/// <c>appsettings.json</c> and a real publisher serving a signed bundle. That was verified by hand on
-/// mcp-http against the live publisher (1.15.47 to 1.15.51) during review; automating it needs an
+/// <c>appsettings.json</c> and a real publisher serving a signed bundle. That was verified by hand
+/// against the live publisher (1.15.47 to 1.15.51) during review; automating it needs an
 /// isolated-host harness this repository does not yet have.
 /// </para>
 /// </remarks>
@@ -117,7 +117,7 @@ public sealed class KnowledgeReadTriggeredRefreshCompositionTests {
 		bool updatesSuppressed, bool outsideHost) {
 		// Arrange
 		(KnowledgeGuidanceSource source, _) = NewComposition(
-			transport: outsideHost ? McpHostTransportKind.Unknown : McpHostTransportKind.Http,
+			transport: outsideHost ? McpHostTransportKind.Unknown : McpHostTransportKind.Stdio,
 			updatesSuppressed: updatesSuppressed);
 
 		// Act
@@ -131,7 +131,7 @@ public sealed class KnowledgeReadTriggeredRefreshCompositionTests {
 	}
 
 	private (KnowledgeGuidanceSource Source, IKnowledgeRefreshTrigger Trigger) NewComposition(
-		McpHostTransportKind transport = McpHostTransportKind.Http,
+		McpHostTransportKind transport = McpHostTransportKind.Stdio,
 		bool updatesSuppressed = false) {
 		IKnowledgeRefreshTrigger trigger = new KnowledgeRefreshTrigger(
 			_settings, _management, TimeProvider.System, _logger,

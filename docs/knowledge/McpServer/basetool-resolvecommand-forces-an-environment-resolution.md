@@ -25,5 +25,5 @@ makes an explicit-`version` call (the CI path with no live stand — the whole r
 `export-component-registry` exists) fail on environment resolution, or bind silently to whatever
 default environment happens to be registered on the host and probe it. The version-resolution
 branch in `ExportComponentRegistryTool` must go through `IToolCommandResolver.Resolve<EnvironmentSettings>`,
-not `ISettingsRepository`, so an authorized credential-passthrough request keeps its header tenant
+not `ISettingsRepository`, so a call that brings its own credentials keeps its tenant
 (ENG-93347).

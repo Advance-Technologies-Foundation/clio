@@ -13,7 +13,7 @@ ordinary `autoupdate.knowledge` policy. Four facts that are easy to get wrong:
 
 - The startup path was NOT changed and must not be: a warm artifact-backed start still activates the
   cached generation with no network call, and `Program.ShouldSkipUpdateCheck` still excludes
-  `mcp-server` / `mcp-http` from the CLI startup update check.
+  `mcp-server` from the CLI startup update check.
 - `KnowledgeGuidanceSource.EnsureCurrent()` is the seam: activate (local, synchronous), then
   `TriggerIfDue()` (never blocks). Delete the second line and an MCP-only installation silently freezes
   on its first generation again — that is what `EveryRead_ShouldAskForARefresh_AfterActivating` pins.
@@ -27,9 +27,8 @@ ordinary `autoupdate.knowledge` policy. Four facts that are easy to get wrong:
   `knowledge-feedback` article). A short-lived process abandons the refresh on exit, but
   `TryScheduleAutoupdate` has ALREADY persisted `next-run` to allow it — so the abandoned attempt burns
   the window and the resident host waits another `frequency-minutes`. Hence: hosts only
-  (`McpHostTransport.Current` is `Stdio` or `Http`), never a worker, and never while
-  `CLIO_NO_UPDATE_CHECK` is set. Do NOT reach for `Program.IsMcpServerMode` here — `IsMcpCommand`
-  matches only `mcp-server`/`mcp`, so it silently excludes `mcp-http`, the host that runs for weeks.
+  (`McpHostTransport.Current` is `Stdio`), never a worker, and never while
+  `CLIO_NO_UPDATE_CHECK` is set.
 - **The refresh does not download the bundle to find out whether it needs to.**
   `KnowledgeGitHubReleaseTransport.RetrieveCore` returns `NoCandidate` on a `304`, and again when the
   published revision equals the active one — both before `DownloadAsset`. That outcome is also what
@@ -40,7 +39,7 @@ A newer generation activates on the next `get-guidance` call, with no restart, b
 call.
 
 **Why it is this way** — four constraints pull against each other. Startup must stay offline and inside
-its five-second budget, so the check cannot live there. A long-running `mcp-http` host serves for weeks,
+its five-second budget, so the check cannot live there. A host can serve for weeks,
 so a one-shot post-start check is not enough. clio already had a knowledge update schedule with a
 documented opt-out, so a component-owned interval would have been a second policy silently overriding
 the operator. And a timer does work on hosts nobody reads guidance from, which is waste — staleness

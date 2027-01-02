@@ -37,7 +37,7 @@ public interface IApplicationCreateService
 	/// Creates a new Creatio application against an already-resolved environment.
 	/// Behaves identically to <see cref="CreateApplication(string, ApplicationCreateRequest, Action{string})"/> except it
 	/// never consults <see cref="Clio.UserEnvironment.ISettingsRepository"/> — the caller supplies the
-	/// settings directly (e.g. an MCP passthrough tenant resolved from request headers) — and every
+	/// settings directly (e.g. an MCP passthrough tenant resolved from the credentials of the call) — and every
 	/// nested call it makes (the caption-culture resolution and the application-info polling/readback)
 	/// uses the settings-based overloads of <see cref="ICaptionCultureResolver"/> and
 	/// <see cref="IApplicationInfoService"/>, never the name-based ones (ENG-93347, ADR OQ-01 c1 rule).

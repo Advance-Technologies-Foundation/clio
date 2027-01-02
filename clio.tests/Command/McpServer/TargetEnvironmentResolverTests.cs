@@ -107,5 +107,5 @@ public sealed class TargetEnvironmentResolverTests {
 	}
 
 	private void BringCredentials() => _credentials.Current.Returns(new CredentialContext(SiteUrl,
-		CredentialMaterial.FromLoginPassword("request-user", "request-password"), true, McpTransport.Http, true));
+		CredentialMaterial.FromLoginPassword("request-user", "request-password"), true));
 }

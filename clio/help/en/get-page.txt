@@ -51,9 +51,8 @@ DESCRIPTION
     key entirely, which means "baseline unavailable", not "no editable
     schema".
 
-    The paths files reports are on the MCP SERVER host, so they are usable
-    only when the client shares that filesystem (stdio, or mcp-http on
-    loopback). A remote mcp-http client cannot open them.
+    The paths files reports are on the machine clio runs on, so they are
+    usable only when the client shares that filesystem.
 
     get-page REPLACES .clio-pages/{schema-name}/ on every call: the existing
     directory is moved aside and the fresh body.js, bundle.json and meta.json

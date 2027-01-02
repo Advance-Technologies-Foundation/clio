@@ -16,10 +16,7 @@ internal enum PassthroughScenario {
 	/// <summary>Authorized credential passthrough AND an explicit <c>environment-name</c> (confused-deputy probe).</summary>
 	MixedInput,
 
-	/// <summary>No credential-passthrough context: stdio, or <c>mcp-http -e &lt;env&gt;</c> with an explicit
-	/// registered environment. Unit-level fixtures mock <see cref="Clio.Command.McpServer.IToolCommandResolver"/>
-	/// identically for both transports, so one test doubles for both (see Story 15's E2E rows for the
-	/// transport-specific proof).</summary>
+	/// <summary>No credential-passthrough context: the call names a registered environment.</summary>
 	RegisteredEnvStdio,
 
 	/// <summary>No passthrough axis applies at all (the tool never touches Creatio, or is already proven
@@ -215,14 +212,15 @@ internal static class PassthroughToolClassificationRegistry {
 			["uninstall-identity"] = PassthroughClassification.Guarded,
 			["set-fsm-mode"] = PassthroughClassification.Guarded,
 
-			// --- Guarded: refuse under passthrough, because they read or write a file of clio's own host ---
-			[UploadFileTool.ToolName] = PassthroughClassification.Guarded,
-			[UploadImageTool.ToolName] = PassthroughClassification.Guarded,
-			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.Guarded,
-			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.Guarded,
-			[GeneratePrintableTool.ToolName] = PassthroughClassification.Guarded,
-			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.Guarded,
-			[SetLogoTool.ToolName] = PassthroughClassification.Guarded,
+			// --- NotApplicable: they work with a file of this machine, which the caller who started clio has too.
+			// PassthroughSiteReachTests calls each of them with credentials.
+			[UploadFileTool.ToolName] = PassthroughClassification.NotApplicable,
+			[UploadImageTool.ToolName] = PassthroughClassification.NotApplicable,
+			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
+			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
+			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.NotApplicable,
+			[SetLogoTool.ToolName] = PassthroughClassification.NotApplicable,
 
 			// --- Guarded (3): audited class c3, fail-fast under passthrough (Story 1) ---
 			["link-from-repository-by-environment"] = PassthroughClassification.Guarded,
@@ -528,15 +526,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["add-custom-logging"] = [RefusedEntry()],
 			["deploy-identity"] = [RefusedEntry()],
 			["uninstall-identity"] = [RefusedEntry()],
-			["set-fsm-mode"] = [RefusedEntry()],
-
-			[UploadFileTool.ToolName] = [RefusedEntry()],
-			[UploadImageTool.ToolName] = [RefusedEntry()],
-			[UploadPrintableTemplateTool.ToolName] = [RefusedEntry()],
-			[DownloadPrintableTemplateTool.ToolName] = [RefusedEntry()],
-			[GeneratePrintableTool.ToolName] = [RefusedEntry()],
-			[DownloadSysSettingFileTool.ToolName] = [RefusedEntry()],
-			[SetLogoTool.ToolName] = [RefusedEntry()]
+			["set-fsm-mode"] = [RefusedEntry()]
 		};
 
 	/// <summary>An audited OUTER/entry path: requires the full Routed scenario matrix.</summary>
@@ -575,12 +565,12 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationGetListToolPassthroughTests.ApplicationGetList_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("list-apps", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationGetListToolPassthroughTests),
 			nameof(ApplicationGetListToolPassthroughTests.ApplicationGetList_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("list-apps", "outer", PassthroughScenario.HeaderOnly, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.ApplicationGetList_ShouldExecuteAgainstHeaderTenant_WhenHeaderOnly)),
-		new("list-apps", "outer", PassthroughScenario.MixedInput, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.ApplicationGetList_ShouldRejectMixedInput_WhenHeaderAndEnvironmentNameBothSupplied)),
-		new("list-apps", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("list-apps", "outer", PassthroughScenario.HeaderOnly, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldReachTheSiteOfTheCredentials_WhenNoEnvironmentIsNamed)),
+		new("list-apps", "outer", PassthroughScenario.MixedInput, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldContactNobody_WhenAnEnvironmentIsNamedBesideTheCredentials)),
+		new("list-apps", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- get-app-info (outer) ---
 		new("get-app-info", "outer", PassthroughScenario.HeaderOnly, typeof(ApplicationGetInfoToolPassthroughTests),
@@ -589,8 +579,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationGetInfoToolPassthroughTests.ApplicationGetInfo_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("get-app-info", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationGetInfoToolPassthroughTests),
 			nameof(ApplicationGetInfoToolPassthroughTests.ApplicationGetInfo_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("get-app-info", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("get-app-info", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- create-app (outer, caption-culture-readback, app-info-polling) ---
 		new("create-app", "outer", PassthroughScenario.HeaderOnly, typeof(ApplicationCreateToolPassthroughTests),
@@ -599,8 +589,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationCreateToolPassthroughTests.ApplicationCreate_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("create-app", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationCreateToolPassthroughTests),
 			nameof(ApplicationCreateToolPassthroughTests.ApplicationCreate_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("create-app", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("create-app", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 		new("create-app", "caption-culture-readback", PassthroughScenario.HeaderOnly, typeof(ApplicationCreateToolPassthroughTests),
 			nameof(ApplicationCreateToolPassthroughTests.ApplicationCreate_ShouldResolveCaptionCultureAgainstHeaderTenant_WhenHeaderOnly)),
 		new("create-app", "app-info-polling", PassthroughScenario.HeaderOnly, typeof(ApplicationCreateToolPassthroughTests),
@@ -613,14 +603,12 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationSectionCreateToolPassthroughTests.ApplicationSectionCreate_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("create-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationSectionCreateToolPassthroughTests),
 			nameof(ApplicationSectionCreateToolPassthroughTests.ApplicationSectionCreate_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("create-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
-		new("create-app-section", "outer", PassthroughScenario.MixedInput, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.ApplicationSectionCreate_ShouldRejectMixedInput_WhenHeaderAndEnvironmentNameBothSupplied)),
+		new("create-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("create-app-section", "outer", PassthroughScenario.MixedInput, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldContactNobody_WhenAnEnvironmentIsNamedBesideTheCredentials)),
 		new("create-app-section", "caption-culture-readback", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionCreateToolPassthroughTests),
 			nameof(ApplicationSectionCreateToolPassthroughTests.ApplicationSectionCreate_ShouldResolveReadbackCaptionCultureAgainstHeaderTenant_WhenHeaderOnly)),
-		new("create-app-section", "caption-culture-readback", PassthroughScenario.HeaderOnly, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.ApplicationSectionCreate_ShouldResolveHeaderTenantCulture_WhenHeaderOnly)),
 		new("create-app-section", "caption-culture-validation", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionCreateToolPassthroughTests),
 			nameof(ApplicationSectionCreateToolPassthroughTests.ApplicationSectionCreate_ShouldResolveProfileValidationCaptionCultureAgainstHeaderTenant_WhenHeaderOnly)),
 		new("create-app-section", "app-info-validation", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionCreateToolPassthroughTests),
@@ -635,8 +623,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationSectionUpdateToolPassthroughTests.ApplicationSectionUpdate_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("update-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationSectionUpdateToolPassthroughTests),
 			nameof(ApplicationSectionUpdateToolPassthroughTests.ApplicationSectionUpdate_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("update-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("update-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 		new("update-app-section", "caption-culture-readback", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionUpdateToolPassthroughTests),
 			nameof(ApplicationSectionUpdateToolPassthroughTests.ApplicationSectionUpdate_ShouldResolveCaptionCultureAgainstHeaderTenant_WhenHeaderOnly)),
 		new("update-app-section", "app-info-validation", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionUpdateToolPassthroughTests),
@@ -649,8 +637,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationSectionDeleteToolPassthroughTests.ApplicationSectionDelete_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("delete-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationSectionDeleteToolPassthroughTests),
 			nameof(ApplicationSectionDeleteToolPassthroughTests.ApplicationSectionDelete_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("delete-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("delete-app-section", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 		new("delete-app-section", "find-application-id", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionDeleteToolPassthroughTests),
 			nameof(ApplicationSectionDeleteToolPassthroughTests.ApplicationSectionDelete_ShouldResolveApplicationIdAgainstHeaderTenant_WhenHeaderOnly)),
 
@@ -661,8 +649,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ApplicationSectionGetListToolPassthroughTests.ApplicationSectionGetList_ShouldRejectCall_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("list-app-sections", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ApplicationSectionGetListToolPassthroughTests),
 			nameof(ApplicationSectionGetListToolPassthroughTests.ApplicationSectionGetList_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("list-app-sections", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("list-app-sections", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 		new("list-app-sections", "find-application-id", PassthroughScenario.HeaderOnly, typeof(ApplicationSectionGetListToolPassthroughTests),
 			nameof(ApplicationSectionGetListToolPassthroughTests.ApplicationSectionGetList_ShouldResolveApplicationIdAgainstHeaderTenant_WhenHeaderOnly)),
 
@@ -673,12 +661,12 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(GetUserCultureToolPassthroughTests.GetUserCulture_ShouldRejectMixedInput_WhenHeaderAndEnvironmentNameBothPresent)),
 		new("get-user-culture", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(GetUserCultureToolPassthroughTests),
 			nameof(GetUserCultureToolPassthroughTests.GetUserCulture_ShouldBehaveUnchanged_WhenRegisteredEnvironmentStdio)),
-		new("get-user-culture", "outer", PassthroughScenario.HeaderOnly, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.GetUserCulture_ShouldResolveHeaderTenant_WhenHeaderOnly)),
-		new("get-user-culture", "outer", PassthroughScenario.MixedInput, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.GetUserCulture_ShouldRejectMixedInput_WhenHeaderAndEnvironmentNameBothSupplied)),
-		new("get-user-culture", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("get-user-culture", "outer", PassthroughScenario.HeaderOnly, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldReachTheSiteOfTheCredentials_WhenNoEnvironmentIsNamed)),
+		new("get-user-culture", "outer", PassthroughScenario.MixedInput, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldContactNobody_WhenAnEnvironmentIsNamedBesideTheCredentials)),
+		new("get-user-culture", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- update-page (version-probe only — "write" is a pre-existing compliant path, see type remarks) ---
 		new("update-page", "version-probe", PassthroughScenario.HeaderOnly, typeof(PageUpdateToolTests),
@@ -687,8 +675,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(PageUpdateToolTests.UpdatePage_ShouldRejectProbeBeforeNamedTenantLookup_WhenMixedHeaderAndEnvironmentName)),
 		new("update-page", "version-probe", PassthroughScenario.RegisteredEnvStdio, typeof(PageUpdateToolTests),
 			nameof(PageUpdateToolTests.UpdatePage_ShouldResolveVersionAgainstRegisteredEnvironment_WhenEnvironmentNameSupplied)),
-		new("update-page", "version-probe", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("update-page", "version-probe", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- sync-pages (version-probe) ---
 		new("sync-pages", "version-probe", PassthroughScenario.HeaderOnly, typeof(PageSyncToolTests),
@@ -697,8 +685,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(PageSyncToolTests.SyncPages_ShouldFailSoftWithoutBypassingResolver_WhenVersionProbeResolverRejectsMixedInput)),
 		new("sync-pages", "version-probe", PassthroughScenario.RegisteredEnvStdio, typeof(PageSyncToolTests),
 			nameof(PageSyncToolTests.SyncPages_ShouldScopeChartCatalogToResolvedVersion_WhenEnvironmentResolvesVersion)),
-		new("sync-pages", "version-probe", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("sync-pages", "version-probe", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- get-component-info (outer) ---
 		new("get-component-info", "outer", PassthroughScenario.HeaderOnly, typeof(ComponentInfoToolTests),
@@ -707,8 +695,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(ComponentInfoToolTests.ComponentInfoTool_Should_RejectMixedInput_BeforeNamedTenantProbe)),
 		new("get-component-info", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(ComponentInfoToolTests),
 			nameof(ComponentInfoToolTests.ComponentInfoTool_Should_Resolve_Version_From_Passed_Environment)),
-		new("get-component-info", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("get-component-info", "outer", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		new("get-request-info", "outer", PassthroughScenario.HeaderOnly, typeof(RequestInfoToolTests),
 			nameof(RequestInfoToolTests.GetRequestInfo_ShouldNeverCallCommandResolver_WhenHeaderOnly)),
@@ -732,8 +720,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(BuildThemeToolTests.BuildTheme_ShouldFailSoftToLatestFallbackWithNoNamedTenantProbe_WhenResolverThrowsForMixedInput)),
 		new("build-theme", "version", PassthroughScenario.RegisteredEnvStdio, typeof(BuildThemeToolTests),
 			nameof(BuildThemeToolTests.BuildTheme_ShouldResolveVersionFromEnvironment_WhenEnvironmentNameProvided)),
-		new("build-theme", "version", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("build-theme", "version", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- link-from-repository-by-environment (by-environment) ---
 		new("link-from-repository-by-environment", "by-environment", PassthroughScenario.HeaderOnly, typeof(LinkFromRepositoryToolPassthroughTests),
@@ -742,8 +730,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(LinkFromRepositoryToolPassthroughTests.LinkFromRepositoryByEnvironment_ShouldRejectBeforeExecution_WhenPassthroughActiveWithExplicitEnvironmentName)),
 		new("link-from-repository-by-environment", "by-environment", PassthroughScenario.RegisteredEnvStdio, typeof(LinkFromRepositoryToolPassthroughTests),
 			nameof(LinkFromRepositoryToolPassthroughTests.LinkFromRepositoryByEnvironment_ShouldExecuteUnchanged_WhenNotPassthroughAndEnvironmentNameSupplied)),
-		new("link-from-repository-by-environment", "by-environment", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("link-from-repository-by-environment", "by-environment", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- link-from-repository-by-env-package-path (env-package-path-preparation) ---
 		// NOTE: no Unit fixture proves the RegisteredEnvStdio/unchanged scenario for this branch specifically
@@ -754,8 +742,8 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(LinkFromRepositoryToolPassthroughTests.LinkFromRepositoryByEnvPackagePath_ShouldReturnUniformRejection_WhenPassthroughActiveAndSkipPreparationAbsent)),
 		new("link-from-repository-by-env-package-path", "env-package-path-preparation", PassthroughScenario.MixedInput, typeof(LinkFromRepositoryToolPassthroughTests),
 			nameof(LinkFromRepositoryToolPassthroughTests.LinkFromRepositoryByEnvPackagePath_ShouldRejectBeforeExecution_WhenPassthroughActiveAndSkipPreparationFalse)),
-		new("link-from-repository-by-env-package-path", "env-package-path-preparation", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("link-from-repository-by-env-package-path", "env-package-path-preparation", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- link-from-repository-unlocked (unlocked) ---
 		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.HeaderOnly, typeof(LinkFromRepositoryToolPassthroughTests),
@@ -764,12 +752,12 @@ internal static class PassthroughToolClassificationRegistry {
 			nameof(LinkFromRepositoryToolPassthroughTests.LinkFromRepositoryUnlocked_ShouldRejectBeforeExecution_WhenPassthroughActiveWithExplicitEnvironmentName)),
 		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.RegisteredEnvStdio, typeof(LinkFromRepositoryToolPassthroughTests),
 			nameof(LinkFromRepositoryToolPassthroughTests.LinkFromRepositoryUnlocked_ShouldExecuteUnchanged_WhenGuardNotWiredAndEnvironmentNameSupplied)),
-		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.HeaderOnly, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.LinkFromRepositoryUnlocked_ShouldReturnUniformRejection_WhenPassthroughActive)),
-		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.MixedInput, typeof(McpHttpMultiTenantE2ETests),
-			nameof(McpHttpMultiTenantE2ETests.LinkFromRepositoryUnlocked_ShouldReturnUniformRejection_WhenHeaderAndEnvironmentNameBothSupplied)),
-		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.RegisteredEnvStdio, typeof(McpHttpNoRegressionE2ETests),
-			nameof(McpHttpNoRegressionE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
+		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.HeaderOnly, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldBeRefused_WhenOnlyARegisteredEnvironmentWillDo)),
+		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.MixedInput, typeof(McpStdioSiteReachE2ETests),
+			nameof(McpStdioSiteReachE2ETests.ToolCall_ShouldBeRefused_WhenOnlyARegisteredEnvironmentWillDo)),
+		new("link-from-repository-unlocked", "unlocked", PassthroughScenario.RegisteredEnvStdio, typeof(McpStdioTouchedToolsE2ETests),
+			nameof(McpStdioTouchedToolsE2ETests.Stdio_ShouldExposeTouchedTool_WhenPassthroughUnused)),
 
 		// --- the tools that work on an installation on clio's own host (outer) ---
 		.. RefusedEverywhere("start-creatio"),
@@ -779,16 +767,7 @@ internal static class PassthroughToolClassificationRegistry {
 		.. RefusedEverywhere("add-custom-logging"),
 		.. RefusedEverywhere("deploy-identity"),
 		.. RefusedEverywhere("uninstall-identity"),
-		.. RefusedEverywhere("set-fsm-mode"),
-
-		// --- the tools that read or write a file of clio's own host (outer) ---
-		.. RefusedEverywhere(UploadFileTool.ToolName),
-		.. RefusedEverywhere(UploadImageTool.ToolName),
-		.. RefusedEverywhere(UploadPrintableTemplateTool.ToolName),
-		.. RefusedEverywhere(DownloadPrintableTemplateTool.ToolName),
-		.. RefusedEverywhere(GeneratePrintableTool.ToolName),
-		.. RefusedEverywhere(DownloadSysSettingFileTool.ToolName),
-		.. RefusedEverywhere(SetLogoTool.ToolName)
+		.. RefusedEverywhere("set-fsm-mode")
 	];
 
 	/// <summary>Both refusals of a tool: one test calls it with the credentials alone and with a name besides them.</summary>

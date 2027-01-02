@@ -287,8 +287,8 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			? registry.GetLatest(callerTenantKey)
 			: registry.GetById(args.OperationId.Trim());
 
-		// Scope operation-id lookups to the caller's tenant: on a shared MCP HTTP server a caller who obtains
-		// (or guesses) another session's global operation id must not read its environment/package/exit-code/
+		// Scope operation-id lookups to the caller's tenant: one host serves calls with
+		// different credentials, and a caller who has another one's operation id must not read its environment/package/exit-code/
 		// message-tail. GetLatest is already tenant-keyed, so this only tightens the GetById path.
 		if (record is not null && !string.Equals(record.TenantKey, callerTenantKey, StringComparison.Ordinal)) {
 			record = null;

@@ -64,9 +64,8 @@ lock states cost one SysPackage query.
 > Treat its absence as *baseline unavailable*, never as *no editable schema exists* — the
 > update still works, it just runs without the conflict-detection baseline.
 >
-> **The paths are on the MCP server host.** They are consumable only when the client shares
-> that filesystem — stdio, or `mcp-http` on loopback. A remote `mcp-http` client receives
-> absolute paths it cannot open; there is no API-native body-retrieval path today.
+> **The paths are on the machine clio runs on.** They are consumable only when the client shares
+> that filesystem; there is no API-native body-retrieval path today.
 >
 > **get-page REPLACES the schema directory on every call.** `.clio-pages/{schema-name}/` is
 > moved aside and the fresh `body.js` / `bundle.json` / `meta.json` take its place, so a
@@ -116,7 +115,7 @@ Both the CLI verb and the MCP `get-page` tool write `body.js`, `bundle.json` and
 `meta.json` into `.clio-pages/{schema-name}/` (anchored at the workspace root, or at
 `--output-directory`). The `meta.json` persists this state as a `baseline` block
 (together with the environment identity), so a later `update-page` / `sync-pages` for the
-same environment (over `mcp-http` with a credential header: for the same site and person) arms the
+same environment (for an MCP call with its own credentials: for the same site and person) arms the
 conflict check from it automatically — no need to pass
 `--expected-checksum` by hand. Pass `--expected-checksum` explicitly only to override the
 on-disk baseline.

@@ -17,7 +17,7 @@ public sealed record TargetEnvironment(EnvironmentSettings Settings, string Disp
 /// Finds the site of a call for a service that is given an environment name and builds its own client.
 /// </summary>
 /// <remarks>
-/// Under credential passthrough the site arrives in a request header and the name stays blank, and
+/// Under credential passthrough the site arrives with the credentials of the call and the name stays blank, and
 /// <see cref="ISettingsRepository"/> answers a blank name with the active registered site and its stored
 /// credentials. A service that can be reached from an MCP tool therefore asks here instead of the repository.
 /// </remarks>

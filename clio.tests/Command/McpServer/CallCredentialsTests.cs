@@ -33,7 +33,7 @@ public sealed class CallCredentialsTests {
 
 	[OneTimeSetUp]
 	public void CreateServices() => _services = new ServiceCollection()
-		.AddSingleton<ICredentialHeaderParser, CredentialHeaderParser>()
+		.AddSingleton<ICredentialPayloadParser, CredentialPayloadParser>()
 		.BuildServiceProvider();
 
 	[OneTimeTearDown]
@@ -51,7 +51,7 @@ public sealed class CallCredentialsTests {
 		// Assert
 		answer.IsError.Should().NotBe(true, because: "the credentials are in order");
 		seen.Should().Be(new CredentialContext("https://site.example", CredentialMaterial.FromLoginPassword("author", Password),
-			true, McpTransport.Stdio, PassthroughModeEnabled: true), because: "the tool signs in with what the call brought");
+			true), because: "the tool signs in with what the call brought");
 	}
 
 	[Test]
@@ -67,7 +67,7 @@ public sealed class CallCredentialsTests {
 		// Assert
 		answer.IsError.Should().NotBe(true, because: "the credentials are in order");
 		seen.Should().Be(new CredentialContext("https://site.example", CredentialMaterial.FromAccessToken("call-token", "Bearer"),
-			false, McpTransport.Stdio, PassthroughModeEnabled: true), because: "a call with another kind of site or sign-in would go to the wrong address or as nobody");
+			false), because: "a call with another kind of site or sign-in would go to the wrong address or as nobody");
 	}
 
 	[TestCase(null)]

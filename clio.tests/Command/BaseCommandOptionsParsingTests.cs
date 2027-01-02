@@ -70,18 +70,17 @@ internal sealed class BaseCommandOptionsParsingTests {
 	}
 
 	[Test]
-	[Description("mcp-server and mcp-http accept --fail-on-error so an existing client configuration keeps starting, but the flag is unsupported there and never reaches GlobalContext (ENG-102487).")]
-	public void Parse_ShouldAcceptFailOnErrorWithoutStrictMode_WhenMcpServerVerbIsGivenFailOnError(
-		[Values("mcp-server", "mcp-http")] string verb) {
+	[Description("mcp-server accepts --fail-on-error so an existing client configuration keeps starting, but the flag is unsupported there and never reaches GlobalContext (ENG-102487).")]
+	public void Parse_ShouldAcceptFailOnErrorWithoutStrictMode_WhenMcpServerVerbIsGivenFailOnError() {
 		// Arrange
-		string[] args = [verb, "--fail-on-error"];
+		string[] args = ["mcp-server", "--fail-on-error"];
 
 		// Act
 		object options = Parse(args);
 
 		// Assert
 		McpHostCommandOptions mcpOptions = options.Should().BeAssignableTo<McpHostCommandOptions>(
-			because: $"{verb} options declare the unsupported fail-on flags on McpHostCommandOptions").Subject;
+			because: "mcp-server options declare the unsupported fail-on flags on McpHostCommandOptions").Subject;
 		mcpOptions.FailOnError.Should().BeTrue(because: "the flag is recorded so the host can warn that it is ignored");
 		mcpOptions.FailOnWarning.Should().BeFalse(because: "--fail-on-warning was not given");
 		GlobalContext.FailOnError.Should().BeFalse(

@@ -259,7 +259,8 @@ DESCRIPTION
     false-conflict. A small race window between the check and the save remains
 	(last write wins; --require-checksum narrows it, see below). With no applicable baseline, no explicit checksum and no
 	--force, the write proceeds unchecked and the response warns that detection
-	did not run and why.
+	did not run and why. A baseline written by another sign-in of an MCP call with
+	its own credentials does not apply.
 
 	A meta.json, or a folder of its .clio-pages tree, that is a symbolic link,
 	junction or other reparse point is not read or rewritten, and neither is a

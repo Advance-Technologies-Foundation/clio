@@ -1923,8 +1923,8 @@ public sealed class PageSyncToolTests {
 		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>())
 			.Returns(updateCommand);
 		// Simulates ToolCommandResolver.Resolve<T>'s passthrough branch: with no explicit
-		// environment-name and an authorized HTTP credential-passthrough header active, the
-		// resolver resolves ephemeral settings from the header's credential context.
+		// environment-name and a call that brings its own credentials, the
+		// resolver resolves ephemeral settings from the credential context of the call.
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(new EnvironmentSettings());
 		IOwnedPlatformVersionResolver resolver = Substitute.For<IOwnedPlatformVersionResolver>();
@@ -1966,8 +1966,8 @@ public sealed class PageSyncToolTests {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>())
 			.Returns(updateCommand);
-		// Simulates ToolCommandResolver.Resolve<T> under authorized HTTP credential passthrough: an
-		// explicit environment-name alongside a passthrough header is rejected via HasExplicitCredentialArgs
+		// Simulates ToolCommandResolver.Resolve<T> under credential passthrough: an
+		// explicit environment-name alongside the credentials of the call is rejected via HasExplicitCredentialArgs
 		// BEFORE ResolveSettingsAndKey ever attempts a named-tenant lookup (ToolCommandResolver.cs:111-118).
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(_ => throw new EnvironmentResolutionException(
@@ -2011,7 +2011,7 @@ public sealed class PageSyncToolTests {
 
 		// Assert
 		hasRequiredAttribute.Should().BeFalse(
-			because: "environment-name must be schema-optional so an authorized HTTP passthrough call is not rejected at pre-tool MCP binding before the tool (and the resolver's own conditional requiredness) ever runs");
+			because: "environment-name must be schema-optional so a call with its own credentials is not rejected at pre-tool MCP binding before the tool (and the resolver's own conditional requiredness) ever runs");
 		jsonName.Should().Be("environment-name",
 			because: "relaxing requiredness must not rename the kebab-case MCP argument contract");
 	}

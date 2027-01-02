@@ -74,7 +74,7 @@ default branch only after a successful install/update, then records the exact co
 commit for every installed generation. Information and update-availability checks never mutate
 source configuration.
 
-Both MCP hosts bootstrap one built-in source before serving requests: `creatio-curated`
+The server bootstraps one built-in source before serving requests: `creatio-curated`
 (`com.creatio.clio`) installs the latest stable release of
 `Advance-Technologies-Foundation/clio-knowledge` — asset `clio-knowledge-bundle.zip`, discovered
 through `https://api.github.com/` — as an authoritative source with priority `100`. **No Git CLI is
@@ -112,10 +112,10 @@ A host that embeds clio can pin the built-in source to a published bundle it ser
   again, where a `304` ends the update.
 - **Trust.** The bundle is verified exactly as one from GitHub: the compiled-in signing key, its
   digests and its compatibility ranges.
-- **Clio home.** Every `mcp-server` or `mcp-http` start saves the base URL as the source's location in
+- **Clio home.** Every `mcp-server` start saves the base URL as the source's location in
   the clio home's `appsettings.json`, and later checks, including the refresh a guidance read starts,
-  use the saved location, so keep the server running while the host runs. An `mcp-server` or
-  `mcp-http` started on the same home without the variable points the source back at GitHub, and a
+  use the saved location, so keep the server running while the host runs. An `mcp-server`
+  started on the same home without the variable points the source back at GitHub, and a
   curated Git override saved in the home takes precedence over the variable. The cache is kept in that
   home too, and its bundle sequence only moves forward: a home that already accepted a newer bundle
   keeps serving it and refuses an older pin at every update check, downloading the asset again each
@@ -227,28 +227,52 @@ registering the site. It adds one member to the `_meta` of the request:
 }
 ```
 
-The value is a string in the format of the `X-Integration-Credentials` header of `mcp-http`, described in
-[its header contract](mcp-http.md#header-contract): `url`, `isNetCore`, and `accessToken` or `login` with `password`.
+The value is a base64 string of a JSON object:
+
+```jsonc
+// login and password; a site on .NET Framework
+{ "url": "https://site.example.com", "login": "<login>", "password": "<password>", "isNetCore": false }
+
+// access token; a site on .NET
+{ "url": "https://site.example.com", "accessToken": "<access-token>", "isNetCore": true }
+```
+
+- `url` is the address of the site, with `http` or `https` and without a user name or a password in it.
+- `isNetCore` is a JSON boolean and has no default, because clio does not ask the site. `false` is for a site on .NET
+  Framework, whose services are under `/0/`.
+- An access token has to be a bearer token. It comes first when the value has a login and a password as well. A session
+  cookie is not accepted.
+
+Rules for such a call:
 
 - The call works with the site in `url`, signed in with these credentials. They serve this call only, so send the member
   every time. Calls for different sites and users can run at the same time.
 - clio keeps the password or the token in memory only, not in `appsettings.json`, its log or an answer. A worker process
   gets them over its standard input, not as an argument or an environment variable. The agent does not see them either,
   because it writes only the `arguments`. The signed-in client stays in memory after the answer, and only a call with the
-  same credentials uses it again.
+  same credentials uses it again. A later call removes it when it was idle for five minutes, or as the least recently
+  used one when there are more than 50.
+- Work that goes on after an "in progress" answer stays signed in with the credentials of its call until it ends. A call
+  that is cancelled before its answer takes them away from its work.
 - Tools that open the site in a browser (`get-browser-session`, `page-smoke`) and the message `update-page` sends to an
   open designer keep the cookies of their session, without the password, in an owner-only file in the `sessions` folder
   of clio's home, as they do for a registered environment. Whoever has that file can use the site as this user until the
   session ends, also without clio. `get-browser-session` gives the agent its path, and an agent that runs as the same
   person as clio can read the file after the other two as well.
-- Leave out `environment-name` and `uri`/`login`/`password`: a call that has them as well is refused.
+- Leave out `environment-name` and `uri`/`login`/`password`, also where the input schema lists `environment-name` as
+  required: the schema is one for all callers. A call that has them as well is refused.
 - Ask `compile-status` and `restart-status`, and send a `sync-schemas` batch again, with the same credentials that
   started the work. A renewed access token counts as another sign-in: the operation is then not found, and the batch
   runs a second time.
 - A value that cannot be read ends the call with an error that names the member. Such a call never goes to a
   registered environment.
 - A few tools work on a Creatio installation on this computer, such as the `link-from-repository-*` tools. They need a
-  registered environment and refuse such a call.
+  registered environment and refuse such a call. The full list is in the
+  [capability map](../../../docs/McpCapabilityMap.md#4-credentials-of-a-call).
+- `get-page` keeps one copy of a page per output directory, and marks it with a digest of the site's address and the user.
+  Programs that work on the same page for several users or chats give each of them an `output-directory` of its own.
+- clio trusts the program that started it: it checks neither who calls nor which address the credentials name. An
+  `http://` address is accepted, and the TLS certificate of the site is not validated.
 
 A call without the member works with registered environments as before.
 
@@ -265,7 +289,7 @@ clio mcp
 clio mcp-server
 Start MCP server and wait for JSON-RPC requests on stdin.
 
-clio mcp-server
+clio mcp
 Start the same MCP server using the short alias.
 
 Use your MCP client to call get-tool-contract {}.
@@ -294,13 +318,14 @@ get-guidance again with the selected name.
 ## Prerequisites
 
 - clio version 8.0.2.35 or higher
-- At least one registered clio environment (clio reg-web-app)
+- At least one registered clio environment (clio reg-web-app), or credentials sent with each call
 - Target Creatio instance must be running and accessible
 
 ## Notes
 
 - The server uses stdio transport (stdin/stdout), not HTTP
-- Environment-sensitive tools require either an "environment-name" or explicit connection args such as "uri", "login", and "password"
+- Environment-sensitive tools require an "environment-name", explicit connection args such as "uri", "login", and "password", or credentials sent with the call
+- The server ignores a proxy inherited from the environment and connects to Creatio directly. Set `CLIO_MCP_RESPECT_AMBIENT_PROXY` to `true` or `1` to use the proxy
 - "get-component-info" is local and read-only, so it does not require environment or connection args
 - Start each MCP workflow with "get-tool-contract" so the client reads the authoritative clio MCP contract before the first discovery, inspection, or mutation call
 - Preferred existing-app flow starts with get-tool-contract, then list-apps -> get-app-info, then page or schema inspection, then sync-pages / modify-entity-schema-column / sync-schemas as needed

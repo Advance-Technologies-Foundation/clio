@@ -104,7 +104,7 @@ public sealed class LastCompilationLogToolTests {
 	}
 
 	[Test]
-	[Description("Allows environment-name to be omitted so HTTP credential passthrough can provide the target identity.")]
+	[Description("Allows environment-name to be omitted so the credentials of the call can provide the target identity.")]
 	public void GetLastCompilationLog_ShouldResolveEnvironmentlessOptions_WhenEnvironmentNameIsOmitted(){
 		// Arrange
 		(_, IToolCommandResolver resolver, LastCompilationLogTool tool) = CreateTool(

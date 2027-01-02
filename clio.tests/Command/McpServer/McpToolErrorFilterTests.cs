@@ -706,7 +706,7 @@ public sealed class McpToolErrorFilterTests
 
 	[Test]
 	[Category("Unit")]
-	[Description("The stderr mirror gate takes NO request-scoped dimension: its key is (tool, outcome) and nothing else, so the cap cannot be re-armed by whatever object served a given call. Round 8 keyed it on RequestContext.Server to make it per-session for mcp-http; that host never reaches the mirror at all (Program.IsMcpServerMode covers the mcp-server/mcp verb only), and RequestContext.Server is not one stable reference per stdio session, so the gate silently became per-REQUEST and the mirror wrote on every normalized call. This test exists so a future attempt to add such a dimension has to change the signature here first, and the transport-level proof is FlatCall_ShouldMirrorOneShapeLineToServerStandardError_AndCapTheRepeat, which is what caught the regression (ENG-95885).")]
+	[Description("The stderr mirror gate takes NO request-scoped dimension: its key is (tool, outcome) and nothing else, so the cap cannot be re-armed by whatever object served a given call. Round 8 keyed it on RequestContext.Server to make it per-session, but RequestContext.Server is not one stable reference per stdio session, so the gate silently became per-REQUEST and the mirror wrote on every normalized call. This test exists so a future attempt to add such a dimension has to change the signature here first, and the transport-level proof is FlatCall_ShouldMirrorOneShapeLineToServerStandardError_AndCapTheRepeat, which is what caught the regression (ENG-95885).")]
 	public void ShouldMirrorShapeOnce_ShouldKeyOnToolAndOutcomeOnly_WithNoRequestScopedDimension() {
 		// Arrange
 		McpToolErrorFilter.ResetMirroredShapeOutcomes();

@@ -74,7 +74,6 @@ public sealed class ToolCommandResolverTargetConvergenceTests {
 			settingsRepository,
 			settingsBootstrapService,
 			Substitute.For<ICredentialContextAccessor>(),
-			Substitute.For<ITargetUrlValidator>(),
 			cache,
 			new SessionTargetNormalizer());
 	}

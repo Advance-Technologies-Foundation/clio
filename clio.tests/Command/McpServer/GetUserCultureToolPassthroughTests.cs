@@ -71,7 +71,6 @@ public sealed class GetUserCultureToolPassthroughTests {
 			settingsRepository,
 			settingsBootstrapService,
 			credentialContextAccessor,
-			Substitute.For<ITargetUrlValidator>(),
 			new SessionContainerCache(SessionContainerCacheDefaults.IdleTtl, SessionContainerCacheDefaults.MaxSessions),
 			new SessionTargetNormalizer());
 	}
@@ -81,9 +80,7 @@ public sealed class GetUserCultureToolPassthroughTests {
 		accessor.Current.Returns(new CredentialContext(
 			HeaderTenantUrl,
 			CredentialMaterial.FromAccessToken(HeaderTenantToken, "Bearer"),
-			false,
-			McpTransport.Http,
-			PassthroughModeEnabled: true));
+			false));
 		return accessor;
 	}
 

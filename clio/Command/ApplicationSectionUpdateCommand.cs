@@ -67,7 +67,7 @@ public interface IApplicationSectionUpdateService {
 	/// Updates metadata of an existing installed application section against an already-resolved
 	/// environment. Behaves identically to <see cref="UpdateSection(string, ApplicationSectionUpdateRequest)"/>
 	/// except it never consults <see cref="Clio.UserEnvironment.ISettingsRepository"/> — the caller
-	/// supplies the settings directly (e.g. an MCP passthrough tenant resolved from request headers) —
+	/// supplies the settings directly (e.g. an MCP passthrough tenant resolved from the credentials of the call) —
 	/// and every nested call it makes (the profile-culture resolution and the application-info read)
 	/// uses the settings-based overloads of <see cref="Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver"/>
 	/// and <see cref="IApplicationInfoService"/>, never the name-based ones (ENG-93347, ADR OQ-01 c1 rule).

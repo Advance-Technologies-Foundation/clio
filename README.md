@@ -13,7 +13,7 @@ Please give **[clio-explorer](https://marketplace.visualstudio.com/items?itemNam
 > ASP.NET Core shared framework, so SDK-based installs need nothing extra. Runtime-only
 > installs that ship only the base .NET runtime (`Microsoft.NETCore.App`) without ASP.NET Core
 > — e.g. minimal CI agents — are **not supported**: clio references the ASP.NET Core shared
-> framework (used by `clio mcp-http`) for all commands, so it will fail to start with a
+> framework for all commands (it shortens their start time), so it will fail to start with a
 > "framework not found" error when ASP.NET Core is absent.
 >
 > With only the .NET 8 or .NET 9 SDK, `dotnet tool install clio` and `dotnet tool update clio` fail with

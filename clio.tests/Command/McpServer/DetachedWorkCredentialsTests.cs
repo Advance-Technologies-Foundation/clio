@@ -1,17 +1,15 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using FluentAssertions;
-using Microsoft.AspNetCore.Http;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// The credentials a request brings, read by work that goes on after the request was answered at its response deadline.
+/// The credentials of a call, read by work that goes on after the call was answered at its response deadline.
 /// </summary>
 [TestFixture]
 [Category("Unit")]
@@ -22,15 +20,11 @@ public sealed class DetachedWorkCredentialsTests {
 	private static readonly TimeSpan NoDeadline = TimeSpan.FromMinutes(5);
 	private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
-	private readonly HttpContextAccessor _request = new();
-	private CredentialContextAccessor _credentials;
-
-	[SetUp]
-	public void SetUp() => _credentials = new CredentialContextAccessor(_request);
+	private readonly CallCredentialContextAccessor _credentials = new();
 
 	[Test]
-	[Description("Work that outlives its answer keeps the credentials of its own request, also while another person's work and a third request run.")]
-	public async Task Current_ShouldStayTheRequestsOwn_WhenTheWorkOutlivesTheAnswer() {
+	[Description("Work that outlives its answer keeps the credentials of its own call, also while another person's work and a third call run.")]
+	public async Task Current_ShouldStayTheCallsOwn_WhenTheWorkOutlivesTheAnswer() {
 		// Arrange
 		using ManualResetEventSlim everybodyIsAnswered = new();
 		CredentialContext ReadLate() {
@@ -39,79 +33,78 @@ public sealed class DetachedWorkCredentialsTests {
 		}
 
 		// Act
-		Task<CredentialContext> first = await AnswerAtTheDeadlineAsync(CredentialsOf("first"), ReadLate);
-		Task<CredentialContext> second = await AnswerAtTheDeadlineAsync(CredentialsOf("second"), ReadLate);
-		Receive(new DefaultHttpContext(), CredentialsOf("third"));
-		everybodyIsAnswered.Set();
+		Task<CredentialContext> first = await CallAsync("first", () => RunAsync(ReadLate, Deadline));
+		Task<CredentialContext> second = await CallAsync("second", () => RunAsync(ReadLate, Deadline));
+		CredentialContext third = await CallAsync("third", async () => {
+			everybodyIsAnswered.Set();
+			await Task.WhenAll(first, second);
+			return _credentials.Current;
+		});
 
 		// Assert
 		(await first).Should().Be(CredentialsOf("first"), because: "the later steps have to be signed in as the person who asked for them");
 		(await second).Should().Be(CredentialsOf("second"), because: "two people's work runs at once, each with its own credentials");
-		_credentials.Current.Should().Be(CredentialsOf("third"), because: "a request is not changed by work that others left running");
-	}
-
-	[TestCase(true)]
-	[TestCase(false)]
-	[Description("The web server gives the HttpContext of a finished request to the next one, so work that outlives its request does not look there: it would find the next person's credentials.")]
-	public async Task Current_ShouldNotBeTheNextRequests_WhenTheHttpContextIsUsedAgain(bool broughtCredentials) {
-		// Arrange
-		using ManualResetEventSlim contextIsUsedAgain = new();
-		CredentialContext own = broughtCredentials ? CredentialsOf("first") : null;
-		DefaultHttpContext context = new();
-		Receive(context, own);
-
-		// Act
-		Task<CredentialContext> late = await RunAsync(() => {
-			contextIsUsedAgain.Wait(Patience);
-			return _credentials.Current;
-		}, Deadline);
-		context.Items = new Dictionary<object, object>();
-		_credentials.Current = CredentialsOf("next");
-		contextIsUsedAgain.Set();
-
-		// Assert
-		(await late).Should().Be(own, because: "work never acts for a person who did not ask for it");
+		third.Should().Be(CredentialsOf("third"), because: "a call is not changed by work that others left running");
 	}
 
 	[Test]
-	[Description("The credentials are dropped with the end of the work: what the work itself left running cannot read them, though the request is still open.")]
+	[Description("Work of a call without credentials reads that there are none also after the answer, and gets no error as if they had been taken away.")]
+	public async Task Current_ShouldStayEmpty_WhenTheCallBroughtNoCredentials() {
+		// Arrange
+		using ManualResetEventSlim isAnswered = new();
+
+		// Act
+		Task<CredentialContext> work = await new DetachedWorkCredentials(null).RunAsync(() => new ValueTask<Task<CredentialContext>>(
+			RunAsync(() => {
+				isAnswered.Wait(Patience);
+				return _credentials.Current;
+			}, Deadline)));
+		isAnswered.Set();
+
+		// Assert
+		(await work).Should().BeNull(because: "such a call works with a registered environment, also in its later steps");
+	}
+
+	[Test]
+	[Description("The credentials are dropped with the end of the work: what the work itself left running cannot read them, though the call is still open.")]
 	public async Task Current_ShouldBeGone_WhenTheWorkHasEnded() {
 		// Arrange
-		Receive(new DefaultHttpContext(), CredentialsOf("first"));
 		CredentialContext atFirst = null;
 		using ManualResetEventSlim hasRead = new();
 		Task<bool> leftover = null;
 
 		// Act
-		await await RunAsync(() => {
-			leftover = Task.Run(() => {
-				atFirst = _credentials.Current;
-				hasRead.Set();
-				return SpinWait.SpinUntil(IsGone, Patience);
-			});
-			return hasRead.Wait(Patience);
-		}, NoDeadline);
+		bool isGone = await CallAsync("first", async () => {
+			await await RunAsync(() => {
+				leftover = Task.Run(() => {
+					atFirst = _credentials.Current;
+					hasRead.Set();
+					return SpinWait.SpinUntil(IsGone, Patience);
+				});
+				return hasRead.Wait(Patience);
+			}, NoDeadline);
+			return await leftover;
+		});
 
 		// Assert
-		(await leftover).Should().BeTrue(because: "nothing keeps the credentials once the work they were given for has ended");
+		isGone.Should().BeTrue(because: "nothing keeps the credentials once the work they were given for has ended");
 		atFirst.Should().Be(CredentialsOf("first"), because: "what the work starts belongs to it while it runs");
 	}
 
 	[Test]
-	[Description("A cancelled call takes the credentials away from its work, and reading them says so instead of looking like a request without credentials.")]
+	[Description("A cancelled call takes the credentials away from its work, and reading them says so instead of looking like a call without credentials.")]
 	public async Task Current_ShouldRefuse_WhenTheCallWasCancelled() {
 		// Arrange
-		Receive(new DefaultHttpContext(), CredentialsOf("first"));
 		using CancellationTokenSource caller = new();
 		using ManualResetEventSlim isCancelled = new();
 		using ManualResetEventSlim started = new();
 		TaskCompletionSource<CredentialContext> late = new(TaskCreationOptions.RunContinuationsAsynchronously);
-		Task<int> call = McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(server: null, progressToken: null, "late",
+		Task<int> call = CallAsync("first", () => McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(server: null, progressToken: null, "late",
 			() => Report(late, () => {
 				started.Set();
 				isCancelled.Wait(Patience);
 				return _credentials.Current;
-			}), NoDeadline, caller.Token);
+			}), NoDeadline, caller.Token)).AsTask();
 		started.Wait(Patience);
 
 		// Act
@@ -125,20 +118,11 @@ public sealed class DetachedWorkCredentialsTests {
 	}
 
 	private static CredentialContext CredentialsOf(string user) => new("https://site.example",
-		CredentialMaterial.FromLoginPassword(user, "password"), true, McpTransport.Http, PassthroughModeEnabled: true);
+		CredentialMaterial.FromLoginPassword(user, "password"), true);
 
-	private void Receive(HttpContext context, CredentialContext credentials) {
-		_request.HttpContext = context;
-		_credentials.Current = credentials;
-	}
-
-	// A request from its start to its end, in a flow of its own as the web server runs it.
-	private Task<Task<T>> AnswerAtTheDeadlineAsync<T>(CredentialContext credentials, Func<T> work) => Task.Run(async () => {
-		Receive(new DefaultHttpContext(), credentials);
-		Task<T> late = await RunAsync(work, Deadline);
-		_request.HttpContext = null;
-		return late;
-	});
+	// A call from its start to its answer, as the host runs it.
+	private static ValueTask<T> CallAsync<T>(string user, Func<Task<T>> call) =>
+		new DetachedWorkCredentials(CredentialsOf(user)).RunAsync(() => new ValueTask<T>(call()));
 
 	private static async Task<Task<T>> RunAsync<T>(Func<T> work, TimeSpan deadline) {
 		TaskCompletionSource<T> result = new(TaskCreationOptions.RunContinuationsAsynchronously);

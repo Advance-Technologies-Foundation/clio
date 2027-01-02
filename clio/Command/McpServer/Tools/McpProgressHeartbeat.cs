@@ -227,8 +227,7 @@ internal static class McpProgressHeartbeat {
 	/// </para>
 	/// <para>
 	/// A cancel reaches the work only until the call is answered, through the token the work is given. Work must not
-	/// use the request's own token: over HTTP the end of the request can cancel it, which would stop work that the answer
-	/// has just called still running.
+	/// use the request's own token: that one belongs to the request, and the work may go on after the request was answered.
 	/// </para>
 	/// <para>
 	/// <strong>Concurrency assumption (intentionally unbounded).</strong> Each over-deadline call
@@ -323,7 +322,7 @@ internal static class McpProgressHeartbeat {
 		Action<string> reportStage = BuildStageReporter(channel);
 
 		// The request ends with its answer and its credentials with it, so the work takes them along while it is open.
-		DetachedWorkCredentials credentials = CredentialContextAccessor.TakeForDetachedWork();
+		DetachedWorkCredentials credentials = DetachedWorkCredentials.TakeForDetachedWork();
 
 		// Not disposed: the work may wait on this token after the call was answered, and nothing else holds the source.
 		CancellationTokenSource workCancellation = new();

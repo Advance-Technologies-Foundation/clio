@@ -402,7 +402,7 @@ function Remove-NonCode([string] $Text) {
 $notLineBreak = [regex] '[^\r\n]'
 
 # References are read with comments removed but string literals kept. A comment that names a type -
-# `/// <c>PageBaselineGuard</c>`, `// deliberately broader than McpHttpServerCommand's` - is not a
+# `/// <c>PageBaselineGuard</c>`, `// deliberately broader than McpServerCommand's` - is not a
 # dependency any code path follows, and in this tree such comments were what chained unrelated
 # types into one component: McpToolExecutionLock's summary named PageBaselineGuard, so every change
 # under page update reached every tool. A literal is kept because a type name in a string can be a

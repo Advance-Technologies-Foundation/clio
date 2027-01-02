@@ -173,8 +173,8 @@ public sealed class McpExecutionRouter : IMcpExecutionRouter {
 	/// mean "run every worker-cohort tool in the host process" and nothing anywhere would say so.
 	/// </para>
 	/// <para>
-	/// Unreachable in a healthy process: the router is registered on the transport-neutral
-	/// <c>BindingsModule.RegisterInto</c> path, so stdio, mcp-http and the per-request tenant containers all
+	/// Unreachable in a healthy process: the router is registered on the shared
+	/// <c>BindingsModule.RegisterInto</c> path, so the host and the per-request tenant containers all
 	/// resolve it. Reaching this result therefore means a wiring defect, and it names one.
 	/// </para>
 	/// <para>

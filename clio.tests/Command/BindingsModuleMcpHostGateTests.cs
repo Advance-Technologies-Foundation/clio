@@ -64,11 +64,13 @@ public class BindingsModuleMcpHostGateTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The container built for a call with credentials of its own is complete. It is built without validation, and the stdio host does not validate it at its start.")]
-	public void ValidateEnvironmentScopedGraph_ShouldPass() {
+	[Description("The container built for a call with credentials of its own is complete. It is built without validation, so nothing else would report a gap.")]
+	public void Register_ShouldBuildACompleteGraph_WhenTheContainerIsForOneEnvironment() {
 		// Arrange
 		MockFileSystem fileSystem = TestFileSystem.MockFileSystem();
-		Action validate = () => BindingsModule.ValidateEnvironmentScopedGraph(fileSystem);
+		Action validate = () => ((IDisposable)new BindingsModule(fileSystem).Register(
+			new EnvironmentSettings { Uri = "http://localhost", IsNetCore = true },
+			profile: BindingsModuleRegistrationProfile.EnvironmentScoped, validateGraph: true)).Dispose();
 
 		// Act & Assert
 		validate.Should().NotThrow(because: "a missing registration would otherwise show only in the first such call");
@@ -91,7 +93,7 @@ public class BindingsModuleMcpHostGateTests {
 
 		// Assert
 		first.Should().BeOfType(expectedMeterType,
-			because: "only the stdio host counts; every other container, mcp-http's included, keeps the inert meter so one count never mixes sessions");
+			because: "only the stdio host counts; every other container keeps the inert meter");
 		second.Should().BeSameAs(first,
 			because: "a transient meter would hand every resolution its own empty count");
 	}

@@ -13,10 +13,10 @@ using NUnit.Framework;
 namespace Clio.Tests.Command.McpServer;
 
 /// <summary>
-/// FR-19 (ENG-93208): for a call that brings its own credentials (a header over HTTP, <c>_meta</c> over stdio),
+/// FR-19 (ENG-93208): for a call that brings its own credentials in its <c>_meta</c>,
 /// explicit plaintext credential/environment tool-args must be REJECTED (they are a smuggling vector, and the
-/// passthrough branch would otherwise drop them silently). The check is mode-scoped: it fires only when the per-request
-/// <see cref="ICredentialContextAccessor.Current"/> has credentials with passthrough enabled, so a call without
+/// passthrough branch would otherwise drop them silently). It fires only when the per-request
+/// <see cref="ICredentialContextAccessor.Current"/> has credentials, so a call without
 /// credentials of its own keeps honoring args exactly as 8.1.0.72 (AC-02/AC-03). Rejection messages are secret-free
 /// (AC-ERR/FR-11).
 /// </summary>
@@ -29,30 +29,24 @@ public sealed class TransportArgPolicyTests {
 			Substitute.For<ISettingsRepository>(),
 			Substitute.For<ISettingsBootstrapService>(),
 			credentialContextAccessor,
-			Substitute.For<ITargetUrlValidator>(),
 			new SessionContainerCache(SessionContainerCacheDefaults.IdleTtl, SessionContainerCacheDefaults.MaxSessions),
 			new SessionTargetNormalizer());
 
-	private static ICredentialContextAccessor PassthroughAccessor(
-		McpTransport transport = McpTransport.Http,
-		bool passthroughModeEnabled = true) {
+	private static ICredentialContextAccessor PassthroughAccessor() {
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
-			CredentialMaterial.FromAccessToken("header-supplied-token", "Bearer"),
-			false,
-			transport,
-			passthroughModeEnabled));
+			CredentialMaterial.FromAccessToken("call-supplied-token", "Bearer"),
+			false));
 		return accessor;
 	}
 
-	[TestCase(McpTransport.Http)]
-	[TestCase(McpTransport.Stdio)]
+	[Test]
 	[Category("Unit")]
 	[Description("Rejects explicit plaintext uri/login/password tool-args next to the credentials of the call with a secret-free error rather than silently dropping them (AC-01/AC-ERR).")]
-	public void Resolve_ShouldRejectPlaintextCredentialArgs_WhenPassthroughEnabled(McpTransport transport) {
+	public void Resolve_ShouldRejectPlaintextCredentialArgs_WhenPassthroughEnabled() {
 		// Arrange
-		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor(transport));
+		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
 		EnvironmentOptions options = new() {
 			Uri = "https://attacker.creatio.com",
 			Login = "smuggled-login",
@@ -73,13 +67,12 @@ public sealed class TransportArgPolicyTests {
 			"because the rejection message must never echo any supplied credential value (AC-ERR/FR-11)");
 	}
 
-	[TestCase(McpTransport.Http)]
-	[TestCase(McpTransport.Stdio)]
+	[Test]
 	[Category("Unit")]
 	[Description("Rejects an explicit environment NAME next to the credentials of the call, since the passthrough branch ignores it — leaving it unflagged would let a caller believe a named environment took effect (AC-01).")]
-	public void Resolve_ShouldRejectExplicitEnvironmentName_WhenPassthroughEnabled(McpTransport transport) {
+	public void Resolve_ShouldRejectExplicitEnvironmentName_WhenPassthroughEnabled() {
 		// Arrange
-		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor(transport));
+		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
 		EnvironmentOptions options = new() {
 			Environment = "production-tenant"
 		};
@@ -97,13 +90,12 @@ public sealed class TransportArgPolicyTests {
 			because: "the rejection message must never echo the supplied environment name (AC-ERR/FR-11)");
 	}
 
-	[TestCase(McpTransport.Http)]
-	[TestCase(McpTransport.Stdio)]
+	[Test]
 	[Category("Unit")]
 	[Description("Rejects explicit OAuth client-id/client-secret tool-args next to the credentials of the call (AC-01).")]
-	public void Resolve_ShouldRejectExplicitOAuthArgs_WhenPassthroughEnabled(McpTransport transport) {
+	public void Resolve_ShouldRejectExplicitOAuthArgs_WhenPassthroughEnabled() {
 		// Arrange
-		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor(transport));
+		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
 		EnvironmentOptions options = new() {
 			ClientId = "smuggled-client-id",
 			ClientSecret = "smuggled-client-secret-value"
@@ -123,8 +115,8 @@ public sealed class TransportArgPolicyTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("A passthrough request carrying NO explicit credential args resolves normally on the HTTP edge — the guard only fires on smuggled args, not on every passthrough call (regression guard for AC-01 scope).")]
-	public void Resolve_ShouldResolveNormally_WhenPassthroughEnabledOverHttpWithoutExplicitArgs() {
+	[Description("A passthrough request carrying NO explicit credential args resolves normally — the guard only fires on smuggled args, not on every passthrough call (regression guard for AC-01 scope).")]
+	public void Resolve_ShouldResolveNormally_WhenPassthroughEnabledWithoutExplicitArgs() {
 		// Arrange
 		ToolCommandResolver resolver = CreateResolver(PassthroughAccessor());
 
@@ -133,12 +125,12 @@ public sealed class TransportArgPolicyTests {
 
 		// Assert
 		act.Should().NotThrow(
-			because: "a clean passthrough request with no plaintext args must resolve against the header-built ephemeral environment, so the FR-19 guard must not block the normal passthrough flow");
+			because: "a clean passthrough request with no plaintext args must resolve against the ephemeral environment built from the credentials, so the FR-19 guard must not block the normal passthrough flow");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("With no per-request credential context, over stdio or HTTP, the SAME explicit uri/login/password args are honored exactly as 8.1.0.72 — the mode-scoped guard never fires and the shared MCP primitives are unmodified (AC-02/AC-03).")]
+	[Description("With no per-request credential context the SAME explicit uri/login/password args are honored exactly as 8.1.0.72 — the guard never fires and the shared MCP primitives are unmodified (AC-02/AC-03).")]
 	public void Resolve_ShouldHonorExplicitArgs_WhenNoCredentialContextPresent() {
 		// Arrange
 		System.IO.Abstractions.IFileSystem originalFileSystem = SettingsRepository.FileSystem;
@@ -163,27 +155,5 @@ public sealed class TransportArgPolicyTests {
 		finally {
 			SettingsRepository.FileSystem = originalFileSystem;
 		}
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Description("Passthrough mode OFF (even over HTTP) does not reject explicit args — the guard reads PassthroughModeEnabled and stays inert when the mode is off (AC-02).")]
-	public void Resolve_ShouldNotReject_WhenPassthroughModeDisabled() {
-		// Arrange
-		ToolCommandResolver resolver = CreateResolver(
-			PassthroughAccessor(McpTransport.Http, passthroughModeEnabled: false));
-		EnvironmentOptions options = new() {
-			Uri = "https://attacker.creatio.com",
-			Login = "some-login",
-			Password = "some-password"
-		};
-
-		// Act
-		Action act = () => resolver.Resolve<CreateEntitySchemaCommand>(options);
-
-		// Assert — with the mode off the FR-19 guard is skipped; the passthrough branch still runs (the
-		// context is present), so no FR-19 rejection is raised for the explicit args.
-		act.Should().NotThrow<EnvironmentResolutionException>(
-			because: "the FR-19 rejection is gated on PassthroughModeEnabled; with the mode off the smuggling guard must not fire (AC-02)");
 	}
 }

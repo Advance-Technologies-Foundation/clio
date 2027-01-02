@@ -59,9 +59,9 @@ public sealed class ToolCommandResolverCacheKeyTests {
 	public void BuildPassthroughCacheKey_ShouldDifferForSameUrlDistinctTokens_WhenTokensDiffer() {
 		// Arrange
 		CredentialContext first = new(Url,
-			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), false, McpTransport.Http, true);
+			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), false);
 		CredentialContext second = new(Url,
-			CredentialMaterial.FromAccessToken(TokenTwo, "Bearer"), false, McpTransport.Http, true);
+			CredentialMaterial.FromAccessToken(TokenTwo, "Bearer"), false);
 
 		// Act
 		string keyOne = ToolCommandResolver.BuildPassthroughCacheKey(first);
@@ -77,7 +77,7 @@ public sealed class ToolCommandResolverCacheKeyTests {
 	public void BuildPassthroughCacheKey_ShouldBeSecretFree_WhenTokenIsPresent() {
 		// Arrange
 		CredentialContext context = new(Url,
-			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), false, McpTransport.Http, true);
+			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), false);
 
 		// Act
 		string key = ToolCommandResolver.BuildPassthroughCacheKey(context);
@@ -92,9 +92,9 @@ public sealed class ToolCommandResolverCacheKeyTests {
 	public void BuildPassthroughCacheKey_ShouldDiffer_WhenOnlyRuntimeDiffers() {
 		// Arrange
 		CredentialContext framework = new(Url,
-			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), false, McpTransport.Http, true);
+			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), false);
 		CredentialContext core = new(Url,
-			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), true, McpTransport.Http, true);
+			CredentialMaterial.FromAccessToken(TokenOne, "Bearer"), true);
 
 		// Act
 		string frameworkKey = ToolCommandResolver.BuildPassthroughCacheKey(framework);
@@ -112,7 +112,6 @@ public sealed class ToolCommandResolverCacheKeyTests {
 		new(Substitute.For<ISettingsRepository>(),
 			Substitute.For<ISettingsBootstrapService>(),
 			Substitute.For<ICredentialContextAccessor>(),
-			Substitute.For<ITargetUrlValidator>(),
 			Substitute.For<ISessionContainerCache>(),
 			new SessionTargetNormalizer());
 }

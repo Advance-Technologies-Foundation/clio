@@ -8,7 +8,7 @@ namespace Clio.Command.McpServer;
 /// <summary>
 /// The tool's ONE declaration of its mechanical facts: what the call does at most (<see cref="Effect"/> and
 /// its <see cref="RebuildsEnvironment"/> / <see cref="Scope"/> / <see cref="Connections"/> companions), and the
-/// tool's posture on the HTTP credential-passthrough edge (<see cref="Passthrough"/>). Which arguments name a
+/// tool's posture on a call that brings its own credentials (<see cref="Passthrough"/>). Which arguments name a
 /// file or folder on the machine clio runs on (<see cref="McpToolHostPathFactAttribute"/>), which arguments only
 /// read like a path (<see cref="McpToolNotHostPathFactAttribute"/>) and which argument values narrow the
 /// tool-level facts (<see cref="McpToolArgumentFactAttribute"/>) are repeated attributes beside it.
@@ -48,7 +48,7 @@ public sealed class McpToolDeclarationAttribute : Attribute {
 	public McpToolConnections Connections { get; set; }
 
 	/// <summary>
-	/// The tool's posture on the HTTP credential-passthrough edge, read by the passthrough classification
+	/// The tool's posture on a call that brings its own credentials, read by the passthrough classification
 	/// guard. The values are the guard's own classifications (see <see cref="McpToolPassthroughClassification"/>);
 	/// <see cref="McpToolPassthroughClassification.Unspecified"/> leaves it undeclared, and the guard then fails
 	/// unless a registry row covers the tool.
@@ -173,7 +173,7 @@ public sealed class McpToolArgumentFactAttribute : Attribute {
 }
 
 /// <summary>
-/// A tool method's posture on the HTTP credential-passthrough edge, as its own
+/// A tool method's posture on a call that brings its own credentials, as its own
 /// <see cref="McpToolDeclarationAttribute"/> declares it. The non-zero values are exactly the classifications
 /// of the passthrough classification guard's registry (<c>PassthroughClassification</c> in the tests), with
 /// the same meanings, so a migrated tool's posture replaces its registry row value for value.
@@ -189,7 +189,7 @@ public enum McpToolPassthroughClassification {
 	Routed = 1,
 
 	/// <summary>
-	/// Audited tool that fails fast under authorized passthrough (<c>ICredentialPassthroughToolGuard</c>)
+	/// Audited tool that fails fast under credential passthrough (<c>ICredentialPassthroughToolGuard</c>)
 	/// instead of routing. The guard requires a per-path, per-scenario coverage row for it.
 	/// </summary>
 	Guarded = 2,
@@ -202,7 +202,7 @@ public enum McpToolPassthroughClassification {
 
 	/// <summary>
 	/// Every other tool: one that was already passthrough-capable before the ENG-93347 audit (a <c>BaseTool</c>
-	/// with the resolver, or a direct resolver call) or that refuses the passthrough edge up front, and was not
+	/// with the resolver, or a direct resolver call) or that refuses such a call up front, and was not
 	/// part of the per-path audit. No per-path coverage is required.
 	/// </summary>
 	NotApplicable = 4

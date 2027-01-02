@@ -100,14 +100,13 @@ public class ToolCommandResolver(
 	ISettingsRepository settingsRepository,
 	ISettingsBootstrapService settingsBootstrapService,
 	ICredentialContextAccessor credentialContextAccessor,
-	ITargetUrlValidator targetUrlValidator,
 	ISessionContainerCache sessionContainerCache,
 	ISessionTargetNormalizer sessionTargetNormalizer) : IToolCommandResolver {
 
 	/// <summary>
 	/// Prefix of every credential-passthrough cache key (see <see cref="BuildPassthroughCacheKey"/>).
 	/// A resolved tenant key that starts with this prefix identifies a passthrough request — the signal
-	/// BaseTool uses to scope log redaction to the public multi-tenant edge (FIX 2, ENG-93208).
+	/// BaseTool uses to scope log redaction to calls with credentials of their own (FIX 2, ENG-93208).
 	/// </summary>
 	internal const string PassthroughKeyPrefix = "passthrough:";
 
@@ -164,14 +163,13 @@ public class ToolCommandResolver(
 		// registry / explicit-URI path.
 		CredentialContext credentialContext = credentialContextAccessor.Current;
 		if (credentialContext is not null) {
-			// FR-19 (ENG-93208): with passthrough mode ON the credential arrives EXCLUSIVELY with the request
-			// (the HTTP header, or the _meta of a stdio call), which produced this context.
+			// FR-19 (ENG-93208): this call brought its credentials in its _meta, which produced this context.
 			// Plaintext credential/environment tool-args next to it are a smuggling vector: they would be
 			// SILENTLY dropped (the passthrough branch below ignores `options` entirely and resolves from the
 			// context). Reject them explicitly so the caller learns the correct channel instead of having
 			// their input quietly ignored. A call without credentials of its own (Current == null, unreachable
-			// here) keeps honoring args on both transports. The message names NO supplied value (AC-ERR/FR-11).
-			if (credentialContext.PassthroughModeEnabled && HasExplicitCredentialArgs(options)) {
+			// here) keeps honoring args. The message names NO supplied value (AC-ERR/FR-11).
+			if (HasExplicitCredentialArgs(options)) {
 				throw new EnvironmentResolutionException(ExplicitTargetRefusal);
 			}
 			return AcquirePassthroughContainer(credentialContext);
@@ -277,7 +275,7 @@ public class ToolCommandResolver(
 			settings = settingsRepository.FindEnvironment(options.Environment)
 				?? throw new EnvironmentResolutionException(BuildEnvironmentNotFoundError(options.Environment));
 			// MCP command resolution is NEVER interactive (see ForceNonInteractiveConsole): Fill must use a
-		// non-interactive console too, or a Safe-flagged environment resolved over an mcp-http host started
+		// non-interactive console too, or a Safe-flagged environment resolved by a host started
 		// at a TTY would still deadlock on Console.ReadKey inside Fill (review RC-5). NonInteractiveConsole
 		// fails closed, so a Safe environment surfaces SafeEnvironmentConfirmationRequiredException instead.
 		settings = settings.Fill(options, NonInteractiveConsole.Shared);
@@ -318,23 +316,9 @@ public class ToolCommandResolver(
 			+ "Explicit uri/login/password remains available only as an emergency fallback.";
 	}
 
-	// Resolves a command from a per-request credential context. The SSRF/egress guard runs FIRST
-	// (AC-04) so a hostile url cannot be used as a credential-redirection lever, then the ephemeral
-	// settings are built and cached under a credential-discriminating key. This method is linear:
-	// EnsureAllowed precedes every settings/container/client construction by construction.
+	// Resolves a command from a per-request credential context: the ephemeral settings are built and cached under a
+	// credential-discriminating key.
 	private IServiceProvider AcquirePassthroughContainer(CredentialContext context) {
-		// AC-04 / FR-17: validate the caller-influenced target url BEFORE building any settings,
-		// container, or client. A rejection is caller-actionable (fix your input), so surface it as an
-		// EnvironmentResolutionException — consistent with the cookie / missing-auth / non-Bearer
-		// rejections below — so BaseTool maps it to exit code 1, not -1 ("clio bug"). The validator's
-		// message names the reason and never carries a secret (FR-11); it is preserved verbatim.
-		try {
-			targetUrlValidator.EnsureAllowed(context.Url);
-		}
-		catch (TargetUrlNotAllowedException ex) {
-			throw new EnvironmentResolutionException(ex.Message, EnvironmentResolutionReason.Validation, ex);
-		}
-
 		// FR-12 / AC-05: name the real missing piece. Cookie auth is caller-actionable (exit code 1),
 		// so intercept it here as an EnvironmentResolutionException rather than letting the deep
 		// ApplicationClientFactory NotSupportedException surface as an unexpected wiring failure.
@@ -367,8 +351,8 @@ public class ToolCommandResolver(
 		// Nothing is persisted (AC-03): the ephemeral settings never touch the settings repository,
 		// disk, session, or appsettings.json — only this in-memory container cache.
 		// Skip per-build ValidateOnBuild/ValidateScopes on this rotating-token hot path (review): the
-		// EnvironmentScoped graph SHAPE is invariant across tenants and is validated once at mcp-http host
-		// startup and by a unit test (BindingsModule.ValidateEnvironmentScopedGraph), so re-validating the full ~455-registration
+		// EnvironmentScoped graph SHAPE is invariant across tenants and is validated by a unit test
+		// (BindingsModuleMcpHostGateTests), so re-validating the full ~455-registration
 		// graph on every near-continuous rotating-token cache miss is pure startup-grade cost.
 		return sessionContainerCache.Acquire(cacheKey,
 			() => new BindingsModule().Register(settings, services => {
@@ -387,14 +371,13 @@ public class ToolCommandResolver(
 			repository.AnswerUnnamedLookupsWith(settings);
 		}
 		services.AddSingleton<ICredentialContextAccessor>(new RequestCredentialContextAccessor(context));
-		services.AddSingleton(targetUrlValidator);
 		services.AddSingleton(sessionContainerCache);
 	}
 
 	/// <summary>
 	/// Builds an ephemeral, non-persisted <see cref="EnvironmentSettings"/> directly from a
 	/// per-request <see cref="CredentialContext"/>. Never consults the settings repository, matches
-	/// an environment name, or runs the interactive <c>Fill</c> path — the header-built environment
+	/// an environment name, or runs the interactive <c>Fill</c> path — the environment built here
 	/// carries no Safe flag and stays non-interactive / fail-closed (A-06).
 	/// </summary>
 	/// <param name="context">The per-request credential context (url, runtime, and precedence-resolved auth).</param>
@@ -429,7 +412,7 @@ public class ToolCommandResolver(
 	// FR-19: true when the caller supplied any EXPLICIT credential/environment argument that the
 	// passthrough path would otherwise drop silently. The five auth args (uri/login/password/client-id/
 	// client-secret) are the Creatio-auth axis passthrough replaces; the environment NAME is included
-	// because on the passthrough branch it is ignored today (the header context wins), so leaving it
+	// because on the passthrough branch it is ignored today (the credential context wins), so leaving it
 	// unflagged would let a caller believe a named environment took effect when it did not. Chained
 	// booleans (no nested ternary, S3358); the values themselves are never read into any message.
 	private static bool HasExplicitCredentialArgs(EnvironmentOptions options) =>
@@ -492,7 +475,7 @@ public class ToolCommandResolver(
 					Login = DefaultIdentifier
 				};
 		// MCP command resolution is NEVER interactive (see ForceNonInteractiveConsole): Fill must use a
-		// non-interactive console too, or a Safe-flagged environment resolved over an mcp-http host started
+		// non-interactive console too, or a Safe-flagged environment resolved by a host started
 		// at a TTY would still deadlock on Console.ReadKey inside Fill (review RC-5). NonInteractiveConsole
 		// fails closed, so a Safe environment surfaces SafeEnvironmentConfirmationRequiredException instead.
 		settings = settings.Fill(options, NonInteractiveConsole.Shared);
@@ -522,9 +505,8 @@ public class ToolCommandResolver(
 		// half.
 		//
 		// Residual, stated rather than hidden: two environments identical in uri, ClientId and
-		// ClientSecret but with different EXPLICIT AuthAppUri values still share a key. That is R-5's
-		// per-principal credential fingerprint, which belongs to the deferred story 5 (ADR §5, OQ-9), not
-		// to a value derived from the uri.
+		// ClientSecret but with different EXPLICIT AuthAppUri values still share a key. That belongs to R-5's
+		// per-principal credential fingerprint (ADR §5, OQ-9), not to a value derived from the uri.
 		string credentials = string.Concat(
 			settings.Login ?? string.Empty, "|",
 			settings.Password ?? string.Empty, "|",
@@ -553,14 +535,10 @@ public class ToolCommandResolver(
 	/// polled by uri in different buckets and make the poll answer "no such operation" for a running compile.
 	/// </para>
 	/// <para>
-	/// SCOPE — stdio only, and this method is the seam that keeps it extensible. R-5's sticky key has three
-	/// components: principal + normalised target + credential fingerprint. On stdio the target IS the whole
-	/// key, because the child reads <c>appsettings.json</c> itself and no credential crosses the boundary (a call
-	/// with credentials of its own never comes here, see <see cref="BuildPassthroughCacheKey"/>);
-	/// the other two belong to the deferred story 5 (ADR §5, OQ-9). When <c>mcp-http</c> is revived they are
-	/// composed in HERE, alongside the normalised target — the normaliser itself stays a pure target→target
-	/// fold and does not need to change. (The credential hash appended by <see cref="BuildCacheKey"/> is the
-	/// pre-existing FR-07 container discriminator, not R-5's per-process credential fingerprint.)
+	/// The target IS the whole sticky key of R-5 here, because the child reads <c>appsettings.json</c> itself and no
+	/// credential crosses the boundary (a call with credentials of its own never comes here, see
+	/// <see cref="BuildPassthroughCacheKey"/>). The credential hash appended by <see cref="BuildCacheKey"/> is the
+	/// pre-existing FR-07 container discriminator, not R-5's per-process credential fingerprint.
 	/// </para>
 	/// <para>
 	/// A target that cannot be reached at all — a registered environment with no uri — keeps a name-derived

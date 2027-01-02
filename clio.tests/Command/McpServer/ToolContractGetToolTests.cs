@@ -2320,8 +2320,8 @@ public sealed class ToolContractGetToolTests {
 			because: "get-page deletes .clio-pages/{schema-name}/ recursively before rewriting it, so an agent editing body.js in place loses the edit on the next call");
 		filesDescription.Should().Contain("deleted and rewritten",
 			because: "the field that publishes the edit target must carry the warning about that target being replaced");
-		filesDescription.Should().Contain("MCP SERVER host",
-			because: "a remote mcp-http client receives absolute paths it cannot open, and the contract must say so rather than silently pointing at an unreachable path");
+		filesDescription.Should().Contain("on the machine clio runs on",
+			because: "an agent in another sandbox receives absolute paths it cannot open, and the contract must say so rather than silently pointing at an unreachable path");
 		// PR #1351 review - what an ordinary MCP session reads is the RESIDENT [Description] on PageGetTool.GetPage
 		// that `tools/list` serves, not this curated get-tool-contract entry. Both agent-facing consequences must
 		// be in that attribute too, or the two halves of the same contract disagree.
@@ -2539,7 +2539,7 @@ public sealed class ToolContractGetToolTests {
 		contract.InputSchema.Required.Should().Contain(["application-code", "caption"],
 			because: "section-create requires application-code and caption as the minimal payload");
 		contract.InputSchema.Required.Should().NotContain("environment-name",
-			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the X-Integration-Credentials header, while non-passthrough requiredness is enforced by the resolver at runtime");
+			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the credentials of the call, while non-passthrough requiredness is enforced by the resolver at runtime");
 		contract.InputSchema.AnyOf.Should().BeNullOrEmpty(
 			because: "section-create now uses a single required application-code selector");
 		contract.InputSchema.Validators.Should().Contain(validator =>
@@ -2595,7 +2595,7 @@ public sealed class ToolContractGetToolTests {
 		contract.InputSchema.Required.Should().Contain(["application-code", "section-code"],
 			because: "section-update requires application-code and section-code as the selector payload");
 		contract.InputSchema.Required.Should().NotContain("environment-name",
-			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the X-Integration-Credentials header, while non-passthrough requiredness is enforced by the resolver at runtime");
+			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the credentials of the call, while non-passthrough requiredness is enforced by the resolver at runtime");
 		contract.InputSchema.Properties.Should().Contain(field => field.Name == "caption",
 			because: "section-update should advertise caption as an optional mutable field");
 		contract.InputSchema.Properties.Should().Contain(field => field.Name == "description",
@@ -2651,7 +2651,7 @@ public sealed class ToolContractGetToolTests {
 		contract.InputSchema.Required.Should().Contain(["application-code", "section-code"],
 			because: "section-delete requires application-code and section-code as the selector payload");
 		contract.InputSchema.Required.Should().NotContain("environment-name",
-			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the X-Integration-Credentials header, while non-passthrough requiredness is enforced by the resolver at runtime");
+			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the credentials of the call, while non-passthrough requiredness is enforced by the resolver at runtime");
 	}
 
 	[Test]
@@ -2675,7 +2675,7 @@ public sealed class ToolContractGetToolTests {
 		contract.InputSchema.Required.Should().Contain(["application-code"],
 			because: "section-list requires application-code as the selector payload");
 		contract.InputSchema.Required.Should().NotContain("environment-name",
-			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the X-Integration-Credentials header, while non-passthrough requiredness is enforced by the resolver at runtime");
+			because: "environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant via the credentials of the call, while non-passthrough requiredness is enforced by the resolver at runtime");
 	}
 
 	[Test]

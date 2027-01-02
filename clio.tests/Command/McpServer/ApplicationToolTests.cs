@@ -1450,7 +1450,7 @@ public sealed class ApplicationToolTests {
 		];
 		string[] optionalProperties = [
 			// environment-name is schema-optional (FR-05a, ENG-93347): passthrough supplies the tenant
-			// via the X-Integration-Credentials header; non-passthrough requiredness is enforced by the
+			// via the credentials of the call; non-passthrough requiredness is enforced by the
 			// resolver at runtime.
 			nameof(ApplicationCreateArgs.EnvironmentName),
 			nameof(ApplicationCreateArgs.TemplateCode),

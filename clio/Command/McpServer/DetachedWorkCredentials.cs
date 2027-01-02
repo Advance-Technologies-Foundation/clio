@@ -5,21 +5,17 @@ using System.Threading.Tasks;
 namespace Clio.Command.McpServer;
 
 /// <summary>
-/// The credentials of a request, kept for work that may go on after the request was answered.
+/// The credentials of a call, and a copy of them for work that may go on after the call was answered.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The web server ends a request with its answer: the <c>HttpContext</c> that holds the credentials is emptied, and
-/// the next request may get it. So <see cref="Tools.McpProgressHeartbeat"/> takes the credentials before it starts such
-/// work, and the work reads this copy instead of the request, from its first step on.
+/// <see cref="CallCredentials"/> gives them to the call and drops them with its answer. So
+/// <see cref="Tools.McpProgressHeartbeat"/> takes a copy before it starts work that may outlive the call, and the work
+/// reads this copy from its first step on.
 /// </para>
 /// <para>
 /// The copy belongs to one piece of work and lives as long as it: only the asynchronous flow of that work finds it, and
 /// it is dropped when the work ends or its call is cancelled, whichever comes first. It is kept in memory only.
-/// </para>
-/// <para>
-/// A stdio call has no <c>HttpContext</c>, so this is where its credentials are from the start; see
-/// <see cref="CallCredentials"/>. Work that outlives the call takes a copy of its own, as over HTTP.
 /// </para>
 /// </remarks>
 internal sealed class DetachedWorkCredentials {
@@ -37,10 +33,16 @@ internal sealed class DetachedWorkCredentials {
 	}
 
 	/// <summary>
-	/// The credentials of the work or the stdio call this flow belongs to, or <see langword="null"/> when it belongs to
-	/// neither, as in a request over HTTP.
+	/// The credentials of the call or the work this flow belongs to, or <see langword="null"/> when it belongs to
+	/// neither.
 	/// </summary>
 	internal static DetachedWorkCredentials OfCurrentWork => CurrentWork.Value;
+
+	/// <summary>
+	/// Takes the credentials of the current call for work that may outlive it. Call it before the call is answered.
+	/// </summary>
+	/// <returns>A copy of its own for that work; empty when the call brought no credentials.</returns>
+	internal static DetachedWorkCredentials TakeForDetachedWork() => new(OfCurrentWork?.Context);
 
 	/// <summary>What the request brought; <see langword="null"/> when it brought none.</summary>
 	/// <exception cref="OperationCanceledException">

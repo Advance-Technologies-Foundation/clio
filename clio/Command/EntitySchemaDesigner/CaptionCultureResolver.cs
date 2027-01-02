@@ -25,7 +25,7 @@ public interface ICaptionCultureResolver {
 	/// Resolves the effective caption culture for an already-resolved environment. Applies the same
 	/// precedence as <see cref="Resolve(EnvironmentOptions, string)"/> but never consults
 	/// <see cref="ISettingsRepository"/> — the caller supplies the settings directly (e.g. an MCP
-	/// passthrough tenant resolved from request headers).
+	/// passthrough tenant resolved from the credentials of the call).
 	/// </summary>
 	/// <param name="settings">The already-resolved environment settings; must not be <c>null</c>.</param>
 	/// <param name="overrideCulture">An explicit <c>--caption-culture</c> override, if any.</param>
@@ -121,7 +121,7 @@ public static class CaptionCultureResolverExtensions {
 	/// </summary>
 	/// <remarks>
 	/// Takes the injected <see cref="EnvironmentSettings"/>, not the command options: they are the settings the
-	/// command's own client was built from, also for an mcp-http passthrough request, which carries its tenant in
+	/// command's own client was built from, also for an MCP call with its own credentials, which carries its tenant in
 	/// the container's settings and gives no environment name.
 	/// </remarks>
 	/// <param name="resolver">The caption culture resolver.</param>

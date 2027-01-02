@@ -4,7 +4,7 @@ using CommandLine;
 namespace Clio.Command.McpServer;
 
 /// <summary>
-/// Options shared by the MCP host verbs (<c>mcp-server</c> and <c>mcp-http</c>).
+/// Base options of the MCP host verb (<c>mcp-server</c>).
 /// </summary>
 /// <remarks>
 /// <para>

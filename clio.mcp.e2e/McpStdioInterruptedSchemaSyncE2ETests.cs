@@ -1,11 +1,12 @@
 using System.Text.Json;
+using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Creatio;
 using Clio.Mcp.E2E.Support.Mcp;
 using FluentAssertions;
-using ModelContextProtocol.Client;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace Clio.Mcp.E2E;
@@ -18,13 +19,11 @@ namespace Clio.Mcp.E2E;
 [TestFixture]
 [Category("E2E")]
 [Category("McpE2E.NoEnvironment")]
-// [AllureNUnit] is intentionally omitted, as in McpHttpHybridSessionModeE2ETests: its synchronization context deadlocks
-// the disposal of the real child HTTP process.
+[AllureNUnit]
 [AllureFeature(SchemaSyncTool.ToolName)]
 [NonParallelizable]
-public sealed class McpHttpInterruptedSchemaSyncE2ETests {
+public sealed class McpStdioInterruptedSchemaSyncE2ETests {
 
-	private const string PlatformApiKey = "e2e-platform-key";
 	private const string SchemaName = "UsrProbeStatus";
 
 	private CreatioSiteStub _site = null!;
@@ -58,13 +57,12 @@ public sealed class McpHttpInterruptedSchemaSyncE2ETests {
 		using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
 		string[] rows = ["New", "In progress", "Done"];
 		await CutOffAsync(rows, stopsAt: "In progress", cts.Token);
-		await using McpHttpServerSession server = await McpHttpServerSession.StartAsync(_settings, PlatformApiKey, cts.Token);
-		await using McpClient client = await ConnectAsync(server, cts.Token);
+		await using McpServerSession clio = await McpServerSession.StartAsync(_settings, cts.Token);
 
 		// Act
-		JsonElement sentAgain = await SyncAsync(client, rows, runAgain: false, cts.Token);
+		JsonElement sentAgain = await SyncAsync(clio, rows, runAgain: false, cts.Token);
 		IReadOnlyList<string?> afterSentAgain = _table.Names;
-		JsonElement finished = await SyncAsync(client, rows, runAgain: true, cts.Token);
+		JsonElement finished = await SyncAsync(clio, rows, runAgain: true, cts.Token);
 
 		// Assert
 		sentAgain.GetProperty("success").GetBoolean().Should().BeFalse(because: $"nobody knows how far the first run came: {sentAgain}");
@@ -84,11 +82,10 @@ public sealed class McpHttpInterruptedSchemaSyncE2ETests {
 		using CancellationTokenSource cts = new(TimeSpan.FromMinutes(3));
 		string?[] rows = [null, "New"];
 		await CutOffAsync(rows, stopsAt: "New", cts.Token);
-		await using McpHttpServerSession server = await McpHttpServerSession.StartAsync(_settings, PlatformApiKey, cts.Token);
-		await using McpClient client = await ConnectAsync(server, cts.Token);
+		await using McpServerSession clio = await McpServerSession.StartAsync(_settings, cts.Token);
 
 		// Act
-		JsonElement answer = await SyncAsync(client, rows, runAgain: true, cts.Token);
+		JsonElement answer = await SyncAsync(clio, rows, runAgain: true, cts.Token);
 
 		// Assert
 		answer.ToString().Should().StartWith("{\"success\":false,\"not-done\":\"NOT DONE",
@@ -100,9 +97,8 @@ public sealed class McpHttpInterruptedSchemaSyncE2ETests {
 	// The stand-in keeps the insert of one row waiting, and the process is killed there.
 	private async Task CutOffAsync(IReadOnlyList<string?> rows, string stopsAt, CancellationToken cancellationToken) {
 		_table.StopsAt = stopsAt;
-		await using (McpHttpServerSession server = await McpHttpServerSession.StartAsync(_settings, PlatformApiKey, cancellationToken)) {
-			McpClient client = await ConnectAsync(server, cancellationToken);
-			Task<JsonElement> lost = SyncAsync(client, rows, runAgain: false, cancellationToken);
+		await using (McpServerSession clio = await McpServerSession.StartAsync(_settings, cancellationToken)) {
+			Task<JsonElement> lost = SyncAsync(clio, rows, runAgain: false, cancellationToken);
 			Task first = await Task.WhenAny(_table.Stopped, lost);
 			first.Should().BeSameAs(_table.Stopped, because: "the first run has to reach that row before it is cut off; "
 				+ $"clio answered: {(lost.IsCompletedSuccessfully ? await lost : lost.Exception?.Message)}");
@@ -111,11 +107,7 @@ public sealed class McpHttpInterruptedSchemaSyncE2ETests {
 		_table.StopsAt = null;
 	}
 
-	private async Task<McpClient> ConnectAsync(McpHttpServerSession server, CancellationToken cancellationToken) =>
-		await server.ConnectAsync(PlatformApiKey, McpHttpServerSession.EncodeLoginPasswordCredentials(
-			_site.Url, "author", "request-password", isNetCore: true), cancellationToken);
-
-	private static async Task<JsonElement> SyncAsync(McpClient client, IReadOnlyList<string?> rows, bool runAgain,
+	private async Task<JsonElement> SyncAsync(McpServerSession clio, IReadOnlyList<string?> rows, bool runAgain,
 		CancellationToken cancellationToken) {
 		Dictionary<string, object?> arguments = new() {
 			["package-name"] = "UsrProbe",
@@ -133,8 +125,9 @@ public sealed class McpHttpInterruptedSchemaSyncE2ETests {
 		if (runAgain) {
 			arguments["run-again"] = true;
 		}
-		CallToolResult result = await client.CallToolAsync(ClioRunDestructiveTool.ToolName,
+		CallToolResult result = await clio.Client.CallToolAsync(ClioRunDestructiveTool.ToolName,
 			new Dictionary<string, object?> { ["command"] = SchemaSyncTool.ToolName, ["args"] = arguments },
+			options: new RequestOptions { Meta = CallCredentialsMeta.Of(_site.Url, "author", "call-password") },
 			cancellationToken: cancellationToken);
 		string text = string.Join("\n", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
 		return JsonDocument.Parse(text).RootElement.Clone();

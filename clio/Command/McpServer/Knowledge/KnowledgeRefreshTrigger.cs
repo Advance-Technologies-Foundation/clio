@@ -38,8 +38,7 @@ namespace Clio.Command.McpServer.Knowledge;
 /// <para>
 /// Two gates sit ABOVE the schedule, and both exist because the guidance read surface serves the whole
 /// PROCESS, not only an MCP host. A refresh runs only in a long-lived host —
-/// <see cref="McpHostTransportKind.Stdio"/> or <see cref="McpHostTransportKind.Http"/>, and never in a
-/// worker, which serves one call — and only while the <c>CLIO_NO_UPDATE_CHECK</c> opt-out is unset.
+/// <see cref="McpHostTransportKind.Stdio"/>, and never in a worker, which serves one call — and only while the <c>CLIO_NO_UPDATE_CHECK</c> opt-out is unset.
 /// Anywhere else the stale-while-revalidate premise fails: a short-lived process (<c>clio config</c>
 /// reads the <c>knowledge-feedback</c> article, so an ordinary CLI verb reaches this too) abandons the
 /// refresh when it exits, yet <c>TryScheduleAutoupdate</c> has already advanced and persisted
@@ -178,11 +177,7 @@ internal sealed class KnowledgeRefreshTrigger : IKnowledgeRefreshTrigger {
 			// A worker serves one call and exits, so it abandons the refresh exactly as a CLI verb does.
 			return false;
 		}
-		McpHostTransportKind transport = _hostTransportReader();
-		if (transport != McpHostTransportKind.Stdio && transport != McpHostTransportKind.Http) {
-			return false;
-		}
-		return !_updateCheckSuppressedReader();
+		return _hostTransportReader() == McpHostTransportKind.Stdio && !_updateCheckSuppressedReader();
 	}
 
 	/// <summary>

@@ -32,11 +32,9 @@ public class LinkFromRepositoryToolPassthroughTests {
 			? new CredentialContext(
 				"https://tenant.example.com",
 				CredentialMaterial.FromAccessToken("super-secret-token", "Bearer"),
-				false,
-				McpTransport.Http,
-				PassthroughModeEnabled: true)
+				false)
 			: null);
-		return new CredentialPassthroughToolGuard(accessor, new HostFilePolicy(AllowsHostFiles: false));
+		return new CredentialPassthroughToolGuard(accessor);
 	}
 
 	private static string CollectMessages(CommandExecutionResult result) =>
@@ -218,7 +216,7 @@ public class LinkFromRepositoryToolPassthroughTests {
 
 		// Assert
 		CollectMessages(result).Should().NotContain("super-secret-token",
-			because: "the rejection envelope must never echo the access token from the credential header");
+			because: "the rejection envelope must never echo the access token of the call");
 		CollectMessages(result).Should().NotContain("tenant.example.com",
 			because: "the rejection envelope must not disclose the passthrough target URL");
 	}

@@ -16,7 +16,7 @@ namespace Clio.Command.McpServer;
 /// </remarks>
 internal static class CallCredentials {
 
-	/// <summary>The <c>_meta</c> member; its value has the format of <c>X-Integration-Credentials</c>.</summary>
+	/// <summary>The <c>_meta</c> member; <see cref="ICredentialPayloadParser"/> reads its value.</summary>
 	internal const string MetaKey = "com.creatio.clio/credentials";
 
 	/// <summary>
@@ -46,25 +46,19 @@ internal static class CallCredentials {
 			error = "the value is not a string";
 			return false;
 		}
-		if (!services.GetRequiredService<ICredentialHeaderParser>()
+		if (!services.GetRequiredService<ICredentialPayloadParser>()
 			.TryParse(payload, out CredentialParseResult parsed, out error)) {
 			return false;
 		}
-		credentials = new CredentialContext(parsed.Url, parsed.Auth, parsed.IsNetCore, McpTransport.Stdio,
-			PassthroughModeEnabled: true);
+		credentials = new CredentialContext(parsed.Url, parsed.Auth, parsed.IsNetCore);
 		return true;
 	}
 }
 
 /// <summary>
-/// <see cref="ICredentialContextAccessor"/> of the stdio host, where only the call itself brings credentials.
+/// <see cref="ICredentialContextAccessor"/> of the MCP host: only the call itself brings credentials.
 /// </summary>
 internal sealed class CallCredentialContextAccessor : ICredentialContextAccessor {
 	/// <inheritdoc />
-	public CredentialContext Current {
-		get => DetachedWorkCredentials.OfCurrentWork?.Context;
-		set {
-			// No-op: CallCredentials.Capture gives them to the whole call at once.
-		}
-	}
+	public CredentialContext Current => DetachedWorkCredentials.OfCurrentWork?.Context;
 }
