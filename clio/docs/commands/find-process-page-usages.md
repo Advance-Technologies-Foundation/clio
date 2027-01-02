@@ -124,7 +124,7 @@ clio find-process-page-usages --element-types userQuestion --active-only -e dev
 |---|---|
 | `complete` | Whether the search reached the last schema. When `false`, call again with the same options and `--continue-from`. |
 | `step-totals` | The steps of this reply by `page-ui-type` and `active-version`. `steps` is the number of steps, `versions` the number of process and case versions with such a step; a version with steps of two page types counts in both. When the search takes several replies, add the numbers up. |
-| `unreadable-count`, `unreadable-schemas` | Schemas that could not be read. Each may have a matching step. |
+| `unreadable-count`, `unreadable-schemas` | Schemas that could not be read. Each may have a matching step. A schema with a trailing comma or without its last brace is read. |
 | `active-version` | `active`, `inactive`, or `unknown` when the version list of the site has no row for the schema. Do not treat `unknown` as inactive. |
 | `enabled` | Whether the process or case is switched on. All its versions share this switch, so the active version of a disabled process does not start. `null` when the version list of the site has no row for the schema. |
 | `writable` | Whether the package accepts changes; `null` when that could not be checked. |

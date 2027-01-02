@@ -79,6 +79,38 @@ public sealed class ProcessMetadataScanTests {
 		nodes.Should().BeEmpty(because: "nothing matches");
 	}
 
+	[TestCase("{\"MetaData\":{\"k\":1,}}")]
+	[TestCase("{\"MetaData\":{\"items\":[{\"k\":1},],}}")]
+	[TestCase("{\"MetaData\":{\"k\":1}")]
+	[TestCase("{\"MetaData\":{\"k\":1,}\r\n  ")]
+	[Description("Metadata with a trailing comma or without the last brace, as sites hold it, is read.")]
+	public void TryFindNodes_ShouldFindTheNode_WhenTheMetadataHasAKnownDefect(string metadata) {
+		// Act
+		bool read = ProcessMetadataScan.TryFindNodes(metadata, node => node.ContainsKey("k"),
+			out IReadOnlyList<JsonObject> nodes);
+
+		// Assert
+		read.Should().BeTrue(because: "nothing of the schema is lost by either defect");
+		nodes.Should().ContainSingle(because: "the schema has one such node");
+	}
+
+	[TestCase("{\"MetaData\":{\"a\":{\"k\":1}")]
+	[TestCase("{\"MetaData\":{\"a\":[{\"k\":1}")]
+	[TestCase("{\"MetaData\":{\"k\":1},")]
+	[TestCase("{\"a\":{\"k\":1}")]
+	[TestCase("{\"MetaData\":{\"k\":1}}}")]
+	[TestCase("{\"MetaData\":{\"k\":1},\"MetaData\":{\"k\":1}")]
+	[Description("Metadata that may have lost more than its last brace is reported as unreadable.")]
+	public void TryFindNodes_ShouldReportUnreadable_WhenTheMetadataMayBeCut(string metadata) {
+		// Act
+		bool read = ProcessMetadataScan.TryFindNodes(metadata, node => node.ContainsKey("k"),
+			out IReadOnlyList<JsonObject> nodes);
+
+		// Assert
+		read.Should().BeFalse(because: "the lost part could hold a node, so a partial answer would hide it");
+		nodes.Should().BeEmpty(because: "an unreadable schema yields no node");
+	}
+
 	[TestCase("not json")]
 	[TestCase("{\"a\":{\"x\":1,\"x\":2}}")]
 	[Description("Metadata that is not JSON or holds a duplicate key yields no node, which every caller counts as a process it cannot rule out.")]

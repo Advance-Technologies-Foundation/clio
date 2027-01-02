@@ -32,6 +32,9 @@ internal static class ProcessMetadataScan {
 
 	private const string OrderColumn = "Id";
 
+	/// <summary>The only property of the root object of a schema's metadata.</summary>
+	private const string RootKey = "MetaData";
+
 	/// <summary>
 	/// Reads every process schema row, <see cref="PageSize"/> rows at a time ordered by <c>Id</c>, and collects what
 	/// <paramref name="matchRow"/> finds in each.
@@ -95,6 +98,7 @@ internal static class ProcessMetadataScan {
 	/// <summary>
 	/// Every JSON object in the metadata that <paramref name="isMatch"/> accepts, breadth first. Metadata saved by
 	/// the platform may start with a byte-order mark, which <c>JsonNode.Parse</c> rejects, so it is trimmed.
+	/// Sites also hold schemas with a trailing comma or without the last brace; those are read too.
 	/// </summary>
 	/// <param name="metadata">The schema metadata text.</param>
 	/// <param name="isMatch">Whether a JSON object is one of the nodes sought.</param>
@@ -107,10 +111,7 @@ internal static class ProcessMetadataScan {
 		out IReadOnlyList<JsonObject> nodes) {
 		ArgumentNullException.ThrowIfNull(isMatch);
 		nodes = [];
-		JsonNode root;
-		try {
-			root = JsonNode.Parse((metadata ?? string.Empty).TrimStart('﻿'));
-		} catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) {
+		if (!TryParse(metadata, out JsonNode root)) {
 			return false;
 		}
 		try {
@@ -126,6 +127,34 @@ internal static class ProcessMetadataScan {
 			return true;
 		} catch (Exception e) when (e is ArgumentException or InvalidOperationException) {
 			// A duplicate key surfaces only when an object is enumerated.
+			return false;
+		}
+	}
+
+	private static bool TryParse(string metadata, out JsonNode root) {
+		string text = (metadata ?? string.Empty).TrimStart('\uFEFF').TrimEnd();
+		if (TryParseText(text, out root)) {
+			return true;
+		}
+		// Only the last brace may be missing: everything inside the one root property is then closed, so nothing was cut.
+		return text.EndsWith('}') && TryParseText(text + "}", out root) && HasOnlyRootKey(root);
+	}
+
+	private static bool HasOnlyRootKey(JsonNode root) {
+		try {
+			return root is JsonObject { Count: 1 } document && document.ContainsKey(RootKey);
+		} catch (ArgumentException) {
+			// A duplicate key surfaces only when the object is asked for its properties.
+			return false;
+		}
+	}
+
+	private static bool TryParseText(string text, out JsonNode root) {
+		root = null;
+		try {
+			root = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true });
+			return true;
+		} catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) {
 			return false;
 		}
 	}
