@@ -55,9 +55,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		bundleBuilder.Build(Arg.Do<IReadOnlyList<PageSchemaBundlePart>>(parts => capturedParts = parts))
 			.Returns(expectedBundle);
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -117,9 +115,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		bodyParser.Parse(Arg.Any<string>()).Returns(new PageParsedSchemaBody());
 		bundleBuilder.Build(Arg.Any<IReadOnlyList<PageSchemaBundlePart>>()).Returns(new PageBundleInfo());
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -158,9 +154,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 				Arg.Any<int>())
 			.Returns("""{"success":false,"errorInfo":{"message":"access denied"}}""");
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -234,9 +228,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		bodyParser.Parse(Arg.Any<string>()).Returns(new PageParsedSchemaBody());
 		bundleBuilder.Build(Arg.Any<IReadOnlyList<PageSchemaBundlePart>>()).Returns(new PageBundleInfo());
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -279,9 +271,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		hierarchyClient.GetDesignPackageUId("11111111-1111-1111-1111-111111111111")
 			.Throws(new InvalidOperationException("Failed to resolve design package: access denied"));
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -328,9 +318,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		JsonDiffApplierException resolveEx = new("Item \"MainContainer\" is not a container for other items");
 		bundleBuilder.Build(Arg.Any<IReadOnlyList<PageSchemaBundlePart>>()).Throws(resolveEx);
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -365,9 +353,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 			Arg.Any<int>()).Returns(selectResponse);
 		hierarchyClient.GetParentSchemas(Arg.Any<string>(), Arg.Any<string>()).Returns([]);
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			Substitute.For<IPageSchemaBodyParser>(),
 			Substitute.For<IPageBundleBuilder>());
 
