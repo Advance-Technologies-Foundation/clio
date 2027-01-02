@@ -269,6 +269,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 63 over. Paid by three first sentences the cut truncated, each now a short one:
 	// get-process-signature ("Reads process parameters."), create-user-task-page ("Creates a user task page.") and
 	// modify-user-task-parameters ("Changes user task parameters."). Measured 18674, 14 under.
+	// find-process-page-usages-to-file, one more line with the purpose "Saves page steps to a file.": measured 18740,
+	// 52 over. Paid by four first sentences the cut truncated, the rest of each now its second:
+	// create-related-page-addon ("Sets the Freedom UI pages of an object."), get-related-page-addon ("Reads the Freedom
+	// UI pages of an object."), get-entity-connections ("Reads the Connections of an object.") and
+	// regenerate-identity-signing-key ("Replaces the identity signing keys."). Measured 18682, 6 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

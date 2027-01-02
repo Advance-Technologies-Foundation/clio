@@ -1,4 +1,5 @@
-﻿using Allure.NUnit;
+﻿using Allure.Net.Commons;
+using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command;
 using Clio.Command.BusinessRules;
@@ -725,7 +726,7 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 			arrangeContext.CancellationTokenSource.Token,
 			environmentName);
 		// Intentional destructive fixture: Contacts_FormPage in Custom is the canonical sandbox target.
-		// There is no business-rule delete action yet, so each run writes a uniquely captioned rule and verifies readback.
+		// The rule hides the element the other tests of the page use, so it is deleted at the end.
 		string caption = $"MCP E2E Contact page {Guid.NewGuid():N}";
 
 		// Act
@@ -743,25 +744,42 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 			arrangeContext.CancellationTokenSource.Token);
 		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a valid Contact page show/hide rule should return the structured batch-create response, not an MCP error");
-		batchResponse.Succeeded.Should().Be(1,
-			because: "the single Contact page rule should be created in the configured Creatio sandbox");
-		batchResponse.Failed.Should().Be(0,
-			because: "no rule in the batch should fail when the payload is valid");
-		batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "the per-rule result should report success and the generated internal rule name");
-		await BusinessRuleAddonReadback.AssertPageRuleExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			target.RootSchemaUId,
-			McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
-			"Terrasoft.Core.BusinessRules.Models.Actions.BusinessRuleActionHideElement",
-			[target.ElementName],
-			target.AttributeName,
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid Contact page show/hide rule should return the structured batch-create response, not an MCP error");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the single Contact page rule should be created in the configured Creatio sandbox");
+			batchResponse.Failed.Should().Be(0,
+				because: "no rule in the batch should fail when the payload is valid");
+			batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "the per-rule result should report success and the generated internal rule name");
+			await BusinessRuleAddonReadback.AssertPageRuleExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				target.RootSchemaUId,
+				McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
+				"Terrasoft.Core.BusinessRules.Models.Actions.BusinessRuleActionHideElement",
+				[target.ElementName],
+				target.AttributeName,
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
+				DeletePageBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["page-schema-name"] = target.PageSchemaName,
+						["rule-names"] = batchResponse.Results.Where(result => result.Success)
+							.Select(result => result.RuleName).ToArray<object?>()
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			deleteResult.IsError.Should().NotBeTrue(
+				because: "a rule left on the page changes what the other tests of the page see");
+		}
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -1094,6 +1112,76 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 						["package-name"] = packageName,
 						["page-schema-name"] = target.PageSchemaName,
 						["rule-names"] = new object[] { hideRuleName, showRuleName }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+		}
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("ENG-94586: a show-element rule on an element the page shows anyway is saved and returns an already-visible warning, through the real MCP server and Creatio environment.")]
+	[AllureTag(ToolName)]
+	[AllureName("Page business-rule MCP tool warns about a show rule that changes nothing")]
+	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Creates one show-element rule for a visible element of a seeded page, asserts it is saved with the already-visible warning, then deletes it by name.")]
+	public async Task BusinessRuleCreate_Should_Warn_About_Show_Rule_On_Visible_Element_In_Creatio() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping destructive already-visible page rule test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string packageName = ResolvePackageName(settings);
+		await ClioCliCommandRunner.EnsureCliogateInstalledAsync(settings, environmentName);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(10));
+		PageRuleTarget target = await ResolvePageRuleTargetAsync(
+			arrangeContext.Session,
+			arrangeContext.CancellationTokenSource.Token,
+			environmentName);
+		string suffix = Guid.NewGuid().ToString("N");
+		string showRuleName = $"UsrMcpE2EVisible{suffix}";
+		Dictionary<string, object?> showRule = new(CreateNamedPageRule(
+			$"MCP E2E visible {suffix}", showRuleName, target.AttributeName, target.ElementName, "is-filled-in")) {
+			["actions"] = new object[] {
+				new Dictionary<string, object?> { ["type"] = "show-element", ["items"] = new object[] { target.ElementName } }
+			}
+		};
+
+		try {
+			// Act
+			CallToolResult createResult = await AllureApi.Step("Create the show-element rule", async () =>
+				await arrangeContext.Session.CallToolAsync(
+					ToolName,
+					new Dictionary<string, object?> {
+						["args"] = new Dictionary<string, object?> {
+							["environment-name"] = environmentName,
+							["package-name"] = packageName,
+							["page-schema-name"] = target.PageSchemaName,
+							["rules"] = new object[] { showRule }
+						}
+					},
+					arrangeContext.CancellationTokenSource.Token));
+			BusinessRuleBatchResponse response = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(createResult);
+
+			// Assert
+			AllureApi.Step("The rule is saved", () => {
+				response.Succeeded.Should().Be(1, because: "the finding is advisory and never blocks a save");
+			});
+			AllureApi.Step("The result carries the already-visible warning", () => {
+				response.Results[0].Warnings.Should().ContainSingle(
+						because: "the element is visible with and without the rule")
+					.Which.Should().Contain("already-visible", because: "the warning names its rule id");
+			});
+		} finally {
+			await arrangeContext.Session.CallToolAsync(
+				DeletePageBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["page-schema-name"] = target.PageSchemaName,
+						["rule-names"] = new object[] { showRuleName }
 					}
 				},
 				arrangeContext.CancellationTokenSource.Token);

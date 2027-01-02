@@ -291,6 +291,8 @@ public sealed class ProcessDigestBudgetTests {
 			});
 		yield return Family("pre-configured page recommendation", (element, text) =>
 			element.PreconfiguredPage = new DescribedPreconfiguredPage { Recommendation = text });
+		yield return Family("culture of a parameter's text", (element, text) =>
+			element.Parameters = [new DescribedParameter { Name = "Buttons", ValueCulture = text }]);
 		yield return Family("performer role display", (element, text) =>
 			element.Performer = new DescribedPerformer { RoleDisplay = text });
 		yield return new TestCaseData("flow result captions", null, (Action<DescribeProcessResult, string>)((process, text) =>

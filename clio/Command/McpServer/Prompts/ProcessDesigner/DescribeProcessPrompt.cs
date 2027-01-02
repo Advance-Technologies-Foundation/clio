@@ -162,7 +162,8 @@ public static class DescribeProcessPrompt {
 		An `openEditPage` block tells you which page the step opens, for which object and record type, whether the
 		user ADDS a record (with the values pre-filled for them) or EDITS an existing one (and which), the
 		recommendation shown on the page, and when the step counts as complete. Narrate it in those terms rather than
-		by parameter name. One read-back caveat worth stating if you see it: the block can report pre-filled values
+		by parameter name. An `Activity` it adds is a Task whatever the record type says, unless the pre-filled values
+		set its column `Type`. One read-back caveat worth stating if you see it: the block can report pre-filled values
 		AND a record together, because the runtime applies stored values in either mode — that combination cannot be
 		written through the tool, so flag it as something a human configured by hand.
 		Reading a branch takes three fields, and they can disagree. `condition` is the stored expression,

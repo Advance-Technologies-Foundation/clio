@@ -134,7 +134,7 @@ public class RegenerateIdentitySigningKeyTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false),
-	 Description("Regenerate the instance identity-assertion signing key pair. DESTRUCTIVE: assertions signed " +
+	 Description("Replaces the identity signing keys. They are the pair the instance signs identity assertions with. DESTRUCTIVE: assertions signed " +
 		"with the previous key stop validating and the new public key must be re-registered with Identity " +
 		"Service V3. Requires the EnableIdentityAssertionIssuer feature and the " +
 		"CanManageIdentityAssertionIssuer permission.")]

@@ -190,6 +190,12 @@ what the save would do. A binding to a parameter the page does not have is a war
   declarations, callback parameters, AMD dependency arguments and known JavaScript/Creatio globals
   remain valid. Missing direct callees produce `undefined-section-call`. These AST checks run only on
   MCP `update-page` / `sync-pages` / `validate-page`; the CLI `update-page` verb does not run them.
+- **Combobox list.** An inserted `crt.ComboBox` whose `control` is bound to a data-bound attribute cannot bind `items` to
+  a list attribute of its own: the platform keeps that list in `<control attribute>_List`, and the page would stop at
+  its loading mask. Leave `items` out. To filter or sort the list, declare only `<control attribute>_List` with
+  `isCollection: true` and the `filterAttributes` or `sortingConfig` in its `modelConfig`. A `control` attribute with a
+  `value` and no data source is refused too, because that page does not open either: declare the attribute as `{}` and set
+  the preselected value in a `crt.HandleViewModelInitRequest` handler.
 - **Data-source bindings (web and mobile).** MCP `update-page` / `sync-pages` / `validate-page` only. The first
   segment of an attribute's `modelConfig.path`, a `dataSourceName`, and the `primaryDataSourceName` must name a data
   source that the body or the page's inherited `modelConfig` declares, after the body is applied the way the page

@@ -44,6 +44,9 @@ clio find-process-page-usages [options]
 
 --element-types                    Comma-separated step types
 
+--active-only                      Search only the active versions of the processes and cases
+                                   that are switched on
+
 --continue-from                    The continue-from value of the previous reply, to search the rest
 
 --max-seconds                      Stop after about this many seconds and return continue-from.
@@ -68,6 +71,9 @@ clio find-process-page-usages --page-names UsrOrderPage --object-names UsrOrder 
 
 clio find-process-page-usages --element-types preconfiguredPage -e dev
 # List every Pre-configured page step
+
+clio find-process-page-usages --element-types userQuestion --active-only -e dev
+# List the User question steps of the processes and cases that can start now
 ```
 
 ## Output
@@ -90,6 +96,7 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
       "uid": "11111111-1111-4111-8111-111111111111",
       "version": 2,
       "active-version": "active",
+      "enabled": true,
       "package": "UsrOrders",
       "writable": true,
       "steps": [
@@ -117,8 +124,9 @@ clio find-process-page-usages --element-types preconfiguredPage -e dev
 |---|---|
 | `complete` | Whether the search reached the last schema. When `false`, call again with the same options and `--continue-from`. |
 | `step-totals` | The steps of this reply by `page-ui-type` and `active-version`. `steps` is the number of steps, `versions` the number of process and case versions with such a step; a version with steps of two page types counts in both. When the search takes several replies, add the numbers up. |
-| `unreadable-count`, `unreadable-schemas` | Schemas that could not be read. Each may have a matching step. |
+| `unreadable-count`, `unreadable-schemas` | Schemas that could not be read. Each may have a matching step. A schema with a trailing comma or without its last brace is read. |
 | `active-version` | `active`, `inactive`, or `unknown` when the version list of the site has no row for the schema. Do not treat `unknown` as inactive. |
+| `enabled` | Whether the process or case is switched on. All its versions share this switch, so the active version of a disabled process does not start. `null` when the version list of the site has no row for the schema. |
 | `writable` | Whether the package accepts changes; `null` when that could not be checked. |
 | `container`, `container-name` | `process`, `event-sub-process` or `case-stage`, with the name of the last two. |
 | `match` | `possible` when the page or object comes from a parameter or a formula, otherwise `exact`. |
@@ -133,6 +141,11 @@ The search covers the schemas the user of the environment can see. If the site l
 the hidden processes and cases are missing from the search and from `schemas-total`, and the command cannot tell. On
 such a site, run it as a user who sees all of them.
 
+`--active-only` reads the metadata of the active versions of the processes and cases that are switched on, and of the
+schemas the version list has no row for. The others count in `schemas-searched` but are not read, so a site with many
+old versions is searched faster. An inactive version can still run: a process started earlier goes on with the version
+it started with. The `summary` and `notices` say that only active versions were searched.
+
 A page opened by a script, a formula, an email template or a custom user task is not found. Perform task,
 Send email and Call steps, which open the pages of the Activity object, are not listed.
 
@@ -141,7 +154,7 @@ Send email and Call steps, which open the pages of the Activity object, are not 
 | Code | Meaning |
 |---|---|
 | 0 | The search ran, also when it found nothing or stopped at `--max-seconds` |
-| 1 | The search was refused or failed, or `--max-seconds` was too short to read the first 50 schemas |
+| 1 | The search was refused or failed, or `--max-seconds` was too short to read the first 10 schemas |
 
 A request that fails after a part of the schemas was read does not lose that part: the reply ends there with
 `complete: false`, a notice with the reason, and `continue-from`.
@@ -151,6 +164,11 @@ A request that fails after a part of the schemas was read does not lose that par
 The MCP `find-process-page-usages` tool takes the same arguments without `max-seconds`. One call scans for up
 to 45 seconds, then takes a few more for names and versions, and keeps the reply small enough to be shown
 whole. Either limit gives `complete: false` and `continue-from`.
+
+The MCP `find-process-page-usages-to-file` tool takes the same arguments plus `output-file` and writes the whole
+reply to that file as JSON. Its answer has everything but `usages`. Use it to list the steps of a whole site: the
+usages of hundreds of processes do not have to pass through the agent. The file must be in the workspace or the OS
+temp directory and must not exist yet, so every call of a continued search needs its own file.
 
 ## Reporting Bugs
 

@@ -2911,6 +2911,7 @@ public static partial class SchemaValidationService
 				ValidateInsertedFieldEntry(
 					entry, declaredAttributes, properlyNestedAttributes, modelPaths, explicitResources, persistedResourceKeys, result);
 			}
+			AppendComboBoxErrors(vcdDoc.RootElement, jsBody, declaredAttributes, modelPaths, result);
 		}
 		if (result.Errors.Count > 0) {
 			result.IsValid = false;

@@ -503,7 +503,7 @@ internal static class ProcessBlockKeyCheck {
 		KeySet item = new KeySet("ProcessParameterItemDescriptor", "itemProperties", "DescribeProcessParameter",
 				"name type direction caption description referenceSchema itemProperties value source typeFromElement "
 				+ "typeFromElementParameter",
-				"uid isResult isOutput isRequired valueDisplay mergeFrom tag")
+				"uid isResult isOutput isRequired valueDisplay valueCulture mergeFrom tag")
 			.Elsewhere("sourceElement sourceElementParameter sourceColumn", ItemMapping);
 		return item.With("itemProperties", item);
 	}
@@ -512,7 +512,7 @@ internal static class ProcessBlockKeyCheck {
 			"DescribeProcessParameter",
 			"name type direction caption description referenceSchema typeFromElement typeFromElementParameter value "
 			+ "itemProperties mergeFrom",
-			"uid isResult isOutput isRequired source valueDisplay tag")
+			"uid isResult isOutput isRequired source valueDisplay valueCulture tag")
 		.Elsewhere("sourceElement sourceElementParameter sourceColumn", ParameterMapping)
 		.With("itemProperties", ParameterItem);
 

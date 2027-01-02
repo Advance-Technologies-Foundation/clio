@@ -34,7 +34,7 @@ public sealed class GetEntityConnectionsTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Read an object's Connections — the ordered lookup columns of the Object designer \"Connections\" node, shown as fields by the Freedom UI crt.Connections page component. " +
+	[Description("Reads the Connections of an object. They are the ordered lookup columns of the Object designer \"Connections\" node, shown as fields by the Freedom UI crt.Connections page component. " +
 		"Returns the EFFECTIVE ordered list (connections[]: columnName, columnUId, caption, referenceSchemaName, position) as the server merges the EntityConnection rows with the EntityConnections add-on of every package layer, plus packageLayer (items/removed: the add-on content read for package-name, parent layers folded with it). " +
 		"The list reflects the add-on only when the UseConnectionsComponent feature is on (CrtUIv2 EntityConnectionsService/GetConnections); with it off, or when that endpoint is unavailable (then read from the legacy EntityConnection table, with a warning), only the table rows are listed. " +
 		"An entry with a null columnName points to a column not visible from package-name; a warning names it, and it must not be sent back. " +

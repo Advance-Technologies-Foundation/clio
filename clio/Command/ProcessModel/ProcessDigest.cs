@@ -81,8 +81,8 @@ internal static class ProcessDigest {
 	// (results), and every member named ...Caption or ...Display (processCaption, recordIdDisplay, templateDisplay,
 	// senderDisplay, roleDisplay, approver...Display) - lookup and library names the server resolves per culture.
 	private static readonly HashSet<string> LocalizedMembers = new(StringComparer.Ordinal) {
-		"caption", "description", "label", "displayValue", "valueDisplay", "recommendation", "hint", "subject",
-		"results"
+		"caption", "description", "label", "displayValue", "valueDisplay", "valueCulture", "recommendation", "hint",
+		"subject", "results"
 	};
 
 	private static bool IsLocalized(string member) =>

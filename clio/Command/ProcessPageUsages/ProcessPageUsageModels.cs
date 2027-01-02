@@ -16,6 +16,12 @@ public sealed record ProcessPageUsageRequest(
 	string ContinueFrom = null) {
 
 	/// <summary>
+	/// Whether to read only the versions that can start now: the active version of each process and case that is switched
+	/// on. A schema the version list of the site has no row for is read too.
+	/// </summary>
+	public bool ActiveOnly { get; init; }
+
+	/// <summary>
 	/// How long the scan may go on, a page being read included; <see langword="null"/> for a scan to the end. The reads
 	/// after it get <see cref="ProcessPageUsageFinder.LookupReserve"/> more.
 	/// </summary>
@@ -44,6 +50,7 @@ public sealed record ProcessPageUsageRequest(
 /// <param name="UnreadableCount">How many schemas of this call could not be read, so may have such a step too.</param>
 /// <param name="UnreadableSchemas">The schemas that could not be read.</param>
 /// <param name="Notices">What the search does not cover, and what to know about the steps found.</param>
+/// <param name="OutputFile">The file that has the whole reply when <paramref name="Usages"/> were left out of this one.</param>
 public sealed record ProcessPageUsageResult(
 	[property: JsonPropertyName("success")] bool Success,
 	[property: JsonPropertyName("error")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -65,7 +72,9 @@ public sealed record ProcessPageUsageResult(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<UnreadableProcessSchema> UnreadableSchemas = null,
 	[property: JsonPropertyName("notices")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	IReadOnlyList<string> Notices = null);
+	IReadOnlyList<string> Notices = null,
+	[property: JsonPropertyName("output-file")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string OutputFile = null);
 
 /// <summary>The steps of one reply that have the same page type and stand in versions of the same state.</summary>
 /// <param name="PageUiType"><c>classic</c>, <c>freedom</c> or <c>unknown</c>.</param>
@@ -82,7 +91,8 @@ public sealed record ProcessPageStepTotal(
 
 /// <summary>One version of a process or a case with at least one matching step.</summary>
 /// <remarks>
-/// The MCP server leaves out null fields; <c>version</c> and <c>writable</c> stay, because their null means "not known".
+/// The MCP server leaves out null fields; <c>version</c>, <c>enabled</c> and <c>writable</c> stay, because their null means
+/// "not known".
 /// </remarks>
 /// <param name="Kind"><c>process</c> or <c>case</c>.</param>
 /// <param name="Code">The schema name; every version has its own.</param>
@@ -90,6 +100,10 @@ public sealed record ProcessPageStepTotal(
 /// <param name="UId">The schema UId.</param>
 /// <param name="Version">The version number, or <see langword="null"/> when the version list has no row for it.</param>
 /// <param name="ActiveVersion"><c>active</c>, <c>inactive</c>, or <c>unknown</c> when the version list has no row for it.</param>
+/// <param name="Enabled">
+/// Whether the process or case is switched on. The platform keeps one switch for all versions, so the active version of a
+/// disabled process does not start. <see langword="null"/> when the version list has no row for it.
+/// </param>
 /// <param name="Package">The package the version is stored in.</param>
 /// <param name="Writable">Whether the package accepts changes; <see langword="null"/> when that could not be checked.</param>
 /// <param name="Steps">The matching steps.</param>
@@ -101,6 +115,8 @@ public sealed record ProcessPageUsage(
 	[property: JsonPropertyName("version")] [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]
 	int? Version,
 	[property: JsonPropertyName("active-version")] string ActiveVersion,
+	[property: JsonPropertyName("enabled")] [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+	bool? Enabled,
 	[property: JsonPropertyName("package")] string Package,
 	[property: JsonPropertyName("writable")] [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)]
 	bool? Writable,

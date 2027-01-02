@@ -8126,7 +8126,9 @@ internal static class ToolContractCatalog {
 		+ "`subsumed` = another rule already applies the same state action to the same elements on a wider condition; "
 		+ "`inverse-redundant` = the rule only undoes another one (negated condition, opposite state action). "
 		+ "Page state rules undo themselves when their condition turns false, so delete the redundant rule unless "
-		+ "the element is read-only, required or hidden by default.";
+		+ "the element is read-only, required or hidden by default. "
+		+ "`already-visible` = a show-element rule on an element the page shows anyway: set `visible: false` on the "
+		+ "element, or use one hide-element rule on the negated condition.";
 
 	private static ToolOutputContract BusinessRuleBatchOutput(string resultsDescription =
 		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item, diagnostic (item-index, write-attempted, side-effect, retry-advice).",

@@ -41,7 +41,8 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 
 	/// <summary>Adds a schema; ids grow in the order of the calls, so that is the scan order.</summary>
 	internal Guid Add(string manager, string name, string metadata = "{}", string package = "Custom",
-		string maintainer = "Customer", bool? active = true, int version = 0, Guid? uId = null, string pageType = null) {
+		string maintainer = "Customer", bool? active = true, int version = 0, Guid? uId = null, string pageType = null,
+		bool enabled = true) {
 		Guid schemaUId = uId ?? Guid.NewGuid();
 		_schemas.Add(new Dictionary<string, string> {
 			["Id"] = IdOf(_nextId++).ToString(), ["UId"] = schemaUId.ToString(), ["Name"] = name,
@@ -52,7 +53,8 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 		if (view is not null && active is not null) {
 			_versions[view].Add(new Dictionary<string, string> {
 				["UId"] = schemaUId.ToString(), ["Version"] = version.ToString(),
-				["IsActiveVersion"] = active.Value ? "true" : "false"
+				["IsActiveVersion"] = active.Value ? "true" : "false",
+				[manager == Processes ? "Enabled" : "IsActive"] = enabled ? "true" : "false"
 			});
 		}
 		if (pageType is not null) {
@@ -98,8 +100,12 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 	}
 
 	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName, RequestDeadline deadline = null) {
-		Deadlines.Add((rootSchemaName, deadline));
+		bool isScan = query["columns"]!["items"]!.AsObject().ContainsKey(DataServiceRow.ColumnAlias("MetaData"));
+		Deadlines.Add((isScan ? "MetaData" : rootSchemaName, deadline));
 		Refuse(rootSchemaName);
+		if (isScan) {
+			OnMetadataPage(0);
+		}
 		JsonObject filters = query["filters"]!["items"]!.AsObject();
 		IEnumerable<Dictionary<string, string>> rows = Table(rootSchemaName);
 		foreach ((_, JsonNode filter) in filters) {
@@ -110,7 +116,11 @@ internal sealed class FakeSchemaSite : IDataServiceRowReader {
 		}
 		List<string> columns = [.. query["columns"]!["items"]!.AsObject()
 			.Select(item => item.Value!["expression"]!["columnPath"]!.ToString())];
-		return Project([.. rows], columns);
+		List<Dictionary<string, string>> found = [.. rows.Where(row => !isScan || !HiddenFromScan.Contains(row["Name"]))];
+		if (isScan) {
+			MetadataRead.AddRange(found.Select(row => row["Name"]));
+		}
+		return Project(found, columns);
 	}
 
 	private void Refuse(string entity) {

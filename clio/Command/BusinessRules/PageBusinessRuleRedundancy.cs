@@ -71,21 +71,13 @@ internal static class PageBusinessRuleRedundancy {
 	/// gets no warnings and is not compared.</param>
 	public static IReadOnlyList<IReadOnlyList<string>> Analyze(IReadOnlyList<BusinessRule> stored,
 		IReadOnlyList<BusinessRule?> incoming) {
-		Dictionary<string, BusinessRule> storedByName = stored
-			.Where(rule => !string.IsNullOrWhiteSpace(rule?.Name))
-			.GroupBy(rule => rule.Name!.Trim(), StringComparer.OrdinalIgnoreCase)
-			.ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-		var incomingNames = new HashSet<string>(incoming
-			.Where(rule => !string.IsNullOrWhiteSpace(rule?.Name))
-			.Select(rule => rule!.Name!.Trim()), StringComparer.OrdinalIgnoreCase);
-		List<RuleShape> others = stored
-			.Where(rule => rule is not null
-				&& (string.IsNullOrWhiteSpace(rule.Name) || !incomingNames.Contains(rule.Name.Trim())))
+		(IReadOnlyList<BusinessRule> untouched, IReadOnlyList<BusinessRule?> effective) = Reconcile(stored, incoming);
+		List<RuleShape> others = untouched
 			.Select(RuleShape.TryCreate)
 			.OfType<RuleShape>()
 			.ToList();
-		List<RuleShape?> batch = incoming
-			.Select(rule => rule is null ? null : RuleShape.TryCreate(WithStoredEnabled(rule, storedByName)))
+		List<RuleShape?> batch = effective
+			.Select(rule => rule is null ? null : RuleShape.TryCreate(rule))
 			.ToList();
 		var warnings = new List<IReadOnlyList<string>>(incoming.Count);
 		for (int index = 0; index < batch.Count; index++) {
@@ -99,6 +91,29 @@ internal static class PageBusinessRuleRedundancy {
 			warnings.Add(FindWarnings(shape, others.Concat(otherBatchRules), others.Concat(earlierBatchRules)));
 		}
 		return warnings;
+	}
+
+	/// <summary>
+	/// Returns the rules of the page as they are after the save: the stored rules the batch does not replace
+	/// (matched by name), and the batch rules, where one that omits <c>enabled</c> gets its stored value.
+	/// </summary>
+	internal static (IReadOnlyList<BusinessRule> Untouched, IReadOnlyList<BusinessRule?> Effective) Reconcile(
+		IReadOnlyList<BusinessRule> stored, IReadOnlyList<BusinessRule?> incoming) {
+		Dictionary<string, BusinessRule> storedByName = stored
+			.Where(rule => !string.IsNullOrWhiteSpace(rule?.Name))
+			.GroupBy(rule => rule.Name!.Trim(), StringComparer.OrdinalIgnoreCase)
+			.ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+		var incomingNames = new HashSet<string>(incoming
+			.Where(rule => !string.IsNullOrWhiteSpace(rule?.Name))
+			.Select(rule => rule!.Name!.Trim()), StringComparer.OrdinalIgnoreCase);
+		List<BusinessRule> untouched = stored
+			.Where(rule => rule is not null
+				&& (string.IsNullOrWhiteSpace(rule.Name) || !incomingNames.Contains(rule.Name.Trim())))
+			.ToList();
+		List<BusinessRule?> effective = incoming
+			.Select(rule => rule is null ? null : WithStoredEnabled(rule, storedByName))
+			.ToList();
+		return (untouched, effective);
 	}
 
 	private static BusinessRule WithStoredEnabled(BusinessRule rule, IReadOnlyDictionary<string, BusinessRule> storedByName) =>
