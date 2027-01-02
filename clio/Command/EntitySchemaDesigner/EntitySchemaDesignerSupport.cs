@@ -18,11 +18,13 @@ internal static class EntitySchemaDesignerSupport
 	internal const string DefaultCultureName = ResourceStringHelper.DefaultCultureName;
 	internal const string EntitySchemaManagerName = "EntitySchemaManager";
 	private const string BinaryTypeName = "binary";
+	private const string DateTypeName = "date";
 	private const string DateTimeTypeName = "datetime";
 	private const string FileTypeName = "file";
 	private const string ImageTypeName = "image";
 	private const string ImageLookupTypeName = "imageLookup";
 	private const string SecureTextTypeName = "secureText";
+	private const string TimeTypeName = "time";
 
 	/// <summary>
 	/// Fixed UId of the platform <c>SysImage</c> schema that every <c>ImageLookup</c> ("Image link") column references.
@@ -55,6 +57,8 @@ internal static class EntitySchemaDesignerSupport
 			[SecureTextTypeName] = 24,
 			["integer"] = 4,
 			[DateTimeTypeName] = 7,
+			[DateTypeName] = 8,
+			[TimeTypeName] = 9,
 			["lookup"] = 10,
 			["boolean"] = 12,
 			// Color (ColorDataValueType, GUID {DAFB71F9-EE9F-4E0B-A4D7-37AA15987155}) derives from
@@ -90,11 +94,6 @@ internal static class EntitySchemaDesignerSupport
 			// listing currency0..currency3 without saying which one it meant (issue #955). currency2 IS
 			// dataValueType 6, so this alias is an identity, not an approximation.
 			["money"] = "currency2",
-			// NOTE: lossy on purpose-of-record — Creatio stores these as DateTime, so date-only/time-only intent
-			// does not survive and the readback tools report DateTime. Kept for compatibility; the contract now
-			// states the collapse explicitly rather than advertising Date/Time as distinct types (issue #949).
-			["date"] = DateTimeTypeName,
-			["time"] = DateTimeTypeName,
 			["encrypted"] = SecureTextTypeName,
 			["securetext"] = SecureTextTypeName,
 			["password"] = SecureTextTypeName,
@@ -142,6 +141,8 @@ internal static class EntitySchemaDesignerSupport
 			[4] = new("{6B6B74E2-820D-490E-A017-2B73D4CCF2B0}"),  // Integer
 			[6] = new(CurrencyUIdString),                          // Currency2
 			[7] = new("{D21E9EF4-C064-4012-B286-FA1A8171DA44}"),  // DateTime
+			[8] = new("{603D4960-A1A2-45E9-B232-206A54421B01}"),  // Date
+			[9] = new("{04CC757B-8F06-482C-8A1A-0C0E171D2410}"),  // Time
 			[10] = new("{B295071F-7EA9-4E62-8D1A-919BF3732FF2}"), // Lookup
 			[12] = new("{90B65BF8-0FFC-4141-8779-2420877AF907}"), // Boolean
 			[24] = new("{3509B9DD-2C90-4540-B82E-8F6AE85D8248}"), // SecureText
@@ -503,8 +504,8 @@ internal static class EntitySchemaDesignerSupport
 	/// (<see cref="GetFriendlyTypeName"/>) diverges from the request vocabulary for several types, such as
 	/// the text-size names <c>ShortText</c>/<c>MediumText</c>/<c>LongText</c>/<c>MaxSizeText</c>, so a plain
 	/// string compare would make a repeated create or add collide with its own columns. A request that names the
-	/// platform's own type is equivalent too: a real <c>Date</c> column reads back as <c>"8"</c>, while clio
-	/// writes <c>Date</c> as <c>DateTime</c>. Falls back to a case-insensitive string compare when either token cannot be
+	/// platform's own type is equivalent too: an unbounded <c>Float</c> column reads back as <c>"5"</c>, while clio
+	/// writes <c>Float</c> as <c>Decimal2</c>. Falls back to a case-insensitive string compare when either token cannot be
 	/// resolved to an ordinal, so unknown/forward-compatible types never regress into a failure. A blank on
 	/// either side is treated as equivalent (no type is asserted, so no type-driven mutation is forced).
 	/// </summary>
@@ -517,7 +518,7 @@ internal static class EntitySchemaDesignerSupport
 		}
 		if (TryResolveDataValueTypeOrdinal(requestedType, out int requestedOrdinal)
 			&& TryResolveDataValueTypeOrdinal(existingType, out int existingOrdinal)) {
-			// Date, Time and Float are written as another type (DateTime, Decimal2), so the request resolves to that one.
+			// Float is written as another type (Decimal2), so the request resolves to that one.
 			// A column made elsewhere can still have exactly the platform type the request names.
 			return requestedOrdinal == existingOrdinal
 				|| CreatioDataValueType.GetCode(requestedType.Trim()) == existingOrdinal;
@@ -556,8 +557,39 @@ internal static class EntitySchemaDesignerSupport
 		return TextDataValueTypes.Contains(dataValueType);
 	}
 
-	internal static bool IsDateTimeLikeDataValueType(int dataValueType) {
-		return dataValueType == SupportedDataValueTypes[DateTimeTypeName];
+	/// <summary>
+	/// Returns whether a column of this type holds a time of day, so it can show seconds: <c>DateTime</c> and
+	/// <c>Time</c>, as in the Creatio object designer; a <c>Date</c> column has no time.
+	/// </summary>
+	internal static bool HasTimeOfDay(int dataValueType) {
+		return dataValueType == SupportedDataValueTypes[DateTimeTypeName]
+			|| dataValueType == SupportedDataValueTypes[TimeTypeName];
+	}
+
+	/// <summary>
+	/// What a caller is told when a column is asked to change its type in a way that
+	/// <see cref="IsLossyTemporalChange"/> recognizes.
+	/// </summary>
+	internal const string LossyTemporalChangeRefusal =
+		"clio does not change DateTime to Date or Time, or Date and Time to each other, because Creatio then drops a "
+		+ "part or all of every stored value and changing the type back does not restore it. Earlier clio versions "
+		+ "stored a requested Date or Time as DateTime, so a DateTime column may be one of those. Send the type the "
+		+ "column has (or, in a modify, no type) to keep it, or add a column of the requested type under another name.";
+
+	/// <summary>
+	/// Returns whether changing a column between these types loses stored data: <c>DateTime</c> to <c>Date</c> or
+	/// <c>Time</c> cuts every value, and <c>Date</c> and <c>Time</c> to each other empties it. Creatio accepts these
+	/// changes and reports success.
+	/// </summary>
+	/// <param name="existingDataValueType">The type the column has now.</param>
+	/// <param name="requestedDataValueType">The type the request names.</param>
+	internal static bool IsLossyTemporalChange(int? existingDataValueType, int? requestedDataValueType) {
+		int dateTime = SupportedDataValueTypes[DateTimeTypeName];
+		int date = SupportedDataValueTypes[DateTypeName];
+		int time = SupportedDataValueTypes[TimeTypeName];
+		return existingDataValueType != requestedDataValueType
+			&& (existingDataValueType == dateTime || existingDataValueType == date || existingDataValueType == time)
+			&& (requestedDataValueType == date || requestedDataValueType == time);
 	}
 
 	/// <summary>
@@ -717,6 +749,8 @@ internal static class EntitySchemaDesignerSupport
 			1 => "Text",
 			4 => "Integer",
 			7 => "DateTime",
+			8 => "Date",
+			9 => "Time",
 			10 => "Lookup",
 			12 => "Boolean",
 			// A genuinely unknown ordinal still degrades to its number rather than throwing: readback must

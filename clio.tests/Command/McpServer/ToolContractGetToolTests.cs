@@ -4443,15 +4443,16 @@ public sealed class ToolContractGetToolTests {
 			because: "the accepted values must be enumerated in the contract, not only in the runtime rejection");
 		typeField.Description.Should().Contain("Money",
 			because: "the Creatio display name a caller reaches for must be connected to the command value");
-		typeField.Description.Should().Contain("DateTime",
-			because: "Date/Time collapse to DateTime, and the contract must say so rather than advertising them " +
-				"as distinct types that round-trip");
+		typeField.Description.Should().Contain("DateTime, Date, Time",
+			because: "the three temporal types are written and read back as types of their own");
+		typeField.Description.Should().Contain("never changed to Date or Time",
+			because: "the caller must expect the refusal before sending a modify");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("The preferred batch schema contract exposes the same accepted column types and temporal alias caveat as the individual column tool.")]
-	public void ToolContractGet_ShouldDescribeTemporalAliases_WhenSyncSchemasIsRequested() {
+	[Description("The preferred batch schema contract exposes the same accepted column types and temporal type rules as the individual column tool.")]
+	public void ToolContractGet_ShouldDescribeTemporalTypes_WhenSyncSchemasIsRequested() {
 		// Arrange
 		ToolContractGetTool tool = BuildToolWithRegistry();
 
@@ -4462,10 +4463,10 @@ public sealed class ToolContractGetToolTests {
 		result.Success.Should().BeTrue(because: "agents must discover column limitations before writing schemas");
 		string description = result.Tools!.Single().InputSchema.Properties.Single(field => field.Name == "operations").Description;
 		description.Should().Contain("Accepted values:", because: "the batch write path must expose its column vocabulary");
-		description.Should().Contain("Date and Time are accepted but are aliases of DateTime",
-			because: "both temporal aliases lose their distinct schema type");
-		description.Should().Contain("readback tools report it as DateTime",
-			because: "successful writing does not prove date-only intent survived");
+		description.Should().Contain("Date holds only a date and Time only a time",
+			because: "the caller chooses between three distinct temporal types");
+		description.Should().Contain("never changed to Date or Time",
+			because: "a DateTime column made by an earlier clio keeps its type");
 		description.Should().Contain("pickerType: \"date\"",
 			because: "date-only UI intent requires explicit picker configuration");
 	}

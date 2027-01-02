@@ -90,6 +90,9 @@ EXAMPLES
     clio update-entity-schema -e dev --package Custom --schema-name UsrVehicle --operations-file operations.json
 
 NOTES
+    - a modify never changes DateTime to Date or Time, or Date and Time to each other: Creatio would cut or clear every
+      stored value, so the command refuses it and saves nothing. Earlier clio versions stored a requested Date or Time as
+      DateTime; send DateTime or no type to keep such a column, or add a Date or Time column under another name
     - this command applies COLUMN operations only; its per-operation title-localizations
       is a COLUMN caption. To change the SCHEMA caption use set-entity-schema-properties
       (--title / --title-localizations)

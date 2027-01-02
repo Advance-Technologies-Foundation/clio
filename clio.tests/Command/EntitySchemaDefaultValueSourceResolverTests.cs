@@ -53,6 +53,29 @@ internal sealed class EntitySchemaDefaultValueSourceResolverTests
 			because: "readback should include the stable resolved identifier for API callers");
 	}
 
+	[TestCase(8, "CurrentDate", "603d4960-a1a2-45e9-b232-206a54421b01", "91bd3856-9686-4eb2-9e7c-99f1e6ca0f02")]
+	[TestCase(9, "CurrentTime", "04cc757b-8f06-482c-8a1a-0c0e171d2410", "0ec58691-f653-4c6b-927e-7cd26f7f5511")]
+	[Description("Asks the site for the system values of the column's own temporal type, so a Date or Time column can default to the current date or time.")]
+	public void Resolve_SystemValueAlias_Should_Use_The_Platform_Type_Of_Date_And_Time(
+		int dataValueType, string alias, string expectedTypeUId, string expectedValueUId) {
+		// Arrange
+		_designerClient.GetSystemValues(Guid.Parse(expectedTypeUId), Arg.Any<RemoteCommandOptions>())
+			.Returns(new[] {
+				new SystemValueLookupValueDto { Value = Guid.Parse(expectedValueUId), DisplayValue = "Current value" }
+			});
+
+		// Act
+		EntitySchemaDefaultValueConfig result = _resolver.Resolve(
+			new EntitySchemaDefaultValueConfig { Source = "SystemValue", ValueSource = alias },
+			dataValueType,
+			context: "Column 'UsrStart'",
+			options: new RemoteCommandOptions());
+
+		// Assert
+		result.ValueSource.Should().Be(expectedValueUId,
+			because: "the site lists system values by the UId of the column type");
+	}
+
 	[Test]
 	[Description("Resolves SystemValue defaults from display captions to canonical GUID values.")]
 	public void Resolve_SystemValueCaption_Should_Map_To_Guid() {

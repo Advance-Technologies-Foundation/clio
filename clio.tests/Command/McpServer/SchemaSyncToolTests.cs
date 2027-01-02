@@ -3357,8 +3357,8 @@ public sealed class SchemaSyncToolTests {
 		// Arrange
 		var logger = new TestLogger();
 		ExistingSchemaFakes fakes = new("UsrTodo", operationType,
-			ExistingColumns(("UsrCode", "ShortText"), ("UsrDay", "DateTime"), ("UsrDocument", "Binary")),
-			ExistingColumns(("UsrCode", "ShortText"), ("UsrDay", "DateTime"), ("UsrDocument", "File")),
+			ExistingColumns(("UsrCode", "ShortText"), ("UsrDay", "Date"), ("UsrDocument", "Binary")),
+			ExistingColumns(("UsrCode", "ShortText"), ("UsrDay", "Date"), ("UsrDocument", "File")),
 			logger, absentOnFirstRead: true, Transient("One or more errors occurred. (No such host is known.)"));
 		SchemaSyncTool tool = fakes.Tool(logger);
 		SchemaSyncArgs args = new("dev", "UsrPkg", [
@@ -3405,15 +3405,15 @@ public sealed class SchemaSyncToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("An add is compared with the type an earlier modify of the same operation writes: Date is written as DateTime, so a following DateTime add is satisfied.")]
+	[Description("An add is compared with the type an earlier modify of the same operation writes: Float is written as Decimal2, so a following Decimal2 add is satisfied.")]
 	public async Task SchemaSync_ShouldCompareWithTheModifiedType_WhenAddFollowsModify() {
 		// Arrange
-		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrDay", "8")));
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrRate", "5")));
 		SchemaSyncTool tool = fakes.Tool(ConsoleLogger.Instance);
 		SchemaSyncArgs args = new("dev", "UsrPkg", [
 			new SchemaSyncOperation("update-entity", "UsrTodo", UpdateOperations: [
-				new UpdateEntitySchemaOperationArgs("modify", "UsrDay", Type: "Date"),
-				new UpdateEntitySchemaOperationArgs("add", "UsrDay", Type: "DateTime")
+				new UpdateEntitySchemaOperationArgs("modify", "UsrRate", Type: "Float"),
+				new UpdateEntitySchemaOperationArgs("add", "UsrRate", Type: "Decimal2")
 			])
 		]);
 
@@ -3423,6 +3423,28 @@ public sealed class SchemaSyncToolTests {
 		// Assert
 		response.Results[0].Outcome.Should().Be("reconciled", because: "the modify is sent and the add is satisfied by it");
 		fakes.Update.CapturedOptions.Operations.Should().ContainSingle(because: "only the modify is left to send");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An update-entity add that names Date for a DateTime column collides, changes nothing, and explains that the column keeps its type.")]
+	public async Task SchemaSync_ShouldCollideAndExplain_WhenAddNamesDateForDateTimeColumn() {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrDay", "DateTime")));
+		SchemaSyncTool tool = fakes.Tool(ConsoleLogger.Instance);
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation("update-entity", "UsrTodo",
+				UpdateOperations: [new UpdateEntitySchemaOperationArgs("add", "UsrDay", Type: "Date")])
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		response.Results[0].Outcome.Should().Be("collision", because: "the column is not the Date column that was asked for");
+		response.Results[0].Error.Should().Contain("Send the type the column has", because: "the caller has to learn how to keep the column");
+		response.Results[0].Error.Should().NotContain("'modify' action", because: "a modify refuses this change too");
+		fakes.Update.CapturedOptions.Should().BeNull(because: "the stored values must not be cut");
 	}
 
 	[Test]

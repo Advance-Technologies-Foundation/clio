@@ -43,7 +43,7 @@ public sealed class ResolveColumnTypesToolE2ETests : McpContractFixtureBase {
 		result.IsError.Should().NotBeTrue(because: "an unsupported text is an answer, not a failed call");
 		result.Content.OfType<TextContentBlock>().Single().Text.Should().Be(
 			"""{"success":true,"resolved-types":[{"requested":"text50","type":"ShortText"},"""
-			+ """{"requested":"date","type":"DateTime"},{"requested":"nope","supported":false},"""
+			+ """{"requested":"date","type":"Date"},{"requested":"nope","supported":false},"""
 			+ """{"requested":"text50","type":"ShortText"},{"requested":"","supported":false},"""
 			+ """{"requested":null,"supported":false}]}""",
 			because: "hosts read this JSON, so its shape on the wire is the contract");

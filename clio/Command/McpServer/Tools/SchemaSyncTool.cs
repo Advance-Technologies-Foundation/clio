@@ -116,7 +116,7 @@ public sealed class SchemaSyncTool(
 		Idempotent = false, OpenWorld = false)]
 	[Description("Executes a batch of schema operations in a single call: " +
 		"create lookups, create entities, seed data, update entities. " +
-		"Date and Time column types are write-time aliases of DateTime; readback reports DateTime. " +
+		"Date and Time create real Date and Time columns; a column an earlier clio stored as DateTime keeps its type. " +
 		"For date-only Freedom UI fields, explicitly set crt.DateTimePicker pickerType to date. " +
 		"For create-entity, is-db-view maps to a separately provisioned SQL view without generating a table; it cannot include seed-rows. Existing mismatched kinds are collisions. " +
 		"For create-entity, set is-virtual to true only when the schema must not have a physical database table; it defaults to false. " +
@@ -124,7 +124,7 @@ public sealed class SchemaSyncTool(
 		"Reduces MCP round-trips and lock overhead compared to individual tool calls. " +
 		"Stops on first failure because subsequent operations may depend on earlier ones. " +
 		"create-lookup, create-entity, and update-entity are convergent (create-if-absent + reconcile only the missing delta), so after a failure, fix the cause and re-submit the whole batch verbatim — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation; do NOT hand-compose a batch of only the remaining operations. An unchanged batch sent again within 24 h answers its stored result instead (see below), so after a cause fixed outside the batch send it with run-again: true. " +
-		"A create, or an update-entity 'add', never changes the type of an existing column: one that names another type changes nothing and answers outcome=collision with both types; to change the type, send update-entity with an explicit 'modify'. So a batch that creates a column and then modifies its type collides on replay: send the column with its new type. " +
+		"A create, or an update-entity 'add', never changes the type of an existing column: one that names another type changes nothing and answers outcome=collision with both types; to change the type, send update-entity with an explicit 'modify' (refused for DateTime to Date or Time, and for Date to Time or back: these lose stored data). So a batch that creates a column and then modifies its type collides on replay: send the column with its new type. " +
 		"Whole-batch verbatim replay is safe for the convergent SCHEMA operations only; when the batch contains seed-data (or the response carried a 'resume-plan'), prefer resume-plan.operations, because seed-data is NOT replay-safe: a row whose 'Name' or 'Id' is already there is bound to that record, but a row with neither a 'Name' nor an 'Id' gets a new Id and is inserted again. " +
 		"Transient network failures (DNS resolution, connection reset/refused, timeouts, gateway errors) are retried per operation " +
 		"(up to 3 attempts with short backoff) before the operation is failed. " +
@@ -1411,8 +1411,9 @@ public sealed class SchemaSyncTool(
 		string schemaName, IReadOnlyList<ColumnTypeCollision> collisions, string tenantKey) {
 		string error = SensitiveErrorTextRedactor.Redact(
 			$"Column collision on schema '{schemaName}': {ColumnTypeCollision.Describe(collisions)}. "
-			+ "An 'add' never changes an existing column's type — send an explicit 'modify' action to converge "
-			+ "the type, or use a different column name.");
+			+ "An 'add' never changes an existing column's type. "
+			+ ColumnTypeCollision.DescribeRemedy(collisions, "Send an explicit 'modify' action to converge the type, "
+				+ "or use a different column name."));
 		return new SchemaSyncOperationResult {
 			Type = UpdateEntityOperationName,
 			SchemaName = schemaName,
@@ -1532,7 +1533,7 @@ public sealed class SchemaSyncTool(
 			return operation;
 		}
 		if (isModify && !string.IsNullOrWhiteSpace(operation.ResolveType())) {
-			// An equivalent type can still be written as another one: Date on a real Date column is saved as DateTime.
+			// An equivalent type can still be written as another one: Float on an unbounded Float column is saved as Decimal2.
 			columnTypes[columnName] = operation.ResolveType();
 		}
 		// Present, matching type: the add/columns shape reconciles by TYPE only, so a caller changing a

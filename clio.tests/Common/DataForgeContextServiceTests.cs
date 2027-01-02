@@ -341,12 +341,12 @@ public sealed class DataForgeContextServiceTests {
 	}
 
 	[Test]
-	[Description("Columns whose types already resolved keep resolving, including the five that a designer-vocabulary fix would have degraded to raw ordinals.")]
+	[Description("Columns whose types already resolved keep resolving, including the three that a designer-vocabulary fix would have degraded to raw ordinals.")]
 	[Category("Unit")]
 	public void MapColumns_Should_Preserve_Previously_Working_Types() {
-		// Arrange — Float(5), Date(8), Time(9), Enum(11) and HashText(23) are readable but NOT writable by
+		// Arrange — Float(5), Enum(11) and HashText(23) are readable but NOT writable by
 		// clio, so mapping through the designer's write-scoped friendly vocabulary would have reported them
-		// as "5"/"8"/"9"/"11"/"23". The canonical registry covers all 49 codes, so they keep their names.
+		// as "5"/"11"/"23". The canonical registry covers all 49 codes, so they keep their names.
 		RuntimeEntitySchemaResult schema = new(
 			Guid.NewGuid(), "UsrClioFilterTest", Guid.NewGuid(), null, null,
 			[

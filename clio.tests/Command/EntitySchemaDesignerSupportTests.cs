@@ -75,6 +75,8 @@ internal sealed class EntitySchemaDesignerSupportTests {
 		["secureText"] = "SecureText",
 		["integer"] = "Integer",
 		["datetime"] = "DateTime",
+		["date"] = "Date",
+		["time"] = "Time",
 		["lookup"] = "Lookup",
 		["boolean"] = "Boolean",
 		["color"] = "Color",
@@ -99,8 +101,6 @@ internal sealed class EntitySchemaDesignerSupportTests {
 		["float"] = "Float",
 		["decimal"] = "Float",
 		["money"] = "Currency2",
-		["date"] = "DateTime",
-		["time"] = "DateTime",
 		["encrypted"] = "SecureText",
 		["password"] = "SecureText",
 		["float0"] = "Decimal0",
@@ -193,10 +193,7 @@ internal sealed class EntitySchemaDesignerSupportTests {
 	// more — see docs/knowledge/Command/read-name-write-token-collisions.md for why neither side of code 5
 	// can be changed from here.
 	private static readonly IReadOnlyDictionary<int, int> KnownReadNameWriteCollisions = new Dictionary<int, int> {
-		// Documented, deliberate collapse: Creatio stores Date and Time as DateTime (issue #949).
-		[8] = 7,
-		[9] = 7,
-		// Code 5 is NOT a collapse: canonical "Float" (unbounded) hits the ["float"] = "decimal2" alias.
+		// Canonical "Float" (unbounded) hits the ["float"] = "decimal2" alias.
 		[5] = 32
 	};
 
@@ -490,13 +487,58 @@ internal sealed class EntitySchemaDesignerSupportTests {
 		// Act
 		bool colorIsTextLike = EntitySchemaDesignerSupport.IsTextLikeDataValueType(18);
 		bool colorIsBinaryLike = EntitySchemaDesignerSupport.IsBinaryLikeDataValueType(18);
-		bool colorIsDateTimeLike = EntitySchemaDesignerSupport.IsDateTimeLikeDataValueType(18);
+		bool colorHasTimeOfDay = EntitySchemaDesignerSupport.HasTimeOfDay(18);
 
 		// Assert
 		colorIsTextLike.Should().BeFalse(
 			because: "Color derives from text server-side but must not be text-like here, or multiline/accent/format-validated/masked would wrongly apply");
 		colorIsBinaryLike.Should().BeFalse(because: "Color is not a binary-like type");
-		colorIsDateTimeLike.Should().BeFalse(because: "Color is not a date/time type");
+		colorHasTimeOfDay.Should().BeFalse(because: "Color is not a date/time type");
+	}
+
+	[TestCase("Date", 8)]
+	[TestCase("date", 8)]
+	[TestCase("Time", 9)]
+	[TestCase("DateTime", 7)]
+	[Description("Each temporal type name resolves to its own platform type, so date-only and time-only intent survives the write.")]
+	public void TryResolveDataValueType_Should_Keep_Temporal_Types_Apart(string typeName, int expectedValue) {
+		// Act
+		bool resolved = EntitySchemaDesignerSupport.TryResolveDataValueType(typeName, out int dataValueType);
+
+		// Assert
+		resolved.Should().BeTrue(because: $"'{typeName}' is a type Creatio can store");
+		dataValueType.Should().Be(expectedValue, because: $"'{typeName}' must not become another temporal type");
+	}
+
+	[TestCase(7, true)]
+	[TestCase(9, true)]
+	[TestCase(8, false)]
+	[Description("Seconds apply to the types that hold a time of day, as in the Creatio object designer.")]
+	public void HasTimeOfDay_Should_Be_True_Only_For_Types_With_Time(int dataValueType, bool expected) {
+		// Act
+		bool hasTimeOfDay = EntitySchemaDesignerSupport.HasTimeOfDay(dataValueType);
+
+		// Assert
+		hasTimeOfDay.Should().Be(expected, because: "a Date column has no time to show seconds of");
+	}
+
+	[TestCase(7, 8, true)]
+	[TestCase(7, 9, true)]
+	[TestCase(8, 9, true)]
+	[TestCase(9, 8, true)]
+	[TestCase(7, 7, false)]
+	[TestCase(8, 8, false)]
+	[TestCase(9, 7, false)]
+	[TestCase(8, 7, false)]
+	[TestCase(1, 8, false)]
+	[TestCase(null, 8, false)]
+	[Description("Only DateTime to Date or Time, and Date and Time to each other, are the changes that Creatio saves silently while it loses stored data.")]
+	public void IsLossyTemporalChange_Should_Recognize_Only_Changes_That_Lose_Data(int? existing, int requested, bool expected) {
+		// Act
+		bool lossy = EntitySchemaDesignerSupport.IsLossyTemporalChange(existing, requested);
+
+		// Assert
+		lossy.Should().Be(expected, because: "every other change must keep working");
 	}
 
 	[Description("Parses a Sequence mask 'LN-{0}' into the static prefix so a created record honors the full mask (LN-00001).")]
@@ -777,10 +819,8 @@ internal sealed class EntitySchemaDesignerSupportTests {
 			because: "unresolved tokens that are equal after trim/case-normalization must compare equal via the string fallback");
 	}
 
-	[TestCase("Date", "8")]
-	[TestCase("time", "9")]
 	[TestCase("Float", "5")]
-	[Description("AreColumnTypesEquivalent accepts the platform's own name of a type clio doesn't write: a column made as Date in the designer reads back as \"8\", while clio writes Date as DateTime.")]
+	[Description("AreColumnTypesEquivalent accepts the platform's own name of a type clio doesn't write: an unbounded Float column reads back as \"5\", while clio writes Float as Decimal2.")]
 	public void AreColumnTypesEquivalent_Should_Accept_Platform_Name_Of_Type_Clio_Does_Not_Write(string requestedType, string existingType) {
 		// Act
 		bool equivalent = EntitySchemaDesignerSupport.AreColumnTypesEquivalent(requestedType, existingType);
@@ -789,8 +829,10 @@ internal sealed class EntitySchemaDesignerSupportTests {
 		equivalent.Should().BeTrue(because: "the column already has exactly the type that was asked for");
 	}
 
-	[TestCase("DateTime", "8")]
-	[TestCase("Time", "8")]
+	[TestCase("DateTime", "Date")]
+	[TestCase("Date", "DateTime")]
+	[TestCase("Time", "DateTime")]
+	[TestCase("Time", "Date")]
 	[TestCase("Text", "Integer")]
 	[TestCase("UsrCustomTypeA", "UsrCustomTypeB")]
 	[Description("AreColumnTypesEquivalent returns false for two genuinely different types (resolved or via the string fallback), so a real type divergence is NOT masked as satisfied (ENG-93807 review — guards the blank short-circuit does not over-reach).")]

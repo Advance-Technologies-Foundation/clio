@@ -56,7 +56,7 @@ public sealed class ResolveColumnTypesToolTests {
 		// Assert
 		json.Should().Be(
 			"""{"success":true,"resolved-types":[{"requested":"text50","type":"ShortText"},"""
-			+ """{"requested":"date","type":"DateTime"},{"requested":"nope","supported":false},"""
+			+ """{"requested":"date","type":"Date"},{"requested":"nope","supported":false},"""
 			+ """{"requested":"text50","type":"ShortText"},{"requested":" Short Text ","type":"ShortText"},"""
 			+ """{"requested":"","supported":false},{"requested":null,"supported":false},"""
 			+ """{"requested":"  ","supported":false}]}""",
@@ -64,13 +64,14 @@ public sealed class ResolveColumnTypesToolTests {
 				+ "and a blank or null item is an unsupported entry rather than a failed call");
 	}
 
-	[TestCase("date", "DateTime")]
-	[TestCase("time", "DateTime")]
+	[TestCase("date", "Date")]
+	[TestCase("time", "Time")]
+	[TestCase("datetime", "DateTime")]
 	[TestCase("float", "Float")]
 	[TestCase("decimal", "Float")]
 	[TestCase("decimal2", "Float")]
-	[Description("Reports the type a collapsing text really asks for, as the contract tells the caller.")]
-	public void Resolve_ShouldNameTheCollapsedType_WhenSeveralTextsShareOneType(string requested, string expected) {
+	[Description("Reports the type a text really asks for: each temporal type under its own name, and the one name several number texts share.")]
+	public void Resolve_ShouldNameTheTypeTheWriteAsksFor(string requested, string expected) {
 		// Arrange
 		ResolveColumnTypesArgs args = new([requested]);
 
@@ -170,8 +171,8 @@ public sealed class ResolveColumnTypesToolTests {
 		// Assert
 		contract.Description.Should().Contain("not what the server stored",
 			because: "only the read-back shows the stored type");
-		contract.Description.Should().Contain("date and time -> DateTime",
-			because: "a caller must expect the date/time collapse");
+		contract.Description.Should().NotContain("DateTime",
+			because: "date and time are types of their own, so the contract must not announce a shared one");
 		contract.Description.Should().Contain("\"Float\"",
 			because: "a caller must expect the name float, decimal and decimal2 share");
 		contract.Description.Should().ContainAll(["package-name", "\"File\" column as \"Binary\""],

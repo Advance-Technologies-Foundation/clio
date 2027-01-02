@@ -140,9 +140,14 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		// longer describes what the package contributes — which is the only thing that makes a runtime hit a
 		// CROSS-PACKAGE collision rather than this package's own column being removed and re-added.
 		CrossPackageNameContext crossPackageNames = CreateCrossPackageNameContext(schema);
+		Dictionary<Guid, (string Name, int? Type)> storedColumns = [];
+		foreach (EntitySchemaColumnDto column in schema.Columns ?? []) {
+			storedColumns.TryAdd(column.UId, (column.Name, column.DataValueType));
+		}
 		foreach (ModifyEntitySchemaColumnOptions operation in operations) {
 			ApplyColumnMutation(schema, package, operation, effectiveCultureName, crossPackageNames);
 		}
+		EnsureNoLossyTemporalChange(schema, storedColumns);
 		// After the per-operation normalization (so its errors keep precedence) and before the save: the
 		// designer drops a caption in a culture the environment does not have and still answers success.
 		_cultureAvailabilityGuard.EnsureAvailable(GetWrittenCaptionCultures(operations, effectiveCultureName));
@@ -933,6 +938,25 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 	}
 
+	/// <summary>
+	/// Refuses the whole batch when it would save a type change that loses stored data. Compares with the types the
+	/// schema was loaded with, because the batch is saved once: a detour through another type loses the same data,
+	/// and a column added by this batch has none.
+	/// </summary>
+	private static void EnsureNoLossyTemporalChange(EntityDesignSchemaDto schema,
+		IReadOnlyDictionary<Guid, (string Name, int? Type)> storedColumns) {
+		foreach (EntitySchemaColumnDto column in schema.Columns ?? []) {
+			if (storedColumns.TryGetValue(column.UId, out (string Name, int? Type) stored)
+				&& EntitySchemaDesignerSupport.IsLossyTemporalChange(stored.Type, column.DataValueType)) {
+				throw new EntitySchemaDesignerException(
+					$"Column '{stored.Name}' of schema '{schema.Name}' is "
+					+ $"{EntitySchemaDesignerSupport.GetFriendlyTypeName(stored.Type)} and was requested as "
+					+ $"'{EntitySchemaDesignerSupport.GetFriendlyTypeName(column.DataValueType)}'. Nothing was saved: "
+					+ EntitySchemaDesignerSupport.LossyTemporalChangeRefusal);
+			}
+		}
+	}
+
 	private void ModifyColumn(EntityDesignSchemaDto schema, PackageInfo package, ModifyEntitySchemaColumnOptions options,
 		string effectiveCultureName) {
 		(EntitySchemaColumnDto column, bool isInherited) = FindColumnForMutation(schema, options.ColumnName);
@@ -1237,9 +1261,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	}
 
 	private static void ValidateDateTimeOptions(ModifyEntitySchemaColumnOptions options, int dataValueType) {
-		if (!EntitySchemaDesignerSupport.IsDateTimeLikeDataValueType(dataValueType) && options.UseSeconds.HasValue) {
+		if (!EntitySchemaDesignerSupport.HasTimeOfDay(dataValueType) && options.UseSeconds.HasValue) {
 			throw new EntitySchemaDesignerException(
-				"--use-seconds can be used only when the effective column type is DateTime.");
+				"--use-seconds can be used only when the effective column type is DateTime or Time.");
 		}
 	}
 

@@ -155,7 +155,7 @@ public sealed class McpFixturePolicyTests {
 			because: "the feature owner requires all Creatio merge E2E coverage to remain outside automatic GitHub and TeamCity execution");
 	}
 
-	[TestCase(typeof(SchemaSyncToolE2ETests), nameof(SchemaSyncToolE2ETests.SchemaSync_ShouldReadBackDateTime_WhenTemporalAliasesAreWritten))]
+	[TestCase(typeof(SchemaSyncToolE2ETests), nameof(SchemaSyncToolE2ETests.SchemaSync_ShouldKeepTemporalTypesApart_WhenDateAndTimeAreWritten))]
 	[TestCase(typeof(SchemaSyncToolE2ETests), nameof(SchemaSyncToolE2ETests.SchemaSync_ShouldPersistDbView_WhenCreatedAndReplayed))]
 	[TestCase(typeof(SchemaSyncToolE2ETests), nameof(SchemaSyncToolE2ETests.ModifyEntitySchemaColumn_ShouldKeepPermissionSwitches_WhenItCreatesAReplacingSchema))]
 	[TestCase(typeof(EntitySchemaToolE2ETests), nameof(EntitySchemaToolE2ETests.EntitySchema_ShouldPersistDbView_WhenCreatedAndUpdated))]
