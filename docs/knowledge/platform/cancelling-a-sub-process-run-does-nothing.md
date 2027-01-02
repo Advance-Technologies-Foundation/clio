@@ -4,6 +4,7 @@ applies-to:
   - clio/Command/RuntimeVerification/TriggerSmokeRunner.cs
   - clio/Command/RuntimeVerification/RunRecordProvenance.cs
   - clio/Command/RuntimeVerification/ProcessRunMonitor.cs
+  - clio/Command/RuntimeVerification/RecordDeletionService.cs
 ticket: APD-21431
 date: 2026-12-29
 ---
