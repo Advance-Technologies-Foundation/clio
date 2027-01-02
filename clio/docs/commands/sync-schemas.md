@@ -146,11 +146,11 @@ entity column references.
 
 ### Operation Types
 
-Column types are case-insensitive. `Date` and `Time` are write-time aliases of `DateTime`
-in both `columns` and `update-operations`: Creatio stores the column as `DateTime`, and
-`get-entity-schema-properties` reads it back as `DateTime`. Date-only/time-only intent is
-not preserved in the schema type. Read the columns back after writing; for a date-only
-Freedom UI field, explicitly set `pickerType: "date"` on its `crt.DateTimePicker`.
+Column types are case-insensitive. `Date` and `Time` create real `Date` and `Time` columns in both
+`columns` and `update-operations`, and `get-entity-schema-properties` reads them back under those
+names. Earlier clio versions stored both as `DateTime`; such a column keeps its type (see
+[Collision failure](#collision-failure)). For a date-only Freedom UI field, explicitly set
+`pickerType: "date"` on its `crt.DateTimePicker`, whose default is `datetime`.
 
 Each operation in the `operations` array must have a `type` and a non-empty `schema-name`. Additional
 fields depend on the operation type.
@@ -477,6 +477,11 @@ To change a present column's type in place, send an `update-entity` operation wi
 ```json
 {"action": "modify", "column-name": "UsrCode", "type": "Text"}
 ```
+
+A change from `DateTime` to `Date` or `Time`, or between `Date` and `Time`, is the exception: Creatio
+cuts or clears every stored value, so an explicit `modify` refuses it too and saves nothing. Earlier clio versions stored a requested `Date` or
+`Time` as `DateTime`, so a batch they applied now answers a collision for such a column. Send
+`DateTime` to keep it, or add a `Date` or `Time` column under another name.
 
 A batch that creates a column and then changes its type with a `modify` collides when you submit it
 again: the create names the old type. Send the column with its new type instead.

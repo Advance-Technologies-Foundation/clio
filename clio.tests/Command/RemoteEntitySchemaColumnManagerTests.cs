@@ -3472,6 +3472,155 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "frontend text aliases should still count as display-capable text columns");
 	}
 
+	[TestCase("Date", 8)]
+	[TestCase("Time", 9)]
+	[TestCase("DateTime", 7)]
+	[Description("Adds a temporal column with the platform type the caller named.")]
+	public void ModifyColumn_ShouldSendTheNamedType_WhenTemporalColumnIsAdded(string typeName, int expectedDataValueType) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "add", ColumnName = "UsrWhen", Type = typeName, Title = "When"
+		});
+
+		// Assert
+		_savedSchema.Columns.Single(column => column.Name == "UsrWhen").DataValueType.Should().Be(expectedDataValueType,
+			because: $"'{typeName}' is a type of its own on the site");
+	}
+
+	[TestCase(7, "DateTime", "Date")]
+	[TestCase(7, "DateTime", "Time")]
+	[TestCase(8, "Date", "Time")]
+	[TestCase(9, "Time", "Date")]
+	[Description("Refuses a change between date types that loses stored values, and saves nothing.")]
+	public void ModifyColumn_ShouldRefuseAndNotSave_WhenDateTypeChangeLosesData(int storedType, string storedName, string typeName) {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrWhen", NameColumnUId);
+		column.DataValueType = storedType;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		Action act = () => _manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "modify", ColumnName = "UsrWhen", Type = typeName,
+			NewName = "UsrRenamed"
+		});
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>()
+			.WithMessage($"Column 'UsrWhen' of schema 'UsrVehicle' is {storedName} and was requested as '{typeName}'. Nothing was saved: *Send the type the column has*",
+				because: "the caller has to learn that the column keeps its type and what to send instead");
+		_savedSchema.Should().BeNull(because: "a refused change must not reach the site");
+	}
+
+	[Test]
+	[Description("Refuses a batch that reaches Date from DateTime through another type, because the batch is saved once and the site sees only the lossy change.")]
+	public void ModifyColumns_ShouldRefuse_WhenBatchReachesDateThroughAnotherType() {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrWhen", NameColumnUId);
+		column.DataValueType = 7;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		Action act = () => _manager.ModifyColumns([ChangeType("modify", "Text"), ChangeType("modify", "Date")]);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>().WithMessage("*is DateTime and was requested as 'Date'*",
+			because: "the stored type is what the values are converted from");
+		_savedSchema.Should().BeNull(because: "a refused batch must not reach the site");
+	}
+
+	[Test]
+	[Description("Lets one batch add a DateTime column and change it to Date, because a column the site does not have yet holds no data.")]
+	public void ModifyColumns_ShouldSaveDate_WhenTheSameBatchAddsTheColumn() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.ModifyColumns([ChangeType("add", "DateTime"), ChangeType("modify", "Date")]);
+
+		// Assert
+		_savedSchema.Columns.Single(column => column.Name == "UsrWhen").DataValueType.Should().Be(8,
+			because: "the last type of a new column is the one to create");
+	}
+
+	[Test]
+	[Description("Lets one batch remove a DateTime column and add it again as Date, because the caller asked to drop its values.")]
+	public void ModifyColumns_ShouldSaveDate_WhenTheBatchRemovesAndAddsTheColumn() {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrWhen", NameColumnUId);
+		column.DataValueType = 7;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions remove = new() {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "remove", ColumnName = "UsrWhen"
+		};
+
+		// Act
+		_manager.ModifyColumns([remove, ChangeType("add", "Date")]);
+
+		// Assert
+		_savedSchema.Columns.Single(item => item.Name == "UsrWhen").DataValueType.Should().Be(8,
+			because: "the added column is a new one, not a converted one");
+	}
+
+	private static ModifyEntitySchemaColumnOptions ChangeType(string action, string typeName) => new() {
+		Package = "UsrPkg", SchemaName = "UsrVehicle", Action = action, ColumnName = "UsrWhen", Type = typeName,
+		Title = "When"
+	};
+
+	[TestCase("Date", 8)]
+	[TestCase("Time", 9)]
+	[Description("A modify that names the type a Date or Time column already has keeps that type and applies the rest.")]
+	public void ModifyColumn_ShouldKeepTheType_WhenDateOrTimeColumnIsModifiedWithItsOwnType(string typeName, int dataValueType) {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrWhen", NameColumnUId);
+		column.DataValueType = dataValueType;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "modify", ColumnName = "UsrWhen", Type = typeName, Indexed = true
+		});
+
+		// Assert
+		EntitySchemaColumnDto saved = _savedSchema.Columns.Single(item => item.Name == "UsrWhen");
+		saved.DataValueType.Should().Be(dataValueType, because: "the request names the type the column has");
+		saved.Indexed.Should().BeTrue(because: "the other requested change still applies");
+	}
+
+	[TestCase("DateTime", true)]
+	[TestCase("Time", true)]
+	[TestCase("Date", false)]
+	[Description("Accepts the seconds flag for the types that hold a time and refuses it for Date.")]
+	public void ModifyColumn_ShouldAcceptUseSeconds_OnlyWhenTypeHoldsTime(string typeName, bool accepted) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		Action act = () => _manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "add", ColumnName = "UsrWhen", Type = typeName,
+			Title = "When", UseSeconds = true
+		});
+
+		// Assert
+		if (accepted) {
+			act.Should().NotThrow(because: $"a {typeName} column can show seconds");
+			_savedSchema.Columns.Single(column => column.Name == "UsrWhen").UseSeconds.Should().BeTrue(
+				because: "the accepted flag has to reach the site");
+		} else {
+			act.Should().Throw<EntitySchemaDesignerException>().WithMessage("*--use-seconds*DateTime or Time.",
+				because: "a date has no seconds, and the message names the types that do");
+		}
+	}
+
 	[TestCase("Binary", 13)]
 	[TestCase("Blob", 13)]
 	[TestCase("Image", 14)]

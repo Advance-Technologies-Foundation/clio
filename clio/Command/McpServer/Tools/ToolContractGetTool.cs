@@ -625,26 +625,26 @@ internal static class ToolContractCatalog {
 	// column data type", so the only way to discover a valid value was to send an invalid one and read the
 	// runtime rejection — and the Creatio display name a caller would naturally reach for (Money) was not
 	// connected to the command value (issue #955). The alias notes matter because clio's OWN sys-setting
-	// contract uses the Creatio internal names Money/Date/Time, so the two surfaces read inconsistently
+	// contract uses the Creatio internal name Money, so the two surfaces read inconsistently
 	// without them.
 	private const string ColumnTypeVocabularyDescription =
 		"Optional column data type. Accepted values: Guid, Text, ShortText, MediumText, LongText, MaxSizeText, " +
 		"Text50, Text250, Text500, TextUnlimited, RichText, PhoneNumber, WebLink, Email, SecureText, " +
 		"Integer, Float, Decimal0, Decimal1, Decimal2, Decimal3, Decimal4, Decimal8, " +
-		"Currency0, Currency1, Currency2, Currency3, Boolean, DateTime, Lookup, " +
+		"Currency0, Currency1, Currency2, Currency3, Boolean, DateTime, Date, Time, Lookup, " +
 		"Binary, Image, ImageLookup, File, Color. Case-insensitive. " +
 		"A normal two-decimal Creatio money column (displayed as 'Money') is Currency2 — Money is accepted as " +
-		"an alias for it. Date and Time are accepted but are aliases of DateTime: Creatio stores the column as " +
-		"DateTime, and the readback tools report it as DateTime, so date-only intent is not preserved. " +
+		"an alias for it. Date holds only a date and Time only a time; use DateTime when both matter. A DateTime " +
+		"column is never changed to Date or Time, nor Date to Time or back: that loses stored data and is refused. " +
 		// The SecureText aliases are spelled out in prose rather than as `Password = SecureText`: the
 		// key-equals-value form reads as a hard-coded credential to static analysis (S2068).
 		"Other aliases: Blob = Binary, ImageLink = ImageLookup, EmailAddress = Email, " +
 		"Decimal/Float = Decimal2. The Creatio display names 'Encrypted' and 'Password' both map to SecureText. " +
 		"Most canonical names the read tools report are accepted here too: Float0-Float4/Float8 = " +
 		"Decimal0-Decimal4/Decimal8, Money0/Money1/Money3 = Currency0/Currency1/Currency3, " +
-		"PhoneText = PhoneNumber, WebText = WebLink, EmailText = Email. Three read names resolve to a " +
-		"DIFFERENT type here, so do not echo them blindly: 'Float' (the unbounded float a read reports for " +
-		"dataValueType 5) resolves to Decimal2, and 'Date'/'Time' resolve to DateTime. Read names for " +
+		"PhoneText = PhoneNumber, WebText = WebLink, EmailText = Email. One read name resolves to a " +
+		"DIFFERENT type here, so do not echo it blindly: 'Float' (the unbounded float a read reports for " +
+		"dataValueType 5) resolves to Decimal2. Read names for " +
 		"non-writable types (Enum, HashText, Collection, Entity, StageIndicator, FileLocator and the other " +
 		"structural types) are rejected — there is no way to create those columns through clio.";
 
@@ -660,10 +660,10 @@ internal static class ToolContractCatalog {
 		"numeric, so compare them numerically rather than as strings. A type clio does not model yet is " +
 		"reported as its raw numeric ordinal (for example `51`) rather than as a guessed type name. " +
 		"Do NOT assume a name read here is writable: the write tools accept it back only for the types they " +
-		"can create, and three names mean a DIFFERENT type on write — " +
+		"can create, and one name means a DIFFERENT type on write — " +
 		"`Float` writes Decimal2 (send Float2/Decimal2 explicitly for a scaled decimal, and note an " +
-		"unbounded Float column cannot be created by clio at all), while `Date` and `Time` both write " +
-		"DateTime. Names such as Enum, HashText, StageIndicator, Collection, Entity or FileLocator are " +
+		"unbounded Float column cannot be created by clio at all). " +
+		"Names such as Enum, HashText, StageIndicator, Collection, Entity or FileLocator are " +
 		"read-only: the write tools reject them. Read the `type` field of those tools for the accepted list.";
 
 	// Shared by the create-lookup / create-entity-schema `columns` arrays. Spelling out the column identity
@@ -4803,7 +4803,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildSchemaSync() {
 		return new ToolContractDefinition(
 			SchemaSyncTool.ToolName,
-			"Batches create-lookup, create-entity, update-entity, and inline seed operations in one call. All three are convergent supersets: each reads current server state first and applies only the missing delta (create-if-absent, add-only-missing-columns, remove→ensure-absent; unnamed columns stay untouched). A create or an `add` that names a present column with another type is a column collision and changes nothing: only an explicit `modify` changes a type. This covers each `columns` add-batch item too, and a batch that creates a column and later modifies its type collides on replay. Re-submitting the identical batch answers its stored result; with `run-again: true` it is applied again: already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation, but a seed-data operation runs again: such a batch must not be re-sent blindly, prefer the resume-plan. Transient network failures (DNS/reset/timeout/gateway) are retried per operation (up to 3 attempts with short backoff); on a mid-batch abort the response carries a resume-plan whose operations exclude the already-completed ops and convert a post-create seed failure to a standalone seed-data op. INLINE seed-rows of a create whose schema was already there are finished: rows missing by `Name` or `Id` are written. A row with neither may be there from an earlier run, so it is left out: the answer is `success: false` with `not-done`, and the resume-plan carries the row; give each row that is in the table its `Id`, then send the plan. Seed-data replay safety: a row is bound to the existing record when the schema has a `Name` column and a record with its `Name` exists, or its `Id` is already in the table; a row with neither a `Name` nor an `Id` is inserted again, so seed-data is NOT replay-safe: such rows must not be re-submitted, use the resume-plan. Requests use operations[*].type; do not send operations[*].operation. Field names are VALIDATED, not ignored, with a rename hint (e.g. 'seed-data' -> 'seed-rows', 'name' -> 'schema-name') and the list of valid fields. An unbindable TOP-LEVEL field fails the call before any server request, so nothing at all is applied. An unbindable operations[i] field fails before THAT operation's first server call: nothing is applied for it, but operations earlier in the batch have already run and stand as `completed` in `results`. Field-name validation covers exactly TWO levels - the top-level arguments and each operations[i] object. Keys nested inside columns[*], update-operations[*] and seed-rows[*] are deliberately bound loosely and an unknown one there is DROPPED silently under success: true, because the get-app-info column round-trip depends on that looseness; send only the documented keys inside those three collections (`values` and `localizations` for seed-rows[*]). Note that seed-data is an operation TYPE ('type': 'seed-data'), never a field: rows always go in seed-rows. operations[*].schema-name is required and non-empty and is checked up front. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
+			"Batches create-lookup, create-entity, update-entity, and inline seed operations in one call. All three are convergent supersets: each reads current server state first and applies only the missing delta (create-if-absent, add-only-missing-columns, remove→ensure-absent; unnamed columns stay untouched). A create or an `add` that names a present column with another type is a column collision and changes nothing: only an explicit `modify` changes a type, and it refuses a date type change that loses data. This covers each `columns` add-batch item too, and a batch that creates a column and later modifies its type collides on replay. Re-submitting the identical batch answers its stored result; with `run-again: true` it is applied again: already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation, but a seed-data operation runs again: such a batch must not be re-sent blindly, prefer the resume-plan. Transient network failures (DNS/reset/timeout/gateway) are retried per operation (up to 3 attempts with short backoff); on a mid-batch abort the response carries a resume-plan whose operations exclude the already-completed ops and convert a post-create seed failure to a standalone seed-data op. INLINE seed-rows of a create whose schema was already there are finished: rows missing by `Name` or `Id` are written. A row with neither may be there from an earlier run, so it is left out: the answer is `success: false` with `not-done`, and the resume-plan carries the row; give each row that is in the table its `Id`, then send the plan. Seed-data replay safety: a row is bound to the existing record when the schema has a `Name` column and a record with its `Name` exists, or its `Id` is already in the table; a row with neither a `Name` nor an `Id` is inserted again, so seed-data is NOT replay-safe: such rows must not be re-submitted, use the resume-plan. Requests use operations[*].type; do not send operations[*].operation. Field names are VALIDATED, not ignored, with a rename hint (e.g. 'seed-data' -> 'seed-rows', 'name' -> 'schema-name') and the list of valid fields. An unbindable TOP-LEVEL field fails the call before any server request, so nothing at all is applied. An unbindable operations[i] field fails before THAT operation's first server call: nothing is applied for it, but operations earlier in the batch have already run and stand as `completed` in `results`. Field-name validation covers exactly TWO levels - the top-level arguments and each operations[i] object. Keys nested inside columns[*], update-operations[*] and seed-rows[*] are deliberately bound loosely and an unknown one there is DROPPED silently under success: true, because the get-app-info column round-trip depends on that looseness; send only the documented keys inside those three collections (`values` and `localizations` for seed-rows[*]). Note that seed-data is an operation TYPE ('type': 'seed-data'), never a field: rows always go in seed-rows. operations[*].schema-name is required and non-empty and is checked up front. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, OperationsFieldName],
 				EnvironmentPackageFields(
@@ -6313,7 +6313,7 @@ internal static class ToolContractCatalog {
 					Field("accent-insensitive", BooleanType, "Optional accent-insensitive flag. Text columns only — not Color."),
 					Field("masked", BooleanType, "Optional masked flag. Text and SecureText columns only — not Color."),
 					Field("format-validated", BooleanType, "Optional format-validated flag. Text columns only — not Color."),
-					Field("use-seconds", BooleanType, "Optional use-seconds flag. Date/time columns only."),
+					Field("use-seconds", BooleanType, "Optional use-seconds flag. DateTime and Time columns only."),
 					Field("simple-lookup", BooleanType, "Optional simple-lookup flag. Lookup columns only."),
 					Field("cascade", BooleanType, "Optional cascade-connection flag. Lookup columns only."),
 					Field("do-not-control-integrity", BooleanType, "Optional do-not-control-integrity flag. Lookup columns only."),

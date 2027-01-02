@@ -285,9 +285,7 @@ public sealed class DataForgeToolE2ETests : McpContractFixtureBase {
 		// OWN (non-inherited) columns include a decimal: Rate is Decimal8 (dataValueType 40), one of the nine
 		// scales that the mapper's private table lacked and therefore reported as "Text" (ENG-93202). This is
 		// the ticket's exact failure mode against live platform metadata rather than a substituted schema.
-		// StartDate (dataValueType 8) is asserted alongside it because the designer's write-scoped readback
-		// vocabulary has no name for code 8 and reports the raw string "8" for this very column, so it also
-		// pins that the canonical read vocabulary covers codes the write vocabulary cannot express.
+		// StartDate (dataValueType 8) is asserted alongside it, so a date-only column is not reported as DateTime.
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
 		await using ArrangeContext arrangeContext = await ArrangeAsync(settings, TimeSpan.FromMinutes(3), requireReachableEnvironment: true);
@@ -320,8 +318,7 @@ public sealed class DataForgeToolE2ETests : McpContractFixtureBase {
 			because: "a caller must be able to conclude from the reported name alone that the column compares numerically");
 
 		response.Columns.Should().Contain(column => column.Name == "StartDate" && column.DataType == "Date",
-			because: "the canonical read vocabulary names dataValueType 8, which the designer readback reports "
-				+ "as the raw string \"8\" because it is scoped to types clio can write");
+			because: "dataValueType 8 is a date-only type of its own");
 		response.Columns.Should().Contain(
 			column => column.Name == "Currency" && column.DataType == "Lookup" && column.ReferenceSchemaName == "Currency",
 			because: "the projection must keep carrying the lookup target alongside the data type");

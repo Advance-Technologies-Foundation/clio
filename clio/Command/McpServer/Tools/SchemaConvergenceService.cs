@@ -317,8 +317,9 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			// The whole operation is refused, so the caller decides about the type before anything is saved.
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], null,
 				$"Error: column collision on schema '{target.SchemaName}': {ColumnTypeCollision.Describe(typeCollisions)}. "
-				+ "This operation changed nothing. A create never changes the type of an existing column. To change it, "
-				+ "send an 'update-entity' operation with an explicit 'modify' action, or use a different column name.");
+				+ "This operation changed nothing. A create never changes the type of an existing column. "
+				+ ColumnTypeCollision.DescribeRemedy(typeCollisions, "To change it, send an 'update-entity' operation "
+					+ "with an explicit 'modify' action, or use a different column name."));
 		}
 		return columnsToAdd.Count == 0 && columnsToModify.Count == 0
 			? new SchemaConvergencePlan(SchemaConvergenceOutcome.AlreadySatisfied, [], [], null, null)

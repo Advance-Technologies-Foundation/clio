@@ -1043,13 +1043,12 @@ public sealed record CreateEntitySchemaColumnArgs(
 						  Column type. Supported values:
 						  Guid, Text, ShortText, MediumText, LongText, MaxSizeText,
 						  Text50, Text250, Text500, TextUnlimited, RichText, PhoneNumber, WebLink,
-						  Integer, Float, Boolean, DateTime, Lookup,
+						  Integer, Float, Boolean, DateTime, Date, Time, Lookup,
 						  Decimal0, Decimal1, Decimal2, Decimal3, Decimal4, Decimal8,
 						  Currency0, Currency1, Currency2, Currency3,
 						  Binary, Image, ImageLookup, File, SecureText, Email, Color.
 						  Case-insensitive.
-						  Date and Time are accepted but are ALIASES of DateTime: Creatio stores the column as
-						  DateTime and reads it back as DateTime, so date-only or time-only intent is NOT preserved.
+						  Date holds only a date and Time only a time; use DateTime when both matter.
 						  Color stores a hex color string (e.g. #RRGGBB) and is not a text column:
 						  text-only options (multiline / accent-insensitive / format-validated / masked) do not apply.
 						  Blob is also accepted as an alias for Binary.
@@ -1062,9 +1061,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 						  are accepted here too: Float0-Float4/Float8 = Decimal0-Decimal4/Decimal8,
 						  Money0/Money1/Money3 = Currency0/Currency1/Currency3,
 						  PhoneText = PhoneNumber, WebText = WebLink, EmailText = Email.
-						  Three read names mean a DIFFERENT type here, so do not echo a read value blindly:
-						  'Float' (reported for the unbounded float, dataValueType 5) resolves to Decimal2, and
-						  'Date'/'Time' resolve to DateTime. Read names of non-writable types (Enum, HashText,
+						  One read name means a DIFFERENT type here, so do not echo it blindly:
+						  'Float' (reported for the unbounded float, dataValueType 5) resolves to Decimal2. Read names of non-writable types (Enum, HashText,
 						  Collection, Entity, StageIndicator, FileLocator, ...) are rejected outright.
 						  For image/photo fields rendered by the crt.ImageInput Freedom UI component,
 						  use ImageLookup ("Image link") — NOT the binary Image type, which crt.ImageInput
@@ -1240,24 +1238,23 @@ public abstract record ColumnModificationArgsBase(
 	[property: JsonPropertyName("type")]
 	[property: Description("""
 						   Column type. Supported values:
-						   Guid, Integer, Float, Boolean, DateTime, Lookup,
+						   Guid, Integer, Float, Boolean, DateTime, Date, Time, Lookup,
 						   Text, ShortText, MediumText, LongText, MaxSizeText,
 						   Binary, Image, ImageLookup, File, Blob, SecureText,
 						   Text50, Text250, Text500, TextUnlimited, PhoneNumber, WebLink, Email, RichText,
 						   Decimal0, Decimal1, Decimal2, Decimal3, Decimal4, Decimal8,
 						   Currency0, Currency1, Currency2, Currency3, Color.
 						   Case-insensitive.
-						   Date and Time are accepted but are ALIASES of DateTime: Creatio stores the column as
-						   DateTime and reads it back as DateTime, so date-only or time-only intent is NOT preserved.
+						   Date holds only a date and Time only a time; use DateTime when both matter.
+						   A modify never turns DateTime into Date or Time, nor Date into Time or back: that loses stored data and is refused.
 						   Money is accepted as an alias for Currency2 (the normal two-decimal Creatio money column),
 						   and Decimal for Decimal2 (same as Float).
 						   Most canonical names reported by the read tools (dataforge-get-table-columns, get-app-info)
 						   are accepted here too: Float0-Float4/Float8 = Decimal0-Decimal4/Decimal8,
 						   Money0/Money1/Money3 = Currency0/Currency1/Currency3,
 						   PhoneText = PhoneNumber, WebText = WebLink, EmailText = Email.
-						   Three read names mean a DIFFERENT type here, so do not echo a read value blindly:
-						   'Float' (reported for the unbounded float, dataValueType 5) resolves to Decimal2, and
-						   'Date'/'Time' resolve to DateTime. Read names of non-writable types (Enum, HashText,
+						   One read name means a DIFFERENT type here, so do not echo it blindly:
+						   'Float' (reported for the unbounded float, dataValueType 5) resolves to Decimal2. Read names of non-writable types (Enum, HashText,
 						   Collection, Entity, StageIndicator, FileLocator, ...) are rejected outright.
 						   Color stores a hex color string (e.g. #RRGGBB) and is not a text column:
 						   text-only options (multiline / accent-insensitive / format-validated / masked) do not apply.
@@ -1327,7 +1324,7 @@ public abstract record ColumnModificationArgsBase(
 	bool? FormatValidated = null,
 
 	[property: JsonPropertyName("use-seconds")]
-	[property: Description("Set the use-seconds flag")]
+	[property: Description("Set the use-seconds flag. DateTime and Time columns only.")]
 	bool? UseSeconds = null,
 
 	[property: JsonPropertyName("simple-lookup")]

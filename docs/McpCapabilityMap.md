@@ -657,7 +657,7 @@ This is the second major design-oriented surface after page tools.
 - `set-entity-schema-properties`
 - `get-entity-schema-column-properties`
 - `resolve-column-types`
-  Read-only, offline, needs no environment: for each text in `types` (at most 500) it returns the column type clio asks the server for, named as the two schema reads above name it, or `supported: false`. It says what a write asks for, not what the server stored. `date` and `time` both answer `DateTime`; `float`, `decimal` and `decimal2` answer `Float`. The returned names are a contract: name a rename in the release notes.
+  Read-only, offline, needs no environment: for each text in `types` (at most 500) it returns the column type clio asks the server for, named as the two schema reads above name it, or `supported: false`. It says what a write asks for, not what the server stored. `date` answers `Date` and `time` answers `Time` (both answered `DateTime` before clio could write them); `float`, `decimal` and `decimal2` answer `Float`. The returned names are a contract: name a rename in the release notes.
 - `sync-schemas`
 - `export-schema`
 - `import-schema`
@@ -705,7 +705,8 @@ the identical batch after an ambiguous failure is safe. Details an external AI r
   its replacement target (`created`, not a collision).
 - **Column types**: a create, or an `update-entity` `add`, that names an existing column with another
   type also answers `outcome: "collision"`, without `collision-info`, and changes nothing. Only an
-  explicit `update-entity` `modify` changes a type.
+  explicit `update-entity` `modify` changes a type, and it refuses `DateTime` to `Date` or `Time`, and
+  `Date` and `Time` to each other, which would lose stored data.
 - **Seed-data replay contract**: a row is bound to the existing record instead of inserted again when
   the target schema has a `Name` column and a record with the row's `Name` exists, or when the row's
   `Id` is already in the table; a row with neither a `Name` nor an `Id` gets a new `Id` and is

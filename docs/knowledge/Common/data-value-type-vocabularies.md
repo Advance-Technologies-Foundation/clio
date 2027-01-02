@@ -34,7 +34,7 @@ stand check: the client enum has exactly 49 members).
 covers both read vocabularies, and why a new read-surface name needs an **alias**, not a key.
 
 **Why it is this way** — the three consumers genuinely disagree and no single vocabulary satisfies all of
-them. Measured at ENG-93202: of the 30 codes clio can write, the designer's friendly names are accepted by
+them. Measured at ENG-93202: of the 30 codes clio could write then, the designer's friendly names are accepted by
 the write path 30/30 but **14 do not resolve to their own code through the canonical name index** — 13 are
 absent from it outright (so `IsNumeric("Decimal1")` is `false`), and `Float` is present but keyed to code
 **5**, so looking up the friendly name of code 32 answers for a different type. The canonical names are
@@ -51,11 +51,10 @@ absent from it outright (so `IsNumeric("Decimal1")` is `false`), and `Float` is 
   could not tell, and filtered `UsrAmount > 1000` as a lexicographic string comparison. Any resolver on
   this table must degrade to the **ordinal** — visibly not a type name, and it names the code clio failed
   to model.
-* **Collapsing the read surfaces onto `GetFriendlyTypeName` silently regresses five live types.** Codes
-  5 `Float`, 8 `Date`, 9 `Time`, 11 `Enum` and 23 `HashText` are readable but not writable, so they hit
-  that switch's default branch and read back as `"5"`, `"8"`, `"9"`, `"11"`, `"23"`. 19 of 49 codes are
-  unnamed by it. This is observable on a stand today: `get-entity-schema-properties` reports
-  `CurrencyRate.StartDate` (code 8) as the raw string `"8"`.
+* **Collapsing the read surfaces onto `GetFriendlyTypeName` silently regresses three live types.** Codes
+  5 `Float`, 11 `Enum` and 23 `HashText` are readable but not writable, so they hit that switch's default
+  branch and read back as `"5"`, `"11"`, `"23"`. 17 of 49 codes are unnamed by it. (Codes 8 `Date` and
+  9 `Time` were in this list while clio could not write them.)
 * **`TryGet(Guid)` is last-wins across the four currency scales.** Codes 6, 48, 49 and 50 all carry the
   same `CurrencyUId`, so `BuildByUId` keeps only the last row and a UId lookup answers `Money3` for any
   currency column. `CreatioArtifactMergeService` labels merge-conflict questions from that lookup, and it

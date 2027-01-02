@@ -34,7 +34,7 @@ public sealed class ResolveColumnTypesTool {
 		+ "and get-entity-schema-column-properties name it when called with package-name; without it they report a "
 		+ "\"File\" column as \"Binary\". "
 		+ "It is not what the server stored: only reading the column back shows that. "
-		+ "Some texts share one type: date and time -> DateTime; float and decimal -> decimal2, which reads back as \"Float\". "
+		+ "Some texts share one type: float and decimal -> decimal2, which reads back as \"Float\". "
 		+ "The returned names are a contract: a rename is named in the release notes. "
 		+ "Needs no environment and contacts no site.";
 

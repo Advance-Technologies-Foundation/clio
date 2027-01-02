@@ -348,9 +348,9 @@ public sealed class SchemaConvergenceServiceTests {
 	[TestCase("phoneNumber", "PhoneNumber")]
 	[TestCase("phoneNumber", "42")]
 	[TestCase("Money", "Currency2")]
-	[TestCase("Date", "DateTime")]
-	[TestCase("Date", "8")]
-	[TestCase("Time", "9")]
+	[TestCase("date", "Date")]
+	[TestCase("TIME", "Time")]
+	[TestCase("Float", "5")]
 	[Category("Unit")]
 	[Description("A create that names the type of an existing column in other words is satisfied, so a repeated create never collides with its own columns.")]
 	public void Classify_ShouldReturnAlreadySatisfied_WhenTypeIsTheSameInOtherWords(string requested, string readBack) {
@@ -454,6 +454,35 @@ public sealed class SchemaConvergenceServiceTests {
 		plan.ColumnsToModify.Should().BeEmpty(because: "an unknown type must not be overwritten");
 	}
 
+	[TestCase("DateTime", "Date", false)]
+	[TestCase("DateTime", "Time", false)]
+	[TestCase("Date", "Time", false)]
+	[TestCase("DateTime", "Date", true)]
+	[Category("Unit")]
+	[Description("A create that names Date or Time for a column of another date type collides and is not told to send a modify for it, because a modify refuses that change; another collision in the same request keeps its own advice.")]
+	public void Classify_ShouldExplainTheKeptType_WhenDateOrTimeIsRequested(string existing, string requested, bool withOtherCollision) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeProperties(resolver, Properties(Column("UsrDay", existing), Column("UsrCode", "Integer")));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrDay", requested),
+			RequestedColumn("UsrCode", withOtherCollision ? "Text" : "Integer")));
+
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.Collision,
+			because: "the column is not what the caller asked for, and a silent success would hide it");
+		plan.ColumnsToModify.Should().BeEmpty(because: "the stored values must not be cut");
+		plan.Error.Should().Contain($"'UsrDay' exists as '{existing}' but was requested as '{requested}'",
+			because: "the caller needs both types");
+		plan.Error.Should().Contain("For 'UsrDay': clio does not change DateTime to Date or Time",
+			because: "the caller has to learn why and what to send instead");
+		plan.Error.Contains("explicit 'modify'").Should().Be(withOtherCollision,
+			because: "only the other column can be changed by a modify");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("A type clio doesn't write reads back as its number; the collision names it, because the number says nothing to a caller.")]
@@ -461,14 +490,14 @@ public sealed class SchemaConvergenceServiceTests {
 		// Arrange
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
-		FakeProperties(resolver, Properties(Column("UsrDay", "8")));
+		FakeProperties(resolver, Properties(Column("UsrKind", "11")));
 		SchemaConvergenceService service = new(resolver);
 
 		// Act
-		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrDay", "Text")));
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrKind", "Text")));
 
 		// Assert
-		plan.Error.Should().Contain("'UsrDay' exists as 'Date' but was requested as 'Text'", because: "8 is the platform's Date");
+		plan.Error.Should().Contain("'UsrKind' exists as 'Enum' but was requested as 'Text'", because: "11 is the platform's Enum");
 	}
 
 	[Test]

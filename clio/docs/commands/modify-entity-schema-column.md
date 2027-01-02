@@ -55,8 +55,7 @@ Supported types for add and modify:
 (Money is accepted as an alias for Currency2 — the normal two-decimal Creatio money column;
 Decimal is accepted as an alias for Decimal2, same as Float)
 - Boolean
-- DateTime (Date and Time are accepted, but are aliases of DateTime: the column is stored as DateTime
-and read back as DateTime, so date-only or time-only intent is not preserved)
+- DateTime, Date, Time (Date holds only a date and Time only a time; the column is stored with the type you name)
 - Lookup (requires --reference-schema)
 - Color (stores a hex color string such as #RRGGBB; not a text column — the text-only options multiline/accent-insensitive/format-validated/masked do not apply)
 
@@ -88,7 +87,7 @@ on modify the stored value stays
 --accent-insensitive           Set accent-insensitive flag (Text only)
 --masked                       Set masked flag (Text/SecureText only)
 --format-validated             Set format-validated flag (Text only)
---use-seconds                  Set use-seconds flag (DateTime only)
+--use-seconds                  Set use-seconds flag (DateTime and Time only)
 --simple-lookup                Set simple-lookup flag (Lookup only)
 --cascade                      Set cascade-connection flag (Lookup only)
 --do-not-control-integrity     Set do-not-control-integrity flag (Lookup only)
@@ -148,6 +147,9 @@ clio modify-entity-schema-column -e dev --package Custom --schema-name UsrTicket
 
 ## Notes
 
+- a modify never changes DateTime to Date or Time, or Date and Time to each other: Creatio would cut or clear every
+stored value, so the command refuses it and saves nothing. Earlier clio versions stored a requested Date or Time as
+DateTime; send DateTime or no type to keep such a column, or add a Date or Time column under another name
 - own columns support all mutations; an INHERITED column can have its caption/description
 overridden (--title/title-localizations, --description/description-localizations) on a
 replacing/child schema — its name, type, and flags stay read-only (a Lookup's reference schema

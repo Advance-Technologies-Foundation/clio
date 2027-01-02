@@ -323,14 +323,14 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	// LocalOnly is a whole-fixture classification; this shared fixture also contains automatic tests.
 	// Keep this method explicit/manual and CI-guarded instead (pinned by McpFixturePolicyTests).
 	[Category("McpE2E.Manual")]
-	[Description("Date and Time aliases advertised by the batch contract persist and read back as DateTime on real Creatio.")]
+	[Description("Date and Time columns persist and read back as types of their own on real Creatio, and a DateTime column is never turned into one of them.")]
 	[AllureTag(ToolName)]
 	[AllureTag(ReadSchemaToolName)]
-	[AllureName("sync-schemas temporal alias documentation matches Creatio")]
-	[AllureDescription("Reads the published MCP contract, creates and adds Date and Time columns through sync-schemas, and verifies all four persisted types through Creatio schema readback.")]
-	public async Task SchemaSync_ShouldReadBackDateTime_WhenTemporalAliasesAreWritten() {
+	[AllureName("sync-schemas keeps Date, Time and DateTime columns apart")]
+	[AllureDescription("Reads the published MCP contract, creates and adds Date, Time and DateTime columns through sync-schemas, then names Date for the DateTime column in an add and in a modify, and verifies the persisted types through Creatio schema readback.")]
+	public async Task SchemaSync_ShouldKeepTemporalTypesApart_WhenDateAndTimeAreWritten() {
 		// Arrange
-		TeamCityRunGuard.IgnoreIfRunningUnderTeamCityOrGitHubActions("Temporal alias schema publication requires an exclusive local sandbox.");
+		TeamCityRunGuard.IgnoreIfRunningUnderTeamCityOrGitHubActions("Temporal type schema publication requires an exclusive local sandbox.");
 		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
 		CancellationToken token = context.CancellationTokenSource.Token;
 		CallToolResult contractResult = await context.Session.CallToolAsync(ToolContractGetTool.ToolName,
@@ -339,8 +339,8 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 			} }, token);
 		ToolContractGetResponse contract = EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
 		string description = contract.Tools!.Single().InputSchema.Properties.Single(field => field.Name == "operations").Description;
-		AllureApi.Step("Verify the published alias caveat", () => description.Should().Contain("Date and Time are accepted but are aliases of DateTime",
-			because: "the caveat must reach agents over the real MCP transport before they write columns"));
+		AllureApi.Step("Verify the published temporal types", () => description.Should().Contain("Date holds only a date and Time only a time",
+			because: "the rule must reach agents over the real MCP transport before they write columns"));
 		AllureApi.Step("Verify explicit date picker guidance", () => description.Should().Contain("pickerType: \"date\"",
 			because: "the contract must explain how to preserve date-only UI intent"));
 
@@ -352,10 +352,11 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 				["operations"] = new object[] {
 					new Dictionary<string, object?> {
 						["type"] = "create-entity", ["schema-name"] = context.EntitySchemaName,
-						["title-localizations"] = BuildLocalizations("Temporal alias probe"),
+						["title-localizations"] = BuildLocalizations("Temporal type probe"),
 						["columns"] = new object[] {
 							new Dictionary<string, object?> { ["name"] = "UsrCreatedDate", ["type"] = "Date" },
-							new Dictionary<string, object?> { ["name"] = "UsrCreatedTime", ["type"] = "Time" }
+							new Dictionary<string, object?> { ["name"] = "UsrCreatedTime", ["type"] = "Time" },
+							new Dictionary<string, object?> { ["name"] = "UsrMoment", ["type"] = "DateTime" }
 						}
 					},
 					new Dictionary<string, object?> {
@@ -370,19 +371,47 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		}, token);
 
 		// Assert
-		AllureApi.Step("Verify the MCP call succeeded", () => write.IsError.Should().NotBeTrue(because: "both aliases are accepted on the schema write path"));
+		AllureApi.Step("Verify the MCP call succeeded", () => write.IsError.Should().NotBeTrue(because: "both types are accepted on the schema write path"));
 		JsonElement response = ExtractSchemaSyncResponse(write);
 		AllureApi.Step("Verify both schema operations succeeded", () => response.GetProperty("success").GetBoolean().Should().BeTrue(because: $"both schema operations must succeed: {FormatPayload(response)}"));
 		foreach (JsonElement operation in response.GetProperty("results").EnumerateArray()) {
 			AllureApi.Step("Verify operation execution evidence", () => GetMessageTypes(operation).Should().Contain(LogDecoratorType.Info, because: "successful writes report execution evidence"));
 		}
+		JsonElement added = await SendColumnAsync("add");
+		AllureApi.Step("Verify the add collides", () => added.GetProperty("outcome").GetString().Should().Be("collision",
+			because: $"a DateTime column is not the Date column that was asked for: {added}"));
+		JsonElement modified = await SendColumnAsync("modify");
+		AllureApi.Step("Verify the modify is refused", () => {
+			modified.GetProperty("success").GetBoolean().Should().BeFalse(because: "the change would cut stored values");
+			modified.GetRawText().Should().Contain("clio does not change DateTime to Date or Time",
+				because: "the caller has to learn why nothing changed");
+		});
 		EntitySchemaPropertiesInfo readback = await GetSchemaPropertiesAsync(context.Session,
 			context.EnvironmentName!, context.PackageName!, context.EntitySchemaName!, token);
-		foreach (string name in new[] { "UsrCreatedDate", "UsrCreatedTime", "UsrAddedDate", "UsrAddedTime" }) {
-			AllureApi.Step($"Verify {name} reads back as DateTime", () => readback.Columns.Should().ContainSingle(column => column.Name == name && column.Source == "own" && column.Type == "DateTime",
-				because: $"{name} must persist as the documented DateTime type after create/update alias conversion"));
+		foreach ((string name, string type) in new[] { ("UsrCreatedDate", "Date"), ("UsrCreatedTime", "Time"),
+			("UsrAddedDate", "Date"), ("UsrAddedTime", "Time"), ("UsrMoment", "DateTime") }) {
+			AllureApi.Step($"Verify {name} reads back as {type}", () => readback.Columns.Should().ContainSingle(
+				column => column.Name == name && column.Source == "own" && column.Type == type,
+				because: $"{name} must keep the type it was created with"));
 		}
-		TestContext.Out.WriteLine($"Creatio temporal alias readback: {context.EntitySchemaName}; Date/Time on create and update -> DateTime.");
+
+		async Task<JsonElement> SendColumnAsync(string action) {
+			CallToolResult result = await context.Session.CallToolAsync(ToolName, new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["package-name"] = context.PackageName,
+					["operations"] = new object[] {
+						new Dictionary<string, object?> {
+							["type"] = "update-entity", ["schema-name"] = context.EntitySchemaName,
+							["update-operations"] = new object[] {
+								new Dictionary<string, object?> { ["action"] = action, ["column-name"] = "UsrMoment", ["type"] = "Date" }
+							}
+						}
+					}
+				}
+			}, token);
+			return ExtractSchemaSyncResponse(result).GetProperty("results")[0];
+		}
 	}
 
 	[TestCase("create-entity")]
@@ -414,7 +443,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		};
 		// Every writable type that needs no reference: one that read back as another would fail the repeated create.
 		string[] otherTypes = ["Text", "Text50", "Text250", "Text500", "TextUnlimited", "RichText", "PhoneNumber", "WebLink",
-			"Email", "SecureText", "Boolean", "DateTime", "Guid", "Color", "Binary", "Image", "Decimal0", "Decimal1", "Decimal2",
+			"Email", "SecureText", "Boolean", "DateTime", "Time", "Guid", "Color", "Binary", "Image", "Decimal0", "Decimal1", "Decimal2",
 			"Decimal3", "Decimal4", "Decimal8", "Currency0", "Currency1", "Currency2", "Currency3"];
 		Dictionary<string, object?> original = Request([("UsrAmount", "Integer"), ("UsrDocument", "File"), ("UsrDay", "Date"),
 			.. otherTypes.Select(type => ($"Usr{type}Probe", type))]);
