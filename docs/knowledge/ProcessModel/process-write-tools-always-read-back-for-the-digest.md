@@ -19,6 +19,7 @@ date: 2026-10-13
 **What is true** — a successful process write logs one extra info line, `{"summary":{...},"changes":{...}}`:
 the `describe-business-process mode=summary` shape of the saved version (version standing included) plus
 elements/flows/parameters added, removed and changed, each list capped at 25 with a `<list>Omitted` count.
+When the read after the write gave server `warnings`, they stand between the two, whole and outside the summary budget.
 To produce it the write commands describe on EVERY success, not only when a configuration guard asked for
 it: create reads once (the guards' read-back is reused), modify and modify-as-new-version read the graph once
 before and once after, set-active reads the version standing only before the write, then the target and the

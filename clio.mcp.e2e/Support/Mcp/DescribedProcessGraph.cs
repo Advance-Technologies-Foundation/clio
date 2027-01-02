@@ -48,8 +48,9 @@ internal static class DescribedProcessGraph {
 	}
 
 	/// <summary>
-	/// Returns the post-write digest line <c>{"summary":{...},"changes":{...}}</c> a successful process write
-	/// reports (ENG-103023), failing the calling test when the envelope carries none.
+	/// Returns the post-write digest line <c>{"summary":{...},"warnings":[...],"changes":{...}}</c> a successful
+	/// process write reports (ENG-103023), failing the calling test when the envelope carries none. The
+	/// <c>warnings</c> key is there only when the server gave a notice.
 	/// </summary>
 	/// <param name="callResult">The result of a process-designer write tool call.</param>
 	/// <returns>The digest as a parsed object.</returns>

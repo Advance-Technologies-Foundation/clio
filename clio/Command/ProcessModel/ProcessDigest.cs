@@ -497,7 +497,13 @@ internal static class ProcessDigest {
 		}
 	}
 
-	private static void AddWarnings(JsonObject target, DescribeProcessResult result) {
+	/// <summary>
+	/// Adds the server's notices about how the process was read, whole, as <c>warnings</c>; adds no key when the
+	/// server gave none.
+	/// </summary>
+	/// <param name="target">The reply object that gets the member.</param>
+	/// <param name="result">The described process.</param>
+	internal static void AddWarnings(JsonObject target, DescribeProcessResult result) {
 		if (result.Warnings is { Count: > 0 } warnings) {
 			target[WarningsMember] = new JsonArray(warnings.Select(warning => (JsonNode)JsonValue.Create(warning))
 				.ToArray());
