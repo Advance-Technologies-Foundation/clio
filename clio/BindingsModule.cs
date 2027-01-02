@@ -362,6 +362,7 @@ public class BindingsModule {
 		// MCP containers that ToolCommandResolver builds from BindingsModule.
 		IInteractiveConsole interactiveConsole = new RealInteractiveConsole();
 		services.AddSingleton<IInteractiveConsole>(interactiveConsole);
+		services.AddTransient<ILineInteractiveConsole, LineInteractiveConsole>();
 		SettingsRepository settingsRepository = new(_fileSystem, settingsBootstrapService, interactiveConsole);
 		services.AddSingleton<ISettingsBootstrapService>(settingsBootstrapService);
 		services.AddSingleton<ISettingsRepository>(settingsRepository);

@@ -326,8 +326,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (RefuseUnboundRoles(options.Report, change, target, before.State, plan.After, requestOptions)) {
 			return 1;
 		}
-		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
-					"set-object-rights", "object permissions", change.Summary, facts,
+		switch (DestructiveConfirmation.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
+					"set-object-rights", "change object permissions", change.Summary, facts,
 					"Object-permissions change cancelled."))) {
 			case ConfirmDecision.Cancelled:
 				return 0;

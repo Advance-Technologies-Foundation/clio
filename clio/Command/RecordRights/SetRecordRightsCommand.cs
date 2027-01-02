@@ -33,10 +33,12 @@ public class SetRecordRightsOptions : RemoteCommandOptions {
 public class SetRecordRightsCommand : Command<SetRecordRightsOptions> {
 
 	private readonly ICreatioRightsClient _rightsClient;
+	private readonly ILineInteractiveConsole _console;
 	private readonly ILogger _logger;
 
-	public SetRecordRightsCommand(ICreatioRightsClient rightsClient, ILogger logger) {
+	public SetRecordRightsCommand(ICreatioRightsClient rightsClient, ILineInteractiveConsole console, ILogger logger) {
 		_rightsClient = rightsClient;
+		_console = console;
 		_logger = logger;
 	}
 
@@ -92,12 +94,13 @@ public class SetRecordRightsCommand : Command<SetRecordRightsOptions> {
 			? $"Revoke '{RecordRightsConverter.OperationToName(operation)}' for {options.Grantee} on {options.Entity} '{options.RecordId}'."
 			: $"Grant '{RecordRightsConverter.OperationToName(operation)}' at '{RecordRightsConverter.LevelToName(level)}' for {options.Grantee} on {options.Entity} '{options.RecordId}'.";
 
-		ConfirmDecision decision = ConfirmApply(options, change);
-		if (decision == ConfirmDecision.Cancelled) {
-			return 0;
-		}
-		if (decision == ConfirmDecision.Refused) {
-			return 1;
+		switch (DestructiveConfirmation.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
+					"set-record-rights", "apply a record-rights change", change, [], "Record-rights change cancelled.",
+					HasPreview: false))) {
+			case ConfirmDecision.Cancelled:
+				return 0;
+			case ConfirmDecision.Refused:
+				return 1;
 		}
 
 		try {
@@ -113,33 +116,5 @@ public class SetRecordRightsCommand : Command<SetRecordRightsOptions> {
 			_logger.WriteError($"Error: {ex.Message}");
 			return 1;
 		}
-	}
-
-	// Destructive gate, mirroring other destructive clio commands: --confirm applies without a prompt; without
-	// it an interactive run asks y/n, and a non-interactive run refuses (rather than silently applying).
-	private ConfirmDecision ConfirmApply(SetRecordRightsOptions options, string change) {
-		if (options.Confirm) {
-			return ConfirmDecision.Approved;
-		}
-		if (Console.IsInputRedirected) {
-			_logger.WriteError(
-				"Error: set-record-rights is destructive and needs confirmation. Re-run with --confirm to apply "
-				+ $"the change: {change}");
-			return ConfirmDecision.Refused;
-		}
-		_logger.WriteWarning($"About to apply a record-rights change: {change}");
-		_logger.WriteInfo("Apply this change? (y/n)");
-		string answer = Console.ReadLine();
-		if (string.IsNullOrWhiteSpace(answer) || !answer.StartsWith("y", StringComparison.CurrentCultureIgnoreCase)) {
-			_logger.WriteInfo("Record-rights change cancelled.");
-			return ConfirmDecision.Cancelled;
-		}
-		return ConfirmDecision.Approved;
-	}
-
-	private enum ConfirmDecision {
-		Approved,
-		Cancelled,
-		Refused
 	}
 }

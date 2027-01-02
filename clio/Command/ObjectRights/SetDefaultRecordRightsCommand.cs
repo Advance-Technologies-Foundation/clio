@@ -186,8 +186,8 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 			WriteFacts(facts);
 			return 0;
 		}
-		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(CommandName,
-					"record permissions", change.Summary, facts, "Record-permissions change cancelled."))) {
+		switch (DestructiveConfirmation.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(CommandName,
+					"change record permissions", change.Summary, facts, "Record-permissions change cancelled."))) {
 			case ConfirmDecision.Cancelled:
 				return 0;
 			case ConfirmDecision.Refused:

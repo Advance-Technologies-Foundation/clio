@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using Clio.Command.ObjectRights;
+using Clio.Command;
 using Clio.Common;
 using FluentAssertions;
 using NSubstitute;
@@ -7,7 +7,7 @@ using NUnit.Framework;
 
 namespace Clio.Tests.Command;
 
-/// <summary>Pins the decisions and the exact output of the gate every destructive rights command shares.</summary>
+/// <summary>Pins the decisions and the exact output of the gate the destructive commands share.</summary>
 [TestFixture]
 [Category("Unit")]
 [Property("Module", "Command")]
@@ -35,7 +35,7 @@ public sealed class DestructiveConfirmationTests {
 		_console.IsInteractive.Returns(true);
 
 		// Act
-		ConfirmDecision decision = ObjectRightsCommandInput.Confirm(true, _console, _logger, Request());
+		ConfirmDecision decision = DestructiveConfirmation.Confirm(true, _console, _logger, Request());
 
 		// Assert
 		decision.Should().Be(ConfirmDecision.Approved, because: "--confirm is the approval");
@@ -51,7 +51,7 @@ public sealed class DestructiveConfirmationTests {
 		_console.IsInteractive.Returns(false);
 
 		// Act
-		ConfirmDecision decision = ObjectRightsCommandInput.Confirm(false, _console, _logger, Request(hasPreview));
+		ConfirmDecision decision = DestructiveConfirmation.Confirm(false, _console, _logger, Request(hasPreview));
 
 		// Assert
 		decision.Should().Be(ConfirmDecision.Refused, because: "a destructive change is never applied silently");
@@ -70,7 +70,7 @@ public sealed class DestructiveConfirmationTests {
 		_console.Prompt("Apply this change?").Returns(true);
 
 		// Act
-		ConfirmDecision decision = ObjectRightsCommandInput.Confirm(false, _console, _logger, Request());
+		ConfirmDecision decision = DestructiveConfirmation.Confirm(false, _console, _logger, Request());
 
 		// Assert
 		decision.Should().Be(ConfirmDecision.Approved, because: "the user said yes");
@@ -86,7 +86,7 @@ public sealed class DestructiveConfirmationTests {
 		_console.Prompt("Apply this change?").Returns(false);
 
 		// Act
-		ConfirmDecision decision = ObjectRightsCommandInput.Confirm(false, _console, _logger, Request());
+		ConfirmDecision decision = DestructiveConfirmation.Confirm(false, _console, _logger, Request());
 
 		// Assert
 		decision.Should().Be(ConfirmDecision.Cancelled, because: "the user said no");
@@ -96,5 +96,5 @@ public sealed class DestructiveConfirmationTests {
 	}
 
 	private static ConfirmRequest Request(bool hasPreview = true) =>
-		new("set-x", "x permissions", Summary, ["fact 1", "fact 2"], "X change cancelled.", hasPreview);
+		new("set-x", "change x permissions", Summary, ["fact 1", "fact 2"], "X change cancelled.", hasPreview);
 }

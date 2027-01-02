@@ -251,8 +251,8 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 			WriteFacts(facts);
 			return 0;
 		}
-		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
-					"set-column-rights", "column permissions", change.Summary, facts,
+		switch (DestructiveConfirmation.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
+					"set-column-rights", "change column permissions", change.Summary, facts,
 					"Column-permissions change cancelled."))) {
 			case ConfirmDecision.Cancelled:
 				return 0;

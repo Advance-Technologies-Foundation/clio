@@ -8,23 +8,6 @@ using Clio.Common.ObjectRights;
 
 namespace Clio.Command.ObjectRights;
 
-/// <summary>How the destructive gate of an object-rights write ended.</summary>
-internal enum ConfirmDecision {
-	Approved,
-	Cancelled,
-	Refused
-}
-
-/// <summary>What the destructive gate of an object-rights write shows and says.</summary>
-/// <param name="CommandName">The command, for the refusal.</param>
-/// <param name="What">What changes, for the prompt: <c>object permissions</c>.</param>
-/// <param name="Summary">The one-line summary of the change.</param>
-/// <param name="Facts">The facts the operator approves.</param>
-/// <param name="Cancelled">What is written when the user answers no.</param>
-/// <param name="HasPreview">The command has a <c>--preview</c> dry run, which the refusal then suggests.</param>
-internal sealed record ConfirmRequest(string CommandName, string What, string Summary, IEnumerable<string> Facts,
-	string Cancelled, bool HasPreview = true);
-
 /// <summary>A one-shot write that is sent only while the call's deadline still covers it.</summary>
 /// <param name="Name">The step, for the message: <c>save</c>, <c>launch</c>.</param>
 /// <param name="Needs">What needs the time, for the message: <c>the launch needs</c>.</param>
@@ -292,37 +275,6 @@ internal static class ObjectRightsCommandInput {
 			+ $"of {deadline.Budget.TotalSeconds:0} s: {deadline.Remaining.TotalSeconds:0} s are left, and {step.Needs} "
 			+ $"up to {needed.TotalSeconds:0} s. The {step.Name} was not sent — {outcome()}. Re-run the call.");
 		return false;
-	}
-
-	/// <summary>
-	/// The destructive gate, mirroring other destructive clio commands: <c>--confirm</c> applies without a prompt;
-	/// without it an interactive run asks y/n, and a non-interactive run refuses (rather than silently applying). On MCP
-	/// the host approval is the gate and the tool passes <c>--confirm</c>.
-	/// </summary>
-	/// <param name="confirm">The caller passed <c>--confirm</c>.</param>
-	/// <param name="console">The console to prompt on.</param>
-	/// <param name="logger">Where the prompt and the refusal are written.</param>
-	/// <param name="request">What the gate shows and says.</param>
-	/// <returns>Whether to apply, the user cancelled, or the run was refused.</returns>
-	internal static ConfirmDecision Confirm(bool confirm, IInteractiveConsole console, ILogger logger,
-		ConfirmRequest request) {
-		if (confirm) {
-			return ConfirmDecision.Approved;
-		}
-		if (!console.IsInteractive) {
-			logger.WriteError($"Error: {request.CommandName} is destructive and needs confirmation. Re-run with --confirm "
-				+ $"to apply the change{(request.HasPreview ? " (or --preview to see it first)" : "")}: {request.Summary}");
-			return ConfirmDecision.Refused;
-		}
-		logger.WriteWarning($"About to change {request.What}: {request.Summary}");
-		foreach (string fact in request.Facts) {
-			logger.WriteWarning($"  {fact}");
-		}
-		if (!console.Prompt("Apply this change?")) {
-			logger.WriteInfo(request.Cancelled);
-			return ConfirmDecision.Cancelled;
-		}
-		return ConfirmDecision.Approved;
 	}
 
 	/// <summary>

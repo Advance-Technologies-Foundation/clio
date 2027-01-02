@@ -3,7 +3,6 @@ using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Clio.Command.ObjectRights;
 using Clio.Common;
 using CommandLine;
 
@@ -79,7 +78,7 @@ public sealed class DeleteSysSettingCommand(ISysSettingDeletion deletion, IInter
 		}
 		//A non-interactive run without --confirm is refused before any request, so nothing is read or written.
 		if (!options.Confirm && !console.IsInteractive) {
-			ObjectRightsCommandInput.Confirm(false, console, logger, Request(options.Code, null));
+			DestructiveConfirmation.Confirm(false, console, logger, Request(options.Code, null));
 			return 1;
 		}
 		if (options.Confirm && !string.IsNullOrWhiteSpace(options.PlanChecksum)) {
@@ -95,7 +94,7 @@ public sealed class DeleteSysSettingCommand(ISysSettingDeletion deletion, IInter
 		if (!options.Confirm && !ConfirmKeptBindings(plan)) {
 			return 0;
 		}
-		switch (ObjectRightsCommandInput.Confirm(options.Confirm, console, logger, Request(options.Code, plan))) {
+		switch (DestructiveConfirmation.Confirm(options.Confirm, console, logger, Request(options.Code, plan))) {
 			case ConfirmDecision.Cancelled:
 				return 0;
 			case ConfirmDecision.Refused:
@@ -121,7 +120,7 @@ public sealed class DeleteSysSettingCommand(ISysSettingDeletion deletion, IInter
 	}
 
 	private static ConfirmRequest Request(string code, SysSettingDeleteResult plan) =>
-		new(CommandName, "system settings", $"delete system setting '{code}' with all its values; this cannot be undone.",
+		new(CommandName, "change system settings", $"delete system setting '{code}' with all its values; this cannot be undone.",
 			plan is null ? [] : Facts(plan), "Sys-setting delete cancelled.");
 
 	private static IEnumerable<string> Facts(SysSettingDeleteResult plan) {
