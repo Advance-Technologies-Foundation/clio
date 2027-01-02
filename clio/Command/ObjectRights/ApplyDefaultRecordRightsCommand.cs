@@ -101,8 +101,8 @@ public class ApplyDefaultRecordRightsCommand : Command<ApplyDefaultRecordRightsO
 		string summary = $"Apply the default record rules of '{schemaName}' to its existing records{count}. Rights that "
 			+ "came from default rules are replaced by the current rules; rights granted by hand stay. The run is heavy on "
 			+ "large tables.";
-		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(CommandName,
-					"record rights", summary,
+		switch (DestructiveConfirmation.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(CommandName,
+					"change record rights", summary,
 					new[] { $"Current rules: {DefaultRecordRightsFormat.Rules(info.RecordState.Rules)}." },
 					"Record-rights update cancelled.", HasPreview: false))) {
 			case ConfirmDecision.Cancelled:

@@ -1241,6 +1241,9 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Assert
 		_infos.Concat(_warnings).Should().Contain(m => m.Contains("The switch is also stored ON in the object's schema layer"),
 			because: "the person confirming sees that the call saves the schema and publishes");
+		_warnings.Should().Contain(m => m.StartsWith("About to change object permissions: "),
+			because: "the prompt names what the call changes");
+		_infos.Should().Contain("Object-permissions change cancelled.", because: "the cancellation is said");
 		NothingSaved();
 	}
 

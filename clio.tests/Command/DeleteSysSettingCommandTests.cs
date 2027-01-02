@@ -181,6 +181,8 @@ internal sealed class DeleteSysSettingCommandTests : BaseCommandTests<DeleteSysS
 
 		// Assert
 		exitCode.Should().Be(0, because: "a declined prompt is the user's choice, not a failure");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(m => m.StartsWith("About to change system settings: ")));
+		_logger.Received(1).WriteInfo("Sys-setting delete cancelled.");
 		_deletion.DidNotReceive().Delete(Arg.Is<DeleteSysSettingArgs>(args => args.Confirm == true));
 	}
 

@@ -20,6 +20,8 @@ public class SetRecordRightsCommandTests : BaseCommandTests<SetRecordRightsOptio
 	private SetRecordRightsCommand _command;
 	private ICreatioRightsClient _rightsClient;
 	private ILogger _logger;
+	private bool _isInputRedirected;
+	private string _answer;
 
 	public override void Setup() {
 		base.Setup();
@@ -34,10 +36,15 @@ public class SetRecordRightsCommandTests : BaseCommandTests<SetRecordRightsOptio
 
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
+		_isInputRedirected = true;
+		_answer = null;
 		_rightsClient = Substitute.For<ICreatioRightsClient>();
 		_logger = Substitute.For<ILogger>();
 		containerBuilder.AddTransient(_ => _rightsClient);
 		containerBuilder.AddTransient(_ => _logger);
+		// The real console over a fake terminal, so the tests pin the exact dialog and not only the decision.
+		containerBuilder.AddTransient<ILineInteractiveConsole>(_ =>
+			new LineInteractiveConsole(_logger, () => _isInputRedirected, () => _answer));
 	}
 
 	[Test]
@@ -140,8 +147,7 @@ public class SetRecordRightsCommandTests : BaseCommandTests<SetRecordRightsOptio
 	[Description("Refuses to apply the destructive change in a non-interactive run when --confirm is absent.")]
 	public void Execute_ShouldRefuse_WhenNonInteractiveAndConfirmAbsent() {
 		// Arrange
-		// dotnet test runs with stdin redirected, so the command takes the non-interactive refuse branch.
-		Assume.That(Console.IsInputRedirected, Is.True, "the confirm-gate refuse path requires redirected stdin");
+		_isInputRedirected = true;
 		SetRecordRightsOptions options = new() {
 			Entity = "Contact", RecordId = "rec-1", Grantee = GranteeGuid,
 			Operation = "read", Level = "granted", Confirm = false
@@ -152,8 +158,44 @@ public class SetRecordRightsCommandTests : BaseCommandTests<SetRecordRightsOptio
 
 		// Assert
 		exitCode.Should().Be(1, because: "a destructive apply without --confirm is refused in a non-interactive run");
-		_logger.Received().WriteError(Arg.Is<string>(m => m.Contains("--confirm")));
+		_logger.Received(1).WriteError(
+			"Error: set-record-rights is destructive and needs confirmation. Re-run with --confirm to apply the change: "
+			+ $"Grant 'read' at 'granted' for {GranteeGuid} on Contact 'rec-1'.");
 		_rightsClient.DidNotReceive().ApplyChanges(Arg.Any<ApplyChangesRecordRef>(),
+			Arg.Any<IReadOnlyList<RecordRightRow>>(), Arg.Any<CreatioRequestOptions>());
+	}
+
+	[TestCase("y", true)]
+	[TestCase("Yes", true)]
+	[TestCase("n", false)]
+	[TestCase("", false)]
+	[TestCase(" y", false)]
+	[TestCase(null, false)]
+	[Description("An interactive run without --confirm asks y/n: an answer that starts with y applies, any other cancels with exit 0.")]
+	public void Execute_ShouldFollowAnswer_WhenInteractiveAndConfirmAbsent(string answer, bool applies) {
+		// Arrange
+		_isInputRedirected = false;
+		_answer = answer;
+		List<string> output = [];
+		_logger.When(l => l.WriteWarning(Arg.Any<string>())).Do(call => output.Add("W " + call.Arg<string>()));
+		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => output.Add("I " + call.Arg<string>()));
+		SetRecordRightsOptions options = new() {
+			Entity = "Contact", RecordId = "rec-1", Grantee = GranteeGuid,
+			Operation = "read", Level = "granted", Confirm = false
+		};
+		string change = $"'read' at 'granted' for {GranteeGuid} on Contact 'rec-1'.";
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "a cancelled change is not a failure");
+		output.Should().Equal([
+			$"W About to apply a record-rights change: Grant {change}",
+			"I Apply this change? (y/n)",
+			applies ? $"I Granted {change}" : "I Record-rights change cancelled."
+		], because: "the dialog of set-record-rights is a contract");
+		_rightsClient.Received(applies ? 1 : 0).ApplyChanges(Arg.Any<ApplyChangesRecordRef>(),
 			Arg.Any<IReadOnlyList<RecordRightRow>>(), Arg.Any<CreatioRequestOptions>());
 	}
 }

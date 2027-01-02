@@ -573,6 +573,7 @@ public class ApplyDefaultRecordRightsCommandTests : BaseCommandTests<ApplyDefaul
 
 		// Assert
 		exitCode.Should().Be(0, because: "a cancellation is the user's decision, not a failure");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(m => m.StartsWith("About to change record rights: ")));
 		_infos.Should().Contain("Record-rights update cancelled.", because: "the cancellation is said");
 		_actualization.DidNotReceiveWithAnyArgs().Start(default, default);
 	}

@@ -766,6 +766,8 @@ public class SetDefaultRecordRightsCommandTests : BaseCommandTests<SetDefaultRec
 
 		// Assert
 		exitCode.Should().Be(0, because: "a cancellation is the user's decision, not a failure");
+		_warnings.Should().Contain(m => m.StartsWith("About to change record permissions: "),
+			because: "the prompt names what the call changes");
 		_infos.Should().Contain("Record-permissions change cancelled.", because: "the cancellation is said");
 		NothingSaved();
 	}
