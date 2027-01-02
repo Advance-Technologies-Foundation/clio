@@ -55,9 +55,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		bundleBuilder.Build(Arg.Do<IReadOnlyList<PageSchemaBundlePart>>(parts => capturedParts = parts))
 			.Returns(expectedBundle);
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -117,9 +115,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		bodyParser.Parse(Arg.Any<string>()).Returns(new PageParsedSchemaBody());
 		bundleBuilder.Build(Arg.Any<IReadOnlyList<PageSchemaBundlePart>>()).Returns(new PageBundleInfo());
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -158,9 +154,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 				Arg.Any<int>())
 			.Returns("""{"success":false,"errorInfo":{"message":"access denied"}}""");
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -234,9 +228,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		bodyParser.Parse(Arg.Any<string>()).Returns(new PageParsedSchemaBody());
 		bundleBuilder.Build(Arg.Any<IReadOnlyList<PageSchemaBundlePart>>()).Returns(new PageBundleInfo());
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -279,9 +271,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		hierarchyClient.GetDesignPackageUId("11111111-1111-1111-1111-111111111111")
 			.Throws(new InvalidOperationException("Failed to resolve design package: access denied"));
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -328,9 +318,7 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 		JsonDiffApplierException resolveEx = new("Item \"MainContainer\" is not a container for other items");
 		bundleBuilder.Build(Arg.Any<IReadOnlyList<PageSchemaBundlePart>>()).Throws(resolveEx);
 		PageBusinessRuleSchemaProvider provider = new(
-			applicationClient,
-			serviceUrlBuilder,
-			hierarchyClient,
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
 			bodyParser,
 			bundleBuilder);
 
@@ -346,5 +334,34 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 			.WithInnerException<JsonDiffApplierException>()
 			.WithMessage("*is not a container*",
 				because: "the original applier rejection must be preserved as the inner exception for diagnostics");
+	}
+
+	[TestCase("""{"success":true,"rows":[{"UId":"11111111-1111-1111-1111-111111111111"}]}""",
+		"Page schema ' UsrPage ' hierarchy is empty.", TestName = "GetSchema_ShouldKeepError_WhenHierarchyIsEmpty")]
+	[TestCase("""{"success":true,"rows":[{"UId":"","PackageUId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}]}""",
+		"Page schema 'UsrPage' metadata is missing schema UId.", TestName = "GetSchema_ShouldKeepError_WhenSchemaUIdIsMissing")]
+	[TestCase("""{"success":true,"rows":[]}""",
+		"Schema 'UsrPage' not found", TestName = "GetSchema_ShouldKeepError_WhenPageDoesNotExist")]
+	[Category("Unit")]
+	[Description("An empty hierarchy, a row without a schema UId and a missing page reach the caller of the business-rule provider with their exact texts.")]
+	public void GetSchema_ShouldKeepResolutionError_WhenPageCannotBeResolved(string selectResponse, string expectedError) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
+		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>()).Returns(selectResponse);
+		hierarchyClient.GetParentSchemas(Arg.Any<string>(), Arg.Any<string>()).Returns([]);
+		PageBusinessRuleSchemaProvider provider = new(
+			new PageSchemaResolver(applicationClient, serviceUrlBuilder, hierarchyClient),
+			Substitute.For<IPageSchemaBodyParser>(),
+			Substitute.For<IPageBundleBuilder>());
+
+		// Act
+		Action act = () => provider.GetSchema(" UsrPage ", Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage(expectedError, because: "the text goes to the user of the business-rule tools unchanged");
 	}
 }

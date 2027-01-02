@@ -11,12 +11,6 @@ namespace Clio.Command;
 /// the variant defined in the target package and otherwise walks the designer hierarchy to the root, matching how
 /// the platform resolves the effective page from a package.
 /// </summary>
-/// <remarks>
-/// <see cref="Clio.Command.BusinessRules.PageBusinessRuleSchemaProvider"/> currently holds an equivalent inline
-/// copy of this resolution. Unifying both consumers onto this single resolver (and the shared save/rebuild
-/// round-trip) is tracked as ENG-93249 — deferred out of clio PR #791 to avoid touching the working business-rule
-/// path in that PR.
-/// </remarks>
 internal interface IPageSchemaResolver {
 	/// <summary>
 	/// Resolves <paramref name="pageSchemaName"/> to its effective designer hierarchy as seen from
@@ -69,15 +63,6 @@ internal sealed class PageSchemaResolver(
 		}
 		IReadOnlyList<PageDesignerHierarchySchema> initialHierarchy =
 			hierarchyClient.GetParentSchemas(schemaUId, designPackageUId);
-		return FindRootSchemaUId(initialHierarchy, pageSchemaName) ?? schemaUId;
-	}
-
-	private static string FindRootSchemaUId(IReadOnlyList<PageDesignerHierarchySchema> hierarchy, string schemaName) {
-		for (int i = hierarchy.Count - 1; i >= 0; i--) {
-			if (string.Equals(hierarchy[i].Name, schemaName, StringComparison.OrdinalIgnoreCase)) {
-				return hierarchy[i].UId;
-			}
-		}
-		return null;
+		return PageHierarchyChain.FindRootSchemaUId(initialHierarchy, pageSchemaName) ?? schemaUId;
 	}
 }

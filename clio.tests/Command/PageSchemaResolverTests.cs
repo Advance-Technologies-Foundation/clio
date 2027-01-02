@@ -130,4 +130,44 @@ public sealed class PageSchemaResolverTests {
 		act.Should().Throw<InvalidOperationException>().WithMessage("*not found*",
 			because: "when neither the package-local nor the root lookup finds the schema, resolution must fail clearly");
 	}
+
+	[Test]
+	[Description("Keeps the schema found by name when no entry of its design-package hierarchy carries the page name.")]
+	public void ResolveHierarchy_ShouldKeepFoundSchema_WhenHierarchyHasNoEntryWithPageName() {
+		// Arrange
+		const string foundUId = "dd000000-0000-0000-0000-0000000000b0";
+		const string designPackage = "dd000000-0000-0000-0000-0000000000d5";
+		StubSelectQueue(
+			"""{"success": true, "rows": []}""",
+			$$"""{"success": true, "rows": [{"UId": "{{foundUId}}", "PackageUId": "{{designPackage}}"}]}""");
+		_hierarchyClient.GetDesignPackageUId(foundUId).Returns(designPackage);
+		_hierarchyClient.GetParentSchemas(foundUId, designPackage)
+			.Returns([new PageDesignerHierarchySchema { UId = "base", Name = "BasePage" }]);
+		_hierarchyClient.GetParentSchemas(foundUId, PackageId.ToString())
+			.Returns([new PageDesignerHierarchySchema { UId = "effective", Name = "UsrPage" }]);
+
+		// Act
+		IReadOnlyList<PageDesignerHierarchySchema> hierarchy = _resolver.ResolveHierarchy("UsrPage", PackageId);
+
+		// Assert
+		hierarchy[0].UId.Should().Be("effective",
+			because: "without a root entry the target-package hierarchy is read from the schema the name lookup found");
+	}
+
+	[Test]
+	[Description("Fails closed when the root lookup by name is refused after the target package has no variant of the page.")]
+	public void ResolveHierarchy_ShouldThrow_WhenRootLookupIsRefused() {
+		// Arrange
+		StubSelectQueue(
+			"""{"success": true, "rows": []}""",
+			"""{"success": false, "errorInfo": {"message": "access denied"}}""");
+
+		// Act
+		Action act = () => _resolver.ResolveHierarchy("UsrPage", PackageId);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("Failed to query schema metadata",
+			because: "a refused lookup says nothing about the page, so no schema may be chosen");
+		_hierarchyClient.DidNotReceiveWithAnyArgs().GetDesignPackageUId(default);
+	}
 }

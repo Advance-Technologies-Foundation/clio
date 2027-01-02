@@ -153,9 +153,9 @@ internal sealed class ClassicListColumnResolver(
 		};
 	}
 
-	// The fifth near-verbatim copy of the name -> UId -> design-package -> re-anchor walk, alongside
-	// PageSchemaResolver, GetClassicPageSourcesCommand and GetPageHierarchyCommand. Unifying them is tracked as
-	// ENG-93249 — named here so this copy is visible to whoever picks that up, like the other three.
+	// The same name -> UId -> design-package -> re-anchor walk as GetClassicPageSourcesCommand and
+	// GetPageHierarchyCommand, kept apart because each reports a failed step differently: here a failed
+	// design-package lookup becomes a note. PageSchemaResolver resolves for a target package and throws instead.
 	private IReadOnlyList<PageDesignerHierarchySchema> ResolveHierarchy(string schemaName, List<string> notes) {
 		(JToken metadata, string metadataError) = PageSchemaMetadataHelper.QuerySysSchemaRow(
 			applicationClient, serviceUrlBuilder, schemaName,
@@ -190,8 +190,7 @@ internal sealed class ClassicListColumnResolver(
 		if (initial.Count == 0) {
 			throw new InvalidOperationException($"Classic section schema '{schemaName}' hierarchy is empty.");
 		}
-		string rootSchemaUId = initial
-			.LastOrDefault(schema => string.Equals(schema.Name, schemaName, StringComparison.OrdinalIgnoreCase))?.UId;
+		string rootSchemaUId = PageHierarchyChain.FindRootSchemaUId(initial, schemaName);
 		if (string.IsNullOrWhiteSpace(rootSchemaUId) ||
 			string.Equals(rootSchemaUId, schemaUId, StringComparison.OrdinalIgnoreCase)) {
 			return initial;
