@@ -207,7 +207,8 @@ X-Integration-Credentials: <base64 JSON>
   defect only (no secret is echoed).
 
 The JSON payload always requires `url`, authentication material, and the explicit `isNetCore`
-runtime discriminator. `isNetCore` must be a JSON boolean (the property name is matched
+runtime discriminator. `url` is an absolute `http` or `https` address without a user name or a
+password in it. `isNetCore` must be a JSON boolean (the property name is matched
 case-insensitively): `true` selects the root .NET Core/NET 8 route layout, while `false`
 selects the .NET Framework route layout. Auth is resolved by precedence **accessToken →
 login+password**:

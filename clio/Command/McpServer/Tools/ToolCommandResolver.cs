@@ -350,13 +350,14 @@ public class ToolCommandResolver(
 		}
 		// Same footgun class as cookie: a non-Bearer access-token type would otherwise trip
 		// ApplicationClientFactory.GuardBearerSettings deep in command resolution (exit -1). Surface it
-		// here as a caller-actionable EnvironmentResolutionException (exit 1). The scheme name is not a
-		// secret. The parser (Story 4) forwards the caller-supplied type verbatim, so this is reachable.
+		// here as a caller-actionable EnvironmentResolutionException (exit 1). The parser (Story 4) forwards the
+		// caller-supplied type verbatim, so this is reachable. The message does not repeat the type: a program that
+		// put "Bearer <token>" there by mistake would show the token to the agent, which reads the answer.
 		if (context.Auth?.Kind == CredentialKind.AccessToken
 			&& !string.IsNullOrWhiteSpace(context.Auth.AccessTokenType)
 			&& !string.Equals(context.Auth.AccessTokenType, AuthenticationScheme.Bearer, StringComparison.OrdinalIgnoreCase)) {
 			throw new EnvironmentResolutionException(
-				$"Access-token type '{context.Auth.AccessTokenType}' is not supported for credential passthrough; only 'Bearer' is supported.",
+				"The access-token type of the credentials is not supported for credential passthrough; only 'Bearer' is supported.",
 				EnvironmentResolutionReason.Authentication);
 		}
 

@@ -275,6 +275,37 @@ public sealed class WorkspaceSyncToolTests {
 		}
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Category("Unit")]
+	[Description("An unexpected failure while the workspace root is resolved is scrubbed for a call with its own credentials and kept in full for a registered environment.")]
+	public void PushWorkspace_ShouldRedactResolutionFailure_OnlyForCallWithItsOwnCredentials(bool ownCredentials) {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		string workspacePath = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"pushw-redact-{Guid.NewGuid():N}")).FullName;
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTenantKey(Arg.Any<EnvironmentOptions>())
+			.Returns(ownCredentials ? $"{ToolCommandResolver.PassthroughKeyPrefix}https://site.example:ABC" : "registry-env-key");
+		commandResolver.Resolve<IWorkspacePathBuilder>(Arg.Any<EnvironmentOptions>())
+			.Returns(_ => throw new InvalidOperationException("Login failed. Authorization: Bearer seeded-secret-token"));
+		PushWorkspaceTool tool = new(new FakePushWorkspaceCommand(), ConsoleLogger.Instance, commandResolver, new System.IO.Abstractions.FileSystem());
+
+		try {
+			// Act
+			CommandExecutionResult result = tool.PushWorkspace(new PushWorkspaceArgs(ownCredentials ? null : "dev", workspacePath));
+
+			// Assert
+			result.ExitCode.Should().Be(-1, because: "nobody expected this failure");
+			string.Join("\n", result.Output.Select(message => message.Value?.ToString()))
+				.Contains("seeded-secret-token").Should().Be(!ownCredentials,
+					because: "only a call with its own credentials has a sign-in the agent may not learn, and for a registered environment the full text helps to find the cause");
+		}
+		finally {
+			ConsoleLogger.Instance.ClearMessages();
+			Directory.Delete(workspacePath, recursive: true);
+		}
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Rejects relative workspace paths for push-workspace before command execution so the MCP contract stays explicit and portable.")]

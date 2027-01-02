@@ -803,7 +803,8 @@ internal static class BusinessRuleToolExecutor {
 		} catch (Exception exception) {
 			// Unexpected resolve/bootstrap failure → exit code -1 envelope (mirrors
 			// BaseTool.InternalExecute) so a real bug is not swallowed by the MCP SDK generic error.
-			return CommandExecutionResult.FromException(exception);
+			return CommandExecutionResult.FromException(exception,
+				redactSensitive: McpPassthroughRedaction.IsPassthroughKey(commandResolver.GetTenantKey(options)));
 		}
 
 		try {

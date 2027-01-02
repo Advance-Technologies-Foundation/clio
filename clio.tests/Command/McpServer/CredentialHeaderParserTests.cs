@@ -49,6 +49,45 @@ public sealed class CredentialHeaderParserTests
 		parseResultText.Should().NotContain(SecretPassword, because: "the parse-result ToString delegates to the redacted material ToString (FR-11)");
 	}
 
+	[TestCase("https://admin:super-secret-password@env.creatio.com")]
+	[TestCase("https://super-secret-password@env.creatio.com")]
+	[TestCase("env.creatio.com")]
+	[TestCase("/0/super-secret-password")]
+	[TestCase("file:///super-secret-password")]
+	[Description("An address that is not absolute http or https, or that has user information in it, is refused, and the refusal does not repeat it.")]
+	public void TryParse_ShouldRefuseAddress_WhenItIsNotPlainSiteAddress(string url) {
+		// Arrange
+		string header = Encode(new { url, accessToken = SecretToken, isNetCore = false });
+
+		// Act
+		bool ok = _sut.TryParse(header, out CredentialParseResult result, out string error);
+
+		// Assert
+		ok.Should().BeFalse(because: "answers and file names carry the address, so it may hold no sign-in and has to name a site");
+		result.Should().BeNull(because: "a refused value gives no credentials");
+		error.Should().Be("url must be an absolute http or https address without a user name or a password in it",
+			because: "the sender has to learn what is wrong, and the text may not repeat a value that can hold a password");
+	}
+
+	[TestCase("http://localhost:5081")]
+	[TestCase("http://[::1]:5081/0")]
+	[TestCase("http://my_host:88/site")]
+	[TestCase("HTTPS://env.creatio.com")]
+	[TestCase(" https://env.creatio.com/sub ")]
+	[Description("An http address, a port, a path and spaces around the address are accepted.")]
+	public void TryParse_ShouldAcceptAddress_WhenItNamesSite(string url) {
+		// Arrange
+		string header = Encode(new { url, accessToken = SecretToken, isNetCore = true });
+
+		// Act
+		bool ok = _sut.TryParse(header, out CredentialParseResult result, out string error);
+
+		// Assert
+		ok.Should().BeTrue(because: "local sites use http and a port, and a site can stand under a path");
+		error.Should().BeNull(because: "there is no defect on the success path");
+		result.Url.Should().Be(url.Trim(), because: "the address is carried without the spaces and otherwise unchanged");
+	}
+
 	[Test]
 	[Description("A base64-encoded JSON payload with url and accessToken parses into AccessToken material.")]
 	public void TryParse_ShouldReturnAccessTokenMaterial_WhenAccessTokenPresent() {

@@ -31,7 +31,7 @@ to clio.
    runs. Credentials next to `environment-name` or `uri`/`login`/`password` are refused, as over HTTP.
 5. **A worker process gets them the same way.** The relay passes `_meta` on untouched, so the worker reads the same member
    from its standard input. They are in no process argument and no environment variable.
-6. **The host gate of `mcp-http` does not apply.** There is no platform key and no check of the address: whoever
+6. **The host gate of `mcp-http` does not apply.** There is no platform key and no check which site the address names: whoever
    starts clio over stdio runs it as themselves and can register any site. For the same reason such a call may name files
    of this computer, as any other stdio call may.
 

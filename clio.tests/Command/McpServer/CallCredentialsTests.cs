@@ -54,6 +54,22 @@ public sealed class CallCredentialsTests {
 			true, McpTransport.Stdio, PassthroughModeEnabled: true), because: "the tool signs in with what the call brought");
 	}
 
+	[Test]
+	[Description("An access token and a site on .NET Framework arrive as they were sent: the kind of the site decides whether its services are under /0/.")]
+	public async Task Capture_ShouldGiveTheCallItsToken_WhenTheSiteIsOnNetFramework() {
+		// Arrange
+		CredentialContext seen = null;
+		JsonObject meta = MetaOf(new { url = "https://site.example", accessToken = "call-token", accessTokenType = "Bearer", isNetCore = false });
+
+		// Act
+		CallToolResult answer = await CallAsync(meta, () => seen = _credentials.Current);
+
+		// Assert
+		answer.IsError.Should().NotBe(true, because: "the credentials are in order");
+		seen.Should().Be(new CredentialContext("https://site.example", CredentialMaterial.FromAccessToken("call-token", "Bearer"),
+			false, McpTransport.Stdio, PassthroughModeEnabled: true), because: "a call with another kind of site or sign-in would go to the wrong address or as nobody");
+	}
+
 	[TestCase(null)]
 	[TestCase("""{"progressToken":"1"}""")]
 	[Description("A call without the field runs as it always did, with no credentials of its own.")]
@@ -177,9 +193,9 @@ public sealed class CallCredentialsTests {
 		return Task.CompletedTask;
 	});
 
-	private static JsonObject MetaOf(string url, string login) => new() {
-		[CallCredentials.MetaKey] = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new {
-			url, login, password = Password, isNetCore = true
-		})))
+	private static JsonObject MetaOf(string url, string login) => MetaOf(new { url, login, password = Password, isNetCore = true });
+
+	private static JsonObject MetaOf(object credentials) => new() {
+		[CallCredentials.MetaKey] = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(credentials)))
 	};
 }

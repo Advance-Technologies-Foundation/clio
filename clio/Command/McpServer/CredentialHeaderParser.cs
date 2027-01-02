@@ -96,6 +96,12 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 			return false;
 		}
 
+		if (!IsSiteAddress(payload.Url)) {
+			// Do not echo the value - the user information of an address is a sign-in (FR-11).
+			error = "url must be an absolute http or https address without a user name or a password in it";
+			return false;
+		}
+
 		if (payload.IsNetCore.ValueKind == JsonValueKind.Undefined) {
 			error = "missing isNetCore";
 			return false;
@@ -115,6 +121,13 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 		result = new CredentialParseResult(payload.Url.Trim(), auth, payload.IsNetCore.GetBoolean());
 		return true;
 	}
+
+	// The address of the site is not a secret: answers name it and file names are derived from it. So it may not carry
+	// user information (https://user:password@site), which would take a password to those places.
+	private static bool IsSiteAddress(string url) =>
+		Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri address)
+		&& (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)
+		&& address.UserInfo.Length == 0;
 
 	// Precedence order: accessToken first, then login with password, then cookie. Present means
 	// non-whitespace, and login with password is only usable when both are non-whitespace. Cookie ranks

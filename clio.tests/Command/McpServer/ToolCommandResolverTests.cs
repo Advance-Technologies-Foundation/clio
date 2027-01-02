@@ -571,7 +571,7 @@ public class ToolCommandResolverTests {
 		ICredentialContextAccessor accessor = Substitute.For<ICredentialContextAccessor>();
 		accessor.Current.Returns(new CredentialContext(
 			"https://acme.creatio.com",
-			CredentialMaterial.FromAccessToken("opaque-token", "MAC"),
+			CredentialMaterial.FromAccessToken("opaque-token", "Bearer misplaced-token"),
 			false,
 			McpTransport.Http,
 			true));
@@ -586,7 +586,9 @@ public class ToolCommandResolverTests {
 			.Which;
 		exception.Message.Should().NotContain("opaque-token",
 			because: "the access token must never leak into error text (FR-11)");
-		exception.Message.Should().Contain("Bearer",
+		exception.Message.Should().NotContain("misplaced-token",
+			because: "the agent reads the message, and a program can put the token into the type by mistake");
+		exception.Message.Should().Contain("'Bearer'",
 			because: "the error must name the real constraint (only Bearer is supported)");
 	}
 

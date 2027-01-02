@@ -425,8 +425,10 @@ public abstract class BaseTool<T>(
 			return (CommandExecutionResult.FromResolverError(e), null, null);
 		} catch (Exception e) {
 			// Unexpected DI/bootstrap/wiring failure → exit code -1, so a real bug is not
-			// misreported as a routine validation error and stays diagnosable.
-			return (CommandExecutionResult.FromException(e), null, null);
+			// misreported as a routine validation error and stays diagnosable. The requirement checks inside
+			// ResolveCommand already reach the site, so the text is scrubbed like a failure of the command itself.
+			return (CommandExecutionResult.FromException(
+				e, redactSensitive: McpPassthroughRedaction.IsPassthroughKey(tenantKey)), null, null);
 		}
 
 		configureCommand?.Invoke(resolvedCommand);
