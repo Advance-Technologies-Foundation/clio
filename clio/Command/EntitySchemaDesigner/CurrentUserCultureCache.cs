@@ -1,37 +1,39 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 
 namespace Clio.Command.EntitySchemaDesigner;
 
 /// <summary>
-/// Cross-call cache of resolved profile cultures, keyed by Creatio environment URI.
+/// Cross-call cache of resolved profile cultures, keyed by the site and the user.
 /// </summary>
 /// <remarks>
 /// Registered as a singleton so a resolved culture survives across MCP tool calls within one
 /// server process (the per-environment resolver instances built by
-/// <see cref="ICurrentUserCultureResolverFactory"/> all share this store). The cache key is the
-/// environment URI only — the rare same-URI-different-user case is out of scope.
+/// <see cref="ICurrentUserCultureResolverFactory"/> all share this store). The caller builds the key from the
+/// site and the credentials, because two users of one site can have different cultures.
 /// </remarks>
 public interface ICurrentUserCultureCache
 {
 	/// <summary>
-	/// Returns a cached, non-expired resolution for the environment URI, if present.
+	/// Returns a cached, non-expired resolution for the key, if present.
 	/// </summary>
-	/// <param name="environmentUri">The environment URI key.</param>
+	/// <param name="key">The key of the site and the user.</param>
 	/// <param name="resolution">The cached resolution when the method returns <c>true</c>.</param>
 	/// <returns><c>true</c> on a live cache hit; otherwise <c>false</c>.</returns>
-	bool TryGet(string environmentUri, [MaybeNullWhen(false)] out CultureResolution resolution);
+	bool TryGet(string key, [MaybeNullWhen(false)] out CultureResolution resolution);
 
 	/// <summary>
-	/// Stores a resolution for the environment URI with the configured TTL.
+	/// Stores a resolution for the key with the configured TTL.
 	/// </summary>
-	void Set(string environmentUri, CultureResolution resolution);
+	void Set(string key, CultureResolution resolution);
 }
 
 /// <summary>
 /// Default <see cref="ICurrentUserCultureCache"/>: a <see cref="ConcurrentDictionary{TKey,TValue}"/>
-/// keyed by environment URI with a <see cref="TimeProvider"/>-driven TTL (5 minutes, aligned with
+/// with a <see cref="TimeProvider"/>-driven TTL (5 minutes, aligned with
 /// the platform-version resolver precedent). Profile culture changes at login/profile time, not
 /// within a session, so probing more often than once per TTL is pure overhead.
 /// </summary>
@@ -50,15 +52,15 @@ public sealed class CurrentUserCultureCache : ICurrentUserCultureCache
 	}
 
 	/// <inheritdoc />
-	public bool TryGet(string environmentUri, [MaybeNullWhen(false)] out CultureResolution resolution)
+	public bool TryGet(string key, [MaybeNullWhen(false)] out CultureResolution resolution)
 	{
 		resolution = null;
-		if (string.IsNullOrWhiteSpace(environmentUri))
+		if (string.IsNullOrWhiteSpace(key))
 		{
 			return false;
 		}
 
-		if (_cache.TryGetValue(environmentUri, out CacheEntry? entry) && entry.ExpiresAt > _timeProvider.GetUtcNow())
+		if (_cache.TryGetValue(key, out CacheEntry? entry) && entry.ExpiresAt > _timeProvider.GetUtcNow())
 		{
 			resolution = entry.Resolution;
 			return true;
@@ -68,15 +70,21 @@ public sealed class CurrentUserCultureCache : ICurrentUserCultureCache
 	}
 
 	/// <inheritdoc />
-	public void Set(string environmentUri, CultureResolution resolution)
+	public void Set(string key, CultureResolution resolution)
 	{
 		ArgumentNullException.ThrowIfNull(resolution);
-		if (string.IsNullOrWhiteSpace(environmentUri))
+		if (string.IsNullOrWhiteSpace(key))
 		{
 			return;
 		}
 
-		_cache[environmentUri] = new CacheEntry(resolution, _timeProvider.GetUtcNow() + CacheTtl);
+		DateTimeOffset now = _timeProvider.GetUtcNow();
+		// A renewed token is another key, so a server that runs for long would otherwise keep an entry per token.
+		foreach (KeyValuePair<string, CacheEntry> expired in _cache.Where(entry => entry.Value.ExpiresAt <= now))
+		{
+			_cache.TryRemove(expired);
+		}
+		_cache[key] = new CacheEntry(resolution, now + CacheTtl);
 	}
 
 	private sealed record CacheEntry(CultureResolution Resolution, DateTimeOffset ExpiresAt);

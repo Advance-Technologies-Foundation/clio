@@ -56,8 +56,8 @@ public sealed class LocalizePageTool(
 		"Data-source-bound field labels are entity column captions: translate them with the entity tools' title-localizations, not here.")]
 	public LocalizePageResponse LocalizePage(
 		[Description("schema-name, culture (required); resources, caption, output-directory (optional); environment-name preferred; uri/login/password fallback only. " +
-			"Optional under credential passthrough — omit environment-name/uri/login/password so the header-supplied tenant is used; " +
-			"supplying any of them together with an active passthrough header is rejected, not silently honored.")]
+			"Optional under credential passthrough — omit environment-name/uri/login/password so the site of the request is used; " +
+			"supplying any of them in such a request is rejected, not silently honored.")]
 		[Required] LocalizePageArgs args) {
 		string? legacyAliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, LegacyAliases, ".", ValidArgumentNames);

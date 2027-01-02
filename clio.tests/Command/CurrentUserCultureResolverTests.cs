@@ -215,6 +215,37 @@ public sealed class CurrentUserCultureResolverTests
 			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
+	[TestCase("second", "password", null)]
+	[TestCase("first", "other password", null)]
+	[TestCase(null, null, "token")]
+	[Description("The cached culture answers only the sign-in it was read with: another user of the same site is asked about separately.")]
+	public async Task ResolveAsync_ShouldProbeAgain_WhenAnotherSignInUsesTheSameSite(string? login, string? password,
+		string? accessToken)
+	{
+		// Arrange
+		ICurrentUserCultureCache sharedCache = new CurrentUserCultureCache(new FakeTimeProvider());
+		CurrentUserCultureResolver first = CreateResolverOf("uk-UA",
+			new EnvironmentSettings { Uri = EnvironmentUri, IsNetCore = true, Login = "first", Password = "password" }, sharedCache);
+		CurrentUserCultureResolver second = CreateResolverOf("en-US",
+			new EnvironmentSettings { Uri = EnvironmentUri, IsNetCore = true, Login = login, Password = password, AccessToken = accessToken },
+			sharedCache);
+
+		// Act
+		CultureResolution firstCulture = await first.ResolveAsync();
+		CultureResolution secondCulture = await second.ResolveAsync();
+
+		// Assert
+		firstCulture.Culture.Should().Be("uk-UA", because: "this is the culture of the first user");
+		secondCulture.Culture.Should().Be("en-US",
+			because: "the profile culture belongs to the user, so the answer for one user must not serve another");
+	}
+
+	private static CurrentUserCultureResolver CreateResolverOf(string culture, EnvironmentSettings settings,
+		ICurrentUserCultureCache cache) =>
+		new((IApplicationClient)SubstituteClient(
+				$$$"""{ "applicationInfo": { "sysValues": { "userCulture": { "displayValue": "{{{culture}}}" } } } }"""),
+			settings, new ServiceUrlBuilderFactory(), cache, NullLogger<CurrentUserCultureResolver>.Instance);
+
 	[Test]
 	[Description("After the cache TTL elapses the next resolution probes the endpoint again (Mi-6).")]
 	public async Task ResolveAsync_ShouldReprobe_WhenCacheTtlHasExpired()

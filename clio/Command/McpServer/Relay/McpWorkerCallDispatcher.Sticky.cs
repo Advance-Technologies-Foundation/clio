@@ -985,10 +985,10 @@ public sealed partial class McpWorkerCallDispatcher {
 	/// </remarks>
 	internal static string LongOperationNextStep(string toolName) => toolName switch {
 		Tools.CompileCreatioTool.CompileCreatioToolName =>
-			$"Poll {Tools.CompileStatusTool.CompileStatusToolName} with the same environment-name for its result; "
+			$"Poll {Tools.CompileStatusTool.CompileStatusToolName} for the same environment for its result; "
 			+ "do not start another compile meanwhile.",
 		Tools.RestartTool.RestartByEnvironmentNameToolName =>
-			$"Poll {Tools.RestartStatusTool.RestartStatusToolName} with the same environment-name for its result, or "
+			$"Poll {Tools.RestartStatusTool.RestartStatusToolName} for the same environment for its result, or "
 			+ "wait for it to finish before starting another.",
 		Tools.RestartTool.RestartByCredentialsToolName =>
 			$"{Tools.RestartStatusTool.RestartStatusToolName} cannot report a restart started with credentials: check "

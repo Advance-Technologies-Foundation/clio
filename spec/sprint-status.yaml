@@ -21,6 +21,15 @@
 # 2026-07-06) is a separate Jira ticket stacked on the same branch; tracked as its own row.
 
 stories:
+  - id: story-mcp-stdio-call-credentials-1
+    title: Accept the site sign-in with each MCP call over stdio
+    feature: mcp-stdio-call-credentials
+    status: review
+    jira: ENG-112176
+    file: spec/stories/story-mcp-stdio-call-credentials-1.md
+    adr: spec/adr/adr-mcp-stdio-call-credentials.md
+    depends_on: []
+    blocks: []
   - id: story-page-parent-validation-1640
     title: Reject unresolved Freedom UI parent references
     status: done

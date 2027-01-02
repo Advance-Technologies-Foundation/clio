@@ -37,7 +37,7 @@ public sealed class McpWorkerPathGateTests {
 
 		// Assert
 		availability.Should().Be(McpWorkerPathAvailability.Available,
-			because: "on stdio no secret crosses the boundary — the child reads appsettings.json itself and receives only the environment NAME — so the credential objection does not apply");
+			because: "on stdio the child reads appsettings.json itself or gets the credentials of the call in its relayed _meta, so the credential objection does not apply");
 	}
 
 	[Test]

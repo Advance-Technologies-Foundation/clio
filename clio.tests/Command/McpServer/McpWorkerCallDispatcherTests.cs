@@ -225,6 +225,39 @@ public sealed class McpWorkerCallDispatcherTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The credentials of a call go to the worker in the relayed call only: other programs on the computer can read the arguments and the environment variables of a process.")]
+	public async Task DispatchAsync_ShouldKeepCallCredentialsOutOfTheProcessStart() {
+		// Arrange
+		const string credentials = "eyJwYXNzd29yZCI6ImNhbGwtcGFzc3dvcmQifQ";
+		WorkerSpawnRequest captured = null;
+		_supervisor
+			.SpawnContainedAsync(Arg.Any<WorkerSpawnRequest>(), Arg.Any<CancellationToken>())
+			.Returns<Task<IWorkerLease>>(call => {
+				captured = call.Arg<WorkerSpawnRequest>();
+				throw new InvalidOperationException("the request is what this test reads");
+			});
+
+		// Act
+		CallToolResult answer = await CreateSut().DispatchAsync(
+			WorkerRoute("list-pages"),
+			new CallToolRequestParams {
+				Name = "list-pages", Meta = new JsonObject { [CallCredentials.MetaKey] = credentials }
+			},
+			Substitute.For<IParentMcpSession>(),
+			CancellationToken.None);
+
+		// Assert
+		captured.Arguments.Should().NotContain(argument => argument.Contains(credentials, StringComparison.Ordinal),
+			because: "the arguments of a process are visible to others");
+		captured.EnvironmentVariables.Values.Should().NotContain(
+			value => value != null && value.Contains(credentials, StringComparison.Ordinal),
+			because: "the environment variables of a process are visible to others and to its own children");
+		JsonSerializer.Serialize(answer).Should().NotContain(credentials,
+			because: "the answer about the failed start goes to the agent");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The spawn-request composition used in production is the one a child-process test can drive, so the working directory, the worker verb and the budget are proven on the same object the dispatcher hands the supervisor.")]
 	public void ComposeSpawnRequest_ShouldCarryTheHostDirectoryTheWorkerVerbAndTheBudget() {
 		// Arrange

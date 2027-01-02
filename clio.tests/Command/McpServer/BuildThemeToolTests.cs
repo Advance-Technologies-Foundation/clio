@@ -471,7 +471,7 @@ public sealed class BuildThemeToolTests
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(_ => throw new EnvironmentResolutionException(
-				"Explicit credential or environment arguments are not accepted when credential passthrough is enabled over HTTP."));
+				ToolCommandResolver.ExplicitTargetRefusal));
 		BuildThemeCommand command = new(_themeCssBuilder, _themeTemplateProvider, _resolverFactory, _settingsRepository,
 			_workspacePathBuilder, _fileSystem, Substitute.For<ILogger>(), _googleFontsCatalog);
 		BuildThemeTool tool = new(command, Substitute.For<ILogger>(), commandResolver);

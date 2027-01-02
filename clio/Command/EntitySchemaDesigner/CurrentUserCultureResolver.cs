@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,7 +24,7 @@ public interface ICurrentUserCultureResolver
 	/// Resolves and validates <c>sysValues.userCulture.displayValue</c> from
 	/// <c>GetApplicationInfo</c>. Returns a <see cref="CultureResolution"/>; never throws for a
 	/// missing/invalid culture or an unreachable/unauthorized endpoint. Results are served from a
-	/// shared per-environment cache when available.
+	/// shared cache, kept per site and sign-in, when available.
 	/// </summary>
 	Task<CultureResolution> ResolveAsync(CancellationToken cancellationToken = default);
 }
@@ -100,7 +102,8 @@ public sealed class CurrentUserCultureResolver : IOwnedCurrentUserCultureResolve
 			return CultureResolution.Failed(ReasonNoActiveEnvironment);
 		}
 
-		if (_cache.TryGet(environmentKey, out CultureResolution? cached))
+		string cacheKey = BuildCacheKey(_environmentSettings);
+		if (_cache.TryGet(cacheKey, out CultureResolution? cached))
 		{
 			return cached;
 		}
@@ -111,11 +114,18 @@ public sealed class CurrentUserCultureResolver : IOwnedCurrentUserCultureResolve
 		// retried on the next call rather than pinned for the whole TTL window.
 		if (resolution.Success)
 		{
-			_cache.Set(environmentKey, resolution);
+			_cache.Set(cacheKey, resolution);
 		}
 
 		return resolution;
 	}
+
+	// The culture belongs to the user, not to the site, and one server serves several users of a site. Hashed, so that no
+	// credential stays in the cache.
+	private static string BuildCacheKey(EnvironmentSettings settings) =>
+		Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] {
+			settings.Uri, settings.Login, settings.Password, settings.ClientId, settings.ClientSecret, settings.AccessToken
+		}))));
 
 	private async Task<CultureResolution> ProbeAsync(string environmentKey, CancellationToken cancellationToken)
 	{

@@ -107,7 +107,7 @@ public sealed class PageUpdateTool(
 		"INSERTED-FIELD CONTRACT: " + SchemaValidationService.InsertedFieldContractSummary)]
 	public async Task<PageUpdateResponse> UpdatePage(
 		[Description("schema-name, body (required); resources, dry-run (optional); environment-name preferred; uri/login/password fallback only. " +
-			"Optional under credential passthrough — omit environment-name/uri/login/password so the header-supplied tenant is used; supplying any of them together with an active passthrough header is rejected, not silently honored.")]
+			"Optional under credential passthrough — omit environment-name/uri/login/password so the site of the request is used; supplying any of them as well is rejected, not silently honored.")]
 		[Required] PageUpdateArgs args,
 		CancellationToken cancellationToken = default) {
 		// Before anything else: the name becomes the folder .clio-pages/{schema-name}, which the baseline guard

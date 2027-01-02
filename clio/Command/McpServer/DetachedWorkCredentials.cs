@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Clio.Command.McpServer;
 
@@ -15,6 +16,10 @@ namespace Clio.Command.McpServer;
 /// <para>
 /// The copy belongs to one piece of work and lives as long as it: only the asynchronous flow of that work finds it, and
 /// it is dropped when the work ends or its call is cancelled, whichever comes first. It is kept in memory only.
+/// </para>
+/// <para>
+/// A stdio call has no <c>HttpContext</c>, so this is where its credentials are from the start; see
+/// <see cref="CallCredentials"/>. Work that outlives the call takes a copy of its own, as over HTTP.
 /// </para>
 /// </remarks>
 internal sealed class DetachedWorkCredentials {
@@ -32,8 +37,8 @@ internal sealed class DetachedWorkCredentials {
 	}
 
 	/// <summary>
-	/// The credentials of the work this flow belongs to, or <see langword="null"/> when the flow belongs to a request
-	/// or to nothing of the kind.
+	/// The credentials of the work or the stdio call this flow belongs to, or <see langword="null"/> when it belongs to
+	/// neither, as in a request over HTTP.
 	/// </summary>
 	internal static DetachedWorkCredentials OfCurrentWork => CurrentWork.Value;
 
@@ -60,6 +65,22 @@ internal sealed class DetachedWorkCredentials {
 		finally {
 			CurrentWork.Value = outer;
 			// What the work left running still holds this object, so it is emptied and not only let go.
+			Drop();
+		}
+	}
+
+	/// <summary>Runs a call with these credentials and drops them when it is answered.</summary>
+	/// <typeparam name="TResult">The answer of the call.</typeparam>
+	/// <param name="call">The call.</param>
+	/// <returns>What <paramref name="call"/> returned.</returns>
+	internal async ValueTask<TResult> RunAsync<TResult>(Func<ValueTask<TResult>> call) {
+		// Set inside an asynchronous method, so the flow that called it does not see the change.
+		CurrentWork.Value = this;
+		try {
+			return await call().ConfigureAwait(false);
+		}
+		finally {
+			// What the call left running still holds this object, so it is emptied and not only let go.
 			Drop();
 		}
 	}

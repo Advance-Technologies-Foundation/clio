@@ -143,8 +143,8 @@ public sealed class GetUserCultureToolPassthroughTests {
 		// Assert
 		response.Success.Should().BeFalse(
 			because: "mixed header + environment-name input must be rejected before any culture is resolved");
-		response.Reason.Should().Contain("X-Integration-Credentials",
-			because: "the rejection must teach the caller the correct credential channel (the resolver's uniform message)");
+		response.Reason.Should().Contain(ToolCommandResolver.ExplicitTargetRefusal,
+			because: "the rejection must tell the caller to leave the arguments out (the resolver's uniform message)");
 		settingsRepository.DidNotReceive().FindEnvironment(RegisteredEnvironmentName);
 		factory.DidNotReceiveWithAnyArgs().Create(Arg.Any<EnvironmentSettings>());
 	}

@@ -688,7 +688,7 @@ public sealed class WorkerProcessSupervisorTests {
 		allowlist.Should().NotContain("CLIO_MCP_WORKER_CONCURRENCY",
 			because: "the concurrency cap is an ADMISSION knob and admission happens once, in the parent — a worker spawns no workers, so carrying it down would only arm a second supervisor the day one ever did");
 		allowlist.Should().NotContain(forbidden,
-			because: "the stdio credential property is that no secret crosses the parent-to-worker channel, and the supervisor variables configure a component only the parent runs");
+			because: "the stdio credential property is that the start of a worker hands it no secret, and the supervisor variables configure a component only the parent runs");
 	}
 
 	[Test]

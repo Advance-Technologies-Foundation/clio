@@ -62,7 +62,7 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 		error = null;
 
 		if (string.IsNullOrWhiteSpace(headerValue)) {
-			error = "credential header is empty";
+			error = "credentials are empty";
 			return false;
 		}
 
@@ -71,7 +71,7 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 			decoded = Convert.FromBase64String(headerValue.Trim());
 		} catch (FormatException) {
 			// Do not echo the header value — it may embed secret material (FR-11).
-			error = "credential header is not valid base64";
+			error = "credentials are not valid base64";
 			return false;
 		}
 
@@ -82,17 +82,23 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 		} catch (JsonException) {
 			// Never surface the JSON exception message — it can carry a snippet of
 			// the payload, which may include secret values (FR-11).
-			error = "credential header is not valid JSON";
+			error = "credentials are not valid JSON";
 			return false;
 		}
 
 		if (payload is null) {
-			error = "credential header is not valid JSON";
+			error = "credentials are not valid JSON";
 			return false;
 		}
 
 		if (string.IsNullOrWhiteSpace(payload.Url)) {
 			error = "missing url";
+			return false;
+		}
+
+		if (!IsSiteAddress(payload.Url)) {
+			// Do not echo the value - the user information of an address is a sign-in (FR-11).
+			error = "url must be an absolute http or https address without a user name or a password in it";
 			return false;
 		}
 
@@ -115,6 +121,13 @@ public sealed class CredentialHeaderParser : ICredentialHeaderParser
 		result = new CredentialParseResult(payload.Url.Trim(), auth, payload.IsNetCore.GetBoolean());
 		return true;
 	}
+
+	// The address of the site is not a secret: answers name it and file names are derived from it. So it may not carry
+	// user information (https://user:password@site), which would take a password to those places.
+	private static bool IsSiteAddress(string url) =>
+		Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri address)
+		&& (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)
+		&& address.UserInfo.Length == 0;
 
 	// Precedence order: accessToken first, then login with password, then cookie. Present means
 	// non-whitespace, and login with password is only usable when both are non-whitespace. Cookie ranks

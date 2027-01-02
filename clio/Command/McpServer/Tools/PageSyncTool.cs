@@ -85,7 +85,7 @@ public sealed class PageSyncTool(
 	             "if the body adds or edits `@creatio-devkit/common` usage call get-guidance with name `page-schema-creatio-devkit-common` before editing SCHEMA_DEPS or SDK calls. " +
 	             SchemaValidationService.CustomCssPolicySummary)]
 	public async Task<PageSyncResponse> SyncPages(
-		[Description("Parameters: environment-name (required unless an authorized HTTP credential-passthrough header supplies the target tenant); pages array (required); validate, verify (optional).")]
+		[Description("Parameters: environment-name (required unless credential passthrough supplies the target site); pages array (required); validate, verify (optional).")]
 		[Required] PageSyncArgs args,
 		CancellationToken cancellationToken = default) {
 		// Opened at the TOP of the entry point so every gate below runs inside ONE scope: the value flows
@@ -167,13 +167,13 @@ public sealed class PageSyncTool(
 	/// are scoped to the component set the environment actually ships (mirroring <c>get-component-info</c>'s
 	/// resolution). The guard below only checks for an ABSENT resolver dependency (e.g. a unit test that did not supply
 	/// one) — NOT a blank environment name. A blank name is a legitimate, expected shape under authorized
-	/// HTTP credential passthrough (the header carries the tenant, not an <c>environment-name</c> argument),
+	/// credential passthrough (the request carries the site, not an <c>environment-name</c> argument),
 	/// so the probe below must still run and be resolved through the injected
-	/// <see cref="IToolCommandResolver"/>: this is what lets the probe reach the header-selected tenant
+	/// <see cref="IToolCommandResolver"/>: this is what lets the probe reach the site of the request
 	/// instead of silently degrading to <c>latest</c> without
 	/// ever consulting the credential context (the regression this method previously had). Routing the
 	/// settings lookup through <see cref="IToolCommandResolver.Resolve{TCommand}"/> also means a mixed-input
-	/// call (header AND an explicit, different <c>environment-name</c>) is rejected by the resolver's
+	/// call (credentials of its own AND an explicit, different <c>environment-name</c>) is rejected by the resolver's
 	/// passthrough guard BEFORE any named-tenant settings lookup — the same rejection-first ordering already
 	/// enforced for the actual page save later in the batch.
 	/// Fail-soft: any probe failure (including the resolver's own rejection, e.g. an unresolvable
@@ -1409,10 +1409,10 @@ public sealed class PageSyncTool(
 /// Top-level arguments for the <c>sync-pages</c> MCP tool.
 /// </summary>
 public sealed record PageSyncArgs(
-	// FR-05a: conditionally required — forbidden under authorized HTTP credential passthrough (the header
-	// carries the tenant), required/resolvable otherwise via ToolCommandResolver.ResolveSettingsAndKey's
+	// FR-05a: conditionally required — forbidden under credential passthrough (the request
+	// carries the site), required/resolvable otherwise via ToolCommandResolver.ResolveSettingsAndKey's
 	// existing EnvironmentResolutionException throw. [Required] is intentionally NOT applied here so a
-	// header-only passthrough call is not rejected at pre-tool MCP schema binding (mirrors PageUpdateArgs).
+	// passthrough call without it is not rejected at pre-tool MCP schema binding (mirrors PageUpdateArgs).
 	[property: JsonPropertyName("environment-name")]
 	[property: Description(McpToolDescriptions.EnvironmentName)]
 	string? EnvironmentName,

@@ -147,12 +147,12 @@ public class BindingsModule {
 	/// <param name="validateGraph">
 	/// When <c>true</c> (default) the provider is built with <c>ValidateOnBuild</c> + <c>ValidateScopes</c>
 	/// so a scope/lifetime or missing-registration mistake fails fast. Pass <c>false</c> ONLY for the
-	/// per-request ephemeral session-container builds on the mcp-http credential-passthrough hot path
+	/// per-request ephemeral session-container builds on the credential-passthrough hot path of both MCP hosts
 	/// (review): the <see cref="BindingsModuleRegistrationProfile.EnvironmentScoped"/> graph SHAPE is
 	/// structurally invariant across tenants (only <see cref="EnvironmentSettings"/> values differ), so it
-	/// is validated once at host startup via <see cref="ValidateEnvironmentScopedGraph"/> and re-validating
-	/// on every rotating-token cache miss is pure startup-grade cost. Never pass <c>false</c> for a build
-	/// whose graph shape is not already covered by that one-time startup validation.
+	/// is validated once via <see cref="ValidateEnvironmentScopedGraph"/> (at mcp-http host startup, and by a unit
+	/// test for the stdio host) and re-validating on every rotating-token cache miss is pure startup-grade cost.
+	/// Never pass <c>false</c> for a build whose graph shape is not already covered by that one-time validation.
 	/// </param>
 	/// <returns>The built (and, unless <paramref name="validateGraph"/> is <c>false</c>, validated) service provider.</returns>
 	public IServiceProvider Register(EnvironmentSettings settings = null,
@@ -165,12 +165,17 @@ public class BindingsModule {
 		ISettingsRepository settingsRepository = RegisterInto(services, settings, profile, applyBootstrapRepairs);
 		if (registerMcpHost) {
 			services.AddTransient<McpServerCommand>();
+			// A call may bring its own credentials in _meta. The one who starts a stdio host is the one who uses it, so
+			// such a call keeps the files of this computer, as every other stdio call does.
+			services.AddSingleton<Command.McpServer.ICredentialHeaderParser, Command.McpServer.CredentialHeaderParser>();
+			services.AddSingleton<Command.McpServer.ICredentialContextAccessor, Command.McpServer.CallCredentialContextAccessor>();
+			services.AddSingleton(new HostFilePolicy(AllowsHostFiles: true));
 			// The durable (forgiving) unmatched-name handler is registered HERE — at the stdio call-site —
 			// and deliberately NOT inside the transport-neutral RegisterMcpServer, which the unreleased
 			// mcp-http host also calls (McpHttpServerCommand): the forgiving invocation contract is scoped
 			// to the stdio transport only (ADR adr-mcp-durable-invocation, D1). The SDK invokes the handler
 			// only on a ToolCollection miss, so advertised (resident) tools are never shadowed.
-			RegisterMcpServer(services, settingsRepository)
+			RegisterMcpServer(services, settingsRepository, takesCallCredentials: true)
 				.WithStdioServerTransport()
 				.WithCallToolHandler(static (request, cancellationToken) =>
 					request.Services.GetRequiredService<Command.McpServer.IMcpDurableCallToolHandler>()
@@ -233,15 +238,17 @@ public class BindingsModule {
 	/// <summary>
 	/// Validates the <see cref="BindingsModuleRegistrationProfile.EnvironmentScoped"/> graph SHAPE once —
 	/// builds a representative environment-scoped container with <c>ValidateOnBuild</c> + <c>ValidateScopes</c>
-	/// and disposes it. Called once at mcp-http host startup so the per-request ephemeral builds can skip
-	/// per-build validation (review) while a scope/lifetime or missing-registration mistake in that profile
-	/// still fails fast at startup rather than on the first passthrough request. The representative settings
+	/// and disposes it. Called once at mcp-http host startup, and by a unit test for the stdio host, so the
+	/// per-request ephemeral builds can skip per-build validation (review) while a scope/lifetime or
+	/// missing-registration mistake in that profile still fails fast rather than on the first passthrough
+	/// request. The representative settings
 	/// are non-connecting (a loopback URI); validation reflects over the graph without any Creatio round-trip
 	/// because every client is registered lazily.
 	/// </summary>
-	public static void ValidateEnvironmentScopedGraph() {
+	/// <param name="fileSystem">The file system to read the settings from; the real one when it is not given.</param>
+	public static void ValidateEnvironmentScopedGraph(IFileSystem fileSystem = null) {
 		EnvironmentSettings representative = new() { Uri = $"{Uri.UriSchemeHttp}://localhost", IsNetCore = true };
-		IServiceProvider probe = new BindingsModule().Register(
+		IServiceProvider probe = new BindingsModule(fileSystem).Register(
 			representative, profile: BindingsModuleRegistrationProfile.EnvironmentScoped, validateGraph: true);
 		(probe as IDisposable)?.Dispose();
 	}
@@ -974,18 +981,18 @@ public class BindingsModule {
 		// double so retry logic runs instantly.
 		services.AddSingleton<IRetryDelay>(ThreadSleepRetryDelay.Shared);
 		// Shared null-object defaults for the credential-passthrough seam so ToolCommandResolver's
-		// ctor deps are always satisfiable (stdio host + per-environment ephemeral containers, where
-		// the real accessor/validator are absent). The mcp-http host registers the REAL
-		// CredentialContextAccessor + TargetUrlValidator AFTER this shared build (McpHttpServerCommand.Run),
-		// so last-registration-wins resolves the real ones in HTTP and these null objects everywhere else.
+		// ctor deps are always satisfiable (CLI + per-environment ephemeral containers, where
+		// the real accessor/validator are absent). Each MCP host registers its REAL accessor AFTER this shared
+		// build (mcp-http in McpHttpServerCommand.Run, with TargetUrlValidator; stdio in Register below the
+		// shared block), so last-registration-wins resolves the real ones there and these null objects everywhere else.
 		// Both interfaces stay in the RegisterAssemblyInterfaceTypes skip-list, which suppresses
 		// auto-registration of BOTH the real and the null implementations (the skip is keyed on the interface).
 		services.AddSingleton<ICredentialContextAccessor, NullCredentialContextAccessor>();
 		services.AddSingleton<ITargetUrlValidator, NullTargetUrlValidator>();
 		// Centralized credential-passthrough fail-fast guard (FR-04, ENG-93347). Reads the SAME
 		// ICredentialContextAccessor seam registered above (null object here, the real per-request
-		// accessor in the mcp-http host via last-registration-wins), so the guard is inert on
-		// stdio/CLI and fires only on authorized passthrough requests. Consumed by guard-only tools
+		// accessor in an MCP host via last-registration-wins), so the guard is inert in the
+		// CLI and fires only on requests that bring their own credentials. Consumed by guard-only tools
 		// (link-from-repository-*) through the BaseTool.RejectIfPassthroughUnsupported helper.
 		services.AddSingleton(new HostFilePolicy(AllowsHostFiles: false));
 		services.AddSingleton<ICredentialPassthroughToolGuard, CredentialPassthroughToolGuard>();
@@ -1769,7 +1776,8 @@ public class BindingsModule {
 	/// </summary>
 	internal static IMcpServerBuilder RegisterMcpServer(
 		IServiceCollection services,
-		ISettingsRepository settingsRepository) {
+		ISettingsRepository settingsRepository,
+		bool takesCallCredentials = false) {
 		JsonSerializerOptions mcpSerializerOptions = CreateMcpSerializerOptions();
 		Assembly mcpAssembly = Assembly.GetExecutingAssembly();
 		IFeatureToggleService mcpFeatureToggleService = CreateFeatureToggleService(settingsRepository);
@@ -1783,6 +1791,9 @@ public class BindingsModule {
 					options.ServerInstructions = McpServerInstructions.Text;
 				})
 				.WithRequestFilters(filters => {
+					if (takesCallCredentials) {
+						filters.AddCallToolFilter(CallCredentials.Capture);
+					}
 					filters.AddCallToolFilter(McpToolErrorFilter.HandleCallToolErrors);
 					filters.AddListResourcesFilter(KnowledgeResourceDiscoveryFilter.AppendKnowledgeResources);
 				});
@@ -1957,11 +1968,10 @@ public class BindingsModule {
 					// The native lifetime of a browser the pipe spawner started (an unreaped child, an open process
 					// handle) exists only around that process (ENG-103330).
 					|| implementedInterface == typeof(Clio.Common.BrowserSession.IPipeProcessLifetime)
-					// The MCP credential-passthrough seam is registered explicitly in the
-					// mcp-http host only (McpHttpServerCommand.Run): the accessor depends on
-					// IHttpContextAccessor, which is not part of the stdio graph, and both are
-					// scoped to the HTTP transport. Auto-registering them here would fail
-					// ValidateOnBuild in the stdio/tool graph.
+					// Each MCP host registers the credential-passthrough seam explicitly (the
+					// registerMcpHost block for stdio, McpHttpServerCommand.Run for mcp-http): the
+					// HTTP accessor depends on IHttpContextAccessor, which is not part of the stdio
+					// graph. Auto-registering them here would fail ValidateOnBuild in that graph.
 					|| implementedInterface == typeof(ICredentialContextAccessor)
 					|| implementedInterface == typeof(ICredentialHeaderParser)
 					// The edge API-key gate is registered as an instance in the mcp-http host

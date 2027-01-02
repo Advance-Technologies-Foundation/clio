@@ -2,16 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 using Clio;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Knowledge;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Common.Telemetry;
+using Clio.Tests.Command.McpServer;
 using Clio.Tests.Infrastructure;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -26,6 +34,46 @@ namespace Clio.Tests.Command;
 [TestFixture]
 [Property("Module", "Command")]
 public class BindingsModuleMcpHostGateTests {
+	[Test]
+	[Category("Unit")]
+	[Description("The stdio host takes the credentials of a call from its _meta before any other filter runs, and the accessor the tools ask finds them.")]
+	public async Task Register_ShouldTakeCallCredentialsFirst_WhenTheStdioHostIsBuilt() {
+		// Arrange
+		MockFileSystem fileSystem = TestFileSystem.MockFileSystem();
+		using ServiceProvider provider = (ServiceProvider)new BindingsModule(fileSystem)
+			.Register(profile: BindingsModuleRegistrationProfile.Bootstrap, registerMcpHost: true);
+		ICredentialContextAccessor credentials = provider.GetRequiredService<ICredentialContextAccessor>();
+		RequestContext<CallToolRequestParams> request = McpRequestContextTestFactory.CreateCallToolContext("any");
+		request.Services = provider;
+		request.Params.Meta = new JsonObject {
+			[CallCredentials.MetaKey] = Convert.ToBase64String(Encoding.UTF8.GetBytes(
+				"""{"url":"https://site.example","login":"author","password":"call-password","isNetCore":true}"""))
+		};
+		string user = null;
+
+		// Act
+		await provider.GetRequiredService<IOptions<McpServerOptions>>().Value.Filters.Request.CallToolFilters[0]((_, _) => {
+			user = credentials.Current?.Auth.Login;
+			return ValueTask.FromResult(new CallToolResult());
+		})(request, CancellationToken.None);
+
+		// Assert
+		user.Should().Be("author",
+			because: "without this filter the credentials are ignored and the call goes to a registered environment");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The container built for a call with credentials of its own is complete. It is built without validation, and the stdio host does not validate it at its start.")]
+	public void ValidateEnvironmentScopedGraph_ShouldPass() {
+		// Arrange
+		MockFileSystem fileSystem = TestFileSystem.MockFileSystem();
+		Action validate = () => BindingsModule.ValidateEnvironmentScopedGraph(fileSystem);
+
+		// Act & Assert
+		validate.Should().NotThrow(because: "a missing registration would otherwise show only in the first such call");
+	}
+
 	[TestCase(false, typeof(NullServedContentMeter))]
 	[TestCase(true, typeof(ServedContentMeter))]
 	[Category("Unit")]

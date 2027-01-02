@@ -691,7 +691,7 @@ internal static class ToolContractCatalog {
 	private const string EntitySchemaNameFieldName = "entity-schema-name";
 	private const string EnvironmentNameFieldName = "environment-name";
 	private const string PassthroughEnvironmentNameSuffix =
-		" Required on stdio / registered-environment transports; omit under credential passthrough — the X-Integration-Credentials header supplies the target tenant.";
+		" Required unless the request brings its own credentials (credential passthrough); omit it then — they name the target site.";
 	private const string ErrorFieldName = "error";
 	private const string SiteResponseFieldName = "site-response";
 	private const string SiteResponseDescription =

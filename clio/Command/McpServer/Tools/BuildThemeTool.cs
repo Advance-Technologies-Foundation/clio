@@ -246,8 +246,8 @@ public sealed record BuildThemeArgs(
 	[property: JsonPropertyName("environment-name")]
 	[property: Description("Registered environment whose Creatio version the theme targets; mutually exclusive with version. " +
 		"If the environment cannot be resolved or its version cannot be determined, the theme is still built using the newest supported version instead of failing — but a non-fatal warning reports the fallback so it is not silent. " +
-		"Always optional, including under credential passthrough: omit it so the header-supplied tenant's version is used; " +
-		"if both a passthrough header and environment-name are supplied, the mismatch is treated the same as an unresolvable environment (soft fallback to the newest version with a warning, never an error).")]
+		"Always optional, including under credential passthrough: omit it so the version of the request's site is used; " +
+		"if such a request names an environment as well, the mismatch is treated the same as an unresolvable environment (soft fallback to the newest version with a warning, never an error).")]
 	string? EnvironmentName = null,
 
 	[property: JsonPropertyName("workspace-directory")]

@@ -15,7 +15,8 @@ namespace Clio.Tests.Command.McpServer;
 /// Locks the keystone cross-host DI contract for the credential-passthrough seam: the shared
 /// <c>BindingsModule.RegisterInto</c> registers null-object defaults, and the mcp-http host
 /// registers the REAL accessor/validator AFTER the shared build, so last-registration-wins
-/// resolves the real ones in HTTP and the null objects in the stdio graph. A future reorder that
+/// resolves the real ones in HTTP and the null objects in every other container. The stdio MCP host is in
+/// <c>BindingsModuleMcpHostGateTests</c>. A future reorder that
 /// silently breaks this must fail here.
 /// </summary>
 [TestFixture]
@@ -23,7 +24,7 @@ namespace Clio.Tests.Command.McpServer;
 public class CredentialPassthroughDiRegistrationTests {
 
 	[Test]
-	[Description("Resolves the null-object accessor and validator in the shared (stdio) DI graph, and the graph validates on build.")]
+	[Description("Resolves the null-object accessor and validator in the shared DI graph, and the graph validates on build.")]
 	[Category("Unit")]
 	public void SharedGraph_Should_Resolve_NullObjects_When_HttpHost_Registrations_Absent() {
 		// Arrange
@@ -43,10 +44,10 @@ public class CredentialPassthroughDiRegistrationTests {
 			// Assert
 			provider.GetRequiredService<ICredentialContextAccessor>().Should()
 				.BeOfType<NullCredentialContextAccessor>(
-					"because the stdio graph has no HTTP-host registration, so the shared null-object default must win");
+					"because the shared graph has no host registration, so the shared null-object default must win");
 			provider.GetRequiredService<ITargetUrlValidator>().Should()
 				.BeOfType<NullTargetUrlValidator>(
-					"because the stdio graph has no HTTP-host registration, so the shared null-object default must win");
+					"because the shared graph has no host registration, so the shared null-object default must win");
 		}
 		finally {
 			SettingsRepository.FileSystem = originalFileSystem;

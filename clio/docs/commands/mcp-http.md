@@ -207,7 +207,8 @@ X-Integration-Credentials: <base64 JSON>
   defect only (no secret is echoed).
 
 The JSON payload always requires `url`, authentication material, and the explicit `isNetCore`
-runtime discriminator. `isNetCore` must be a JSON boolean (the property name is matched
+runtime discriminator. `url` is an absolute `http` or `https` address without a user name or a
+password in it. `isNetCore` must be a JSON boolean (the property name is matched
 case-insensitively): `true` selects the root .NET Core/NET 8 route layout, while `false`
 selects the .NET Framework route layout. Auth is resolved by precedence **accessToken →
 login+password**:
@@ -291,8 +292,8 @@ next operation. After the answer nothing cancels the work.
 While passthrough is active for a request, supplying `uri` / `login` / `password` /
 `client-id` / `client-secret` or an environment name as tool **arguments** is **rejected** —
 they would otherwise be silently ignored (the header wins). Credentials must ride the header,
-not the arguments. Stdio mode and default (non-passthrough) HTTP requests keep honoring these
-arguments unchanged.
+not the arguments. Requests without credentials of their own keep honoring these arguments
+unchanged, over stdio and over HTTP.
 
 So leave `environment-name` out of the arguments, also where the tool's input schema lists it as required: the schema is
 one for all callers, and the header names the site instead. A request never falls back to the active registered

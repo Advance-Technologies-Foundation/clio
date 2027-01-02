@@ -61,7 +61,8 @@ public abstract class WorkspaceCommandToolBase<TOptions>(
 				return CommandExecutionResult.FromResolverError(e);
 			}
 			catch (Exception e) {
-				return CommandExecutionResult.FromException(e);
+				return CommandExecutionResult.FromException(
+					e, redactSensitive: McpPassthroughRedaction.IsPassthroughKey(ResolveTenantLockKey(options)));
 			}
 
 			try {

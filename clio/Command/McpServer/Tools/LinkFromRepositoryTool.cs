@@ -26,8 +26,7 @@ public class LinkFromRepositoryTool(
 	internal const string LinkFromRepositoryByEnvPackagePathToolName = "link-from-repository-by-env-package-path";
 	internal const string LinkFromRepositoryUnlockedToolName = "link-from-repository-unlocked";
 
-	private const string PassthroughAlternativeGuidance =
-		"Register the target environment and use the stdio path, or a non-passthrough mcp-http request.";
+	private const string PassthroughAlternativeGuidance = PassthroughRefusalGuidance.RegisteredEnvironment;
 
 	/// <summary>
 	/// Links repository packages into a Creatio environment resolved by registered environment name.
@@ -103,7 +102,7 @@ public class LinkFromRepositoryTool(
 		if (!(skipPreparation ?? false)) {
 			CommandExecutionResult rejection = RejectIfPassthroughUnsupported(
 				LinkFromRepositoryByEnvPackagePathToolName,
-				"Use skip-preparation=true for the local-only branch, or register the target environment and use the stdio path.");
+				"Use skip-preparation=true for the local-only branch, or call the tool in a request without credentials of its own.");
 			if (rejection is not null) {
 				return rejection;
 			}

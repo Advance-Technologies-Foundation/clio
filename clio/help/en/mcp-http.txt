@@ -215,7 +215,8 @@ CREDENTIAL PASSTHROUGH (multi-tenant edge)
         X-Integration-Credentials: <base64 JSON>
 
     The base64 JSON payload requires 'url', auth material, and the explicit
-    'isNetCore' JSON boolean. Property names are case-insensitive. 'true'
+    'isNetCore' JSON boolean. 'url' starts with http or https and has no user
+    name or password in it. Property names are case-insensitive. 'true'
     selects the root .NET Core/NET 8 route layout; 'false' selects the .NET
     Framework layout. Auth is resolved by precedence accessToken ->
     login+password:

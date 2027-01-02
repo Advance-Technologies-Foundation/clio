@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Clio.Command;
 using Clio.Command.McpServer;
@@ -381,6 +382,27 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 			because: "on a passthrough request FromException redacts the full formatted exception chain, so a secret on any inner exception is scrubbed (FR-11, FIX B)");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("An unexpected failure while the command is RESOLVED is scrubbed for a call with its own credentials and kept in full for a registered environment.")]
+	public void InternalExecute_ShouldRedactResolutionFailure_OnlyForPassthroughRequest(bool passthrough) {
+		// Arrange
+		Exception thrown = new InvalidOperationException(
+			$"POST {Url}/0/ServiceModel/PackageService.svc failed — Authorization: Bearer {Secret}");
+		ThrowingEnvToolHarness tool = ThrowingEnvToolHarness.WithResolutionFailure(
+			passthrough ? $"{ToolCommandResolver.PassthroughKeyPrefix}{Url}:ABC123" : "registry-env-key", thrown);
+
+		// Act
+		CommandExecutionResult result = tool.Execute(new PassthroughLogToolOptions { Uri = Url });
+
+		// Assert
+		result.ExitCode.Should().Be(-1,
+			because: "a failure nobody expected while the command is resolved is a defect, not a validation error");
+		string text = string.Join("\n", result.Output.Select(message => message.Value?.ToString()));
+		text.Contains(Secret).Should().Be(!passthrough,
+			because: "the requirement checks reach the site before the command runs, so their failure can carry the credentials of the call");
+	}
+
 	[Test]
 	[Description("On a NON-passthrough (registry/stdio) request the -1 exception chain carrying the same secret text is preserved verbatim — no redaction, no diagnosability regression (FIX B boundary).")]
 	public void ExecuteLocked_ShouldPreserveException_WhenNotPassthroughRequest() {
@@ -490,6 +512,15 @@ public sealed class CredentialPassthroughSecretHygieneTests {
 			resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns(tenantKey);
 			resolver.LastResolvedTenantKey.Returns(tenantKey);
 			return new ThrowingEnvToolHarness(command, logger, resolver);
+		}
+
+		public static ThrowingEnvToolHarness WithResolutionFailure(string tenantKey, Exception toThrow) {
+			ILogger logger = Substitute.For<ILogger>();
+			logger.LogMessages.Returns(new List<LogMessage>());
+			IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+			resolver.Resolve<ThrowingEnvCommand>(Arg.Any<EnvironmentOptions>()).Returns(_ => throw toThrow);
+			resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns(tenantKey);
+			return new ThrowingEnvToolHarness(new ThrowingEnvCommand(toThrow), logger, resolver);
 		}
 	}
 

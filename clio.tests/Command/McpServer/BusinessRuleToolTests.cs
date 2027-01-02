@@ -318,6 +318,39 @@ public sealed class BusinessRuleToolTests {
 			because: "the unexpected-failure envelope must carry the underlying exception message for diagnostics");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Category("Unit")]
+	[Description("An unexpected failure while the service is resolved is scrubbed for a call with its own credentials and kept in full for a registered environment.")]
+	public void BusinessRuleCreate_ShouldRedactResolutionFailure_OnlyForCallWithItsOwnCredentials(bool ownCredentials) {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTenantKey(Arg.Any<EnvironmentOptions>())
+			.Returns(ownCredentials ? $"{ToolCommandResolver.PassthroughKeyPrefix}https://site.example:ABC" : "registry-env-key");
+		commandResolver.Resolve<IEntityBusinessRuleService>(Arg.Any<EnvironmentOptions>())
+			.Returns(_ => throw new System.InvalidOperationException("Login failed. Authorization: Bearer seeded-secret-token"));
+		CreateEntityBusinessRuleTool tool = new(commandResolver, ConsoleLogger.Instance);
+
+		// Act
+		object result = tool.BusinessRuleCreate(new CreateEntityBusinessRulesArgs {
+			EnvironmentName = ownCredentials ? null : "dev",
+			PackageName = "UsrPkg",
+			EntitySchemaName = "UsrOrder",
+			Rules = [
+				new EntityBusinessRuleMcpContract("Rule A", new BusinessRuleConditionGroup("AND", []),
+					[new EntityMakeReadOnlyBusinessRuleActionMcpContract(["Status"])])
+			]
+		});
+
+		// Assert
+		CommandExecutionResult execution = result.Should().BeOfType<CommandExecutionResult>(
+			because: "a failure before the service exists is reported with the standard envelope").Subject;
+		execution.ExitCode.Should().Be(-1, because: "nobody expected this failure");
+		string.Join("\n", execution.Output.Select(message => message.Value?.ToString()))
+			.Contains("seeded-secret-token").Should().Be(!ownCredentials,
+				because: "only a call with its own credentials has a sign-in the agent may not learn, and for a registered environment the full text helps to find the cause");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Returns the unexpected-failure command-execution envelope (exit code -1) when page business-rule environment resolution throws a NON-environment exception (e.g. a DI/bootstrap failure), instead of letting it escape to the MCP SDK generic error. Pins the deliberate two-class discrimination — EnvironmentResolutionException maps to exit 1, every other resolve failure maps to exit -1 — against future reordering of the catch arms (ENG-91830 / ENG-91825).")]

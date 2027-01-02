@@ -215,7 +215,7 @@ public sealed class RequestInfoTool(
 	/// arguments. Delegates to <see cref="IToolCommandResolver.Resolve{TCommand}(EnvironmentOptions)"/>
 	/// so this (the only <c>hasEnvironment</c>-supplied) branch shares the same ENG-93208
 	/// credential-passthrough seam every other resolver-routed tool uses — mirroring
-	/// <see cref="ComponentInfoTool"/>: on an authorized HTTP passthrough request the header tenant
+	/// <see cref="ComponentInfoTool"/>: on a credential-passthrough request the site of the request
 	/// wins and an explicit <c>environment-name</c>/<c>uri</c> is rejected before any
 	/// named-registered-tenant lookup, instead of the root
 	/// <see cref="ISettingsRepository.GetEnvironment(EnvironmentOptions)"/> probing the named

@@ -40,10 +40,10 @@ public sealed record StickyWorkerKey(McpToolOperationFamily Family, string Tenan
 /// </para>
 /// <para>
 /// <b>On stdio the explicit maximum is the WHOLE bound, and that is a fact about the transport rather
-/// than a shortcut.</b> No credential crosses the boundary at all: the child reads
-/// <c>appsettings.json</c> itself and receives only the environment NAME, so the parent has no token
-/// whose expiry it could read. T-8 anticipates exactly this — "where validity is unknown … an explicit
-/// maximum sticky lifetime applies". The credential term is therefore a PARAMETER of
+/// than a shortcut.</b> A call that names an environment hands no credential over: the child reads
+/// <c>appsettings.json</c> itself. A call with credentials of its own (<see cref="CallCredentials"/>) is relayed
+/// with them, and the parent does not read how long its token lives. T-8 anticipates exactly this — "where
+/// validity is unknown … an explicit maximum sticky lifetime applies". The credential term is therefore a PARAMETER of
 /// <see cref="Resolve"/> rather than an absent feature: when <c>mcp-http</c> returns (OQ-9) its
 /// passthrough context supplies it at the call site, the same way AC-00 composed the other two
 /// components of R-5's key at the call site rather than inside the normaliser.
@@ -81,7 +81,7 @@ public static class StickyWorkerLifetimeBound {
 	/// <param name="spawnedAtUtc">When the worker was spawned.</param>
 	/// <param name="credentialValidUntilUtc">
 	/// When the credential that authenticated this worker stops being valid, or <see langword="null"/>
-	/// when it is unknown — which is every stdio call, because no credential crosses the boundary.
+	/// when it is unknown, which is every stdio call.
 	/// </param>
 	/// <returns>The expiry instant.</returns>
 	/// <remarks>

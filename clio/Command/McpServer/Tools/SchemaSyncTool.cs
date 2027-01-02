@@ -425,7 +425,8 @@ public sealed class SchemaSyncTool(
 		int operationCount = args.Operations?.Count() ?? 0;
 		int waitSeconds = (int)Math.Ceiling(
 			(EstimatedOperationDuration * Math.Max(1, operationCount) + ODataModelFreshnessCheck.Budget).TotalSeconds);
-		return $"IN PROGRESS — sync-schemas on '{args.EnvironmentName}' is still running: it applies {operationCount} "
+		string site = string.IsNullOrWhiteSpace(args.EnvironmentName) ? "the site of this call" : $"'{args.EnvironmentName}'";
+		return $"IN PROGRESS — sync-schemas on {site} is still running: it applies {operationCount} "
 			+ "schema operation(s) (each publish takes 25-45 s) and then checks, for up to "
 			+ $"{ODataModelFreshnessCheck.Budget.TotalSeconds:0} s, that the OData model serves the changed columns. "
 			+ $"This call answered at its response deadline of {deadline.TotalSeconds:0} s so the client does not drop "

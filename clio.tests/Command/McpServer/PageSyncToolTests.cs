@@ -1971,9 +1971,7 @@ public sealed class PageSyncToolTests {
 		// BEFORE ResolveSettingsAndKey ever attempts a named-tenant lookup (ToolCommandResolver.cs:111-118).
 		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
 			.Returns(_ => throw new EnvironmentResolutionException(
-				"Explicit credential or environment arguments (uri/login/password/client-id/client-secret/environment) "
-				+ "are not accepted when credential passthrough is enabled over HTTP. Supply the target environment "
-				+ "and credentials via the X-Integration-Credentials header, not tool arguments."));
+				ToolCommandResolver.ExplicitTargetRefusal));
 		IPlatformVersionResolverFactory resolverFactory = Substitute.For<IPlatformVersionResolverFactory>();
 		IMobileComponentInfoCatalog mobileCatalog = Substitute.For<IMobileComponentInfoCatalog>();
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
