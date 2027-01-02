@@ -347,4 +347,35 @@ public sealed class PageBusinessRuleSchemaProviderTests {
 			.WithMessage("*is not a container*",
 				because: "the original applier rejection must be preserved as the inner exception for diagnostics");
 	}
+
+	[TestCase("""{"success":true,"rows":[{"UId":"11111111-1111-1111-1111-111111111111"}]}""",
+		"Page schema ' UsrPage ' hierarchy is empty.", TestName = "GetSchema_ShouldKeepError_WhenHierarchyIsEmpty")]
+	[TestCase("""{"success":true,"rows":[{"UId":"","PackageUId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}]}""",
+		"Page schema 'UsrPage' metadata is missing schema UId.", TestName = "GetSchema_ShouldKeepError_WhenSchemaUIdIsMissing")]
+	[TestCase("""{"success":true,"rows":[]}""",
+		"Schema 'UsrPage' not found", TestName = "GetSchema_ShouldKeepError_WhenPageDoesNotExist")]
+	[Category("Unit")]
+	[Description("The exact text of every page resolution failure reaches the caller of the business-rule provider.")]
+	public void GetSchema_ShouldKeepResolutionError_WhenPageCannotBeResolved(string selectResponse, string expectedError) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
+		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>()).Returns(selectResponse);
+		hierarchyClient.GetParentSchemas(Arg.Any<string>(), Arg.Any<string>()).Returns([]);
+		PageBusinessRuleSchemaProvider provider = new(
+			applicationClient,
+			serviceUrlBuilder,
+			hierarchyClient,
+			Substitute.For<IPageSchemaBodyParser>(),
+			Substitute.For<IPageBundleBuilder>());
+
+		// Act
+		Action act = () => provider.GetSchema(" UsrPage ", Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage(expectedError, because: "the text goes to the user of the business-rule tools unchanged");
+	}
 }
