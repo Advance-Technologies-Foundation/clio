@@ -896,6 +896,21 @@ public sealed class ToolContractPayloadBudgetTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The short form of sync-schemas keeps the sentence that only an explicit modify changes a column type; longer sentences before its end push it past the cut.")]
+	public void GetToolContracts_ShouldKeepTheColumnTypeRule_InTheShortSyncSchemasContract() {
+		// Arrange
+		ToolContractGetTool tool = BuildToolOverDefaultSurface();
+
+		// Act
+		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName]));
+
+		// Assert
+		reply.Tools!.Single().Description.Should().Contain("only an explicit `modify` changes a type",
+			because: "agents get the short form by default and must learn that a create never changes a column's type");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The request measured in the CAADT transcripts - the seven process-designer contracts in ONE call, 34 KB for one of them in full - fits one inline reply by default, measured as it goes on the wire (ENG-100154, ENG-102797).")]
 	public void GetToolContracts_ShouldFitTheSevenProcessDesignerContractsInline_WhenRequestedTogether() {
 		// Arrange
